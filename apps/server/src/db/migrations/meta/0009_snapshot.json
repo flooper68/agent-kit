@@ -230,12 +230,8 @@
           "name": "agent_session_messages_session_id_agent_sessions_id_fk",
           "tableFrom": "agent_session_messages",
           "tableTo": "agent_sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -367,12 +363,8 @@
           "name": "agent_session_events_session_id_agent_sessions_id_fk",
           "tableFrom": "agent_session_events",
           "tableTo": "agent_sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -380,12 +372,8 @@
           "name": "agent_session_events_message_id_agent_session_messages_id_fk",
           "tableFrom": "agent_session_events",
           "tableTo": "agent_session_messages",
-          "columnsFrom": [
-            "message_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["message_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -812,12 +800,8 @@
           "name": "tasks_project_id_projects_id_fk",
           "tableFrom": "tasks",
           "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -896,12 +880,8 @@
           "name": "task_artifacts_task_id_tasks_id_fk",
           "tableFrom": "task_artifacts",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -909,12 +889,8 @@
           "name": "task_artifacts_artifact_id_artifacts_id_fk",
           "tableFrom": "task_artifacts",
           "tableTo": "artifacts",
-          "columnsFrom": [
-            "artifact_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["artifact_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -924,10 +900,7 @@
         "task_artifacts_task_artifact_unique": {
           "name": "task_artifacts_task_artifact_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "task_id",
-            "artifact_id"
-          ]
+          "columns": ["task_id", "artifact_id"]
         }
       },
       "policies": {},
@@ -1029,9 +1002,7 @@
         "local_agents_secret_key_unique": {
           "name": "local_agents_secret_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "secret_key"
-          ]
+          "columns": ["secret_key"]
         }
       },
       "policies": {},
@@ -1043,23 +1014,12 @@
     "public.task_priority": {
       "name": "task_priority",
       "schema": "public",
-      "values": [
-        "low",
-        "medium",
-        "high",
-        "urgent"
-      ]
+      "values": ["low", "medium", "high", "urgent"]
     },
     "public.task_status": {
       "name": "task_status",
       "schema": "public",
-      "values": [
-        "backlog",
-        "todo",
-        "in_progress",
-        "review",
-        "done"
-      ]
+      "values": ["backlog", "todo", "in_progress", "review", "done"]
     }
   },
   "schemas": {},
