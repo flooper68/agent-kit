@@ -66,7 +66,7 @@ RUN chown agent:agent /workspace
 USER agent
 
 ENV SERVER_URL=ws://host.docker.internal:3001
-ENV WORKING_DIRECTORY=/workspace
+ENV CODEBASE_RESEARCHER_WORKING_DIRECTORY=/workspace
 ENV CLAUDE_CODE_PATH=/home/agent/.local/bin/claude
 
 ENTRYPOINT ["entrypoint.sh"]
