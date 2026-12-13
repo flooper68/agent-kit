@@ -80,13 +80,15 @@ export const until = async (id: string, ...status: Thread['status'][]) => {
   }
   throw new Error(`${id} never became ${status.join(' or ')}`);
 };
+/** The items as short words, without the line that begins each turn. */
 export const lines = (list: Item[]) =>
-  list.map((i) => {
-    const c = i.content;
-    return c.kind === 'tool'
-      ? `tool:${c.name}`
-      : `${c.kind}:${'text' in c ? c.text : ''}`;
-  });
+  list.flatMap(({ content: c }) =>
+    c.kind === 'turn'
+      ? []
+      : c.kind === 'tool'
+        ? `tool:${c.name}`
+        : `${c.kind}:${'text' in c ? c.text : ''}`
+  );
 
 /** A connected client that keeps what it receives. */
 export const connect = async (after?: number) => {

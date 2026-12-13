@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import type { ThreadList } from '@agent-kit/protocol';
+import { PROTOCOL_VERSION, type ThreadList } from '@agent-kit/protocol';
 import { tokenFile } from './auth.ts';
 import { titleFrom } from './common.ts';
 import {
@@ -55,7 +55,7 @@ it('queues messages for a working thread and runs them in order', async () => {
     'user:three',
     'text:three',
   ]);
-  expect(list.map((i) => i.turn)).toEqual([1, 1, 2, 2, 3, 3]);
+  expect(list.map((i) => i.turn)).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 3]);
   expect((await thread(t.id)).queued).toBe(0);
 });
 
@@ -79,11 +79,30 @@ it('stops a turn, keeps the queue, and goes on with the next message', async () 
   await settle();
   await until(t.id, 'idle');
   expect(lines(await items(t.id)).slice(1)).toEqual([
+    'notice:You stopped this turn',
     'user:queued',
     'text:queued',
     'user:new',
     'text:new',
   ]);
+});
+
+it('marks where each turn began, how long it took and how it ended', async () => {
+  const t = await start('wait 60\nfail no luck', { model: 'small' });
+  await settle();
+  const running = await thread(t.id);
+  expect(running.startedAt).toBeGreaterThan(t.createdAt - 1);
+  await until(t.id, 'failed');
+  const [, turn] = await items(t.id);
+  expect(turn).toMatchObject({
+    state: 'done',
+    content: { kind: 'turn', model: 'small', outcome: 'failed' },
+  });
+  const { content, createdAt } = turn!;
+  expect(
+    content.kind === 'turn' && content.endedAt! - createdAt
+  ).toBeGreaterThan(50);
+  expect((await thread(t.id)).startedAt).toBeNull();
 });
 
 it('waits for an approval and passes the answer on', async () => {
@@ -136,7 +155,7 @@ it('marks working threads as failed after a restart and re-runs nothing', async 
   await until(asking.id, 'needs_you');
   await say(t.id, 'queued');
   const sessionId = fake.opened.length && (await items(t.id)).length;
-  expect(sessionId).toBe(2);
+  expect(sessionId).toBe(3);
   await service.close();
   await boot();
   for (const id of [t.id, asking.id])
@@ -249,7 +268,10 @@ it('streams live and replays what a client missed', async () => {
   const t = await start('one two three');
   await until(t.id, 'idle');
   await settle();
-  expect(a.events[0]).toMatchObject({ type: 'hello', protocol: 1 });
+  expect(a.events[0]).toMatchObject({
+    type: 'hello',
+    protocol: PROTOCOL_VERSION,
+  });
   const text = a.events
     .filter((e) => e.type === 'delta')
     .map((e) => e.text)

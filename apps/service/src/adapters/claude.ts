@@ -235,6 +235,7 @@ async function open(
           tool: name,
           input: tool,
           reason: options.decisionReason,
+          callId: options.toolUseID,
         },
       });
     });
