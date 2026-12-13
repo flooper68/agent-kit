@@ -896,6 +896,8 @@ export function createThreads(deps: Deps) {
       for (const t of live.values()) {
         if (t.stopTimer) clearTimeout(t.stopTimer);
         for (const entry of t.texts.values()) flushText(entry);
+        // When its turn ended, for `recover`.
+        if (t.busy) save(t);
         const session = t.session;
         t.session = null;
         await session?.close().catch(() => {});

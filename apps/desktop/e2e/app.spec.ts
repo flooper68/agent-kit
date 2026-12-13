@@ -132,6 +132,11 @@ test('keeps drafts and choices, lists commands', async () => {
   await expect(page.getByRole('option', { name: '/greet' })).toBeVisible();
   await message().press('Enter');
   await expect(message()).toHaveValue('/greet ');
+  // A command typed in full goes out with one press.
+  await message().fill('/compact');
+  await expect(page.getByRole('option', { name: '/compact' })).toBeVisible();
+  await message().press('Enter');
+  await expect(log()).toContainText('Conversation compacted');
 });
 
 test('attaches an image', async () => {

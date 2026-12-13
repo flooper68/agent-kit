@@ -57,6 +57,7 @@ export function createClaudeMapper() {
   let inTurn = false;
   let sessionId: string | null = null;
   let said = false;
+  let compacted = false;
   let retrying = false;
   /** Messages sent into a running turn that Claude has not read yet. */
   const waiting = new Set<string>();
@@ -97,6 +98,7 @@ export function createClaudeMapper() {
             adopt(raw.session_id);
             break;
           case 'compact_boundary': {
+            compacted = true;
             const { pre_tokens, post_tokens } = raw.compact_metadata;
             const size = post_tokens
               ? ` (${thousands(pre_tokens)} → ${thousands(post_tokens)} tokens)`
@@ -177,6 +179,9 @@ export function createClaudeMapper() {
         // The result message carries the same error.
         if (raw.error) break;
         const stream = streams.get(parentCall ?? '');
+        // A compaction sends the messages it kept once more. New ones are streamed.
+        if (compacted && !parentCall && stream?.message !== raw.message.id)
+          break;
         for (const [i, block] of (raw.message.content as Block[]).entries()) {
           const id =
             stream?.message === raw.message.id && stream.block
@@ -264,6 +269,7 @@ export function createClaudeMapper() {
   const begin = () => {
     inTurn = true;
     said = false;
+    compacted = false;
     retrying = false;
     waiting.clear();
   };

@@ -350,6 +350,13 @@ input:focus-visible,
   .md li {
     padding-left: 0;
   }
+  /* Room for numbers with two and three digits. */
+  .md ol:has(> li:nth-child(10)) {
+    padding-left: 27px;
+  }
+  .md ol:has(> li:nth-child(100)) {
+    padding-left: 35px;
+  }
   .md li::marker {
     color: hsl(var(--foreground));
   }
