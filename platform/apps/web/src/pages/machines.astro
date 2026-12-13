@@ -17,14 +17,17 @@ if(Astro.request.method==='POST'){
 }
 const controllers=await devices(env.DB);
 const assignments=(await env.DB.prepare('SELECT thread,controller FROM assignments').all<{thread:string;controller:string}>()).results;
-const threads=(await listThreads(env.DB)).filter(t=>['Mac controller','SSH host'].includes(t.target)&&t.state!=='archived'&&t.harness!=='Local fixture');
+const threads=(await listThreads(env.DB)).filter(t=>['Mac controller','SSH host'].includes(t.target)&&t.state!=='archived');
 const ssh=Astro.url.searchParams.has('ssh');
 const hosts=ssh?controllers.filter(c=>JSON.parse(c.capabilities).includes('SSH host')):controllers;
 const pairing=Astro.url.searchParams.has('pair')||!!error;
+const check=Astro.url.searchParams.get('run');
+const result=check?await env.DB.prepare("SELECT state FROM runs WHERE kind='cloud.check' AND id=?").bind(check).first<{state:string}>():null;
 const focused=Astro.url.searchParams.get('device');
 ---
 <Console title="Machines" owner>
   <ConnectionTabs/>
+  {result&&<p role="status">Cloud check · {result.state} {result.state==='completed'&&<a href={'/api/receipt?run='+check} download>Download receipt</a>}</p>}
   <div class="device-head"><h2>{pairing?'Pair a machine':ssh?'SSH hosts':'Paired machines'}</h2>
    {pairing?<a class="btn quiet mini" href="/machines">Cancel</a>:
    <div class="actions"><a href={ssh?'/machines?ssh=1':'/machines'} title="Refresh" aria-label="Refresh"><Icon name="RefreshCw" size={16}/></a><a class="btn mini" href={ssh?'/machines?ssh=1&pair=1':'/machines?pair=1'}>Add</a></div>}
@@ -77,7 +80,7 @@ const focused=Astro.url.searchParams.get('device');
       <a href="/environments?new=1&cloud=1">Configure a Cloudflare code review →</a>
       <p>Run a Linux check without network access or model calls. The guest shuts down afterward. Cloudflare may charge for compute.</p>
       {env.COMPUTE&&<form method="post" class="compact" action="/api/compute"><button name="approve" value="one-check">Start one cloud check</button></form>}
-      <a href="/overview#checks">See pipeline receipts →</a>
+
     </details>
    </div>}
   </>}

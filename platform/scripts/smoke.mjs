@@ -37,12 +37,9 @@ for (const page of [
   'overview',
   'settings',
   'machines',
-  'workflows',
-  'cases',
+  'triggers',
   'activity',
-  'missions',
   'roles',
-  'limits',
   'connections',
   'providers',
   'credentials',
@@ -55,7 +52,8 @@ for (const page of [
   );
 }
 
-await check('/api/artifacts', 401);
+for (const path of ['/cases', '/missions', '/limits', '/api/artifacts'])
+  await check(path, 404);
 await check('/mcp', 401);
 assert.equal(
   (

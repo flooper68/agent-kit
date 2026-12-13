@@ -9,10 +9,11 @@ process.chdir(root);
 await build({
   root,
   envFile: false,
+  publicDir: false,
   define: { 'import.meta.env.VITE_PLATFORM': '"cloudflare"' },
   plugins: [
     {
-      name: 'agent-kit-showcase',
+      name: 'agent-kit-public',
       enforce: 'pre',
       transformIndexHtml: {
         order: 'pre',
@@ -28,6 +29,10 @@ await build({
     rollupOptions: { input: resolve(root, 'index.html') },
   },
 });
+copyFileSync(
+  resolve(root, 'public/favicon.svg'),
+  resolve(outDir, 'favicon.svg')
+);
 for (const font of ['Geist', 'GeistMono']) {
   copyFileSync(
     resolve(root, '../../packages/ui/src/fonts/' + font + '-Variable.woff2'),

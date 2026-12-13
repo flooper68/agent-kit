@@ -9,6 +9,7 @@ const { chromium } = require('playwright'),
   p.setDefaultTimeout(9000);
   assert.match(process.argv[2] ?? '', /^\d{4,5}$/);
   const url = 'http://127.0.0.1:' + process.argv[2];
+  p.on('pageerror', (err) => console.error(err.message));
   try {
     await p.goto(url + '/app');
     assert.equal(new URL(p.url()).pathname, '/sign-in');
@@ -16,7 +17,10 @@ const { chromium } = require('playwright'),
     await p.getByLabel('Email address').fill('owner@example.test');
     await p.getByRole('button', { name: /Email me a code/ }).click();
     await p.getByLabel('Sign-in code').waitFor();
-    const folder = 'platform/apps/web/dist/server/.wrangler/tmp/email';
+    const folder =
+      process.argv[3] === '--film'
+        ? fs.readFileSync('apps/web/tmp/film-mail-' + process.argv[2], 'utf8')
+        : 'platform/apps/web/dist/server/.wrangler/tmp/email';
     const mail = fs
       .readdirSync(folder, { recursive: true })
       .filter((x) => x.endsWith('.txt'))
@@ -27,6 +31,10 @@ const { chromium } = require('playwright'),
     await p.getByRole('button', { name: /Open console/ }).click();
     console.log('Local owner verified', new URL(p.url()).pathname);
 
+    async function pick(scope, name, option) {
+      await scope.getByRole('combobox', { name, exact: true }).click();
+      await p.getByRole('option', { name: option, exact: true }).click();
+    }
     const btn = (name, s = p) => s.getByRole('button', { name, exact: true });
     const msg = (s) => s.getByRole('textbox', { name: 'Message', exact: true });
     const panes = p.locator('.ak-pane'),
@@ -69,7 +77,7 @@ const { chromium } = require('playwright'),
       await msg(right).fill('Check returned');
       await btn('Thread actions', right).click();
       await btn('Send to thread', right).click();
-      await right.getByLabel('Destination').selectOption({ label: name });
+      await pick(right, 'Destination', name);
       await p.reload();
       assert.equal(await msg(left).inputValue(), 'Keep the parent draft');
       assert.equal(await msg(right).inputValue(), 'Check returned');
@@ -112,8 +120,8 @@ const { chromium } = require('playwright'),
       await btn('Help').hover();
       await p.getByRole('link', { name: 'User guide', exact: true }).waitFor();
       await p.getByRole('link', { name: 'Settings', exact: true }).click();
-      await p.getByLabel('Send messages with').selectOption('modifier');
-      await p.getByLabel('Open new splits').selectOption('vertical');
+      await pick(p, 'Send messages with', '⌘ / Ctrl + Enter');
+      await pick(p, 'Open new splits', 'Stacked');
       await p.getByLabel('Search settings').fill('theme');
       await p.getByRole('link', { name: 'Appearance', exact: true }).click();
       await p.getByRole('button', { name: /^dark$/i }).click();
@@ -144,8 +152,8 @@ const { chromium } = require('playwright'),
       await msg(left).press('Enter');
       assert.ok((await msg(left).inputValue()).includes('\n'));
       await p.goto(url + '/settings');
-      await p.getByLabel('Send messages with').selectOption('enter');
-      await p.getByLabel('Open new splits').selectOption('horizontal');
+      await pick(p, 'Send messages with', 'Enter');
+      await pick(p, 'Open new splits', 'Side by side');
       await p.getByRole('link', { name: 'Profile', exact: true }).click();
       await p.getByLabel('Display name').fill('Example operator');
       await btn('Save').click();
@@ -182,9 +190,7 @@ const { chromium } = require('playwright'),
       const subject = 'Local laptop ' + Date.now();
       await p.goto(url + '/threads?new=1');
       await p.getByLabel('Thread title').fill(subject);
-      await p
-        .getByLabel('Preferred environment')
-        .selectOption({ label: 'Mac controller' });
+      await pick(p, 'Preferred environment', 'Mac controller');
       await p.getByText('Create thread').click();
       await p
         .getByLabel('Message', { exact: true })
@@ -200,9 +206,7 @@ const { chromium } = require('playwright'),
       await p.getByLabel('Public key').fill(fixture.publicKey);
       await p.getByText('Pair machine').click();
       const panel = p.locator('section').filter({ hasText: fixture.device });
-      await panel
-        .getByLabel('Mac thread')
-        .selectOption({ label: subject + ' · Manual' });
+      await pick(panel, 'Mac thread', subject + ' · Manual');
       await panel.getByText('Assign thread').click();
       await p.getByText(subject, { exact: true }).first().waitFor();
       const jobs = cli('list');
@@ -215,10 +219,8 @@ const { chromium } = require('playwright'),
       await p.goto(target);
       await p.getByText('Acknowledged by the paired controller.').waitFor();
       await p.goto(url + '/app');
-      await left.getByLabel('Harness', { exact: true }).selectOption('Manual');
-      await left
-        .getByLabel('Machine', { exact: true })
-        .selectOption(fixture.device);
+      await pick(left, 'Harness', 'Manual');
+      await pick(left, 'Machine', subject);
       await msg(left).fill('Verify assignment in the composer');
       await msg(left).press('Enter');
       await left
@@ -251,13 +253,25 @@ const { chromium } = require('playwright'),
         .locator('.pane-name')
         .getByText(/Sleeping/)
         .waitFor();
-      await p.goto(url + '/workflows?new=1');
+      await p.goto(url + '/triggers?new=1');
       await p.getByLabel('Name', { exact: true }).fill(name);
-      await p.getByLabel('Destination').selectOption({ label: name });
-      await p.locator('select[name=source]').selectOption('incident');
+      await p
+        .getByRole('combobox', { name: 'Destination', exact: true })
+        .click();
+      const search = p.getByRole('combobox', { name: 'Search Destination' });
+      if (await search.isVisible()) {
+        await search.fill(name);
+        await search.press('Enter');
+      } else await p.getByRole('option', { name, exact: true }).click();
+      await p.screenshot({ path: 'tmp/compact/trigger.png' });
+      await pick(p, 'Trigger', 'Webhook');
+      assert.equal(
+        await p.getByRole('combobox', { name: /Schedule/ }).count(),
+        0
+      );
       await p.getByLabel('Instruction').fill('Review synthetic failure');
       await p.getByText('Create trigger').click();
-      for (const label of ['Test poll', 'Test webhook']) {
+      for (const label of ['Queue test message', 'Queue test message']) {
         const panel = p
           .locator('section')
           .filter({ hasText: name })
@@ -274,98 +288,42 @@ const { chromium } = require('playwright'),
       await p.getByText(/Review synthetic failure/).waitFor();
       assert.equal(await p.getByText(/Review synthetic failure/).count(), 1);
       console.log(
-        'Triggered once from poll and webhook, workflow opened target.'
+        'Duplicate test delivery suppressed, trigger opened the target.'
       );
     }
-    {
-      const fixtureDir = fs.mkdtempSync(
-        require('node:path').join(require('node:os').tmpdir(), 'ak-pair-')
-      );
-      const cli = (...args) => {
-        const r = require('node:child_process').spawnSync(
-          process.execPath,
-          ['platform/controller/ak.mjs', ...args],
-          {
-            env: {
-              ...process.env,
-              AK_TEST_DIR: fixtureDir,
-              AK_LOCAL_TEST: url,
-            },
-            encoding: 'utf8',
-          }
-        );
-        if (r.status !== 0) throw new Error(r.stderr.slice(-380));
-        return JSON.parse(r.stdout);
-      };
-      const fixture = cli('init');
-      const subject = 'Local laptop ' + Date.now();
-
-      await p.goto(url + '/machines?pair=1');
-      await p.getByLabel('Machine name').fill(subject);
-      await p.getByLabel('Public key').fill(fixture.publicKey);
-      await p.getByText('Pair machine').click();
-      await p.getByText(fixture.device).waitFor();
-      for (const scenario of [
-        'threads',
-        'development',
-        'support',
-        'devops',
-        'attribution',
-        'marketing',
-      ]) {
-        await p.goto(url + '/cases');
-        const card = p
-          .locator('form')
-          .filter({ hasText: 'Queue ' + scenario + ' test' });
-        await card.locator('select').selectOption({ label: subject });
-        await card.locator('button').click();
-        await p.locator('.run').first().waitFor();
-        const pending = cli('list');
-        assert.equal(pending.length, 1);
-        assert.equal(
-          cli('run', pending[0].id, '--approve-local-fixture').state,
-          'completed'
-        );
-        await p.reload();
-        const row = p.locator('.run').first();
-        await row.getByText('completed', { exact: true }).waitFor();
-        await row.locator('summary').click();
-        assert.ok(
-          (await row.locator('pre').innerText()).includes('"mode": "fixture"')
-        );
-        await row.getByText('View trace').click();
-        await p.getByText('Timeline', { exact: true }).waitFor();
-        await p
-          .getByText(/turn.completed/)
-          .first()
-          .waitFor();
-        if (scenario === 'attribution') {
-          await p
-            .getByText(/coverage.matched/)
-            .first()
-            .waitFor();
-          await p.screenshot({ path: 'tmp/p-ledger.png', fullPage: true });
-        }
-        console.log(scenario, 'receipt and timeline saved');
-      }
-      await p.goto(url + '/machines');
-      await p
-        .locator('section')
-        .filter({ hasText: fixture.device })
-        .locator('summary')
-        .click();
-      await p
-        .locator('section')
-        .filter({ hasText: fixture.device })
-        .getByText('Revoke')
-        .click();
-      await p.getByRole('button', { name: 'Confirm', exact: true }).click();
-    }
-    await p.getByRole('button', { name: 'Back to app', exact: true }).click();
+    await p.getByRole('link', { name: 'Overview', exact: true }).click();
+    await p.getByRole('heading', { name: 'Recent threads' }).waitFor();
+    await p.screenshot({ path: 'tmp/compact/overview-active.png' });
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.screenshot({ path: 'tmp/compact/overview-mobile.png' });
+    assert.ok(
+      await p.locator('.table-row .pill').evaluateAll(
+        (pills) =>
+          pills.length > 0 &&
+          pills.every((pill) => {
+            const arrow = pill.closest('.table-row').querySelector('svg');
+            return (
+              !arrow ||
+              pill.getBoundingClientRect().right <=
+                arrow.getBoundingClientRect().left
+            );
+          })
+      ),
+      'Mobile status labels must fit beside row arrows'
+    );
+    await p.setViewportSize({ width: 1366, height: 850 });
     await p.getByRole('button', { name: 'Profile menu', exact: true }).click();
     await p.getByRole('button', { name: 'Log out', exact: true }).click();
     await p.getByLabel('Email address').waitFor();
     console.log('Done');
+  } catch (e) {
+    console.error(
+      new URL(p.url()).pathname,
+      new URL(p.url()).searchParams.has('second'),
+      await p.locator('.ak-pane').count()
+    );
+    await p.screenshot({ path: 'tmp/compact/check-fail.png' });
+    throw e;
   } finally {
     await browser.close();
   }

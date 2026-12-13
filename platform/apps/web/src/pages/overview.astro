@@ -1,76 +1,29 @@
 ---
 import {env} from 'cloudflare:workers';
-import {recentRuns} from '@agent-kit/features';
 import {signedInOwner} from '../server/auth';
-import {overview,timeAgo,compact} from '../server/overview';
-import ThreadNode from '../components/ThreadNode.astro';
+import {overview,timeAgo} from '../server/overview';
 import ThreadTable from '../components/ThreadTable.astro';
 import Console from '../layouts/Console.astro';
 import Icon from '../components/Icon.astro';
-
-const user=await signedInOwner(Astro.request,env);
-if(!user)return Astro.redirect('/sign-in');
-const [{rows,root,children,usage,connected,attention,open},runs,events]=await Promise.all([
-  overview(env.DB),recentRuns(env.DB),
-  env.DB.prepare("SELECT run_id,name,at FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE owner_id=? ORDER BY created_at DESC LIMIT 20) ORDER BY at,rowid").bind(user.id).all<{run_id:string;name:string;at:number}>()
-]);
-const pending=runs.some(r=>['queued','running'].includes(r.state) && Date.now()-r.created_at<120000);
-const latest=runs.find(r=>r.kind==='pipeline.check'&&r.state==='completed');
-const queued=open.reduce((n,t)=>n+t.pending,0);
-const metrics=[
-  {label:'Active agents',value:usage.working,detail:open.length+' open threads · '+queued+' queued',href:'/threads'},
-  {label:'Worker slots',value:usage.working+' / '+usage.concurrency,detail:connected.length+' paired '+(connected.length===1?'machine':'machines'),href:'/machines'},
-  {label:'Tokens today',value:compact(usage.tokens),detail:usage.daily?Math.round(usage.tokens/usage.daily*100)+'% of '+compact(usage.daily)+' daily target':'No daily target',href:'/limits'},
-  {label:'Estimated cost',value:usage.micros===null?'—':'$'+(usage.micros/1e6).toFixed(2),detail:usage.priced?usage.priced+' priced turns today':'No price receipts today',href:'/activity'},
-];
-const actions=[
-  {icon:'Bot',title:'Define an agent',reason:'Publish a role and instructions',href:'/roles'},
-  {icon:'Workflow',title:'Plan a mission',reason:'Assign a manager and reviewer',href:'/missions?new=1'},
-  {icon:'FlaskConical',title:'Run a local case',reason:'Test a workflow on your machine',href:'/cases'},
-];
+if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+const {rows,connected,attention,open}=await overview(env.DB);
+const running=open.filter(t=>t.state==='Running').length;
 ---
-<Console title="Overview" owner refresh={pending}>
- <div class="head"><h1>Overview</h1>
-   <div class="actions"><a class="btn quiet" href="/machines?pair=1">Pair machine</a><a class="btn" href="/app?new=1"><Icon name="Plus" size={16}/> New thread</a></div>
+<Console title="Overview" owner>
+ <div class="head"><h1>Overview</h1><a class="btn" href="/app?new=1"><Icon name="Plus" size={15}/>New thread</a></div>
+ <div class="summary-line">
+   <span><strong>{running}</strong> running</span>
+   <span><strong>{open.filter(t=>t.pending>0).length}</strong> waiting</span>
+   <a href="/threads">{open.length} open threads</a>
+   <a href="/machines">{connected.length} paired machines</a>
  </div>
- <div class="metrics">{metrics.map(m=><a class="metric" href={m.href}><span>{m.label}</span><strong>{m.value}</strong><small>{m.detail}</small></a>)}</div>
- <div class="board">
-   <section class="tree">
-     <div class="row"><h2>{root?.title||'Agent workspace'}</h2>
-       {root?<span data-status={root.state} class="pill">{root.state}</span>:<span class="pill">Ready</span>}
-     </div>
-     {root?<div class="branches">
-       <ThreadNode thread={root}/>
-       <div class="workers">
-         {children.slice(0,2).map(t=><ThreadNode thread={t}/>)}
-         {!children.length&&<a class="node-card dashed" href={'/app?new=1&parent='+root.id}><Icon name="Plus"/>Create a child thread</a>}
-       </div>
-     </div>:<div class="branches">
-       <a class="node-card" href="/app?new=1"><span class="monogram"><Icon name="Bot"/></span><span class="node-label"><strong>New conversation</strong><small>Choose an agent</small><span class="eyebrow">Open chat</span></span></a>
-       <div class="workers">
-        <a class="node-card" href="/machines"><span class="monogram"><Icon name="Laptop"/></span><span class="node-label"><strong>{connected[0]?.label||'Pair a machine'}</strong><small>{connected[0]?.platform||'Local controller'}</small><span class="eyebrow">{connected.length?'Paired':'Set up'}</span></span></a>
-        <a class="node-card" href="/environments"><span class="monogram"><Icon name="Boxes"/></span><span class="node-label"><strong>Environments</strong><small>Profiles and connections</small><span class="eyebrow">Configure</span></span></a>
-       </div>
-     </div>}
-     {children.length>2&&<a href={'/threads?id='+root!.id}>All {children.length} children →</a>}
-   </section>
-   <section class="panel attention">
-     <h2>{attention.length?'Needs attention':'Quick actions'}</h2>
-     <div>{(attention.length?attention:actions).map(item=><a href={item.href}>
-       <Icon name={item.icon} size={20}/><span class="cell-title"><strong>{item.title}</strong><small>{item.reason}{'at' in item&&typeof item.at==='number'?' · '+timeAgo(item.at):''}</small></span><Icon name="ArrowUpRight"/>
-     </a>)}</div>
-   </section>
- </div>
- <div class="section-title"><h2>Recent threads</h2><a href="/threads">All threads <Icon name="ArrowRight" size={16}/></a></div>
- <ThreadTable rows={rows.slice(0,5)} all={rows}/>
- <section class="panel checks" id="checks">
-   <div class="row"><div><h2>Pipeline checks</h2><p>{pending?'Checking…':latest?'Check passed':'Check the queue and private storage without a model call.'}</p></div>
-   <form method="post" action="/api/checks"><button class="quiet" disabled={pending}>{pending?'Checking…':'Run check →'}</button></form></div>
-   {runs.map(run=><div class="run">
-      <div class="row"><strong>{run.kind==='cloud.check'?'Cloud sandbox':'Pipeline check'} · <span class:list={{success:run.state==='completed'}}>{run.state}</span></strong>
-      {run.artifact && <a href={'/api/receipt?run='+run.id}>Download receipt ↓</a>}</div>
-      <code>{run.id}</code>
-      <p>{new Date(run.created_at).toISOString()} · {events.results.filter(e=>e.run_id===run.id).map(e=>e.name).join(' → ')}</p>
-   </div>)}
- </section>
+ {attention.length>0&&<section class="summary-group">
+   <h2>Needs attention</h2>
+   {attention.slice(0,5).map(a=><a class="summary-row" href={a.href}><Icon name={a.icon} size={15}/><strong>{a.title}</strong><span>{a.reason}</span><small>{timeAgo(a.at)}</small></a>)}
+ </section>}
+ <div class="section-title"><h2>Recent threads</h2><a href="/threads">All threads <Icon name="ArrowRight" size={14}/></a></div>
+ <ThreadTable rows={rows.slice(0,7)} all={rows}/>
+ {connected.length>0&&<section class="summary-group"><h2>Machines</h2>
+   {connected.map(m=><a class="summary-row" href={'/machines?device='+m.id}><Icon name="Laptop" size={15}/><strong>{m.label}</strong><span>{m.platform}</span><small>{m.seen?'Seen '+timeAgo(m.seen):'Paired'}</small></a>)}
+ </section>}
 </Console>

@@ -19,7 +19,6 @@ export type Work = {
   title: string;
   harness: string;
   body: string;
-  budget: number;
   spent: number;
 };
 const bytes = new TextEncoder();
@@ -149,14 +148,14 @@ export async function pending(db: D1Database, id: string) {
   return (
     await db
       .prepare(
-        `SELECT m.id,m.body,m.thread_id,t.title,t.harness,t.budget,
+        `SELECT m.id,m.body,m.thread_id,t.title,t.harness,
  (t.role='Chat' AND t.role_id IS NULL AND t.environment_id IS NULL AND m.actor='Owner' AND m.sender_id IS NULL) AS chat_tools,r.instructions,r.children,r.id AS revision,coalesce(e.profile,'default') AS profile,coalesce(e.connectors,'[]') AS connectors,
  (SELECT spent FROM thread_costs WHERE id=t.id) AS spent
  FROM assignments a JOIN controllers host ON host.id=a.controller JOIN threads t ON t.id=a.thread JOIN messages m ON m.thread_id=t.id LEFT JOIN environments e ON e.id=t.environment_id LEFT JOIN roles r ON r.id=t.role_id
  WHERE e.revoked IS NULL AND r.retired IS NULL AND host.revoked IS NULL
  AND (t.harness NOT IN ('Pi','Antigravity') OR EXISTS (SELECT 1 FROM json_each(host.capabilities) WHERE value=t.harness))
  AND (t.target!='SSH host' OR EXISTS (SELECT 1 FROM json_each(host.capabilities) WHERE value='SSH host'))
- AND a.controller=? AND t.state='active' AND (t.harness!='Local fixture' OR EXISTS(SELECT 1 FROM cases x WHERE x.id=m.id AND x.scenario=m.body)) AND m.received_at IS NULL AND NOT EXISTS(SELECT 1 FROM turns WHERE message=m.id)
+ AND a.controller=? AND t.state='active' AND (t.harness!='Local fixture') AND m.received_at IS NULL AND NOT EXISTS(SELECT 1 FROM turns WHERE message=m.id)
  ORDER BY m.created_at,m.rowid LIMIT 20`
       )
       .bind(id)
@@ -207,8 +206,7 @@ export async function dispatch(
   if (typeof key !== 'string') throw new InputError('Missing message.');
   if (data.action === 'claim') {
     const job = (await pending(db, id)).find((x) => x.id === key);
-    if (!job || job.budget <= job.spent)
-      throw new InputError('Unavailable or budget exhausted.');
+    if (!job) throw new InputError('Turn unavailable.');
     const result = await db
       .prepare(
         `INSERT OR IGNORE INTO turns(message,controller,started,state)

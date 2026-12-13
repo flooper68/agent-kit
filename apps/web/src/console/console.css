@@ -56,15 +56,7 @@
   font-weight: 500;
   cursor: pointer;
 }
-#workspace
-  a:not(
-    .node-card,
-    .table-row,
-    .metric,
-    .btn,
-    .thread-list a,
-    .attention a
-  ):hover {
+#workspace a:not(.table-row, .btn, .thread-list a, .summary-row):hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -275,7 +267,7 @@
 #workspace .panel h2 + label {
   margin-top: 20px;
 }
-#workspace .panel > p + a {
+#workspace .panel:not(.thread-list) > p + a {
   display: inline-block;
   margin-top: 16px;
   text-decoration: underline;
@@ -353,7 +345,7 @@
 }
 #workspace
   .pill:is(
-    [data-status='At limit'],
+    [data-status='Needs attention'],
     [data-status='failed'],
     [data-status='Revoked']
   ) {
@@ -383,7 +375,7 @@
 .dark
   #workspace
   .pill:is(
-    [data-status='At limit'],
+    [data-status='Needs attention'],
     [data-status='failed'],
     [data-status='Revoked']
   ) {
@@ -395,170 +387,6 @@
   color: #d8b4fe;
 }
 /* Overview */
-#workspace .metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 24px;
-}
-#workspace .metric {
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  gap: 8px;
-  align-items: center;
-  min-height: 128px;
-  border-radius: 8px;
-  padding: 20px;
-  background: var(--gray);
-  font-size: 14px;
-  color: var(--sub);
-}
-#workspace .metric:hover {
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-#workspace .metric strong {
-  font-size: 24px;
-  letter-spacing: -0.02em;
-}
-#workspace .metric small {
-  font-weight: 400;
-}
-#workspace .board {
-  display: grid;
-  grid-template-columns: minmax(0, 1.97fr) minmax(300px, 1fr);
-  gap: 24px;
-}
-#workspace .tree {
-  display: flex;
-  flex-direction: column;
-  background: var(--gray);
-  border-radius: 8px;
-  padding: 24px;
-  min-height: 338px;
-  min-width: 0;
-}
-#workspace .tree > .row {
-  min-height: 36px;
-  flex-wrap: nowrap;
-}
-#workspace .tree h2 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#workspace .tree > .row > .pill {
-  background: var(--paper);
-}
-#workspace .branches {
-  display: grid;
-  flex: 1;
-  align-items: center;
-  grid-template-columns: 37.5% 48%;
-  justify-content: space-between;
-  margin: 16px 0 8px;
-  position: relative;
-}
-#workspace .node-card {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  position: relative;
-  min-width: 0;
-  background: var(--paper);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  box-shadow: none;
-  border-radius: 8px;
-  min-height: 94px;
-  text-align: left;
-  width: 100%;
-}
-#workspace .node-card:hover {
-  border-color: var(--sub);
-}
-#workspace .node-label {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-#workspace .node-label > * {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-#workspace .node-card.dashed {
-  border-style: dashed;
-}
-#workspace .monogram {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--gray);
-  color: var(--sub);
-  font-weight: 500;
-  font-size: 13px;
-}
-#workspace .workers {
-  display: grid;
-  gap: 24px;
-}
-#workspace .branches > .node-card::after,
-#workspace .workers .node-card::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  height: 1px;
-  background: var(--sub);
-}
-#workspace .branches > .node-card::after {
-  left: 100%;
-  width: calc(19.34% + 2px);
-}
-#workspace .workers .node-card::before {
-  right: 100%;
-  width: calc(15.11% + 2px);
-}
-#workspace .workers .node-card:not(:only-child)::after {
-  content: '';
-  position: absolute;
-  right: calc(115.11% + 1px);
-  width: 1px;
-  height: 61px;
-  top: 50%;
-  background: var(--sub);
-}
-#workspace .workers .node-card:last-child::after {
-  top: auto;
-  bottom: 50%;
-}
-#workspace .attention {
-  min-height: 338px;
-  max-height: 338px;
-  overflow: auto;
-}
-#workspace .attention h2 {
-  margin-bottom: 16px;
-}
-#workspace .attention a {
-  display: grid;
-  grid-template-columns: 20px 1fr 18px;
-  align-items: center;
-  gap: 14px;
-  min-height: 84px;
-  padding: 12px 0;
-}
-#workspace .attention a + a {
-  border-top: 1px solid var(--line);
-}
-#workspace .attention a:hover strong {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 #workspace .cell-title {
   display: grid;
   min-width: 0;
@@ -765,7 +593,7 @@
   padding-left: 38px;
   margin: 0;
 }
-#workspace #thread-filter {
+#workspace .filter-bar .choice-field {
   margin: 0;
   width: auto;
 }
@@ -781,6 +609,9 @@
   padding: 8px 12px;
   color: var(--sub);
   font-size: 13px;
+}
+#workspace .summary-line + .split {
+  margin-top: 16px;
 }
 #workspace .thread-list a {
   display: grid;
@@ -919,68 +750,33 @@
     width: calc(100% - 48px);
     padding-top: 24px;
   }
-  #workspace .board,
   #workspace .editor-layout {
     gap: 16px;
   }
-  #workspace .node-card {
-    padding: 12px;
-    gap: 9px;
-  }
-  #workspace .metrics,
   #workspace .grid {
     gap: 12px;
   }
-  #workspace .metric,
   #workspace .panel,
-  #workspace .tree,
   #workspace .surface {
     padding: 18px;
   }
   #workspace .thread-list {
     padding: 8px;
   }
-  #workspace .tree {
-    min-height: 300px;
-  }
-  #workspace .attention {
-    min-height: 300px;
-    max-height: 300px;
-  }
-  #workspace .attention a {
-    min-height: 74px;
-  }
 }
 @container workspace (width<885px) {
-  #workspace .board,
   #workspace .editor-layout,
   #workspace .split {
     grid-template-columns: minmax(0, 1fr);
   }
-  #workspace .metrics,
   #workspace .grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  #workspace .metric {
-    min-height: 112px;
-    gap: 5px;
-  }
-  #workspace .attention {
-    min-height: auto;
-    max-height: none;
-    overflow: visible;
-  }
-  #workspace .attention a {
-    min-height: 66px;
-  }
-  #workspace .attention h2 {
-    margin-bottom: 6px;
   }
   #workspace .thread-list {
     max-height: 215px;
   }
   #workspace .table-row {
-    grid-template-columns: minmax(0, 1fr) 116px 96px 16px;
+    grid-template-columns: minmax(0, 1fr) 116px 124px 16px;
   }
   #workspace .table-row > span:nth-child(3),
   #workspace .table-row > span:nth-child(4) {
@@ -1015,23 +811,13 @@
     padding: 6px 11px;
     gap: 5px;
   }
-  #workspace .metric,
   #workspace .panel,
-  #workspace .tree,
   #workspace .surface {
     padding: 16px;
   }
-  #workspace .metrics {
-    margin-bottom: 16px;
-    gap: 10px;
-  }
-  #workspace .metric small {
-    font-size: 12px;
-    line-height: 1.4;
-  }
   #workspace .table-row {
     padding: 12px;
-    grid-template-columns: minmax(0, 1fr) 86px 16px;
+    grid-template-columns: minmax(0, 1fr) 120px 16px;
   }
   #workspace .table-row > span:nth-child(2) {
     display: none;
@@ -1050,49 +836,6 @@
   #workspace .form-pair {
     grid-template-columns: 1fr;
   }
-  #workspace .tree {
-    min-height: 0;
-  }
-  #workspace .branches {
-    grid-template-columns: 1fr;
-    gap: 18px;
-  }
-  #workspace .node-card {
-    min-height: 74px;
-  }
-  #workspace .branches > .node-card::after {
-    top: 100%;
-    left: 13px;
-    width: 1px;
-    height: 20px;
-  }
-  #workspace .workers {
-    gap: 12px;
-    margin-left: 28px;
-  }
-  #workspace .workers .node-card::before {
-    width: 15px;
-    right: 100%;
-  }
-  #workspace .workers .node-card::after,
-  #workspace .workers .node-card:not(:only-child)::after {
-    content: '';
-    position: absolute;
-    left: -15px;
-    top: -2px;
-    height: calc(50% + 2px);
-    width: 1px;
-    background: var(--sub);
-  }
-  #workspace .workers .node-card:not(:last-child)::after {
-    height: calc(100% + 16px);
-  }
-  #workspace .workers .node-card {
-    min-height: 72px;
-  }
-  #workspace .attention a {
-    gap: 10px;
-  }
   #workspace .note .row {
     gap: 6px;
   }
@@ -1108,7 +851,7 @@
   #workspace .callout a {
     margin-left: 0;
   }
-  #workspace .filter-bar select {
+  #workspace .filter-bar .choice-field {
     flex: 1;
   }
 }
@@ -1203,19 +946,6 @@
   background: var(--ink);
   border-radius: 50%;
 }
-#workspace .case {
-  display: flex;
-  flex-direction: column;
-  align-items: start;
-  gap: 14px;
-}
-#workspace .case > p {
-  flex: 1;
-}
-#workspace .case > label {
-  margin: 0;
-  width: 100%;
-}
 #workspace #confirm-change {
   background: var(--paper);
   color: var(--ink);
@@ -1231,13 +961,6 @@
 #workspace #confirm-change .actions {
   justify-content: end;
   margin-top: 24px;
-}
-#workspace
-  .workflow-form:has(
-    select[name='source'] option:checked:not([value='schedule'])
-  )
-  .cadence {
-  display: none;
 }
 @container workspace (width<885px) {
   #workspace .record-row {

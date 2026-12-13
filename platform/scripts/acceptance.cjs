@@ -8,8 +8,22 @@ const { chromium } = require('playwright'),
   assert.match(process.argv[2] ?? '', /^\d{4,5}$/);
   const url = 'http://127.0.0.1:' + process.argv[2];
   const film = process.argv[3] === '--film';
+  async function pick(name, option) {
+    await p
+      .getByRole('combobox', { name, exact: typeof name === 'string' })
+      .click();
+    await p
+      .getByRole('option', { name: option, exact: typeof option === 'string' })
+      .click();
+  }
+  p.on('pageerror', (err) => console.error(err.message));
   try {
-    await p.goto(url + '/app');
+    await p.goto(url + '/');
+    await p.getByRole('heading', { name: 'Agent Kit', exact: true }).waitFor();
+    assert.equal(await p.locator('video').count(), 0);
+    await p.screenshot({ path: 'tmp/compact/landing.png' });
+    await p.getByRole('link', { name: 'Open app' }).click();
+    await p.waitForURL(url + '/sign-in');
     assert.equal(new URL(p.url()).pathname, '/sign-in');
     await p.screenshot({ path: 'tmp/p-signin.png' });
     const signInFixture = async () => {
@@ -33,11 +47,36 @@ const { chromium } = require('playwright'),
     console.log('Local owner verified', new URL(p.url()).pathname);
 
     if (film) {
+      const draft = p.getByLabel('Message', { exact: true });
+      await draft.fill('Remember this draft');
+      const marker = await p.evaluate(() => performance.timeOrigin);
+      await p.getByRole('link', { name: 'Overview', exact: true }).click();
+      await p.getByRole('heading', { name: 'Overview' }).waitFor();
+      await p.screenshot({ path: 'tmp/compact/overview.png' });
+      await p.keyboard.press('Control+,');
+      await p.getByRole('link', { name: 'Providers', exact: true }).click();
+      await p
+        .getByRole('heading', { name: 'Providers', exact: true })
+        .waitFor();
+      await p.goBack();
+      await p.getByRole('heading', { name: 'General' }).waitFor();
+      await p.goForward();
+      await p
+        .getByRole('heading', { name: 'Providers', exact: true })
+        .waitFor();
+      await p.getByRole('button', { name: 'Back to app' }).click();
+      await draft.waitFor();
+      assert.equal(await draft.inputValue(), 'Remember this draft');
+      assert.equal(await p.evaluate(() => performance.timeOrigin), marker);
+      await draft.fill('');
+      console.log('SPA navigation, history and draft restoration passed');
       const button = (name) => p.getByRole('button', { name, exact: true });
       const message = p.getByLabel('Message', { exact: true });
       assert.equal(
-        await p.getByLabel('Machine', { exact: true }).inputValue(),
-        'chat'
+        await p
+          .getByRole('combobox', { name: 'Machine', exact: true })
+          .getAttribute('data-choice'),
+        'v:chat'
       );
       const legacy = await p.request.post(url + '/api/chat', {
         headers: { origin: url },
@@ -53,6 +92,13 @@ const { chromium } = require('playwright'),
       });
       const oldThread = await legacy.json();
       assert.ok(oldThread.id);
+      for (const version of ['1', '2']) {
+        const workspace = await (
+          await p.request.get(url + '/api/chat?workspace=' + version)
+        ).json();
+        const item = workspace.threads.find((t) => t.id === oldThread.id);
+        assert.equal(item.budget, version === '1' ? 1_000_000 : undefined);
+      }
       const oldLog = await (
         await p.request.get(url + '/api/chat?id=' + oldThread.id)
       ).json();
@@ -84,9 +130,7 @@ const { chromium } = require('playwright'),
       await p
         .getByRole('heading', { name: 'Providers', exact: true })
         .waitFor();
-      await p
-        .locator('select[name=binding]')
-        .selectOption('claude/AK_OWNER_CLAUDE_WORK');
+      await pick('Cloudflare binding', /AK_OWNER_CLAUDE_WORK/);
       await p.getByLabel('Account alias').fill('work');
       const soon = new Date(Date.now() + 86400000).toISOString().slice(0, 16);
       await p.getByLabel('Expires (UTC)', { exact: true }).first().fill(soon);
@@ -109,12 +153,8 @@ const { chromium } = require('playwright'),
         .locator('summary')
         .filter({ hasText: 'Rotate all credentials' })
         .click();
-      await p
-        .locator('select[name=slot0]')
-        .selectOption('AK_OWNER_CLAUDE_FRESH');
-      await p
-        .locator('select[name=slot1]')
-        .selectOption('AK_OWNER_CLAUDE_NEXT');
+      await pick(/ · default · /, 'AK_OWNER_CLAUDE_FRESH');
+      await pick(/ · work · /, 'AK_OWNER_CLAUDE_NEXT');
       await p.locator('input[name=expiry0]').fill(soon);
       await p.locator('input[name=expiry1]').fill('2099-01-01T12:00');
       await button('Rotate all').click();
@@ -125,9 +165,7 @@ const { chromium } = require('playwright'),
       );
       await p.goto(url + '/app');
       await p.locator('.credential-warning').waitFor();
-      await p
-        .getByLabel('Provider account', { exact: true })
-        .selectOption('work');
+      await pick('Provider account', /^work/);
       await p.screenshot({ path: 'tmp/chat-default.png' });
       await button('Set up a cloud environment').click();
       await button('Send message').click();
@@ -155,12 +193,16 @@ const { chromium } = require('playwright'),
       await start.click();
       await message.waitFor();
       assert.equal(
-        await p.getByLabel('Machine', { exact: true }).inputValue(),
-        'cloud'
+        await p
+          .getByRole('combobox', { name: 'Machine', exact: true })
+          .getAttribute('data-choice'),
+        'v:cloud'
       );
       assert.equal(
-        await p.getByLabel('Review environment').inputValue(),
-        new URL(p.url()).searchParams.get('cloud')
+        await p
+          .getByRole('combobox', { name: 'Review environment' })
+          .getAttribute('data-choice'),
+        'v:' + new URL(p.url()).searchParams.get('cloud')
       );
       await message.fill('Review cancellation.');
       await button('Send message').click();
@@ -171,20 +213,11 @@ const { chromium } = require('playwright'),
       console.log('Chat → tested environment → automatic review passed');
     }
     {
-      await p.goto(url + '/limits');
-      await p.getByLabel('Daily token target', { exact: false }).fill('120000');
-      await p.getByLabel('Concurrent turns').fill('2');
-      await p.getByRole('button', { name: 'Save limits' }).click();
-      await p.getByText('limits.updated').first().waitFor();
-      assert.equal(await p.getByLabel('Concurrent turns').inputValue(), '2');
-      console.log('Limits and audit passed');
-    }
-    {
       for (const name of ['Tester', 'Editor', 'Manager']) {
         await p.goto(url + '/roles?new=1');
         await p.getByLabel('Name', { exact: true }).fill(name);
         await p.getByLabel('Instructions').fill('Review the isolated project.');
-        await p.locator('select[name=harness]').selectOption('Manual');
+        await pick('Native harness', 'Manual');
         if (name === 'Manager')
           for (const v of ['Tester', 'Editor'])
             await p.getByLabel(v + ' v1', { exact: true }).check();
@@ -196,86 +229,7 @@ const { chromium } = require('playwright'),
         await row.locator('summary').click();
         await row.getByText('Use role').waitFor();
       }
-      await p.goto(url + '/missions?new=1');
-      await p.getByLabel('Title', { exact: true }).fill('Checkout recovery');
-      await p
-        .getByLabel('Brief')
-        .fill('Test a checkout flow and verify retry behavior');
-      for (const [k, v] of [
-        ['manager', 'Manager'],
-        ['worker', 'Editor'],
-        ['reviewer', 'Tester'],
-      ])
-        await p
-          .locator('select[name=' + k + ']')
-          .selectOption({ label: v + ' v1 · Manual' });
-      await p.getByText('Create mission').click();
-      // A server-rendered result advances the assignment on a new document.
-      // Register before clicking so a fast redirect cannot race the next fill.
-      const submitResult = async (text) => {
-        // The console moves the server form into .ak-pages during hydration.
-        const result = p
-          .locator('.ak-pages #workspace')
-          .getByLabel('Manual result');
-        await result.fill(text);
-        assert.equal(await result.inputValue(), text);
-        await Promise.all([
-          p.waitForEvent('framenavigated', (frame) => frame === p.mainFrame()),
-          p.getByText('Return result').click(),
-        ]);
-        await p.waitForLoadState('domcontentloaded');
-      };
-      for (const text of [
-        'Plan ready',
-        'First candidate',
-        'CHANGES: retry missing',
-        'Second candidate',
-        'APPROVE: passes',
-      ]) {
-        await submitResult(text);
-      }
-      await p.getByText('Accept result').click();
-      await p.getByText(/Engineering epic · accepted · Round 2/).waitFor();
-      console.log('Full mission with two reviews completed.');
-      const sample = Buffer.from('isolated proof');
-      await p.locator('input[type=file]').setInputFiles({
-        name: 'evidence.txt',
-        mimeType: 'text/plain',
-        buffer: sample,
-      });
-      await p.getByText('Save artifact').click();
-      const urlProof = await p
-        .getByRole('link', { name: 'evidence.txt' })
-        .getAttribute('href');
-      const proof = await p.request.get(new URL(urlProof, url).href);
-      assert.ok(proof.ok());
-      assert.deepEqual(await proof.body(), sample);
-      const stranger = await browser.newContext();
-      assert.equal(
-        (await stranger.request.get(new URL(urlProof, url).href)).status(),
-        401
-      );
-      await stranger.close();
-      for (const kind of ['marketing', 'support', 'devops']) {
-        await p.goto(url + '/missions?new=1');
-        await p.locator('select[name=kind]').selectOption(kind);
-        await p.getByLabel('Title', { exact: true }).fill(kind + ' handoff');
-        await p.getByLabel('Brief').fill('Review ' + kind + ' locally.');
-        for (const [k, v] of [
-          ['manager', 'Manager'],
-          ['worker', 'Editor'],
-          ['reviewer', 'Tester'],
-        ])
-          await p
-            .locator('select[name=' + k + ']')
-            .selectOption({ label: v + ' v1 · Manual' });
-        await p.getByText('Create mission').click();
-        for (const text of ['Plan ready', 'Candidate', 'APPROVE: passes']) {
-          await submitResult(text);
-        }
-        await p.getByText('Accept result').waitFor();
-      }
-      console.log('Business review gates and private artifact verified.');
+      console.log('Roles passed');
     }
     {
       const name = 'Fixture profile ' + Date.now();
@@ -286,12 +240,8 @@ const { chromium } = require('playwright'),
       await p.getByText(name, { exact: true }).waitFor();
       await p.goto(url + '/threads?new=1');
       await p.getByLabel('Thread title').fill('Environment ' + name);
-      await p
-        .getByLabel('Preferred environment')
-        .selectOption({ label: 'Mac controller' });
-      await p
-        .locator('select[name=environment]')
-        .selectOption({ label: name + ' v1 · Mac controller' });
+      await pick('Preferred environment', 'Mac controller');
+      await pick('Environment revision', name + ' v1 · Mac controller');
       await p.getByText('Create thread').click();
       await p
         .getByRole('button', { name: 'Thread details', exact: true })
@@ -458,9 +408,7 @@ const { chromium } = require('playwright'),
         assert.equal(missing.link.alias, 'work');
         await p.goto(missing.settings);
         await p.locator('.ak-pages #workspace').waitFor();
-        await p
-          .locator('select[name=binding]')
-          .selectOption('github/AK_OWNER_GITHUB_READ');
+        await pick('Cloudflare binding', /AK_OWNER_GITHUB_READ/);
         await p.locator('input[name=expiry]').fill('2098-01-01T00:00');
         await p.getByRole('button', { name: 'Link credential' }).click();
         await p.getByText('Credential links updated.').waitFor();

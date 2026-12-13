@@ -1,6 +1,6 @@
-export function enhanceThreads() {
+export function enhanceThreads(filter: HTMLSelectElement | undefined) {
   const search = document.querySelector<HTMLInputElement>('#thread-search');
-  const filter = document.querySelector<HTMLSelectElement>('#thread-filter');
+
   const updateRows = () => {
     const rows = document.querySelectorAll<HTMLElement>('[data-find]');
     let matches = 0;

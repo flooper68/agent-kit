@@ -56,12 +56,11 @@ if (action === 'watch') {
   if (action === 'list') {
     console.log(
       JSON.stringify(
-        jobs.map(({ id, title, harness, spent, budget }) => ({
+        jobs.map(({ id, title, harness, spent }) => ({
           id,
           title,
           harness,
           spent,
-          budget,
         })),
         null,
         2
@@ -76,10 +75,8 @@ if (action === 'watch') {
         'This Chat turn can create cloud environments and run up to three isolated setup tests, using Cloudflare compute.'
       );
     const manual = candidate.harness === 'Manual';
-    const localCase = candidate.harness === 'Local fixture';
     if (
       !manual &&
-      !localCase &&
       !['Codex', 'Claude Code', 'Pi', 'Antigravity'].includes(candidate.harness)
     )
       throw new Error('No approved adapter.');
@@ -90,10 +87,8 @@ if (action === 'watch') {
         'This optional provider uses its own tool and billing policy. Confirm only on a trusted host with the intended account.'
       );
     }
-    const fixture =
-      (test && localCase && process.argv[4] === '--approve-local-fixture') ||
-      (test && manual && process.argv[4] === '--approve-local-ack');
-    if (!fixture) {
+    const testAck = test && manual && process.argv[4] === '--approve-local-ack';
+    if (!testAck) {
       if (!process.stdin.isTTY)
         throw new Error('A foreground terminal is required');
       const prompt = createInterface({
@@ -101,11 +96,9 @@ if (action === 'watch') {
         output: process.stdout,
       });
       const accepted = await prompt.question(
-        localCase
-          ? 'Run the displayed built-in fixture locally and return the evidence summary? Type RUN: '
-          : manual
-            ? 'Type ACK to acknowledge this message: '
-            : 'One subscription turn. Usage is measured after the call and can exceed the remaining token target. Type RUN to approve: '
+        manual
+          ? 'Type ACK to acknowledge this message: '
+          : 'One subscription turn. Usage is reported after the call. Type RUN to approve: '
       );
       prompt.close();
       if (accepted !== (manual ? 'ACK' : 'RUN'))
@@ -126,37 +119,27 @@ if (action === 'watch') {
         job.thread_id !== candidate.thread_id
       )
         throw new Error('Job changed');
-      if (localCase) {
-        const { runFixture } = await import('../fixtures/run.mjs');
-        const report = await runFixture(job.body);
-        result = {
-          body: JSON.stringify(report, null, 2),
-          input: 0,
-          output: 0,
-          cached: 0,
-        };
-      } else
-        result = manual
-          ? {
-              body: 'Acknowledged by the paired controller.',
-              input: 0,
-              output: 0,
-              cached: 0,
-            }
-          : await nativeTurn({
-              dir,
-              job,
-              profile: profileFor(job),
-              progress: async (sequence, body) => {
-                const receipt = await call({
-                  action: 'progress',
-                  message,
-                  sequence,
-                  body,
-                });
-                return receipt.state === 'claimed' && !receipt.stop;
-              },
-            });
+      result = manual
+        ? {
+            body: 'Acknowledged by the paired controller.',
+            input: 0,
+            output: 0,
+            cached: 0,
+          }
+        : await nativeTurn({
+            dir,
+            job,
+            profile: profileFor(job),
+            progress: async (sequence, body) => {
+              const receipt = await call({
+                action: 'progress',
+                message,
+                sequence,
+                body,
+              });
+              return receipt.state === 'claimed' && !receipt.stop;
+            },
+          });
     } catch (error) {
       await call({ action: 'fail', message });
       throw error;
