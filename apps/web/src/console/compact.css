@@ -447,3 +447,95 @@
 #workspace .editor-layout .row {
   margin-top: 12px;
 }
+
+.ak-shell .flow-open {
+  margin-inline: 4px;
+}
+.ak-implementation {
+  margin: auto;
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 0 42px;
+}
+.ak-implementation h1 {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 550;
+  letter-spacing: -0.03em;
+}
+.ak-implementation :is(p, small, .flow-back),
+.review-progress small {
+  font-size: 13px;
+  color: var(--dim);
+}
+.ak-implementation .flow-back,
+.ak-implementation label span,
+.review-progress > div,
+.review-progress :is(a, small) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.ak-implementation label {
+  display: grid;
+  gap: 5px;
+  font-weight: 500;
+  min-width: 0;
+}
+.ak-implementation :is(.ak-choice, textarea) {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  height: auto;
+}
+.ak-implementation pre {
+  max-height: 120px;
+  overflow: auto;
+  background: var(--soft);
+  border-radius: 6px;
+  padding: 8px;
+  white-space: pre-wrap;
+}
+.flow-options {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 12px;
+}
+.ak-shell .ak-implementation .agent-next {
+  align-self: flex-end;
+}
+.review-progress,
+.flow-info {
+  width: min(720px, 94%);
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 12px auto;
+  padding: 14px;
+  max-height: 36%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.review-progress > div + div {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.review-progress > div > :last-child {
+  margin-left: auto;
+}
+.review-progress :is(a, button):hover,
+.ak-implementation a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.review-progress p {
+  margin: 8px 0 0;
+  color: var(--dim);
+}

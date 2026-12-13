@@ -15,9 +15,15 @@ export const apiPermissions = {
   threads: 'Create threads, send messages and draft roles',
   setup: 'Create and test environments on Cloudflare',
   credentials: 'List and manage provider links and bindings',
+  workflows:
+    'Launch Mac Codex edits, checks, GitHub draft PRs and paid cloud reviews',
   runs: 'Run Claude on send using my provider account and Cloudflare compute',
 };
 const permissionByAction: Record<string, string> = {
+  list_workspaces: 'read',
+  workflow_status: 'read',
+  start_implementation: 'workflows',
+  cancel_implementation: 'workflows',
   list_threads: 'read',
   read_thread: 'read',
   list_roles: 'read',
@@ -99,6 +105,7 @@ export async function keyCaller(db: D1Database, key: string) {
   return {
     ...row,
     permissions,
+    allowWorkflows: Number(permissions.includes('workflows')),
     allowRuns: Number(permissions.includes('runs')),
   };
 }

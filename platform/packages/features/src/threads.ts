@@ -290,6 +290,15 @@ export async function actOnThread(
     .bind(id)
     .first<Thread>();
   if (!thread) throw new InputError('Thread not found.');
+  if (
+    await db
+      .prepare(
+        `SELECT 1 FROM review_flows f LEFT JOIN review_rounds r ON r.parent=f.parent WHERE (f.parent=? OR r.child=?) AND (f.phase NOT IN ('approved','blocked','cancelled') OR ? NOT IN ('archived','active'))`
+      )
+      .bind(id, id, action)
+      .first()
+  )
+    throw new InputError('Use workflow controls on the implementation thread.');
   if (action === 'stop') {
     const message = field(form, 'messageId');
     const changed = await db
@@ -306,6 +315,16 @@ export async function actOnThread(
     if (thread.harness === 'Local fixture')
       throw new InputError('Thread unavailable.');
     const dest = action === 'send' ? id : field(form, 'recipient');
+    if (
+      action === 'forward' &&
+      (await db
+        .prepare(
+          'SELECT 1 FROM review_flows WHERE parent=? UNION SELECT 1 FROM review_rounds WHERE child=?'
+        )
+        .bind(dest, dest)
+        .first())
+    )
+      throw new InputError('Cannot forward into a managed workflow.');
     const body = field(form, 'message', 8000);
     const requestId = field(form, 'request');
     if (!/^[a-f0-9-]{36}$/.test(requestId))

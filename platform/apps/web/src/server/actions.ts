@@ -2,6 +2,11 @@ import { env } from 'cloudflare:workers';
 import { z } from 'zod';
 import {
   type SetupCaller,
+  launchReviewFlow,
+  workflowList,
+  workspaceList,
+  cancelFlow,
+  stopReview,
   createThread,
   agentSetup,
   listCredentials,
@@ -60,6 +65,87 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
       data.set(key, String(value));
     return data;
   }
+  register(
+    'list_workspaces',
+    {
+      description:
+        'List registered Mac implementation workspaces and local provider aliases. No local paths or secret values.',
+      inputSchema: z.strictObject({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => workspaceList(db)
+  );
+  register(
+    'workflow_status',
+    {
+      description:
+        'Read the exact PR head, checks and independent review rounds for one workflow thread.',
+      inputSchema: z.strictObject({ thread: z.uuid() }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ thread }) => (await workflowList(db)).get(thread) || null
+  );
+  register(
+    'start_implementation',
+    {
+      description:
+        'Launch trusted Mac Codex edits, checks, a draft GitHub PR and bounded automatic Claude reviews. Only with explicit owner instructions.',
+      inputSchema: z.strictObject({
+        request: z.uuid(),
+        workspace: z.uuid(),
+        reviewEnvironment: z.uuid(),
+        reviewAccount: z.string().default('default'),
+        reviewLimit: z.number().int().min(1).max(5).default(3),
+        message: z.string().min(1).max(6000),
+        title: z.string().max(120).optional(),
+      }),
+    },
+    async ({ workspace, title, ...input }) => {
+      if (caller.allowWorkflows !== 1)
+        throw new InputError(
+          'Reconnect for workflow access or issue a workflows key.'
+        );
+      const mac = (await workspaceList(db)).find(
+        (m) => m.environment === workspace
+      );
+      if (!mac) throw new InputError('Choose a registered Mac workspace.');
+      const id = await launchReviewFlow(
+        db,
+        form({
+          ...input,
+          title: title || '',
+          target: 'Mac controller',
+          device: mac.controller,
+          role: 'Developer',
+          harness: 'Codex',
+          environment: workspace,
+          runOnSend: '1',
+        }),
+        user,
+        { actor, grant: caller }
+      );
+      return { id, url: env.APP_URL + '/threads?id=' + id };
+    }
+  );
+  register(
+    'cancel_implementation',
+    {
+      description:
+        'Stop an implementation workflow. Does not close PRs or remove branches.',
+      inputSchema: z.strictObject({ thread: z.uuid() }),
+    },
+    async ({ thread }) => {
+      if (caller.allowWorkflows !== 1)
+        throw new InputError('Reconnect for workflow access.');
+      const message = await cancelFlow(db, thread);
+      const child = await db
+        .prepare('SELECT child FROM review_rounds WHERE message=?')
+        .bind(message)
+        .first<{ child: string }>();
+      if (child) await stopReview(env, child.child, message);
+      return { thread };
+    }
+  );
   register(
     'list_threads',
     {

@@ -24,6 +24,7 @@ const config = {
 const verified = {
   chat: true,
   scoped: true,
+  continuity: 1,
   configured: true,
   workspace: {
     sha,
@@ -97,6 +98,7 @@ test('repo-free cloud Chat gets setup access only while its approved turn is run
     expect(result.workspace.sha).toBe(sha);
     return Response.json({
       body: 'Verified',
+      checkpoint: key,
       model: config.model,
       input: 10,
       output: 4,

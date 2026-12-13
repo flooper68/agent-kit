@@ -5,6 +5,10 @@ import {
   agentSetup,
   actOnThread,
   dispatchMessage,
+  workspaceList,
+  workflowList,
+  launchReviewFlow,
+  cancelFlow,
   startCloudTurn,
   stopReview,
   createThread,
@@ -76,7 +80,11 @@ export const GET: APIRoute = async ({ request, url }) => {
   }
   const db = env.DB;
   const id = url.searchParams.get('id');
-  const threads = await listThreads(db);
+  const [threads, flows, macs] = await Promise.all([
+    listThreads(db),
+    workflowList(db),
+    workspaceList(db),
+  ]);
   const current = threads.find((t) => t.id === id);
   if (!url.searchParams.has('workspace')) {
     if (id && !current) return new Response(null, { status: 404 });
@@ -129,6 +137,7 @@ export const GET: APIRoute = async ({ request, url }) => {
     logs: Object.fromEntries(logs),
     threads: threads.map((t) => ({
       ...t,
+      workflow: flows.get(t.id),
       ...counts.get(t.id),
       ...legacyFields,
     })),
@@ -156,6 +165,7 @@ export const GET: APIRoute = async ({ request, url }) => {
     profiles: profiles.map(
       ({ id, name, revision, profile, target, revoked, review }) => ({
         review: review ? JSON.parse(review) : null,
+        mac: macs.find((m) => m.environment === id),
         id,
         name,
         revision,
@@ -175,6 +185,18 @@ export const POST: APIRoute = async ({ request }) => {
   const db = env.DB;
   try {
     const action = data.get('action');
+    if (action === 'launch' && data.get('reviewEnvironment'))
+      return Response.json({ id: await launchReviewFlow(db, data, owner.id) });
+    if (action === 'cancel-workflow') {
+      const parent = field(data, 'thread');
+      const message = await cancelFlow(db, parent);
+      const child = await db
+        .prepare('SELECT child FROM review_rounds WHERE message=?')
+        .bind(message)
+        .first<{ child: string }>();
+      if (child) await stopReview(env, child.child, message);
+      return Response.json({ id: parent });
+    }
     if (action === 'retry-cloud') {
       const thread = field(data, 'thread');
       await startCloudTurn(env, thread, field(data, 'messageId'), owner.id);

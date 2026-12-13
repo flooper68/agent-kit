@@ -211,6 +211,7 @@ const { chromium } = require('playwright'),
         .getByText(/Simulated review · Thread cancellation/)
         .waitFor({ timeout: 18000 });
       console.log('Chat → tested environment → automatic review passed');
+      await require('./review-acceptance.cjs')(p, url);
     }
     {
       for (const name of ['Tester', 'Editor', 'Manager']) {

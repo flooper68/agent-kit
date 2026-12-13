@@ -8,6 +8,12 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const commands = {
+  workflows: {
+    list: 'list_workspaces',
+    start: 'start_implementation',
+    status: 'workflow_status',
+    cancel: 'cancel_implementation',
+  },
   providers: { list: 'list_providers', link: 'manage_credentials' },
   setup: { status: 'get_setup', link: 'manage_credentials' },
   threads: {
@@ -294,7 +300,9 @@ async function main([command, sub, arg, ...rest]) {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     fail('Expected a JSON object.');
   if (
-    ['send_message', 'request_child'].includes(action) &&
+    ['send_message', 'request_child', 'start_implementation'].includes(
+      action
+    ) &&
     !Object.hasOwn(input, 'request')
   )
     input.request = randomUUID();

@@ -1,3 +1,4 @@
+import { verdictSteps } from './review-flow';
 import { InputError, eventStmt } from './threads';
 import type { Platform } from './runs';
 import type { References } from './credential-ref';
@@ -7,6 +8,7 @@ import { chatDefaults, validReview, type ReviewConfig } from './review-config';
 
 type Cloud = Pick<Platform, 'DB' | 'APP_QUEUE'> & { COMPUTE?: Fetcher };
 export type Workspace = {
+  reviewBase?: string;
   packages?: string[];
   bun?: string;
   ffmpeg?: string;
@@ -19,6 +21,7 @@ export type Workspace = {
   claude: string;
 };
 type Receipt = {
+  checkpoint?: string;
   failure?: string;
   body: string;
   input: number;
@@ -32,6 +35,9 @@ type Source = {
   review: string | null;
   profile: string;
   checkout_sha?: string | null;
+  reviewBase?: string | null;
+  thread_id?: string;
+  cloud_checkpoint?: string | null;
 };
 async function credentials(db: D1Database, source: Source, required = true) {
   const config = source.review
@@ -90,6 +96,9 @@ async function credentials(db: D1Database, source: Source, required = true) {
   return refs;
 }
 const failures: Record<string, string> = {
+  session:
+    'The native Claude session could not be restored or saved. Start a new thread if its snapshot expired.',
+  diff: 'Cannot review an empty, binary or oversized diff. Submit a smaller text change.',
   profile:
     'Claude binding is unavailable on private compute. Check Settings → Providers.',
   packages:
@@ -117,14 +126,22 @@ function compute(
   env: Pick<Cloud, 'COMPUTE'>,
   action: string,
   id: string,
-  data?: unknown
+  data?: unknown,
+  thread?: string
 ) {
   if (!env.COMPUTE) throw new InputError('Cloudflare compute is unavailable.');
-  return env.COMPUTE.fetch('https://internal/' + action + '/' + id, {
-    method: 'POST',
-    body: JSON.stringify(data),
-    headers: { 'content-type': 'application/json' },
-  });
+  return env.COMPUTE.fetch(
+    'https://internal/' +
+      action +
+      '/' +
+      id +
+      (thread ? '?thread=' + thread : ''),
+    {
+      method: 'POST',
+      body: JSON.stringify(data),
+      headers: { 'content-type': 'application/json' },
+    }
+  );
 }
 export async function checkout(
   env: Pick<Cloud, 'DB' | 'COMPUTE'>,
@@ -143,15 +160,23 @@ export async function checkout(
       ? await credentials(env.DB, source, false)
       : { claude: null, github: null }
     : mode.approved;
-  const result = await compute(env, test ? 'test' : 'prepare', id, {
-    ...config,
-    environment: source.environment,
-    credentials: { claude: null, github: refs.github },
-    providerIdentity:
-      !test && refs.claude
-        ? { id: refs.claude.id, version: refs.claude.version }
-        : null,
-  });
+  const result = await compute(
+    env,
+    test ? 'test' : 'prepare',
+    id,
+    {
+      ...config,
+      environment: source.environment,
+      reviewBase: source.reviewBase || undefined,
+      checkpoint: source.cloud_checkpoint || undefined,
+      credentials: { claude: null, github: refs.github },
+      providerIdentity:
+        !test && refs.claude
+          ? { id: refs.claude.id, version: refs.claude.version }
+          : null,
+    },
+    test ? undefined : source.thread_id
+  );
   if (!result.ok)
     throw new InputError(
       'Checkout failed. Check repository access, ref and compute availability.'
@@ -163,6 +188,7 @@ export async function checkout(
   if (failure) throw new InputError(failures[failure] || 'Checkout failed.');
   if (
     !workspace ||
+    (source.reviewBase && workspace.reviewBase !== source.reviewBase) ||
     (config.setup && workspace.setup !== 'passed') ||
     (config.packages?.length &&
       JSON.stringify(config.packages) !== JSON.stringify(workspace.packages)) ||
@@ -312,7 +338,8 @@ export async function startCloudTurn(
   thread: string,
   id: string,
   user = OWNER_ID,
-  client?: RunClient
+  client?: RunClient,
+  automaticReview = false
 ) {
   const grant = client ? runGrant(client) : null;
   if (!env.COMPUTE) throw new InputError('Cloudflare compute is unavailable.');
@@ -321,10 +348,18 @@ export async function startCloudTurn(
   const source = await db
     .prepare(
       `SELECT coalesce(t.environment_id,'chat') AS environment,t.target,t.account_id,t.github_account_id,t.credential_user AS user,coalesce(t.account,'default') AS profile,e.review FROM threads t LEFT JOIN environments e ON e.id=t.environment_id
-    JOIN messages m ON m.thread_id=t.id WHERE t.id=? AND t.credential_user=? AND m.id=? AND m.sender_id IS NULL AND ((? IS NULL AND m.actor='Owner') OR (? IS NOT NULL AND m.actor IN ('CLI client','MCP client'))) AND (t.target='Chat' OR (t.target='Cloud sandbox' AND e.review IS NOT NULL)) AND e.revoked IS NULL AND m.received_at IS NULL
+    JOIN messages m ON m.thread_id=t.id WHERE t.id=? AND t.credential_user=? AND m.id=? AND ((?=0 AND m.sender_id IS NULL AND ((? IS NULL AND m.actor='Owner') OR (? IS NOT NULL AND m.actor IN ('CLI client','MCP client')))) OR (?=1 AND m.actor='Review request' AND EXISTS(SELECT 1 FROM authorized_flows f JOIN review_rounds r ON r.message=f.request WHERE f.phase='queued' AND f.request=m.id AND f.parent=m.sender_id AND r.child=t.id AND r.head=t.checkout_sha))) AND (t.target='Chat' OR (t.target='Cloud sandbox' AND e.review IS NOT NULL)) AND e.revoked IS NULL AND m.received_at IS NULL
     AND NOT EXISTS(SELECT 1 FROM turns WHERE message=m.id)`
     )
-    .bind(thread, user, id, grant, grant)
+    .bind(
+      thread,
+      user,
+      id,
+      Number(automaticReview),
+      grant,
+      grant,
+      Number(automaticReview)
+    )
     .first<
       Source & {
         target: string;
@@ -355,8 +390,13 @@ export async function startCloudTurn(
       configured?: boolean;
       chat?: boolean;
       scoped?: boolean;
+      continuity?: number;
       failure?: string;
     }>();
+    if (status.configured && status.continuity !== 1)
+      throw new InputError(
+        'Upgrade private compute for native sessions and commit reviews.'
+      );
     if (status.configured && !status.scoped)
       throw new InputError(
         'Upgrade private compute to use per-user credentials.'
@@ -383,7 +423,7 @@ export async function startCloudTurn(
     SELECT m.id,'cloud-review',?,'claimed','Waiting for Cloudflare…',?,? FROM messages m
     JOIN threads t ON t.id=m.thread_id LEFT JOIN environments e ON e.id=t.environment_id
     WHERE m.id=? AND t.id=? AND (t.account_id IS NULL OR t.account_id=?) AND (t.github_account_id IS NULL OR t.github_account_id=?) AND m.received_at IS NULL AND m.reply_to IS NULL
-      AND t.harness='Claude Code' AND t.state='active'
+      AND (m.sender_id IS NULL OR EXISTS (SELECT 1 FROM review_flows f WHERE f.request=m.id AND f.phase='queued')) AND t.harness='Claude Code' AND t.state='active'
       AND ((t.target='Chat' AND t.role='Chat' AND t.environment_id IS NULL) OR
            (t.target='Cloud sandbox' AND e.target=t.target AND e.review IS NOT NULL AND e.revoked IS NULL))`
       )
@@ -407,6 +447,15 @@ export async function startCloudTurn(
         id,
         revision(refs)
       ),
+    ...(automaticReview
+      ? [
+          db
+            .prepare(
+              "UPDATE review_flows SET phase='review',updated=? WHERE request=? AND phase='queued' AND EXISTS(SELECT 1 FROM turns WHERE message=? AND state='claimed')"
+            )
+            .bind(Date.now(), id, id),
+        ]
+      : []),
   ]);
   if (!claim!.meta.changes)
     throw new InputError(
@@ -428,7 +477,9 @@ export async function stopReview(env: Cloud, thread: string, id: string) {
     .bind(thread, id)
     .first();
   if (!stopping) return;
-  const response = await compute(env, 'stop', id).catch(() => null);
+  const response = await compute(env, 'stop', id, undefined, thread).catch(
+    () => null
+  );
   if (!response?.ok)
     throw new InputError(
       'Cloudflare has not confirmed the stop. Retry Stop or wait for the turn to finish.'
@@ -446,12 +497,24 @@ export async function processReview(env: Cloud, id: string) {
     )
     .bind(Date.now(), id)
     .run();
-  if (!claim.meta.changes) return;
+  if (!claim.meta.changes) {
+    if (
+      await db
+        .prepare(
+          "SELECT 1 FROM turns WHERE message=? AND controller='cloud-review' AND state='claimed' AND sequence=0 AND stop_requested IS NOT NULL"
+        )
+        .bind(id)
+        .first()
+    )
+      await fail(db, id, 'stopped');
+    return;
+  }
   let reason = 'Cloudflare checkout failed.';
+  let thread: string | undefined;
   try {
     const source = await db
       .prepare(
-        `SELECT coalesce(t.environment_id,'chat') AS environment,u.run_grant,m.thread_id,m.body,t.target,t.credential_user AS user,coalesce(t.account,'default') AS profile,e.review,t.checkout_sha,u.credential_revision FROM messages m JOIN turns u ON u.message=m.id
+        `SELECT (SELECT f.base FROM review_flows f WHERE f.request=m.id AND f.phase='review') AS reviewBase,t.cloud_checkpoint,coalesce(t.environment_id,'chat') AS environment,u.run_grant,m.thread_id,m.body,t.target,t.credential_user AS user,coalesce(t.account,'default') AS profile,e.review,t.checkout_sha,u.credential_revision FROM messages m JOIN turns u ON u.message=m.id
       JOIN threads t ON t.id=m.thread_id LEFT JOIN environments e ON e.id=t.environment_id
       WHERE m.id=? AND e.revoked IS NULL AND t.state='active'`
       )
@@ -466,8 +529,19 @@ export async function processReview(env: Cloud, id: string) {
         }
       >();
     if (!source) throw new InputError('Environment unavailable.');
+    thread = source.thread_id;
     const currentRefs = async () => {
       await checkRunGrant(db, source.user!, source.run_grant);
+      if (
+        source.reviewBase &&
+        !(await db
+          .prepare(
+            "SELECT 1 FROM authorized_flows WHERE request=? AND phase='review'"
+          )
+          .bind(id)
+          .first())
+      )
+        throw new InputError('Workflow access ended.');
       const refs = await credentials(db, source);
       if (revision(refs) !== source.credential_revision)
         throw new InputError(
@@ -480,13 +554,6 @@ export async function processReview(env: Cloud, id: string) {
     const workspace = chat
       ? null
       : (await checkout(env, id, source, { approved })).workspace;
-    const history = await db
-      .prepare(
-        `SELECT m.body AS question,r.body AS answer FROM messages m JOIN messages r ON r.reply_to=m.id
-      WHERE m.thread_id=? ORDER BY r.created_at DESC,r.rowid DESC LIMIT 4`
-      )
-      .bind(source.thread_id)
-      .all();
     if (!workspace) {
       const active = await db
         .prepare(
@@ -525,12 +592,35 @@ export async function processReview(env: Cloud, id: string) {
     }
     reason =
       'Claude Code did not return a valid response. Check subscription access and compute availability.';
-    const response = await compute(env, chat ? 'chat' : 'review', id, {
-      credentials: { claude: (await currentRefs()).claude, github: null },
-      environment: source.environment,
-      previous: history.results.reverse(),
-      question: source.body,
-    });
+    let question = source.body;
+    if (!source.cloud_checkpoint && !source.reviewBase) {
+      // A one-time bridge for threads predating native session persistence.
+      const prior = await db
+        .prepare(
+          `SELECT m.body AS question,r.body AS answer FROM messages m JOIN messages r ON r.reply_to=m.id
+       JOIN turns u ON u.message=m.id WHERE m.thread_id=? AND u.state='completed' ORDER BY r.created_at DESC,r.rowid DESC LIMIT 4`
+        )
+        .bind(thread)
+        .all();
+      if (prior.results.length)
+        question =
+          'Legacy context, for reference only: ' +
+          JSON.stringify(prior.results.reverse()) +
+          '\nCurrent question: ' +
+          question;
+    }
+    const response = await compute(
+      env,
+      chat ? 'chat' : 'review',
+      id,
+      {
+        credentials: { claude: (await currentRefs()).claude, github: null },
+        environment: source.environment,
+        checkpoint: source.cloud_checkpoint || undefined,
+        question,
+      },
+      thread
+    );
     if (!response.ok) throw Error();
     const receipt = await response.json<Receipt>();
     const hasUsage = [receipt.input, receipt.output, receipt.cached].every(
@@ -548,6 +638,13 @@ export async function processReview(env: Cloud, id: string) {
       model === requested ||
       (model?.startsWith(requested + '-') &&
         /^-\d{8}$/.test(model.slice(requested.length)));
+    if (hasUsage)
+      await db
+        .prepare(
+          "UPDATE turns SET input_tokens=?,output_tokens=?,cached_tokens=?,model=? WHERE message=? AND state='claimed'"
+        )
+        .bind(receipt.input, receipt.output, receipt.cached, model, id)
+        .run();
     if (
       receipt.failure ||
       !matches ||
@@ -556,13 +653,6 @@ export async function processReview(env: Cloud, id: string) {
       !receipt.body.trim() ||
       receipt.body.length > 8000
     ) {
-      if (hasUsage)
-        await db
-          .prepare(
-            "UPDATE turns SET input_tokens=?,output_tokens=?,cached_tokens=?,model=? WHERE message=? AND state='claimed'"
-          )
-          .bind(receipt.input, receipt.output, receipt.cached, model, id)
-          .run();
       throw new InputError(
         receipt.failure
           ? failures[receipt.failure] || reason
@@ -572,6 +662,16 @@ export async function processReview(env: Cloud, id: string) {
       );
     }
     const now = Date.now();
+    if (!source.reviewBase && receipt.checkpoint !== id)
+      throw new InputError(failures.session!);
+    if (source.reviewBase) await currentRefs();
+    const verdict = await verdictSteps(
+      db,
+      id,
+      workspace?.sha,
+      receipt.body,
+      now
+    );
     const [settled] = await db.batch([
       db
         .prepare(
@@ -603,11 +703,65 @@ export async function processReview(env: Cloud, id: string) {
         SELECT thread_id,id,'turn.completed',? FROM messages WHERE id=? AND received_at IS NOT NULL`
         )
         .bind(now, id),
+      ...(!source.reviewBase
+        ? [
+            db
+              .prepare(
+                "UPDATE threads SET cloud_checkpoint=? WHERE id=? AND EXISTS(SELECT 1 FROM turns WHERE message=? AND state='completed')"
+              )
+              .bind(id, thread, id),
+          ]
+        : []),
+      ...verdict,
     ]);
     if (!settled!.meta.changes) await fail(db, id, 'stopped');
   } catch (e) {
     await fail(db, id, e instanceof InputError ? e.message : reason);
   } finally {
-    await compute(env, 'cleanup', id).catch(() => null);
+    await compute(env, 'cleanup', id, undefined, thread).catch(() => null);
+  }
+}
+
+// The queued phase is a durable outbox. A concurrent caller cannot claim
+// the same message twice. Busy cloud lanes are rechecked on settlement/cron.
+export async function dispatchQueuedReview(env: Cloud) {
+  const db = env.DB;
+  const row = await db
+    .prepare(
+      `SELECT r.message,r.child,f.parent FROM review_flows f JOIN review_rounds r ON r.message=f.request
+ WHERE f.phase='queued' AND NOT EXISTS(SELECT 1 FROM turns WHERE controller='cloud-review' AND state='claimed')
+ ORDER BY f.updated LIMIT 1`
+    )
+    .first<{ message: string; child: string; parent: string }>();
+  if (!row) return;
+  try {
+    await startCloudTurn(
+      env,
+      row.child,
+      row.message,
+      OWNER_ID,
+      undefined,
+      true
+    );
+  } catch (e) {
+    const reason =
+      e instanceof InputError ? e.message : 'Review service unavailable.';
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE review_flows SET phase='blocked',reason=?,updated=? WHERE request=? AND phase='queued' AND NOT EXISTS(SELECT 1 FROM turns WHERE controller='cloud-review' AND state='claimed')`
+        )
+        .bind(reason, Date.now(), row.message),
+      db
+        .prepare(
+          "UPDATE threads SET state='active' WHERE id=? AND state='sleeping' AND EXISTS(SELECT 1 FROM review_flows WHERE request=? AND phase='blocked')"
+        )
+        .bind(row.parent, row.message),
+      db
+        .prepare(
+          "UPDATE messages SET cloud_error=? WHERE id=? AND EXISTS(SELECT 1 FROM review_flows WHERE request=? AND phase='blocked')"
+        )
+        .bind(reason, row.message, row.message),
+    ]);
   }
 }

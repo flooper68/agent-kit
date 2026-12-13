@@ -352,8 +352,16 @@ function SettingsPage({ name, tab }: { name?: string; tab: string | null }) {
           <a href="/environments?new=1&cloud=1">Publish a review environment</a>
           , then test its checkout. Start a thread from that revision or select
           Cloudflare above the composer. Sending starts the review
-          automatically. Follow-ups use the same commit and the last four
-          completed exchanges.
+          automatically. Follow-ups resume the native thread on its pinned
+          checkout.
+        </p>
+        <h2>Implement with review</h2>
+        <p>
+          Register a trusted workspace in <a href="/machines">Machines</a>. In a
+          new thread, choose Implement with review. Codex edits on the Mac and
+          Claude reviews each pushed commit. You can inspect each round, stop
+          the workflow or open the draft PR. Merging remains a separate
+          decision.
         </p>
         <h2>Run on a Mac</h2>
         <p>

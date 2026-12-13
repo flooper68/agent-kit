@@ -1,3 +1,9 @@
+import {
+  registerWorkspace,
+  implementationSteps,
+  workflowJob,
+  type ReviewJob,
+} from './review-flow';
 import { requestChild } from './roles';
 import { field, InputError, eventStmt } from './threads';
 export type Device = {
@@ -12,6 +18,7 @@ export type Device = {
 };
 export type Work = {
   chat_tools: number;
+  workflow?: ReviewJob;
   profile: string;
   connectors: string;
   id: string;
@@ -87,6 +94,7 @@ export async function changeDevice(db: D1Database, form: FormData) {
       `INSERT INTO assignments(thread,controller)
  SELECT t.id,c.id FROM threads t, controllers c
  WHERE t.id=? AND t.target IN ('Mac controller','SSH host') AND (t.target!='SSH host' OR EXISTS(SELECT 1 FROM json_each(c.capabilities) WHERE value='SSH host')) AND t.state!='archived'
+ AND NOT EXISTS(SELECT 1 FROM review_flows WHERE parent=t.id)
  AND (t.harness IN ('Manual','Codex','Claude Code') OR EXISTS(SELECT 1 FROM json_each(c.capabilities) WHERE value=t.harness)) AND c.id=? AND c.revoked IS NULL
  AND NOT EXISTS (SELECT 1 FROM turns j JOIN messages m ON m.id=j.message WHERE m.thread_id=t.id AND j.state='claimed')
  ON CONFLICT(thread) DO UPDATE SET controller=excluded.controller`
@@ -144,29 +152,38 @@ export async function authorize(db: D1Database, raw: string, request: Request) {
     .run();
   return active.meta.changes ? id : null;
 }
-export async function pending(db: D1Database, id: string) {
-  return (
+export async function pending(db: D1Database, id: string, version?: unknown) {
+  const jobs = (
     await db
       .prepare(
         `SELECT m.id,m.body,m.thread_id,t.title,t.harness,
  (t.role='Chat' AND t.role_id IS NULL AND t.environment_id IS NULL AND m.actor='Owner' AND m.sender_id IS NULL) AS chat_tools,r.instructions,r.children,r.id AS revision,coalesce(e.profile,'default') AS profile,coalesce(e.connectors,'[]') AS connectors,
  (SELECT spent FROM thread_costs WHERE id=t.id) AS spent
  FROM assignments a JOIN controllers host ON host.id=a.controller JOIN threads t ON t.id=a.thread JOIN messages m ON m.thread_id=t.id LEFT JOIN environments e ON e.id=t.environment_id LEFT JOIN roles r ON r.id=t.role_id
+ LEFT JOIN review_flows f ON f.parent=t.id
  WHERE e.revoked IS NULL AND r.retired IS NULL AND host.revoked IS NULL
+ AND (f.parent IS NULL OR (?=1 AND f.controller=a.controller AND f.request=m.id AND EXISTS(SELECT 1 FROM authorized_flows af WHERE af.parent=f.parent) AND f.phase IN ('implement','verify') AND EXISTS(SELECT 1 FROM environments re WHERE re.id=f.review_environment AND re.revoked IS NULL)))
  AND (t.harness NOT IN ('Pi','Antigravity') OR EXISTS (SELECT 1 FROM json_each(host.capabilities) WHERE value=t.harness))
  AND (t.target!='SSH host' OR EXISTS (SELECT 1 FROM json_each(host.capabilities) WHERE value='SSH host'))
  AND a.controller=? AND t.state='active' AND (t.harness!='Local fixture') AND m.received_at IS NULL AND NOT EXISTS(SELECT 1 FROM turns WHERE message=m.id)
- ORDER BY m.created_at,m.rowid LIMIT 20`
+ ORDER BY f.parent IS NULL,m.created_at,m.rowid LIMIT 20`
       )
-      .bind(id)
+      .bind(Number(version === 1), id)
       .all<Work>()
   ).results;
+  if (version === 1)
+    for (const job of jobs) {
+      const flow = await workflowJob(db, job.thread_id, job.id, id);
+      if (flow) job.workflow = flow;
+    }
+  return jobs;
 }
 export async function dispatch(
   db: D1Database,
   id: string,
   data: Record<string, unknown>
 ) {
+  if (data.action === 'workspace') return registerWorkspace(db, id, data);
   if (data.action === 'probe') {
     const features = data.features;
     if (
@@ -201,17 +218,22 @@ export async function dispatch(
       .run();
     return { checked: true };
   }
-  if (data.action === 'list') return { jobs: await pending(db, id) };
+  if (data.action === 'list')
+    return { jobs: await pending(db, id, data.workflowVersion) };
   const key = data.message;
   if (typeof key !== 'string') throw new InputError('Missing message.');
   if (data.action === 'claim') {
-    const job = (await pending(db, id)).find((x) => x.id === key);
+    const job = (await pending(db, id, data.workflowVersion)).find(
+      (x) => x.id === key
+    );
     if (!job) throw new InputError('Turn unavailable.');
+    if (job.workflow && data.environment !== job.workflow.environment)
+      throw new InputError('Wrong execution environment.');
     const result = await db
       .prepare(
         `INSERT OR IGNORE INTO turns(message,controller,started,state)
     SELECT m.id,a.controller,?,'claimed' FROM messages m JOIN assignments a ON a.thread=m.thread_id JOIN threads t ON t.id=m.thread_id JOIN controllers c ON c.id=a.controller
-    WHERE m.id=? AND a.controller=? AND t.state='active' AND c.revoked IS NULL AND m.received_at IS NULL`
+    WHERE m.id=? AND a.controller=? AND t.state='active' AND c.revoked IS NULL AND m.received_at IS NULL AND NOT EXISTS(SELECT 1 FROM review_flows f WHERE f.parent=t.id AND (f.request!=m.id OR f.phase NOT IN ('implement','verify') OR f.controller!=a.controller))`
       )
       .bind(Date.now(), key, id)
       .run();
@@ -230,7 +252,7 @@ export async function dispatch(
       throw new InputError('Invalid progress.');
     const row = await db
       .prepare(
-        "UPDATE turns SET partial=?,heartbeat=?,sequence=? WHERE message=? AND controller=? AND state='claimed' AND sequence<? RETURNING stop_requested"
+        "UPDATE turns SET partial=?,heartbeat=?,sequence=? WHERE message=? AND controller=? AND state='claimed' AND sequence<? AND NOT EXISTS(SELECT 1 FROM review_flows f WHERE f.request=turns.message AND NOT EXISTS(SELECT 1 FROM authorized_flows af WHERE af.request=turns.message)) RETURNING stop_requested"
       )
       .bind(data.body, Date.now(), data.sequence, key, id, data.sequence)
       .first<{ stop_requested: number | null }>();
@@ -241,21 +263,41 @@ export async function dispatch(
   }
   const turn = await db
     .prepare(
-      `SELECT t.id,t.harness,j.state FROM turns j JOIN messages m ON m.id=j.message JOIN threads t ON t.id=m.thread_id WHERE j.message=? AND j.controller=?`
+      `SELECT t.id,t.harness,j.state,j.stop_requested,EXISTS(SELECT 1 FROM review_flows f WHERE f.request=j.message AND NOT EXISTS(SELECT 1 FROM authorized_flows af WHERE af.request=j.message)) AS denied FROM turns j JOIN messages m ON m.id=j.message JOIN threads t ON t.id=m.thread_id WHERE j.message=? AND j.controller=?`
     )
     .bind(key, id)
-    .first<{ id: string; harness: string; state: string }>();
+    .first<{
+      id: string;
+      harness: string;
+      state: string;
+      stop_requested: number | null;
+      denied: number;
+    }>();
   if (!turn || !['complete', 'fail'].includes(String(data.action)))
     throw new InputError('Unknown turn.');
   if (turn.state !== 'claimed') return { state: turn.state };
   const now = Date.now();
-  if (data.action === 'fail') {
+  if (data.action === 'fail' || turn.stop_requested || turn.denied) {
     await db.batch([
       db
         .prepare(
-          "UPDATE turns SET state='failed',partial=NULL,failure=CASE WHEN stop_requested IS NOT NULL THEN 'stopped' ELSE 'runner failed' END,finished=? WHERE message=? AND state='claimed'"
+          "UPDATE turns SET state='failed',partial=NULL,failure=CASE WHEN stop_requested IS NOT NULL THEN 'stopped' ELSE ? END,finished=? WHERE message=? AND state='claimed'"
         )
-        .bind(now, key),
+        .bind(
+          now,
+          [
+            'workspace',
+            'provider',
+            'implementation',
+            'checks',
+            'push',
+            'pr',
+            'stale_head',
+          ].includes(String(data.reason))
+            ? 'Mac step failed: ' + data.reason
+            : 'runner failed',
+          key
+        ),
       eventStmt(db, turn.id, key, 'turn.failed'),
     ]);
     return { state: 'failed' };
@@ -271,6 +313,14 @@ export async function dispatch(
     )
   )
     throw new InputError('Invalid result.');
+  const steps = await implementationSteps(
+    db,
+    turn.id,
+    key,
+    id,
+    data.review,
+    now
+  );
   await db.batch([
     db
       .prepare(
@@ -310,6 +360,7 @@ export async function dispatch(
       SELECT ?,message,'turn.'||state,finished FROM turns WHERE message=? AND state IN ('completed','failed')`
       )
       .bind(turn.id, key),
+    ...steps,
   ]);
   const settled = await db
     .prepare('SELECT state FROM turns WHERE message=?')
@@ -317,7 +368,7 @@ export async function dispatch(
     .first<{ state: string }>();
   if (settled?.state !== 'completed')
     return { state: settled?.state ?? 'failed' };
-  if (body.trim().startsWith('{')) {
+  if (!steps.length && body.trim().startsWith('{')) {
     try {
       const proposal = JSON.parse(body);
       if (
