@@ -1,0 +1,84 @@
+---
+import ConnectionTabs from '../components/ConnectionTabs.astro';
+import Registry from '../components/Registry.astro';
+import Record from '../components/Record.astro';
+import Icon from '../components/Icon.astro';
+import {timeAgo} from '../server/overview';
+import {env} from 'cloudflare:workers';
+import {changeDevice,devices,listThreads,InputError} from '@agent-kit/features';
+import {signedInOwner,sameOrigin} from '../server/auth';
+import Console from '../layouts/Console.astro';
+if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+let error='';
+if(Astro.request.method==='POST'){
+  if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
+  try {const form=await Astro.request.formData();await changeDevice(env.DB,form);const match=(await devices(env.DB)).find(d=>d.label===form.get('label'));return Astro.redirect('/machines?device='+encodeURIComponent(match?.id??String(form.get('device')||'')),303);}
+  catch(e){if(!(e instanceof InputError))throw e;error=e.message;Astro.response.status=400}
+}
+const controllers=await devices(env.DB);
+const assignments=(await env.DB.prepare('SELECT thread,controller FROM assignments').all<{thread:string;controller:string}>()).results;
+const threads=(await listThreads(env.DB)).filter(t=>['Mac controller','SSH host'].includes(t.target)&&t.state!=='archived'&&t.harness!=='Local fixture');
+const ssh=Astro.url.searchParams.has('ssh');
+const hosts=ssh?controllers.filter(c=>JSON.parse(c.capabilities).includes('SSH host')):controllers;
+const pairing=Astro.url.searchParams.has('pair')||!!error;
+const focused=Astro.url.searchParams.get('device');
+---
+<Console title="Machines" owner>
+  <ConnectionTabs/>
+  <div class="device-head"><h2>{pairing?'Pair a machine':ssh?'SSH hosts':'Paired machines'}</h2>
+   {pairing?<a class="btn quiet mini" href="/machines">Cancel</a>:
+   <div class="actions"><a href={ssh?'/machines?ssh=1':'/machines'} title="Refresh" aria-label="Refresh"><Icon name="RefreshCw" size={16}/></a><a class="btn mini" href={ssh?'/machines?ssh=1&pair=1':'/machines?pair=1'}>Add</a></div>}
+  </div>
+  {ssh&&<p class="compact">Connect to the host over SSH. Pair its controller here, then run <code>AK_HOST_TYPE=ssh node platform/controller/ak.mjs probe</code> in that terminal. Use the same terminal for approvals.</p>}
+  {error&&<p role="alert" class="error">{error}</p>}
+  {pairing?<div class="editor-layout">
+    <section class="panel wrap">
+      <div class="form-heading"><span class="case-icon"><Icon name="Laptop"/></span><h2>Local controller</h2></div>
+
+      <p>Run this in your Agent Kit checkout on the machine that will execute jobs. The private key stays on that host.</p>
+      <pre class="log">node platform/controller/ak.mjs init</pre>
+      <form method="post">
+        <label>Machine name<input name="label" required maxlength="60" placeholder="Mac Studio"/></label>
+        <label>Public key<input name="publicKey" maxlength="43" required autocomplete="off"/></label>
+        <div class="row"><a class="btn quiet" href="/machines">Cancel</a><button name="action" value="register">Pair machine</button></div>
+      </form>
+      <details class="compact"><summary>Using SSH?</summary><p>Sign in to your trusted remote host over SSH. Initialize the controller there, register its public key here, then run <code>AK_HOST_TYPE=ssh node platform/controller/ak.mjs probe</code> from that terminal. Use the same terminal for job approvals.</p></details>
+      <p class="compact">Check the fingerprint before assigning a thread. Only Mac threads you assign can be read by this device. No background model calls.</p>
+    </section>
+
+    <aside class="surface"><h2>Device access</h2><dl class="facts">
+      <div><dt>Connection</dt><dd>Outbound only</dd></div>
+      <div><dt>Initial access</dt><dd>No threads</dd></div>
+      <div><dt>Model turns</dt><dd>Manual approval</dd></div>
+    </dl><p>Pairing lets this controller check for work. Assign a thread only after comparing the displayed fingerprint with the one in your terminal.</p></aside>
+  </div>:<>
+   {!hosts.length&&<p class="pair-help">{ssh?'No SSH hosts connected.':'Add a machine to run threads on it.'}</p>}
+   {hosts.length>0&&<Registry columns={['Machine','Connection','Assignments','Status']}>
+    {hosts.map((c)=><Record icon={ssh?"Terminal":"Laptop"} name={c.label} note={c.platform||'Device controller'} first={c.seen?'Seen '+timeAgo(c.seen):'No check-in yet'} second={assignments.filter(a=>a.controller===c.id).length+(assignments.filter(a=>a.controller===c.id).length===1?' thread':' threads')} status={c.revoked?'Revoked':c.seen&&Date.now()-c.seen<45000?'Online':c.seen?'Paired':'Waiting'} open={focused===c.id}>
+        <code>{c.id}</code>
+        {c.last_check?<p>{c.platform} · {JSON.parse(c.capabilities).join(' · ')}</p>:<p>Check capabilities with <code>node platform/controller/ak.mjs probe</code></p>}
+        <p>{c.revoked?'Assignments removed':c.seen?'Last check-in · '+new Date(c.seen).toISOString():'Waiting for first check-in'}</p>
+        {!c.revoked&&<>
+          {assignments.filter(a=>a.controller===c.id).map(a=><p><a href={'/threads?id='+a.thread}>{threads.find(t=>t.id===a.thread)?.title??'Archived thread'}</a></p>)}
+          <form method="post" class="compact">
+            <input name="device" value={c.id} type="hidden"/>
+            {threads.length>0?<><label>Mac thread<select name="thread">{threads.map(t=><option value={t.id}>{t.title} · {t.harness}</option>)}</select></label>
+            <button name="action" value="assign">Assign thread</button></>:<p>Create a thread targeting Mac controller first.</p>}
+            <button class="quiet" name="action" value="revoke" data-confirm="Disconnect this device and remove its assignments?">Revoke</button>
+          </form>
+          <p><code>node platform/controller/ak.mjs watch</code></p>
+          <small>Stay in this terminal to approve each job. Leaving it stops polling.</small>
+        </>}
+
+    </Record>)}
+   </Registry>}
+   {!ssh&&<div class="device-more"><h2>Cloud compute</h2>
+    <details class="cloud-row"><summary><Icon name="Cloud"/>Cloudflare sandbox <small>{env.COMPUTE?'Ready':'Unavailable'}</small><Icon name="ChevronRight" size={16}/></summary>
+      <a href="/environments?new=1&cloud=1">Configure a Cloudflare code review →</a>
+      <p>Run a Linux check without network access or model calls. The guest shuts down afterward. Cloudflare may charge for compute.</p>
+      {env.COMPUTE&&<form method="post" class="compact" action="/api/compute"><button name="approve" value="one-check">Start one cloud check</button></form>}
+      <a href="/overview#checks">See pipeline receipts →</a>
+    </details>
+   </div>}
+  </>}
+</Console>

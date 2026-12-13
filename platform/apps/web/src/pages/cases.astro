@@ -1,0 +1,38 @@
+---
+import Icon from '../components/Icon.astro';
+import {env} from 'cloudflare:workers';
+import {beginCase,devices,recentCases,recipes,InputError} from '@agent-kit/features';
+import {signedInOwner,sameOrigin} from '../server/auth';
+import Console from '../layouts/Console.astro';
+if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+const db=env.DB;
+let error='';
+if(Astro.request.method==='POST'){
+  if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
+  try {const id=await beginCase(db,await Astro.request.formData());return Astro.redirect('/cases#case-'+id,303);}
+  catch(e){if(!(e instanceof InputError))throw e;error=e.message;Astro.response.status=400}
+}
+const available=(await devices(db)).filter(c=>!c.revoked);
+const history=await recentCases(db);
+const icons:Record<string,string>={threads:'MessagesSquare',marketing:'Clapperboard',devops:'Server',development:'CodeXml',attribution:'Network',support:'Headphones'};
+---
+<Console title="Cases" owner>
+  <div class="head row"><h1>Cases</h1><a href="/machines">Manage devices →</a></div>
+  <p class="notice compact">Isolated fixtures only. Each run needs your approval on the Mac. No external tickets, customer messages, published changes or model calls.</p>
+  {error&&<p role="alert" class="error">{error}</p>}
+  <div class="tiles">{recipes.map(r=><form method="post" class="panel case">
+    <div class="actions"><span class="case-icon"><Icon name={icons[r.id]??"FlaskConical"}/></span><h2>{r.label}</h2></div><p>{r.summary}</p>
+    <input type="hidden" name="scenario" value={r.id}/>
+    {available.length?<><label>Device<select name="device">{available.map(c=><option value={c.id}>{c.label}</option>)}</select></label><button>Queue {r.label.toLowerCase()} test</button></>:<a href="/machines?pair=1">Pair a Mac first →</a>}
+  </form>)}</div>
+  <section class="panel feed">
+    <div class="row"><h2>Fixture evidence</h2><a href="/cases">Refresh</a></div>
+    {!history.length&&<p>No case runs. The website films do not count as evidence.</p>}
+    {history.map(r=><div id={'case-'+r.id} class="run wrap">
+      <div class="row"><strong>{r.scenario} · {r.device??'Device revoked'}</strong><span class="pill" data-status={r.state}>{r.state??'Awaiting local approval'}</span></div>
+      <p>{new Date(r.created).toISOString()} · <a href={'/threads?id='+r.thread}>Open thread</a> · <a href={'/activity?message='+r.id}>View trace</a></p>
+      {!r.state&&r.device&&<pre class="log">node platform/controller/ak.mjs run {r.id}</pre>}
+      {r.result&&<details><summary>Open local evidence</summary><pre class="log">{r.result}</pre></details>}
+    </div>)}
+  </section>
+</Console>

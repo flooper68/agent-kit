@@ -1,0 +1,19 @@
+{
+  "name": "agent-kit-platform",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "node scripts/site.mjs && bun run --cwd apps/web build",
+    "typecheck": "apps/web/node_modules/.bin/tsc -p compute && bun run --cwd apps/web typecheck",
+    "test": "bun test packages/features/src",
+    "dry-run": "bun run build && bun run --cwd apps/web dry-run",
+    "release:check": "node scripts/release.mjs check",
+    "deploy:compute": "node scripts/release.mjs compute",
+    "deploy": "node scripts/release.mjs web",
+    "smoke": "node scripts/smoke.mjs"
+  }
+}

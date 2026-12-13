@@ -1,0 +1,28 @@
+---
+import ConnectionTabs from '../components/ConnectionTabs.astro';
+import Icon from '../components/Icon.astro';
+import {env} from 'cloudflare:workers';
+import {signedInOwner,sameOrigin} from '../server/auth';
+import Console from '../layouts/Console.astro';
+const owner=await signedInOwner(Astro.request,env);
+if(!owner)return Astro.redirect('/sign-in');
+if(Astro.request.method==='POST'){
+ if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
+ const client=String((await Astro.request.formData()).get('client')??'');
+ await env.DB.batch(['oauth_access_token','oauth_refresh_token','oauth_consent'].map(table=>env.DB.prepare('DELETE FROM '+table+' WHERE user_id=? AND client_id=?').bind(owner.id,client)));
+ return Astro.redirect('/connections',303);
+}
+const clients=(await env.DB.prepare('SELECT DISTINCT c.client_id,c.name FROM oauth_consent g JOIN oauth_client c ON c.client_id=g.client_id WHERE g.user_id=?').bind(owner.id).all<{client_id:string;name:string}>()).results;
+---
+<Console title="Connections" owner>
+ <ConnectionTabs/>
+ <div class="panel">
+  <div class="form-heading"><span class="case-icon"><Icon name="Terminal"/></span><h2>Connect Claude Code</h2></div>
+  <pre class="log">claude mcp add --transport http agent-kit {env.APP_URL}/mcp
+claude mcp login agent-kit</pre>
+  <p>Approve the requested permissions here. Your subscription stays in the native client. Signing out of this browser session ends the associated access.</p>
+ </div>
+ <div class="panel feed"><h2>Authorized clients</h2>
+ {!clients.length&&<p>No grants yet.</p>}
+ {clients.map(c=><form method="post" class="row note"><span>{c.name||c.client_id}</span><button class="quiet" data-confirm="Disconnect this client and revoke its access?" name="client" value={c.client_id}>Disconnect</button></form>)}</div>
+</Console>

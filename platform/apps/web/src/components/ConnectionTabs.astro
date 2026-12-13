@@ -1,0 +1,7 @@
+---
+const current=Astro.url.pathname==='/connections'?'MCP clients':Astro.url.searchParams.has('ssh')?'SSH':'Machines';
+---
+<h1>Connections</h1>
+<nav class="connection-tabs" aria-label="Connection types">
+ {['Machines','SSH','MCP clients'].map((title,i)=><a aria-current={title===current?'page':undefined} href={['/machines','/machines?ssh=1','/connections'][i]}>{title}</a>)}
+</nav>
