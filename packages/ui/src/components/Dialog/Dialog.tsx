@@ -92,7 +92,7 @@ const DialogOverlay = forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      'fixed inset-0 z-50 bg-black/50',
+      'fixed inset-0 z-50 bg-black/30 dark:bg-black/50',
       'data-[state=open]:animate-fade-in-fast data-[state=closed]:animate-fade-out-fast'
     )}
     {...props}
@@ -104,8 +104,7 @@ DialogOverlay.displayName = 'DialogOverlay';
 // Dialog Content
 const contentVariants = cva(
   [
-    'fixed z-50 bg-background rounded-lg shadow-lg',
-    'border border-border',
+    'fixed z-50 rounded-2xl bg-popover text-[13px] leading-[18px] shadow-pop',
     'focus:outline-none',
     'data-[state=open]:animate-fade-in-fast data-[state=closed]:animate-fade-out-fast',
   ],
@@ -117,7 +116,7 @@ const contentVariants = cva(
         right: 'right-0 top-0 h-full rounded-r-none',
       },
       size: {
-        sm: 'w-full max-w-sm p-4',
+        sm: 'flex w-[440px] max-w-[calc(100vw-32px)] flex-col gap-4 p-5',
         md: 'w-full max-w-md p-6',
         lg: 'w-full max-w-lg p-6',
         xl: 'w-full max-w-xl p-6',
@@ -183,11 +182,7 @@ interface DialogHeaderProps {
 }
 
 const DialogHeader = ({ children }: DialogHeaderProps) => {
-  return (
-    <div className="flex flex-col space-y-2 text-center sm:text-left">
-      {children}
-    </div>
-  );
+  return <div className="flex flex-col gap-1">{children}</div>;
 };
 
 DialogHeader.displayName = 'DialogHeader';
@@ -200,14 +195,7 @@ interface DialogFooterProps {
 
 const DialogFooter = ({ children, className }: DialogFooterProps) => {
   return (
-    <div
-      className={cn(
-        'flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2 mt-4',
-        className
-      )}
-    >
-      {children}
-    </div>
+    <div className={cn('flex justify-end gap-2', className)}>{children}</div>
   );
 };
 
@@ -220,7 +208,7 @@ const DialogTitle = forwardRef<
 >(({ children, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className="text-lg font-semibold leading-none tracking-tight"
+    className="text-[15px] font-semibold leading-5"
     {...props}
   >
     {children}
@@ -236,7 +224,7 @@ const DialogDescription = forwardRef<
 >(({ children, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className="text-sm text-muted-foreground"
+    className="text-muted-foreground"
     {...props}
   >
     {children}

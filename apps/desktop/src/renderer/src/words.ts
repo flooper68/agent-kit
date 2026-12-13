@@ -1,0 +1,119 @@
+import type {
+  AgentKind,
+  Machine,
+  Model,
+  PermissionLevel,
+  Thread,
+} from '@agent-kit/protocol';
+
+// Words and numbers the way the app writes them.
+
+const AGENTS: Record<AgentKind, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+  fake: 'Fake',
+};
+export const agentName = (kind: AgentKind) => AGENTS[kind];
+
+export const PERMISSIONS: Record<
+  PermissionLevel,
+  { label: string; about: string }
+> = {
+  ask: { label: 'Ask first', about: 'Asks before edits and commands' },
+  edits: { label: 'Edit files', about: 'Edits files, asks before commands' },
+  auto: {
+    label: 'Decide itself',
+    about: 'Asks only when it finds an action risky',
+  },
+  full: { label: 'Full access', about: 'Never asks. It can run any command.' },
+};
+
+export const folderName = (path: string) =>
+  path.split('/').filter(Boolean).at(-1) ?? path;
+
+/** The home folder is `~`, on this machine and on others. */
+export const shortPath = (path: string) =>
+  path.replace(/^(\/Users|\/home)\/[^/]+(?=\/|$)/, '~');
+
+/** Inside the thread's folder the rest of the path is enough. */
+export const pathIn = (folder: string, path: string) =>
+  path.startsWith(`${folder}/`)
+    ? path.slice(folder.length + 1)
+    : shortPath(path);
+
+export const threadFolder = ({
+  ownFolder,
+  folder,
+}: Pick<Thread, 'ownFolder' | 'folder'>) =>
+  ownFolder ? 'No folder' : folderName(folder);
+
+export const firstLine = (text: string) =>
+  text.trim().split('\n')[0]!.replace(/^#+ /, '');
+
+export const capital = (word: string) =>
+  word.charAt(0).toUpperCase() + word.slice(1);
+
+/** `48s`, `2m 14s`, `1h 5m`. */
+export function duration(ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** The largest unit only: `48s`, `2m`, `3h`, `5d`. */
+export function brief(ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h`;
+  if (seconds < 604_800) return `${Math.floor(seconds / 86_400)}d`;
+  return `${Math.floor(seconds / 604_800)}w`;
+}
+export const ago = (time: number, now: number) =>
+  now - time < 60_000 ? 'now' : brief(now - time);
+
+/** The app is in English, but times are written the way of the person's region. */
+const locale = () => globalThis.window?.desktop.locale;
+export const clock = (time: number) =>
+  new Date(time).toLocaleTimeString(locale(), {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+/** `today at 18:00`, `on Sunday at 18:00`. */
+export function dayAndTime(time: number, now = Date.now()) {
+  const day = new Date(time);
+  const days = Math.round(
+    (new Date(time).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) /
+      86_400_000
+  );
+  const name =
+    days === 0
+      ? 'today'
+      : days === 1
+        ? 'tomorrow'
+        : days === -1
+          ? 'yesterday'
+          : `on ${day.toLocaleDateString('en', Math.abs(days) < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'long' })}`;
+  return `${name} at ${clock(time)}`;
+}
+
+export const count = (n: number, one: string, many = `${one}s`) =>
+  `${n} ${n === 1 ? one : many}`;
+
+/** `Claude, Codex and Antigravity` */
+export const listOf = (words: string[]) =>
+  words.length < 2
+    ? (words[0] ?? '')
+    : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+
+export const modelName = (models: Model[], id: string | null) =>
+  id && id !== 'default'
+    ? (models.find((m) => m.id === id)?.name ?? id)
+    : 'Default model';
+
+export const modelsOf = (machine: Machine | null, kind: AgentKind) =>
+  machine?.agents.find((a) => a.kind === kind)?.models ?? [];

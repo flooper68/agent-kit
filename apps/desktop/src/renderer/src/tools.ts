@@ -1,0 +1,165 @@
+import type { Item, ItemContent } from '@agent-kit/protocol';
+import {
+  FilePen,
+  FilePlus,
+  FileText,
+  GitBranch,
+  Globe,
+  Search,
+  Send,
+  SquareTerminal,
+  Wrench,
+  type LucideIcon,
+} from 'lucide-react';
+import { firstLine, pathIn } from './words.ts';
+
+// How a tool call reads as one line. The agents call the same tools differently;
+// the service already gives them Claude's names where they match.
+
+export type ToolContent = Extract<ItemContent, { kind: 'tool' }>;
+type Verbs = [before: string, during: string, after: string];
+
+const RUN: Verbs = ['Run', 'Running', 'Ran'];
+const EDIT: Verbs = ['Edit', 'Editing', 'Edited'];
+const SEARCH: Verbs = ['Search', 'Searching', 'Searched'];
+const FETCH: Verbs = ['Fetch', 'Fetching', 'Fetched'];
+
+const TOOLS: Record<string, { icon: LucideIcon; verbs: Verbs; arg: string[] }> =
+  {
+    Bash: { icon: SquareTerminal, verbs: RUN, arg: ['command'] },
+    Edit: { icon: FilePen, verbs: EDIT, arg: ['file_path'] },
+    MultiEdit: { icon: FilePen, verbs: EDIT, arg: ['file_path'] },
+    NotebookEdit: { icon: FilePen, verbs: EDIT, arg: ['notebook_path'] },
+    Write: {
+      icon: FilePlus,
+      verbs: ['Write', 'Writing', 'Wrote'],
+      arg: ['file_path'],
+    },
+    Read: {
+      icon: FileText,
+      verbs: ['Read', 'Reading', 'Read'],
+      arg: ['file_path'],
+    },
+    Grep: { icon: Search, verbs: SEARCH, arg: ['pattern'] },
+    Glob: { icon: Search, verbs: SEARCH, arg: ['pattern'] },
+    WebSearch: { icon: Search, verbs: SEARCH, arg: ['query'] },
+    ToolSearch: { icon: Search, verbs: SEARCH, arg: ['query'] },
+    WebFetch: { icon: Globe, verbs: FETCH, arg: ['url'] },
+    thread_start: {
+      icon: GitBranch,
+      verbs: ['Start', 'Starting', 'Started'],
+      arg: ['title', 'name', 'message'],
+    },
+    thread_send: {
+      icon: Send,
+      verbs: ['Send to', 'Sending to', 'Sent to'],
+      arg: ['thread'],
+    },
+    thread_read: {
+      icon: FileText,
+      verbs: ['Read thread', 'Reading thread', 'Read thread'],
+      arg: ['thread'],
+    },
+    thread_list: {
+      icon: FileText,
+      verbs: ['List threads', 'Listing threads', 'Listed threads'],
+      arg: [],
+    },
+    thread_stop: {
+      icon: Wrench,
+      verbs: ['Stop thread', 'Stopping thread', 'Stopped thread'],
+      arg: ['thread'],
+    },
+  };
+
+/** `mcp__agent-kit__thread_send` is `thread_send`; tools of other servers keep theirs. */
+export const toolName = (name: string) => name.replace(/^mcp__agent-kit__/, '');
+
+const text = (value: unknown) => (typeof value === 'string' ? value : '');
+
+export function describeTool(
+  { name, input, output }: ToolContent,
+  state: Item['state'],
+  folder: string
+) {
+  const known = TOOLS[toolName(name)];
+  const [before, during, after] = known?.verbs ?? [];
+  const word = name.replace(/^mcp__/, '').replace(/__/g, ' · ');
+  const found = known
+    ? known.arg.map((key) => text(input[key])).find(Boolean)
+    : text(input.description) || Object.values(input).map(text).find(Boolean);
+  const path = /path$/.test(known?.arg[0] ?? '');
+  return {
+    icon: known?.icon ?? Wrench,
+    before: before ?? word,
+    verb: (state === 'open' ? during : after) ?? word,
+    arg: !found
+      ? ''
+      : path
+        ? found
+            .split(', ')
+            .map((p) => pathIn(folder, p))
+            .join(', ')
+        : firstLine(found),
+    note:
+      known?.verbs === SEARCH && state === 'done' ? results(output) : undefined,
+  };
+}
+
+const results = (output = '') => {
+  const said = /^Found (\d+)/.exec(output)?.[1];
+  return said && `${said} ${said === '1' ? 'result' : 'results'}`;
+};
+
+/** What a tool got and gave, for the opened line and for a request. */
+export function toolDetails(
+  name: string,
+  input: Record<string, unknown>,
+  folder: string
+): { title: string; text: string }[] {
+  if (typeof input.old_string === 'string')
+    return [
+      { title: 'Replace', text: input.old_string || '(nothing)' },
+      { title: 'With', text: text(input.new_string) || '(nothing)' },
+    ];
+  if (typeof input.diff === 'string')
+    return [{ title: 'Change', text: input.diff }];
+  if (name === 'Write' && typeof input.content === 'string')
+    return [{ title: 'Content', text: input.content }];
+  const given = Object.entries(input).filter(
+    ([key, value]) =>
+      value !== undefined && !(name === 'Bash' && key === 'description')
+  );
+  const show = (value: unknown) =>
+    typeof value === 'string'
+      ? pathIn(folder, value)
+      : JSON.stringify(value, null, 2);
+  if (!given.length) return [];
+  return [
+    {
+      title: 'Input',
+      text:
+        given.length === 1
+          ? show(given[0]![1])
+          : given.map(([key, value]) => `${key}: ${show(value)}`).join('\n'),
+    },
+  ];
+}
+
+/** The question a request asks: `Run a command?`, `Edit src/list.ts?` */
+export function requestTitle(
+  content: Extract<ItemContent, { kind: 'approval' }>,
+  folder: string
+) {
+  const { tool, input, title } = content;
+  const path = text(input.file_path);
+  if (path && TOOLS[tool]) {
+    const { before, arg } = describeTool(
+      { kind: 'tool', callId: '', name: tool, input },
+      'open',
+      folder
+    );
+    return `${before} ${arg}?`;
+  }
+  return /[?.]$/.test(title) ? title : `${title}?`;
+}

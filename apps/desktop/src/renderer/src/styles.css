@@ -1,19 +1,373 @@
 @import '@agent-kit/ui/styles.css';
 
+/* The parts of the app, with the sizes of the design. Colours are the tokens of
+   packages/ui. Colour means state: amber needs you, red failed, blue is unread
+   or a link, green a machine that is online. */
+
 html,
 body,
 #root {
   height: 100%;
   overflow: hidden;
 }
-
-/* The window has no title bar of its own; these strips move it. */
-.drag {
-  -webkit-app-region: drag;
+body {
+  font-size: 13px;
+  line-height: 18px;
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
 }
-.drag button,
-.drag a,
-.drag input,
-.drag [role='button'] {
-  -webkit-app-region: no-drag;
+svg {
+  flex: none;
+}
+code {
+  font-size: 12px;
+}
+:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -1px;
+}
+textarea:focus-visible,
+input:focus-visible,
+[role^='menu']:focus-visible,
+[role='dialog']:focus-visible,
+.log:focus-visible {
+  outline: none;
+}
+
+@layer components {
+  /* The window has no title bar of its own; these strips move it. */
+  .drag {
+    -webkit-app-region: drag;
+  }
+  .drag button,
+  .drag a,
+  .drag input {
+    -webkit-app-region: no-drag;
+  }
+
+  /* --- controls */
+  .icon-button {
+    @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground;
+  }
+  .icon-button:hover:not(:disabled),
+  .icon-button[data-state='open'] {
+    @apply bg-accent text-foreground;
+  }
+  .button {
+    @apply inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3 font-medium text-primary-foreground;
+  }
+  .button[data-kind='second'] {
+    @apply bg-card text-foreground;
+    box-shadow: inset 0 0 0 1px hsl(var(--border));
+  }
+  .button[data-kind='quiet'] {
+    @apply bg-transparent text-foreground;
+  }
+  .button[data-kind='second']:hover:not(:disabled),
+  .button[data-kind='quiet']:hover:not(:disabled) {
+    @apply bg-accent;
+  }
+  .button[data-kind='danger'] {
+    @apply bg-destructive text-white;
+  }
+  .button[data-small] {
+    @apply h-7 px-2.5;
+  }
+  .button:disabled {
+    opacity: 0.45;
+  }
+  .pick {
+    @apply inline-flex h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-muted-foreground;
+  }
+  .pick b {
+    @apply truncate font-medium text-foreground;
+  }
+  .pick:hover:not(:disabled),
+  .pick[data-state='open'],
+  .pick[data-on] {
+    @apply bg-accent text-foreground;
+  }
+  .pick[data-warn] {
+    @apply text-warning-text;
+  }
+  .pick:disabled,
+  .icon-button:disabled {
+    opacity: 0.5;
+  }
+  .field {
+    @apply flex h-[34px] w-full items-center rounded-lg border bg-background px-2.5 placeholder:text-muted-foreground;
+  }
+  textarea.field {
+    @apply h-auto resize-none py-2 leading-5;
+  }
+  .field:focus {
+    border-color: hsl(var(--ring));
+    box-shadow: 0 0 0 3px hsl(var(--ring) / 0.18);
+  }
+  .field[aria-invalid='true'] {
+    @apply border-destructive;
+  }
+  .card {
+    @apply rounded-[14px] border bg-card;
+  }
+
+  /* --- sidebar */
+  .nav {
+    @apply flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left;
+  }
+  .nav:hover,
+  .nav[aria-current] {
+    @apply bg-accent;
+  }
+  .section {
+    @apply mt-3 flex h-7 w-full items-center gap-1.5 pl-2 pr-1 text-xs font-medium text-muted-foreground;
+  }
+  .row {
+    @apply relative flex min-h-[46px] flex-col rounded-lg px-2 py-1.5;
+  }
+  .row[data-line] {
+    @apply min-h-[30px];
+  }
+  .row:hover {
+    background: hsl(var(--accent) / 0.6);
+  }
+  .row[data-selected] {
+    @apply bg-accent;
+  }
+  /* The whole row opens the thread; its other buttons lie above. */
+  .row-open::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 8px;
+  }
+  .row-open:focus-visible {
+    outline: none;
+  }
+  .row-open:focus-visible::after {
+    box-shadow: inset 0 0 0 2px hsl(var(--ring));
+  }
+  .kids {
+    @apply ml-3 border-l pl-2;
+  }
+  .when {
+    @apply inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground;
+  }
+  .when[data-state='needs_you'] {
+    @apply font-medium text-warning-text;
+  }
+  .when[data-state='failed'] {
+    @apply font-medium text-destructive-text;
+  }
+
+  /* --- conversation */
+  .column {
+    @apply mx-auto w-full max-w-[752px] px-4;
+  }
+  .bubble {
+    @apply max-w-[560px] self-end whitespace-pre-wrap rounded-2xl bg-muted px-3.5 py-[9px];
+    overflow-wrap: anywhere;
+  }
+  .meta {
+    @apply flex items-center gap-1.5 text-xs text-muted-foreground;
+  }
+  .turn-line {
+    @apply mt-1 flex items-center gap-2 border-b pb-2.5 text-[13px] leading-[18px] text-muted-foreground;
+  }
+  .line {
+    @apply flex h-7 w-full items-center gap-2 rounded-md text-left text-[13px] leading-[18px] text-muted-foreground;
+  }
+  button.line:hover,
+  .line[aria-expanded='true'] {
+    @apply text-foreground;
+  }
+  .details {
+    @apply mb-2 ml-[22px] mt-0.5 overflow-hidden rounded-[10px] border bg-code;
+  }
+  .details > div {
+    @apply px-3 py-2;
+  }
+  .details > div + div {
+    @apply border-t;
+  }
+  .details h4 {
+    @apply mb-1 text-xs text-muted-foreground;
+  }
+  .details pre,
+  .command pre,
+  pre.command {
+    @apply whitespace-pre-wrap font-mono text-xs leading-[18px];
+    overflow-wrap: anywhere;
+  }
+  .details pre {
+    max-height: 240px;
+    overflow-y: auto;
+  }
+  .event {
+    @apply flex w-full items-center gap-2.5 rounded-xl border bg-card px-3 py-[9px] text-left text-[13px] leading-[18px];
+  }
+  button.event:hover {
+    background: hsl(var(--muted) / 0.5);
+  }
+  .notice {
+    @apply flex items-center gap-3 text-center text-xs text-muted-foreground;
+  }
+  .notice::before,
+  .notice::after {
+    content: '';
+    height: 1px;
+    flex: 1;
+    background: hsl(var(--border));
+  }
+  .problem {
+    @apply flex gap-2.5 rounded-xl border px-3 py-2.5 text-[13px] leading-[18px];
+    border-color: hsl(var(--destructive) / 0.35);
+    background: hsl(var(--destructive) / 0.06);
+  }
+
+  /* --- above the composer */
+  .banner {
+    @apply flex min-h-10 items-center gap-2.5 rounded-xl border bg-card py-1.5 pl-3 pr-1.5;
+  }
+  .request {
+    @apply flex flex-col gap-2.5 rounded-2xl border bg-card p-3.5 shadow-card;
+  }
+  .command {
+    @apply max-h-[200px] overflow-y-auto rounded-lg bg-code px-3 py-2;
+  }
+  .option {
+    @apply flex w-full items-start gap-2.5 rounded-[10px] border px-2.5 py-2 text-left;
+  }
+  .option:hover:not(:disabled),
+  .option[aria-checked='true'] {
+    background: hsl(var(--muted) / 0.6);
+  }
+  .option[aria-checked='true'] {
+    @apply border-foreground;
+  }
+  .mark {
+    @apply mt-px inline-flex h-4 w-4 shrink-0 items-center justify-center border-muted-foreground;
+    border-width: 1.5px;
+  }
+  [role='radio'] > .mark {
+    border-radius: 50%;
+  }
+  [role='checkbox'] > .mark {
+    border-radius: 4px;
+  }
+  [role='radio'][aria-checked='true'] > .mark {
+    border: 5px solid hsl(var(--primary));
+  }
+  [role='checkbox'][aria-checked='true'] > .mark {
+    @apply border-primary bg-primary text-primary-foreground;
+  }
+  .queue {
+    @apply mx-3 -mb-2 max-h-[100px] overflow-y-auto border border-b-0 py-1;
+    border-radius: 14px 14px 0 0;
+    background: hsl(var(--muted) / 0.6);
+  }
+  .composer {
+    @apply relative z-[1] flex flex-col rounded-[18px] border bg-card shadow-card;
+  }
+  .composer:focus-within {
+    border-color: hsl(var(--ring) / 0.55);
+  }
+  .composer[data-drop] {
+    border-color: hsl(var(--info));
+    box-shadow: 0 0 0 3px hsl(var(--info) / 0.18);
+  }
+  .message-box {
+    @apply block min-h-12 w-full resize-none whitespace-pre-wrap bg-transparent px-4 pb-1 pt-3 text-sm leading-[22px] placeholder:text-muted-foreground;
+    overflow-wrap: break-word;
+  }
+  .round {
+    @apply ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground;
+  }
+  .round:disabled {
+    opacity: 0.3;
+  }
+  .tray {
+    @apply -mt-4 flex items-center gap-0.5 bg-muted px-2 pb-1.5 pt-[22px];
+    border-radius: 0 0 18px 18px;
+  }
+  .chip {
+    @apply rounded-md text-info-text;
+    background: hsl(var(--info) / 0.1);
+    box-shadow: 0 0 0 2px hsl(var(--info) / 0.1);
+  }
+  .menu-box {
+    @apply absolute z-20 rounded-xl bg-popover p-[5px] shadow-pop;
+  }
+  .menu-line {
+    @apply flex min-h-[30px] w-full items-center gap-2 rounded-[7px] px-2 py-[5px] text-left;
+  }
+  .menu-line:hover,
+  .menu-line[aria-selected='true'] {
+    @apply bg-accent;
+  }
+
+  /* --- replies. Stronger than the prose classes of the renderer. */
+  .md {
+    @apply text-sm leading-[22px];
+    text-wrap: pretty;
+  }
+  .md p,
+  .md ul,
+  .md ol,
+  .md blockquote,
+  .md hr,
+  .md > div {
+    margin: 10px 0;
+    line-height: 22px;
+  }
+  .md > :first-child {
+    margin-top: 0;
+  }
+  .md > :last-child {
+    margin-bottom: 0;
+  }
+  .md h1,
+  .md h2,
+  .md h3,
+  .md h4 {
+    margin: 16px 0 10px;
+    font-size: 15px;
+    line-height: 22px;
+  }
+  .md li {
+    margin: 4px 0;
+  }
+  .md li > p {
+    margin: 4px 0;
+  }
+  .md :not(pre) > code {
+    padding: 2px 5px;
+    border-radius: 5px;
+    font-size: 12.5px;
+    font-weight: 400;
+  }
+  .md a {
+    color: hsl(var(--info-text));
+    font-weight: 400;
+  }
+  .md table {
+    margin: 0;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .md th,
+  .md td {
+    padding: 8px 12px 8px 0;
+    border-bottom: 1px solid hsl(var(--border));
+    vertical-align: top;
+  }
+  .md[data-live] > :last-child::after {
+    content: '';
+    display: inline-block;
+    width: 1.5px;
+    height: 17px;
+    margin-left: 2px;
+    vertical-align: -3px;
+    background: hsl(var(--foreground));
+  }
 }

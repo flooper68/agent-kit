@@ -49,7 +49,10 @@ export type ClientState =
 export class Client {
   state: ClientState = 'connecting';
   machine: Machine | null = null;
-  problem: string | null = null;
+  /** When it was last heard of, while it is away. */
+  lastSeen: number | null = null;
+  /** Which side is older, when the two speak different versions. */
+  older: 'service' | 'app' | null = null;
   readonly threads = new Map<string, Thread>();
   /** The thread list, the machine and the connection. */
   readonly changed = new Signal();
@@ -70,6 +73,14 @@ export class Client {
     private renew: () => Promise<Connection | undefined>
   ) {
     void this.connect();
+  }
+
+  /** The service on this computer, and not one reached over the network. */
+  get local() {
+    return this.connection.id === 'local';
+  }
+  get name() {
+    return this.machine?.name ?? (this.local ? 'This Mac' : this.connection.id);
   }
 
   // --- requests
@@ -196,7 +207,7 @@ export class Client {
       }
     } catch (error) {
       const refused = (error as { status?: number }).status === 401;
-      return this.lost(refused ? 'refused' : 'offline', String(error));
+      return this.lost(refused ? 'refused' : 'offline');
     }
     if (this.closed) return;
     const socket = new WebSocket(
@@ -212,11 +223,11 @@ export class Client {
     };
   }
 
-  private lost(state: ClientState, problem?: string) {
+  private lost(state: ClientState) {
     if (this.closed) return;
     this.socket = null;
+    if (this.state === 'online') this.lastSeen = Date.now();
     this.state = state;
-    if (state !== 'mismatch') this.problem = problem ?? null;
     this.changed.bump();
     this.retry ??= setTimeout(() => void this.connect(), this.wait);
     this.wait = Math.min(this.wait * 2, 10_000);
@@ -235,10 +246,7 @@ export class Client {
       case 'hello': {
         if (event.protocol !== PROTOCOL_VERSION) {
           this.state = 'mismatch';
-          this.problem =
-            event.protocol < PROTOCOL_VERSION
-              ? `Update the service on ${event.machine}: it is older than this app.`
-              : `Update this app: it is older than the service on ${event.machine}.`;
+          this.older = event.protocol < PROTOCOL_VERSION ? 'service' : 'app';
           return socket.close();
         }
         if (event.seq < this.seq) {
@@ -250,7 +258,7 @@ export class Client {
         for (const [id, timeline] of this.timelines)
           if (!timeline.loaded) void this.loadItems(id, timeline);
         this.state = 'online';
-        this.problem = null;
+        this.older = null;
         this.wait = 500;
         this.changed.bump();
         return;
