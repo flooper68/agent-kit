@@ -39,6 +39,28 @@ test('resume always targets a stored thread and never the most recent session', 
   assert.ok(nativeArgs('Codex', id).includes(id));
   assert.throws(() => nativeArgs('Codex', '--last'));
 });
+test('Codex validates coding effort and preserves read-only defaults', () => {
+  for (const effort of ['invalid', '', undefined, null])
+    assert.throws(
+      () => nativeArgs('Codex', null, false, { effort }),
+      /Invalid Codex reasoning effort/
+    );
+  const coding = nativeArgs('Codex', null, false, { effort: 'medium' });
+  assert.ok(coding.includes('model_reasoning_effort="medium"'));
+  assert.equal(coding[coding.indexOf('--sandbox') + 1], 'workspace-write');
+  const chat = nativeArgs('Codex', null, true);
+  assert.ok(chat.includes('model_reasoning_effort="low"'));
+  assert.equal(chat[chat.indexOf('--sandbox') + 1], 'read-only');
+  assert.deepEqual(chat.slice(chat.indexOf('--disable'), chat.indexOf('--disable') + 2), [
+    '--disable',
+    'shell_tool',
+  ]);
+});
+test('Codex coding resume uses the explicit session ID', () => {
+  const id = '12345678-4321-1234-1234-123456789012';
+  const args = nativeArgs('Codex', id, false, { effort: 'medium' });
+  assert.deepEqual(args.slice(-3), ['resume', id, '-']);
+});
 test('optional adapters parse synthetic receipts without invoking either provider', () => {
   const id = '12345678-4321-1234-1234-123456789012';
   const a = { body: '' },

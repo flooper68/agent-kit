@@ -106,7 +106,9 @@ export function nativeArgs(harness, session, chat = false, coding) {
       'stream-json',
       ...(session ? ['--conversation', session] : []),
     ];
-  if (harness === 'Codex')
+  if (harness === 'Codex') {
+    if (coding && !['low', 'medium', 'high', 'xhigh'].includes(coding.effort))
+      throw new Error('Invalid Codex reasoning effort');
     return [
       'exec',
       '--ignore-user-config',
@@ -119,12 +121,13 @@ export function nativeArgs(harness, session, chat = false, coding) {
       '-c',
       'web_search="disabled"',
       '-c',
-      'model_reasoning_effort=' + JSON.stringify(coding?.effort || 'low'),
+      'model_reasoning_effort=' + JSON.stringify(coding ? coding.effort : 'low'),
       ...(coding?.model ? ['--model', coding.model] : []),
       '--json',
       ...(session ? ['resume', session] : []),
       '-',
     ];
+  }
   if (harness === 'Claude Code')
     return [
       '-p',
