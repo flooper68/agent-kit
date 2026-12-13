@@ -7,7 +7,8 @@ import {env} from 'cloudflare:workers';
 import {listEnvironments,editEnvironment,InputError,connectors,destinations,testCheckout,models,efforts,type ReviewConfig} from '@agent-kit/features';
 import {signedInOwner,sameOrigin} from '../server/auth';
 import Console from '../layouts/Console.astro';
-if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+const owner=await signedInOwner(Astro.request,env);
+if(!owner)return Astro.redirect('/sign-in');
 let error='',testing='';
 let report:Awaited<ReturnType<typeof testCheckout>> | undefined;
 if(Astro.request.method==='POST'){
@@ -16,7 +17,7 @@ if(Astro.request.method==='POST'){
  try{
    if(form.get('action')==='test'){
      testing=String(form.get('id'));
-     report=await testCheckout(env,testing);
+     report=await testCheckout(env,testing,owner.id);
    }else{
      await editEnvironment(env.DB,form);
      return Astro.redirect('/environments',303);
@@ -46,6 +47,7 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
     <label>GitHub repository<input name="repository" required maxlength="120" value={review?.repository??'flooper68/agent-kit'} /></label>
     <label>Branch, tag or commit<input name="ref" required maxlength="160" value={review?.ref??'main'} /></label>
     <label style="display:block"><input type="checkbox" name="privateRepo" checked={review?.privateRepo} style="display:inline;width:auto;margin-right:8px"/>Use private GitHub access</label>
+    <label>GitHub credential alias for private access<input name="githubProfile" maxlength="31" value={review?.githubProfile||'default'}/></label>
     <label>Model<select aria-label="Model" name="model">{models.map(m=><option value={m} selected={m===(review?.model??models[0])}>{m==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5'}</option>)}</select></label>
     <label>Effort<select aria-label="Effort" name="effort">{efforts.map(e=><option selected={e===(review?.effort??'medium')}>{e}</option>)}</select></label>
     <label>Runtime image<input name="image" value={review?.image||'runner'} maxlength="63" required/></label>
@@ -69,10 +71,8 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
    <div><dt>Egress</dt><dd id="egress"></dd></div>
  </dl><p>Profiles are references to credentials. Publishing a revision does not sign in to a service or start a model.</p>
  <div id="cloud-help" hidden={!cloud}>
-   <h2 class="compact">Connect your subscription</h2>
-   <p>Run <code>claude setup-token</code> locally and sign in with Anthropic. From <code>platform/compute</code> run the command below and paste the token at Wrangler’s private prompt.</p>
-   <pre class="log">../apps/web/node_modules/.bin/wrangler secret put <span id="secret-name">CLAUDE_CODE_OAUTH_TOKEN</span></pre>
-   <p>Private repositories also need a fine-grained <code>GITHUB_READ_TOKEN</code> secret with read-only Contents access to the chosen repository. Public repositories use anonymous checkout by default.</p>
+   <h2 class="compact">Cloud credentials</h2>
+   <p>Manage your Claude and GitHub aliases in <a href="/credentials">Credentials</a>. A new thread can use a different Claude account without changing this revision.</p>
  </div></aside>
  </div>:<>
   {environments.length?<Registry columns={['Environment','Target','Network','Status']}>
@@ -92,7 +92,7 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
         <p>Checked out <code>{report.workspace.sha}</code></p>
         <p>Node {report.workspace.node} · pnpm {report.workspace.pnpm} · {report.workspace.git} · {report.workspace.claude}</p>
         <p>{report.workspace.image} {report.workspace.bun&&'· Bun '+report.workspace.bun} {report.workspace.ffmpeg&&'· FFmpeg '+report.workspace.ffmpeg} {report.workspace.setup&&'· Setup passed'}</p>
-        <p>{report.configured?'Subscription secret present. Access is verified on the first approved turn.':'Subscription secret missing. Open Copy as revision for setup instructions.'}</p>
+        <p>{report.configured?'Subscription secret present. Access is verified on the first approved turn.':'Subscription secret missing. Open Settings → Credentials.'}</p>
       </div>}
     </>:<p>Connectors · {JSON.parse(e.connectors).join(', ')||'None'}</p>}
     <div class="row compact"><a href={'/environments?from='+e.id}>Copy as revision →</a>
@@ -114,8 +114,6 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
    }
    document.getElementById('cloud-help')!.hidden=!cloud;
    if(profile) profile.pattern=cloud?'[a-z][a-z0-9_]{0,30}':'.+';
-   const alias=profile?.value||'default';
-   document.getElementById('secret-name')!.textContent='CLAUDE_CODE_OAUTH_TOKEN'+(alias==='default'?'':'_'+alias.toUpperCase());
    for(const name of ['isolation','ingress','egress'])document.getElementById(name)!.textContent=data[name]||'';
  }
  profile?.addEventListener('input',display);

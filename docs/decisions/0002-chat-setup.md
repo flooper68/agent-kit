@@ -9,7 +9,7 @@ An owner needs to ask an agent to prepare a repository before any repository-spe
 
 ## Decision
 
-Use repository-free Chat as the default. Attach environment tools to approved direct Chat turns. Bind requests to the turn through a private Worker entrypoint or a signed controller. Require separate, removable owner permission for OAuth clients. Keep the model approval path outside MCP.
+Use repository-free Chat as the default. Attach environment tools to approved direct Chat turns. Bind requests to the turn through a private Worker entrypoint or a signed controller. Include environment access in ordinary OAuth consent as described in [0003](0003-credential-bindings.md). Keep the model approval path outside MCP.
 
 Run checkout and setup in a disposable guest. Save the tested SHA, configuration and receipt only if the caller still has authority. Install named Debian packages from the image's configured sources before checkout. Run optional Bash as an unprivileged user without subscription credentials. Use the reviewed deployment process to publish Dockerfile images. Expose a link that opens a new thread with the saved revision.
 

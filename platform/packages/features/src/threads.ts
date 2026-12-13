@@ -1,4 +1,6 @@
+import { OWNER_ID } from './owner';
 export type Thread = {
+  account: string | null;
   checkout_sha: string | null;
   environment_id: string | null;
   role_id: string | null;
@@ -108,7 +110,11 @@ export function eventStmt(
 export async function createThread(
   db: D1Database,
   form: FormData,
-  launch?: { device: string; message?: { key: string; body: string } }
+  launch?: {
+    device: string;
+    message?: { key: string; body: string };
+    user?: string;
+  }
 ) {
   const parent = String(form.get('parent') || '') || null;
   const title = field(form, 'title');
@@ -201,11 +207,19 @@ export async function createThread(
         'This machine does not report the chosen harness or target.'
       );
   }
+  const account = String(form.get('account') || '').trim() || null;
+  if (
+    account &&
+    (!['Chat', 'Cloud sandbox'].includes(target) ||
+      account === 'gateway' ||
+      !/^[a-z][a-z0-9_]{0,30}$/.test(account))
+  )
+    throw new InputError('Choose a valid cloud account alias.');
   const first = launch?.message;
   const insert = db
     .prepare(
-      `INSERT INTO threads(id,parent_id,title,role,harness,target,state,depth,budget,created_at,environment_id,role_id)
-   SELECT ?,?,?,?,?,?,'active',coalesce(t.depth+1,0),?,?,?,? FROM (SELECT 1) LEFT JOIN threads t ON t.id=?
+      `INSERT INTO threads(id,parent_id,title,role,harness,target,state,depth,budget,created_at,environment_id,role_id,credential_user,account)
+   SELECT ?,?,?,?,?,?,'active',coalesce(t.depth+1,0),?,?,?,?,?,? FROM (SELECT 1) LEFT JOIN threads t ON t.id=?
    WHERE ? IS NULL OR (t.depth < 3 AND t.state!='archived' AND t.budget>=?)`
     )
     .bind(
@@ -219,6 +233,8 @@ export async function createThread(
       Date.now(),
       environment,
       revision,
+      launch?.user ?? OWNER_ID,
+      account,
       parent,
       parent,
       budget

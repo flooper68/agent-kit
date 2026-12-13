@@ -21,3 +21,7 @@ The [verification matrix](testing.md) covers these boundaries. Record significan
 ## Chat and environment setup
 
 The [environment tools](../../platform/apps/web/src/server/environment-tools.ts) share validation and the [setup service](../../platform/packages/features/src/setup.ts) across OAuth, controller and private Worker calls. A setup receipt is distinct from a model authorization. See the [proposed decision](../decisions/0002-chat-setup.md) and [operating guide](../../platform/compute/README.md).
+
+## Credential boundary
+
+[Credential references](../../platform/packages/features/src/credentials.ts) are scoped to a user. [Private compute](../../platform/compute/credentials.ts) resolves named bindings at use time. See [decision 0003](../decisions/0003-credential-bindings.md) and the [operating guide](../../platform/compute/README.md#connect-your-claude-subscription).

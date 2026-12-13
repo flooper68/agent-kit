@@ -1267,3 +1267,17 @@
     padding-inline: 12px;
   }
 }
+#workspace .pill[data-status='Expired'] {
+  color: #c33;
+  background: #f4414112;
+}
+#workspace .pill[data-status='Expiring soon'] {
+  color: #9e6206;
+  background: #f7b62121;
+}
+.dark #workspace .pill[data-status='Expired'] {
+  color: #ff9797;
+}
+.dark #workspace .pill[data-status='Expiring soon'] {
+  color: #ffca74;
+}

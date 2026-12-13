@@ -22,6 +22,7 @@ const config = {
 };
 const verified = {
   chat: true,
+  scoped: true,
   configured: true,
   workspace: {
     sha,
@@ -38,6 +39,9 @@ const verified = {
 };
 async function setup(mac = false) {
   const { db, raw } = await testDb();
+  raw.exec(
+    "INSERT INTO user(id,name,email,email_verified) VALUES('owner','Test','owner@example.test',1);INSERT INTO user_credentials VALUES('c','owner','claude','default','AK_OWNER_CLAUDE_BLUE',4102444800000,1,1)"
+  );
   const data = new FormData();
   for (const [key, value] of Object.entries({
     title: 'No repo',

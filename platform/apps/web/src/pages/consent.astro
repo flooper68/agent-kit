@@ -13,6 +13,7 @@ if(!row)return new Response('Unknown client',{status:400});
  <section class="panel login wrap">
   <span class="tag">Agent connection</span><h1>Allow {row.name||client}?</h1>
   <p>This client can list and read threads, queue messages, start threads, draft roles and request delegation. It cannot approve roles, run your Mac, merge code or access provider credentials.</p>
+  <p>It can also run isolated setup scripts using Cloudflare compute, test and publish environments, and manage your credential references, including rotation, expiration and removal. Secret values remain private. Model turns still need approval.</p>
   <p class="compact">Requested scopes · {params.get('scope')}</p>
   <p>Callback · <code>{params.get('redirect_uri')}</code></p>
   <form id="decision" method="post"><button name="decision" value="yes">Allow</button><button name="decision" value="no" class="quiet compact">Decline</button></form>

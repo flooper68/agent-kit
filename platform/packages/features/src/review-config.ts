@@ -7,6 +7,7 @@ export type ReviewConfig = {
   setup?: string;
   repository: string;
   privateRepo: boolean;
+  githubProfile?: string;
   ref: string;
   model: string;
   effort: string;
@@ -30,6 +31,11 @@ export function validReview(c: ReviewConfig) {
         c.setup.length <= 4000 &&
         !c.setup.includes('\0'))) &&
     typeof c.privateRepo === 'boolean' &&
+    (c.githubProfile === undefined ||
+      (c.privateRepo &&
+        typeof c.githubProfile === 'string' &&
+        c.githubProfile !== 'gateway' &&
+        /^[a-z][a-z0-9_]{0,30}$/.test(c.githubProfile))) &&
     typeof c.repository === 'string' &&
     typeof c.ref === 'string' &&
     /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_][a-zA-Z0-9._-]{0,99}$/.test(

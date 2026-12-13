@@ -3,6 +3,8 @@ import {
   assertSetupAccess,
   prepareEnvironment,
   listEnvironments,
+  slots,
+  listCredentials,
   models,
   efforts,
   InputError,
@@ -11,6 +13,11 @@ import {
 } from '@agent-kit/features';
 
 const tools = {
+  list_credentials: {
+    description:
+      'List your credential aliases, expiry and status. No values are returned. Use aliases when choosing an account.',
+    schema: z.strictObject({}),
+  },
   list_environments: {
     description:
       'List active cloud revisions, installed runtimes and available credential bindings. No secrets.',
@@ -27,6 +34,14 @@ const tools = {
         .max(160)
         .describe('GitHub owner/repository'),
       ref: z.string().trim().min(1).max(160).default('main'),
+      githubProfile: z
+        .string()
+        .regex(/^[a-z][a-z0-9_]{0,30}$/)
+        .refine((alias) => alias !== 'gateway')
+        .optional()
+        .describe(
+          'For private checkouts, choose a linked GitHub alias. Defaults to default.'
+        ),
       privateRepo: z
         .boolean()
         .default(false)
@@ -75,7 +90,21 @@ export async function environmentCall(
   name: string,
   input: unknown
 ) {
-  await assertSetupAccess(env, caller);
+  const user = await assertSetupAccess(env, caller);
+  if (name === 'list_credentials') {
+    const rows = await listCredentials(env.DB, user);
+    return rows.map(
+      ({ id, provider, alias, expires_at, status, version, slot }) => ({
+        id,
+        provider,
+        alias,
+        expiresAt: new Date(expires_at).toISOString(),
+        status,
+        version,
+        ...('consent' in caller ? { slot } : {}),
+      })
+    );
+  }
   if (name === 'create_environment') {
     const parsed = tools.create_environment.schema.safeParse(input);
     if (!parsed.success)
@@ -97,9 +126,23 @@ export async function environmentCall(
     const response = await env.COMPUTE?.fetch('https://internal/images', {
       method: 'POST',
     });
-    const runtime = response?.ok ? await response.json() : null;
+    const runtime = response?.ok
+      ? await response.json<{ images: string[] }>()
+      : null;
+    const available = await slots(env, user).catch(() => []);
+    const accounts = (await listCredentials(env.DB, user)).filter(
+      (c) => c.status !== 'Expired' && available.some((b) => b.slot === c.slot)
+    );
     return {
-      runtime,
+      runtime: runtime
+        ? {
+            images: runtime.images,
+            githubRead: accounts.some((c) => c.provider === 'github'),
+            defaultSubscription: accounts.some(
+              (c) => c.provider === 'claude' && c.alias === 'default'
+            ),
+          }
+        : null,
       environments: profiles.map((e) => {
         const { repository, ref, model, effort, image } = JSON.parse(e.review!);
         return {
