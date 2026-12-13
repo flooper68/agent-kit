@@ -107,7 +107,7 @@ const ChatCard = ({
               {chat.agentName}
             </span>
           )}
-          <DropdownMenu>
+          {onDelete && <DropdownMenu>
             <DropdownMenu.Trigger asChild>
               <button
                 type="button"
@@ -130,7 +130,7 @@ const ChatCard = ({
                 Delete
               </DropdownMenu.Item>
             </DropdownMenu.Content>
-          </DropdownMenu>
+          </DropdownMenu>}
         </div>
       </div>
     </div>
@@ -182,7 +182,7 @@ export const RecentChats = forwardRef<HTMLDivElement, RecentChatsProps>(
                 key={chat.id}
                 chat={chat}
                 onClick={() => onChatClick?.(chat)}
-                onDelete={() => onDeleteClick?.(chat)}
+                onDelete={onDeleteClick ? () => onDeleteClick(chat) : undefined}
               />
             ))}
           </div>
