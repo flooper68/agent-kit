@@ -56,5 +56,16 @@ for (const page of [
 
 await check('/api/artifacts', 401);
 await check('/mcp', 401);
+assert.equal(
+  (
+    await fetch(new URL('/api/cli', origin), {
+      method: 'POST',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(15000),
+    })
+  ).status,
+  401
+);
+console.log('401 POST /api/cli');
 await check('/.well-known/oauth-protected-resource/mcp', 200);
 await check('/.well-known/oauth-authorization-server/api/auth', 200);

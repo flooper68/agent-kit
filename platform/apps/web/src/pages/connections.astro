@@ -3,21 +3,54 @@ import ConnectionTabs from '../components/ConnectionTabs.astro';
 import Icon from '../components/Icon.astro';
 import {env} from 'cloudflare:workers';
 import {signedInOwner,sameOrigin} from '../server/auth';
+import {issueKey,revokeKey,InputError} from '@agent-kit/features';
+import {disconnect} from '../server/client-auth';
 import Console from '../layouts/Console.astro';
 const owner=await signedInOwner(Astro.request,env);
 if(!owner)return Astro.redirect('/sign-in');
+let created='',error='';
 if(Astro.request.method==='POST'){
  if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
  const form=await Astro.request.formData();
- const client=String(form.get('client')??'');
- if(form.get('action')!=='disconnect')return new Response(null,{status:400});
- await env.DB.batch(['oauth_access_token','oauth_refresh_token','oauth_consent'].map(table=>env.DB.prepare('DELETE FROM '+table+' WHERE user_id=? AND client_id=?').bind(owner.id,client)));
- return Astro.redirect('/connections',303);
+ const action=form.get('action');
+ if(action==='create-key'){
+   try{
+    created=await issueKey(env.DB,owner.id,String(form.get('name')??''),Number(form.get('days')));
+   }catch(e){if(!(e instanceof InputError))throw e;error=e.message;Astro.response.status=400}
+ }else{
+   if(action==='revoke-key')await revokeKey(env.DB,owner.id,String(form.get('id')??''));
+   else if(action==='disconnect')await disconnect(owner.id,String(form.get('client')??''));
+   else return new Response(null,{status:400});
+   return Astro.redirect('/connections',303);
+ }
 }
+const keys=(await env.DB.prepare('SELECT id,name,expires_at FROM cli_keys WHERE user_id=? ORDER BY created_at DESC').bind(owner.id).all<{id:string;name:string;expires_at:number}>()).results;
 const clients=(await env.DB.prepare('SELECT DISTINCT c.client_id,c.name FROM oauth_consent g JOIN oauth_client c ON c.client_id=g.client_id WHERE g.user_id=?').bind(owner.id).all<{client_id:string;name:string}>()).results;
 ---
 <Console title="Connections" owner>
  <ConnectionTabs/>
+ <section class="panel feed">
+  <div class="form-heading"><span class="case-icon"><Icon name="Terminal"/></span><h2>Agent Kit CLI</h2></div>
+  <p>Run <code>bun run ak login</code> from the repository to connect through your browser. For automation, create a key and store it as <code>AK_API_KEY</code> in your secret manager.</p>
+  <p>Keys grant all client actions, including reading threads, queuing messages, running setup on paid compute and managing credential links. They cannot approve model runs or read provider values. Keys survive sign-out.</p>
+  {error&&<p role="alert" class="error">{error}</p>}
+  {created&&<div class="notice"><label>Copy this key now. It appears only once.<input id="issued-key" readonly autocomplete="off" value={created}/></label>
+   <a class="btn quiet" href="/connections">Done</a></div>}
+  {!created&&<form method="post">
+   <label>Key name<input name="name" required maxlength="60" placeholder="Build machine"/></label>
+   <label>Lifetime in days (1–90)<input name="days" type="number" min="1" max="90" value="30" required/></label>
+   <button name="action" value="create-key">Create API key</button>
+  </form>}
+  {keys.map(k=><form method="post" class="row note"><span class="wrap">{k.name}<br/><small>{k.expires_at<=Date.now()?'Expired':k.expires_at-Date.now()<=604800000?'Expiring soon':'Expires'} · {new Date(k.expires_at).toISOString().slice(0,16).replace('T',' ')} UTC</small></span>
+   <input type="hidden" name="id" value={k.id}/>
+   <button class="quiet" data-confirm="Revoke this API key immediately?" name="action" value="revoke-key">Revoke</button>
+  </form>)}
+ </section>
+ <script>
+  const key=document.querySelector<HTMLInputElement>('#issued-key');
+  key?.addEventListener('focus',()=>key.select());
+  window.addEventListener('pagehide',()=>key?.remove());
+ </script>
  <div class="panel">
   <div class="form-heading"><span class="case-icon"><Icon name="Terminal"/></span><h2>Connect an MCP client</h2></div>
   <p>Streamable HTTP with OAuth</p><pre class="log">{env.APP_URL}/mcp</pre>

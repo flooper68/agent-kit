@@ -4,6 +4,8 @@
 
 ### Added
 
+- Run the [management CLI](platform/cli/README.md) with browser OAuth or expiring Agent Kit keys from Settings → Connections. It shares the MCP action catalogue and uses a JSON endpoint. Apply migration 0020 before deploying web.
+
 - Choose a Claude account per cloud thread. [Credentials](platform/compute/README.md#connect-your-claude-subscription) manages private Claude and GitHub bindings, expiration reminders and bulk rotation or removal through Settings and MCP. Apply migration 0019 and explicitly link existing bindings before use.
 - Open a repository-free Chat and ask an agent to [prepare a Cloudflare workspace](platform/compute/README.md#start-with-chat). A verified checkout creates a reusable revision and a Start thread action. Apply migration 0018 and deploy the web entrypoint before compute.
 - Record captioned [walkthrough videos](docs/guides/how-to-record-walkthrough-videos.md) with an isolated owner simulator, camera movements, soundtrack and export checks.

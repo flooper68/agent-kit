@@ -7,6 +7,7 @@
     "apps/*"
   ],
   "scripts": {
+    "ak": "node platform/cli/ak.mjs",
     "film:serve": "node apps/web/media/film/simulator.mjs",
     "film:rehearse": "playwright test -c apps/web/media/film/playwright.config.ts",
     "film:record": "E2E_RECORD=1 bun run film:rehearse",

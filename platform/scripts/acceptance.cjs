@@ -12,20 +12,23 @@ const { chromium } = require('playwright'),
     await p.goto(url + '/app');
     assert.equal(new URL(p.url()).pathname, '/sign-in');
     await p.screenshot({ path: 'tmp/p-signin.png' });
-    await p.getByLabel('Email address').fill('owner@example.test');
-    await p.getByRole('button', { name: /Email me a code/ }).click();
-    await p.getByLabel('Sign-in code').waitFor();
-    const folder = film
-      ? fs.readFileSync('apps/web/tmp/film-mail-' + process.argv[2], 'utf8')
-      : 'platform/apps/web/dist/server/.wrangler/tmp/email';
-    const mail = fs
-      .readdirSync(folder, { recursive: true })
-      .filter((x) => x.endsWith('.txt'))
-      .map((x) => folder + '/' + x)
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
-    const value = fs.readFileSync(mail, 'utf8').match(/\b\d{8}\b/)[0];
-    await p.getByLabel('Sign-in code').fill(value);
-    await p.getByRole('button', { name: /Open console/ }).click();
+    const signInFixture = async () => {
+      await p.getByLabel('Email address').fill('owner@example.test');
+      await p.getByRole('button', { name: /Email me a code/ }).click();
+      await p.getByLabel('Sign-in code').waitFor();
+      const folder = film
+        ? fs.readFileSync('apps/web/tmp/film-mail-' + process.argv[2], 'utf8')
+        : 'platform/apps/web/dist/server/.wrangler/tmp/email';
+      const mail = fs
+        .readdirSync(folder, { recursive: true })
+        .filter((x) => x.endsWith('.txt'))
+        .map((x) => folder + '/' + x)
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+      const value = fs.readFileSync(mail, 'utf8').match(/\b\d{8}\b/)[0];
+      await p.getByLabel('Sign-in code').fill(value);
+      await p.getByRole('button', { name: /Open console/ }).click();
+    };
+    await signInFixture();
     await p.waitForURL(url + '/app');
     console.log('Local owner verified', new URL(p.url()).pathname);
 
@@ -513,6 +516,18 @@ const { chromium } = require('playwright'),
       console.log(
         'MCP grant, discovery, PKCE, tool call and disconnect passed'
       );
+      if (film) {
+        const raw = await list.text();
+        const catalog = JSON.parse(
+          raw.startsWith('{') ? raw : raw.split('data:').at(-1).trim()
+        );
+        await require('./cli-acceptance.cjs')(
+          p,
+          url,
+          catalog.result.tools,
+          signInFixture
+        );
+      }
     }
     await p.getByRole('button', { name: 'Back to app', exact: true }).click();
     await p.getByRole('button', { name: 'Profile menu', exact: true }).click();
@@ -520,7 +535,13 @@ const { chromium } = require('playwright'),
     await p.getByLabel('Email address').waitFor();
     console.log('Done');
   } catch (e) {
-    if (film && new URL(p.url()).pathname !== '/sign-in')
+    if (
+      film &&
+      new URL(p.url()).origin === url &&
+      !['/connections', '/consent', '/sign-in'].includes(
+        new URL(p.url()).pathname
+      )
+    )
       await p.screenshot({ path: 'tmp/chat-failure.png' });
     throw e;
   } finally {

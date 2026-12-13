@@ -1,3 +1,4 @@
+import { issueKey, keyCaller, revokeKey } from './cli-keys';
 import { test, expect } from 'bun:test';
 import { testDb } from './test-db';
 import { approveReview, processReview } from './cloud';
@@ -233,5 +234,51 @@ test('a checkout test of a moving revision never offers a pinned start link', as
     'start',
     env.APP_URL + '/app?cloud=' + pinned.id
   );
+  raw.close();
+});
+
+test('CLI access requires an unexpired key for the verified owner', async () => {
+  const { db, raw } = await setup();
+  await expect(issueKey(db, 'owner', 'automation', 0)).rejects.toThrow(
+    InputError
+  );
+  const key = await issueKey(db, 'owner', 'automation', 30);
+  await expect(issueKey(db, 'owner', 'automation', 30)).rejects.toThrow(
+    InputError
+  );
+  expect(
+    JSON.stringify(raw.query('SELECT * FROM cli_keys').all())
+  ).not.toContain(key);
+  expect(await keyCaller(db, 'ak_invalid')).toBeNull();
+  const caller = (await keyCaller(db, key))!;
+  expect(caller.user).toBe('owner');
+  await revokeKey(db, 'other', caller.apiKeyId);
+  expect(await keyCaller(db, key)).toEqual(caller);
+  raw.exec('UPDATE user SET banned=1');
+  expect(await keyCaller(db, key)).toBeNull();
+  raw.exec(
+    'UPDATE user SET banned=0;UPDATE cli_keys SET created_at=1,expires_at=2'
+  );
+  expect(await keyCaller(db, key)).toBeNull();
+  raw.close();
+});
+
+test('revoking a CLI key while testing a checkout prevents publication', async () => {
+  const { db, raw, env } = await setup();
+  const key = await issueKey(db, 'owner', 'build', 1);
+  const caller = (await keyCaller(db, key))!;
+  await expect(
+    assertSetupAccess(env, { ...caller, user: 'other' })
+  ).rejects.toThrow(InputError);
+  const fetch = env.COMPUTE.fetch;
+  env.COMPUTE.fetch = async (url, init) => {
+    await revokeKey(db, 'owner', caller.apiKeyId);
+    return fetch(url, init);
+  };
+  await expect(prepareEnvironment(env, caller, config)).rejects.toThrow(
+    'revoked'
+  );
+  expect(await keyCaller(db, key)).toBeNull();
+  expect(raw.query('SELECT id FROM environments').all()).toHaveLength(0);
   raw.close();
 });
