@@ -54,6 +54,7 @@ export default tseslint.config(
       '**/.wrangler/**',
       '**/tmp/**',
       '**/node_modules/**',
+      'apps/service/src/adapters/codex/protocol/**',
       '**/storybook-static/**',
     ],
   },

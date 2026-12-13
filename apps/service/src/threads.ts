@@ -582,18 +582,17 @@ export function createThreads(deps: Deps) {
       session &&
       !t.stoppedBy
     ) {
-      await session.send(
-        {
-          text,
-          images: content.attachments.map((a) => ({
-            path: filePath(a.id),
-            mimeType: a.mimeType,
-          })),
-        },
-        'steer'
-      );
-      addItem(t, { ...content, steered: true }, 'done');
-      return 'steered';
+      const images = content.attachments.map((a) => ({
+        path: filePath(a.id),
+        mimeType: a.mimeType,
+      }));
+      try {
+        await session.send({ text, images }, 'steer');
+        addItem(t, { ...content, steered: true }, 'done');
+        return 'steered';
+      } catch {
+        // The turn just ended, or cannot be steered: it becomes the next one.
+      }
     }
     const queued = db.itemsIn(id, 'queued');
     const item: Item = {

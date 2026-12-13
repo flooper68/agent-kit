@@ -1,0 +1,91 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type { AgentEvent } from '../types.ts';
+import { createCodexMapper, plainCommand, toLimit, toUsage } from './map.ts';
+import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
+import type { Incoming } from './rpc.ts';
+
+// Recorded with codex-cli 0.177.4. See scripts/fixture.ts.
+const replay = (name: string, parentCall?: string) => {
+  const lines = readFileSync(
+    new URL(`../../../fixtures/codex/${name}.jsonl`, import.meta.url),
+    'utf8'
+  );
+  const map = createCodexMapper();
+  return lines
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as Incoming)
+    .filter((m) => m.id === undefined)
+    .flatMap((m) => map(m.method, m.params, parentCall));
+};
+const of = <T extends AgentEvent['type']>(events: AgentEvent[], type: T) =>
+  events.filter((e): e is Extract<AgentEvent, { type: T }> => e.type === type);
+
+describe('Codex notifications', () => {
+  it('maps commands, declined ones too, and the text between them', () => {
+    const events = replay('ask');
+    expect(of(events, 'tool_started').map((e) => e.input.command)).toEqual([
+      "rg --files --hidden -g AGENTS.md -g hello.txt -g ok.txt -g '!.git'",
+      "printf 'hi\\n' > hello.txt",
+      "node -e 'console.log(1+1)' && echo DENY-me",
+      'touch ok.txt',
+    ]);
+    expect(of(events, 'tool_ended').map((e) => e.isError)).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+    const streamed = of(events, 'text_delta')
+      .map((e) => e.text)
+      .join('');
+    const whole = of(events, 'text_ended').map((e) => e.text);
+    expect(whole).toHaveLength(2);
+    expect(streamed).toBe(whole.join(''));
+    expect(events.at(-1)).toEqual({ type: 'turn_ended', outcome: 'completed' });
+  });
+
+  it('maps a file change with its difference', () => {
+    const events = replay('edits');
+    const edit = of(events, 'tool_started').find((e) => e.name === 'Edit')!;
+    expect(edit.input.file_path).toMatch(/^\/tmp\/work/);
+    expect(edit.input.diff).toContain('@@ -1 +1 @@\n-a\n+b');
+    expect(of(events, 'usage').at(-1)!.usage.total).toBe(828_400);
+  });
+
+  it('ends a stopped turn as interrupted', () => {
+    expect(replay('stop').at(-1)).toEqual({
+      type: 'turn_ended',
+      outcome: 'interrupted',
+    });
+  });
+
+  it('marks what a helper does, and ignores its turn and its context', () => {
+    const events = replay('ask', 'call-1');
+    expect(of(events, 'turn_ended')).toEqual([]);
+    expect(of(events, 'usage')).toEqual([]);
+    for (const e of of(events, 'tool_started'))
+      expect(e.parentCall).toBe('call-1');
+  });
+});
+
+it('reads a command out of its shell', () => {
+  expect(plainCommand("/bin/zsh -lc 'ls -la'")).toBe('ls -la');
+  expect(plainCommand('/bin/bash -lc "echo \\"$HOME\\""')).toBe('echo "$HOME"');
+  expect(plainCommand('/bin/zsh -lc ls')).toBe('ls');
+  expect(plainCommand('git status')).toBe('git status');
+});
+
+it('names the window that is used up', () => {
+  const limits = {
+    primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: 10 },
+    secondary: { usedPercent: 100, windowDurationMins: 10_080, resetsAt: 20 },
+  } as RateLimitSnapshot;
+  expect(toLimit(limits, 'No more.')).toEqual({
+    text: 'No more.',
+    resetsAt: 20_000,
+  });
+  expect(toLimit(null, 'No more.').resetsAt).toBeNull();
+  expect(toUsage({ modelContextWindow: null } as never)).toBeNull();
+});
