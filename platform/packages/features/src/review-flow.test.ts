@@ -41,7 +41,7 @@ async function fixture(limit = 3) {
     environment: workspace,
     name: 'Native',
     repository,
-    profile: 'default',
+    profile: 'mac-profile',
     model: '',
     effort: 'medium',
   });

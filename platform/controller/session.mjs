@@ -154,7 +154,7 @@ export function nativeArgs(harness, session, chat = false, coding) {
 }
 
 export function profileFor(dir, name = 'default') {
-  if (!/^[a-z][a-z0-9_-]{0,30}$/.test(name))
+  if (name === 'gateway' || !/^[a-z][a-z0-9_-]{0,30}$/.test(name))
     throw new Error('Invalid local provider alias.');
   const home = join(dir, 'providers', name);
   return {
