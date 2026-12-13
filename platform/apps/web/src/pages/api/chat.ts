@@ -111,6 +111,10 @@ export const GET: APIRoute = async ({ request, url }) => {
       }>(),
   ]);
   const counts = new Map(usage.results.map((u) => [u.id, u]));
+  // Pre-0022 tabs still read a numeric ceiling when opening details and child drafts.
+  // Remove this response shim when the old console has aged out.
+  const legacyFields =
+    url.searchParams.get('workspace') === '1' ? { budget: 1_000_000 } : {};
   return Response.json({
     owner: owner.name,
     credentials: (await listCredentials(db, owner.id)).map(
@@ -123,7 +127,11 @@ export const GET: APIRoute = async ({ request, url }) => {
       })
     ),
     logs: Object.fromEntries(logs),
-    threads: threads.map((t) => ({ ...t, ...counts.get(t.id) })),
+    threads: threads.map((t) => ({
+      ...t,
+      ...counts.get(t.id),
+      ...legacyFields,
+    })),
     devices: hosts
       .filter((h) => !h.revoked)
       .map((h) => ({
@@ -140,8 +148,8 @@ export const GET: APIRoute = async ({ request, url }) => {
         id: r.id,
         name: r.name,
         revision: r.revision,
+        ...legacyFields,
         harness: r.harness,
-        budget: r.budget,
         environment: r.environment,
         children: JSON.parse(r.children),
       })),
@@ -222,7 +230,6 @@ export const POST: APIRoute = async ({ request }) => {
       // Keep older quick-chat tabs working during a release.
       if (!body) throw new InputError('Enter a message.');
       data.set('role', 'Developer');
-      data.set('budget', '40000');
       data.set(
         'target',
         data.get('harness') === 'Manual' ? 'Owner inbox' : 'Mac controller'

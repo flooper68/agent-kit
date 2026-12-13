@@ -37,3 +37,9 @@ Existing Claude aliases remain provider accounts. Assign legacy GitHub links exp
 Run `bun run smoke` from `platform/` for public verification. Follow the authenticated checks in the platform guide when available. Model turns require separate approval. On failure pause further rollout, record the affected version and follow [rollback guidance](../../platform/README.md#rollback) within authorization.
 
 For an authorized release record, append the UTC time, full Git SHA, PR, web and compute version IDs, migration identifiers, smoke and authenticated results, open risks and rollback target to [Brain](brain.md). Distinguish partial releases, failed checks and unchanged services. Update the handoff if status changed. Dry runs belong in the brief.
+
+## Compact console upgrade
+
+After migration 0021, check a backup of D1 and rehearse [0022](../../platform/packages/features/migrations/0022_simplify.sql) against isolated data. Apply it immediately before the web rollout. It disables the mission transitions and token ceilings, preserves the single active turn per controller and copies schedules with their delivery keys. Review any existing integration that depended on an automatic cutoff. Recreate desired webhook subscriptions with the generic event format in the [platform guide](../../platform/README.md).
+
+The old UI assumes removed triggers and enforcement still exist. A Worker rollback alone cannot restore those behaviors. Prefer a forward fix or coordinate a compatible database recovery with reconciliation of work received since the backup.

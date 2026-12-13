@@ -1,3 +1,5 @@
+import { go } from './navigation';
+import { Choice } from './Choice';
 import {
   memo,
   useEffect,
@@ -84,16 +86,15 @@ function Pick({
   return (
     <label title={label + ' · ' + text} className="ak-picker pick">
       {icon}
-      <span>{text}</span>
-      {!disabled && <ChevronDown />}
-      <select
+      <Choice
+        display={text}
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
       >
         {children}
-      </select>
+      </Choice>
     </label>
   );
 }
@@ -176,8 +177,6 @@ function Messages({
               )}
               {mine ? (
                 <div className="bubble">{m.body}</div>
-              ) : t.harness === 'Local fixture' ? (
-                <pre className="receipt">{m.body}</pre>
               ) : (
                 <MessageBody text={m.body} />
               )}
@@ -248,7 +247,7 @@ function Messages({
                           Check credentials
                         </a>{' '}
                         <button
-                          disabled={!!live || t.spent >= t.budget}
+                          disabled={!!live}
                           onClick={() => act('retry-cloud', m.id)}
                         >
                           Retry message
@@ -359,6 +358,9 @@ function Details({
   const delegates = data.revisions.filter((r) =>
     revision?.children.includes(r.id)
   );
+  const [requestKey] = useState(() => crypto.randomUUID());
+  const [requestError, requestFailed] = useState('');
+  const [requesting, setRequesting] = useState(false);
   const [machine, setMachine] = useState(t.controller || '');
   const closed = t.state === 'archived';
   return (
@@ -378,10 +380,7 @@ function Details({
             ...(['Chat', 'Cloud sandbox'].includes(t.target)
               ? [['Account', t.account || 'default']]
               : []),
-            [
-              'Tokens',
-              t.spent.toLocaleString() + ' / ' + t.budget.toLocaleString(),
-            ],
+            ['Tokens', t.spent.toLocaleString()],
           ].map(([k, v]) => (
             <div key={k}>
               <dt>{k}</dt>
@@ -389,8 +388,7 @@ function Details({
             </div>
           ))}
         </dl>
-        <progress aria-label="Tokens used" value={t.spent} max={t.budget} />
-        <small>Soft target including child threads</small>
+
         {profile && (
           <p>
             {profile.name} · v{profile.revision} ·{' '}
@@ -416,10 +414,9 @@ function Details({
         {t.target !== 'Chat' &&
           t.target !== 'Cloud sandbox' &&
           t.target !== 'Owner inbox' &&
-          !closed &&
-          t.harness !== 'Local fixture' && (
+          !closed && (
             <div className="assign">
-              <select
+              <Choice
                 aria-label="Assigned machine"
                 value={machine}
                 onChange={(e) => setMachine(e.target.value)}
@@ -437,7 +434,7 @@ function Details({
                       {d.name}
                     </option>
                   ))}
-              </select>
+              </Choice>
               <button
                 disabled={!machine || machine === t.controller || !!t.running}
                 onClick={() => act('assign', '', machine)}
@@ -474,18 +471,51 @@ function Details({
         {delegates.length > 0 && !closed && (
           <details>
             <summary>Propose a child task</summary>
-            <form method="post" action="/roles">
+            <form
+              method="post"
+              action="/roles"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (requesting) return;
+                const form = e.currentTarget;
+                const body = new URLSearchParams();
+                new FormData(form).forEach((value, key) =>
+                  body.append(key, String(value))
+                );
+                body.set('action', 'request');
+                setRequesting(true);
+                requestFailed('');
+                try {
+                  const response = await fetch('/roles', {
+                    method: 'POST',
+                    body,
+                  });
+                  if (new URL(response.url).pathname === '/sign-in') {
+                    location.assign('/sign-in');
+                    return;
+                  }
+                  if (!response.ok) throw Error();
+                  if (form.isConnected) go('/roles#decisions');
+                } catch {
+                  requestFailed(
+                    'Unable to request a decision. Check the task and role, then retry.'
+                  );
+                } finally {
+                  setRequesting(false);
+                }
+              }}
+            >
               <input type="hidden" name="id" value={t.id} />
-              <input type="hidden" name="key" value={crypto.randomUUID()} />
+              <input type="hidden" name="key" value={requestKey} />
               <label>
                 Worker
-                <select name="role">
+                <Choice aria-label="Role" name="role">
                   {delegates.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.name} v{r.revision}
                     </option>
                   ))}
-                </select>
+                </Choice>
               </label>
               <label>
                 Task title
@@ -495,7 +525,8 @@ function Details({
                 Assignment
                 <textarea name="task" required maxLength={2000} />
               </label>
-              <button name="action" value="request">
+              {requestError && <p role="alert">{requestError}</p>}
+              <button disabled={requesting} name="action" value="request">
                 Request decision
               </button>
             </form>
@@ -574,7 +605,7 @@ export function Pane(props: Props) {
       layoutMenu(false);
     }
     const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !document.querySelector('[role=listbox]')) {
         inspect(false);
         layoutMenu(false);
       }
@@ -619,8 +650,7 @@ export function Pane(props: Props) {
     return () => clearTimeout(timer);
   }, []);
   const pending = spec.id && (!t || !log);
-  const readonly =
-    t && (t.state === 'archived' || t.harness === 'Local fixture');
+  const readonly = t && t.state === 'archived';
   return (
     <section
       className="ak-pane"
@@ -723,13 +753,9 @@ export function Pane(props: Props) {
           {t && log && <Messages thread={t} {...{ log, inbox, act, choose }} />}
           {readonly ? (
             <div className="readonly-note">
-              {t.state === 'archived' ? (
-                <button onClick={() => act('active')}>
-                  Reopen archived thread
-                </button>
-              ) : (
-                <a href="/cases">Read-only test · Open cases ↗</a>
-              )}
+              <button onClick={() => act('active')}>
+                Reopen archived thread
+              </button>
             </div>
           ) : (
             <Composer
@@ -755,7 +781,6 @@ type Setup = {
   revision: string;
   environment: string;
   title: string;
-  budget: string;
 };
 function Composer({
   spec,
@@ -797,11 +822,16 @@ function Composer({
   useEffect(() => {
     if (!advanced) return;
     const dismiss = (e: PointerEvent) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest('[role=listbox], [data-radix-popper-content-wrapper]')
+      )
+        return;
       if (e.target instanceof Node && !areaRef.current?.contains(e.target))
         more(false);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !document.querySelector('[role=listbox]')) {
         more(false);
         add.current?.focus();
       }
@@ -836,7 +866,6 @@ function Composer({
         revision: '',
         environment: spec.cloud,
         title: '',
-        budget: '40000',
       };
     if (!spec.parent && !spec.revision && !spec.advanced)
       return {
@@ -847,7 +876,6 @@ function Composer({
         revision: '',
         environment: '',
         title: '',
-        budget: '40000',
       };
     const host = devices.find((d) => d.id === parent?.controller) || devices[0];
     const chosen = revisions.find((r) => r.id === spec.revision);
@@ -863,7 +891,6 @@ function Composer({
       revision: spec.revision || '',
       environment: '',
       title: '',
-      budget: String(parent ? Math.min(parent.budget, 10000) : 40000),
     };
   });
   const [key, rekey] = useState(
@@ -939,15 +966,10 @@ function Composer({
       supports(d, harness) &&
       (target !== 'SSH host' || d.features.includes('SSH host'))
   );
-  const limit = Math.min(
-    parent?.budget || 1000000,
-    revision?.budget || 1000000
-  );
-  const max = Math.min(limit, Number(setup.budget));
+
   const live = log?.turns.find((v) => v.state === 'claimed');
   const destinations = threads.filter(
-    (r) =>
-      r.id !== t?.id && r.state !== 'archived' && r.harness !== 'Local fixture'
+    (r) => r.id !== t?.id && r.state !== 'archived'
   );
   const to = destinations.find((r) => r.id === recipient);
   function update(text: string) {
@@ -1020,13 +1042,7 @@ function Composer({
             supports(d, h) &&
             (value.target !== 'SSH host' || d.features.includes('SSH host'))
         )?.id || '';
-    value.budget = String(
-      Math.min(
-        Number(value.budget || 0),
-        parent?.budget || 1000000,
-        rev?.budget || 1000000
-      ) || ''
-    );
+
     set(value);
     sessionStorage.setItem(storage + '.options', JSON.stringify(value));
     rekey(crypto.randomUUID());
@@ -1041,10 +1057,7 @@ function Composer({
     if (blocked && !recipient) return;
     if (!t && cloud && !cloudProfiles.some((v) => v.id === setup.environment))
       return;
-    if (!t && (!max || max < 1)) {
-      more(true);
-      return;
-    }
+
     more(false);
     const data: Record<string, string> = t
       ? { thread: t.id, action: recipient ? 'forward' : 'send', recipient }
@@ -1052,7 +1065,6 @@ function Composer({
           ...setup,
           parent: spec.parent || '',
           action: 'launch',
-          budget: String(max),
           target,
           harness,
         };
@@ -1221,7 +1233,7 @@ function Composer({
                     <ChevronDown />
                   </button>
                   {handoff && (
-                    <select
+                    <Choice
                       aria-label="Destination"
                       value={recipient}
                       onChange={(e) => destination(e.target.value)}
@@ -1232,7 +1244,7 @@ function Composer({
                           {r.title}
                         </option>
                       ))}
-                    </select>
+                    </Choice>
                   )}
                 </>
               )}
@@ -1302,22 +1314,11 @@ function Composer({
                     placeholder="Use the first message"
                   />
                 </label>
-                <label>
-                  Token target
-                  <input
-                    type="number"
-                    min={1}
-                    max={limit}
-                    required
-                    value={
-                      setup.budget ? Math.min(limit, Number(setup.budget)) : ''
-                    }
-                    onChange={(e) => patch({ budget: e.target.value })}
-                  />
-                </label>
+
                 <label>
                   Preferred environment
-                  <select
+                  <Choice
+                    aria-label="Preferred environment"
                     disabled={!!revision}
                     value={target}
                     onChange={(e) => patch({ target: e.target.value })}
@@ -1333,11 +1334,12 @@ function Composer({
                     >
                       SSH host
                     </option>
-                  </select>
+                  </Choice>
                 </label>
                 <label>
                   Environment revision
-                  <select
+                  <Choice
+                    aria-label="Environment revision"
                     name="environment"
                     disabled={!!revision || chat}
                     value={revision?.environment || setup.environment}
@@ -1359,7 +1361,7 @@ function Composer({
                           {v.name} v{v.revision} · {v.target}
                         </option>
                       ))}
-                  </select>
+                  </Choice>
                 </label>
               </fieldset>
               <div className="options-end">

@@ -11,7 +11,7 @@ import {
   testCheckout,
 } from './cloud';
 import { devices } from './controller';
-import { expireStale } from './limits';
+import { expireStale } from './leases';
 
 const sha = 'a'.repeat(40);
 const workspace = { sha, node: 'v24', git: '2', pnpm: '10', claude: '2.1' };

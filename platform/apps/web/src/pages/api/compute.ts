@@ -56,5 +56,5 @@ export const POST: APIRoute = async ({ request, redirect }) => {
   } catch {
     await failCheck(env.DB, id);
   }
-  return redirect('/overview?run=' + id, 303);
+  return redirect('/machines?run=' + id, 303);
 };

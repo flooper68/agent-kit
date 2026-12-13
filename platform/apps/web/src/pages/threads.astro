@@ -28,7 +28,7 @@ if(Astro.request.method==='POST'){
 const listing=!url.has('new')&&!url.has('id');
 const board=listing?await overview(db):null;
 ---
-<Console title="Threads" owner desk={!listing}>
+<Console title="Threads" owner>
   {error&&<p class="panel error compact" role="alert">{error}</p>}
   {listing&&board&&<>
     <div class="head"><h1>All threads</h1><a class="btn" href="/app?new=1"><Icon name="Plus" size={16}/>New thread</a></div>

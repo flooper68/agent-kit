@@ -47,6 +47,9 @@ export interface SelectProps
   isLoading?: boolean;
   className?: string;
   name?: string;
+  ariaLabel?: string;
+  display?: React.ReactNode;
+  compact?: boolean;
 }
 
 export function Select({
@@ -61,6 +64,9 @@ export function Select({
   disabled,
   isLoading,
   name,
+  ariaLabel,
+  display,
+  compact,
 }: SelectProps) {
   const handleValueChange = (newValue: string) => {
     // Support both patterns: onValueChange (Radix style) and onChange (HTML style)
@@ -79,9 +85,13 @@ export function Select({
       name={name}
     >
       <SelectPrimitive.Trigger
+        aria-label={ariaLabel}
+        data-choice={compact ? value : undefined}
         className={cn(selectTriggerVariants({ variant }), className)}
       >
-        <SelectPrimitive.Value placeholder={placeholder} />
+        <SelectPrimitive.Value placeholder={placeholder}>
+          {display}
+        </SelectPrimitive.Value>
         <SelectPrimitive.Icon asChild>
           {isLoading ? (
             <Loader2 className="h-4 w-4 animate-spin opacity-50" />
@@ -100,13 +110,14 @@ export function Select({
             'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2',
             'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2'
           )}
+          data-compact={compact || undefined}
           position="popper"
           sideOffset={4}
         >
           <SelectPrimitive.ScrollUpButton className="flex cursor-default items-center justify-center py-1">
             <ChevronUp className="h-4 w-4" />
           </SelectPrimitive.ScrollUpButton>
-          <SelectPrimitive.Viewport className="p-1 h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]">
+          <SelectPrimitive.Viewport className="p-1 w-full min-w-[var(--radix-select-trigger-width)]">
             {options.map((option) => (
               <SelectPrimitive.Item
                 key={option.value}
