@@ -1,0 +1,15 @@
+---
+import Icon from './Icon.astro';
+interface Props {icon:string;name:string;note:string;first:string;second:string;status:string;open?:boolean}
+const {icon,name,note,first,second,status,open}=Astro.props;
+---
+<section>
+ <details open={open}>
+  <summary class="record-row">
+    <span class="record-main"><span class="case-icon"><Icon name={icon} size={19}/></span><span class="cell-title"><strong role="heading" aria-level="2">{name}</strong><small>{note}</small></span></span>
+    <span class="cell-secondary">{first}</span><span class="cell-secondary">{second}</span>
+    <span><span class="pill" data-status={status}>{status}</span></span><Icon name="ChevronRight" size={16}/>
+  </summary>
+  <div class="record-body"><slot/></div>
+ </details>
+</section>

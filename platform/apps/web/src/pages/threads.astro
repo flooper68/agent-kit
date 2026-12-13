@@ -1,0 +1,44 @@
+---
+import Icon from '../components/Icon.astro';
+import ThreadTable from '../components/ThreadTable.astro';
+import {overview} from '../server/overview';
+import {env} from 'cloudflare:workers';
+import {actOnThread,InputError,field,stopReview} from '@agent-kit/features';
+import {signedInOwner,sameOrigin} from '../server/auth';
+import Console from '../layouts/Console.astro';
+
+if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+const db=env.DB;
+const url=Astro.url.searchParams;
+let error='';
+if(Astro.request.method==='POST'){
+  if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
+  try{
+    const data=await Astro.request.formData();
+    const id=await actOnThread(db,data);
+    if(data.get('action')==='stop')await stopReview(env,id,field(data,'messageId'));
+    return Astro.redirect('/threads?id='+id,303);
+  }catch(e){
+    if(!(e instanceof InputError))throw e;
+    Astro.response.status=400;
+    error=e.message;
+  }
+}
+const listing=!url.has('new')&&!url.has('id');
+const board=listing?await overview(db):null;
+---
+<Console title="Threads" owner desk={!listing}>
+  {error&&<p class="panel error compact" role="alert">{error}</p>}
+  {listing&&board&&<>
+    <div class="head"><h1>All threads</h1><a class="btn" href="/app?new=1"><Icon name="Plus" size={16}/>New thread</a></div>
+    <div class="filter-bar">
+      <label class="search"><Icon name="Search" size={16}/><input aria-label="Find a thread" id="thread-search" type="search" placeholder="Search title, role, harness or machine"/></label>
+      <select aria-label="Filter by state" id="thread-filter">
+        <option value="">All states ({board.rows.length})</option>
+        {[...new Set(board.rows.map(r=>r.state))].map(state=><option value={state}>{state} ({board.rows.filter(r=>r.state===state).length})</option>)}
+      </select>
+    </div>
+    <ThreadTable rows={board.rows} all={board.rows}/>
+    <p id="no-matches" hidden class="notice compact">No matching threads. Try another name or state.</p>
+  </>}
+</Console>

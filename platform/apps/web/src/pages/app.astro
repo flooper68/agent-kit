@@ -1,0 +1,8 @@
+---
+import {env} from 'cloudflare:workers';
+import {signedInOwner} from '../server/auth';
+import Console from '../layouts/Console.astro';
+if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+if(Astro.url.searchParams.has('run'))return Astro.redirect('/overview'+Astro.url.search);
+---
+<Console title="Threads" owner desk/>

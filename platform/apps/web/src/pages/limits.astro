@@ -1,0 +1,48 @@
+---
+import {env} from 'cloudflare:workers';
+import {saveLimits,InputError} from '@agent-kit/features';
+import {signedInOwner,sameOrigin} from '../server/auth';
+import Console from '../layouts/Console.astro';
+if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+const db=env.DB;
+let error='';
+if(Astro.request.method==='POST'){
+ if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
+ try{await saveLimits(db,await Astro.request.formData());return Astro.redirect('/limits',303)}
+ catch(e){if(!(e instanceof InputError))throw e;error=e.message;Astro.response.status=400}
+}
+const limit=await db.prepare("SELECT daily, concurrency FROM limits WHERE id=1").first<{daily:number|null;concurrency:number}>();
+const today=Math.floor(Date.now()/86400000)*86400000;
+const totals=(await db.prepare(`SELECT t.harness,coalesce(e.profile,'default') AS profile,count(*) AS turns,sum(u.input_tokens+u.output_tokens) AS tokens,
+ sum(u.estimated_micros) AS price,count(u.estimated_micros) AS priced FROM turns u JOIN messages m ON m.id=u.message JOIN threads t ON t.id=m.thread_id
+ LEFT JOIN environments e ON e.id=t.environment_id WHERE u.finished>=? AND u.input_tokens IS NOT NULL AND u.output_tokens IS NOT NULL GROUP BY t.harness,e.profile`).bind(today).all<{harness:string;profile:string;turns:number;tokens:number;price:number;priced:number}>()).results;
+const audit=(await db.prepare("SELECT * FROM audit_log ORDER BY id DESC LIMIT 100").all<{at:number;actor:string;action:string;resource:string}>()).results;
+const used=totals.reduce((sum,t)=>sum+t.tokens,0);
+---
+<Console title="Limits" owner>
+ <div class="head"><h1>Limits and audit</h1></div>
+ {error&&<p role="alert" class="error">{error}</p>}
+ <div class="tiles">
+ <form method="post" class="panel">
+  <h2>Controller limits</h2>
+  <label>Concurrent turns<input type="number" min="1" max="16" name="concurrency" value={limit?.concurrency} required/></label>
+  <label>Daily token target · UTC<input name="daily" type="number" min="1" max="100000000" value={limit?.daily??''} placeholder="No daily limit"/></label>
+  <p class="notice compact">The next claim is blocked once the recorded target is reached. A running native turn can exceed a token target. No automatic billing fallback.</p>
+  <button>Save limits</button>
+ </form>
+ <section class="panel">
+  <h2>Usage by profile</h2>
+  <div class="compact">
+    <div class="row"><strong>{used.toLocaleString('en-US')} tokens today</strong><small>{limit?.daily?'Target '+limit.daily.toLocaleString('en-US'):'No daily limit'}</small></div>
+    {limit?.daily&&<progress class="compact" aria-label="Daily token target used" max={limit.daily} value={used}/>}
+  </div>
+  {totals.length===0&&<p>Waiting for a usage receipt.</p>}
+  {totals.map(t=><div class="note"><strong>{t.harness} · {t.profile}</strong><p>{t.turns} turns · {t.tokens} tokens</p><p>{t.priced?'$'+(t.price/1e6).toFixed(4)+' estimated for '+t.priced+' turns':'No price receipt'}</p></div>)}
+  <small>Estimates are reported by the harness. They do not establish an invoice amount.</small>
+ </section>
+ </div>
+ <section class="panel feed"><h2>Recent policy changes</h2>
+  {!audit.length&&<p>Changes will appear here.</p>}
+  {audit.map(e=><div class="note row"><strong>{e.action}</strong><code>{e.resource}</code><small>{e.actor} · {new Date(e.at).toISOString()}</small></div>)}
+ </section>
+</Console>

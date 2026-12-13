@@ -1,0 +1,62 @@
+---
+import Icon from '../components/Icon.astro';
+import {env} from 'cloudflare:workers';
+import {applyRule,listThreads,InputError,sources,type Rule} from '@agent-kit/features';
+import {signedInOwner,sameOrigin} from '../server/auth';
+import Registry from '../components/Registry.astro';
+import Record from '../components/Record.astro';
+import {timeAgo} from '../server/overview';
+import Console from '../layouts/Console.astro';
+if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+const db=env.DB;
+let error='';
+if(Astro.request.method==='POST'){
+  if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
+  try {const notice=await applyRule(db,await Astro.request.formData());return Astro.redirect('/workflows?result='+encodeURIComponent(notice),303);}
+  catch(e){if(!(e instanceof InputError))throw e;error=e.message;Astro.response.status=400}
+}
+const rules=(await db.prepare('SELECT * FROM rules ORDER BY created DESC').all<Rule>()).results;
+const threads=(await listThreads(db)).filter(t=>t.state!=='archived'&&t.harness!=='Local fixture');
+const latest=(await db.prepare('SELECT d.*,r.title,r.thread,m.received_at FROM deliveries d JOIN rules r ON r.id=d.rule JOIN messages m ON m.id=d.id ORDER BY d.created DESC LIMIT 20').all<{title:string;thread:string;event_key:string;origin:string;created:number;received_at:number}>()).results;
+const creating=Astro.url.searchParams.has('new');
+---
+<Console title="Workflows" owner>
+  <div class="head"><h1>{creating?'New trigger':'Workflows'}</h1>
+   {creating?<a class="btn quiet" href="/workflows"><Icon name="ArrowLeft" size={16}/>Workflows</a>:<a class="btn" href="/workflows?new=1"><Icon name="Plus" size={16}/>New trigger</a>}
+  </div>
+  {error&&<p role="alert" class="error">{error}</p>}
+  {Astro.url.searchParams.has('result')&&<p role="status" class="notice compact">{Astro.url.searchParams.get('result')}</p>}
+  {creating?<div class="editor-layout">
+    <section class="panel wrap">
+
+      <h2>Wake a thread</h2>
+      <p>Each event queues one instruction per rule. It cannot authorize a model call.</p>
+      {threads.length?<form method="post" class="compact workflow-form">
+        <label>Name<input name="title" maxlength="120" required/></label>
+        <label>Destination<select name="thread">{threads.map(t=><option value={t.id}>{t.title}</option>)}</select></label>
+        <label>Trigger<select name="source">{Object.entries(sources).map(([v,k])=><option value={v}>{k}</option>)}</select></label>
+        <label class="cadence">Schedule · UTC<select name="cadence">{[5,15,60,1440].map(n=><option value={n} selected={n===60}>Every {n} minutes</option>)}</select></label>
+        <label>Instruction<textarea name="instruction" required maxlength="2000"></textarea></label>
+        <div class="row"><a href="/workflows" class="btn quiet">Cancel</a><button name="action" value="create">Create trigger</button></div>
+      </form>:<a href="/threads?new=1">Create your first thread</a>}
+    </section>
+    <aside class="surface"><h2>Delivery</h2><p class="compact">Webhook intake is {env.WEBHOOK_SECRET?'configured':'off until a signing key is connected'}. Pipeline checks poll every five minutes. Healthy polls use no model calls.</p>
+    </aside>
+  </div>:<>
+    {rules.length?<Registry columns={['Workflow','Trigger','Destination','Status']}>
+      {rules.map(r=><Record icon="Workflow" name={r.title} note={timeAgo(r.created)} first={r.source==='schedule'?'Every '+r.cadence+' min':sources[r.source]} second={threads.find(t=>t.id===r.thread)?.title??'Archived thread'} status={r.enabled?'Active':'Paused'}>
+        <p>{r.instruction}</p><a href={'/threads?id='+r.thread}>Open thread →</a>
+        <form method="post" class="compact workflow-form">
+          <input type="hidden" name="rule" value={r.id}/>
+          <button name="action" class="mini quiet" value="toggle" formnovalidate>{r.enabled?'Pause':'Enable'}</button>
+          {r.enabled===1&&<details class="compact"><summary>Test event delivery</summary><label>Event reference<input name="event" required maxlength="110" value="example-1"/></label>
+          <div class="row"><button name="action" value="poll">Test poll</button><button name="action" value="webhook">Test webhook</button></div></details>}
+        </form>
+      </Record>)}
+    </Registry>:<div class="empty-state"><Icon name="Workflow" size={30}/><h2>No triggers yet</h2><p>Wake an agent on a schedule, a webhook or a failed pipeline check.</p>
+    {threads.length?<a href="/workflows?new=1" class="btn">Add a trigger</a>:<a href="/threads?new=1" class="btn">Create your first thread</a>}</div>}
+  <section class="panel feed"><h2>Delivery history</h2>{latest.length===0&&<p>No events yet.</p>}
+    {latest.map(d=><div class="note"><div class="row"><a href={'/threads?id='+d.thread}>{d.title}</a><span class="pill">{d.received_at?'Acknowledged':'Queued'}</span></div><p>{d.origin} · {d.event_key} · {new Date(d.created).toISOString()}</p></div>)}
+  </section>
+  </>}
+</Console>

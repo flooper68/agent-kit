@@ -1,0 +1,184 @@
+import { env } from 'cloudflare:workers';
+import type { APIRoute } from 'astro';
+import {
+  actOnThread,
+  approveReview,
+  stopReview,
+  createThread,
+  changeDevice,
+  field,
+  InputError,
+  listThreads,
+  threadHistory,
+  devices,
+  roles,
+  harnesses,
+  listRoles,
+  listEnvironments,
+} from '@agent-kit/features';
+import { sameOrigin, signedInOwner } from '../../server/auth';
+
+async function transcript(db: D1Database, id: string) {
+  const [history, turns] = await Promise.all([
+    threadHistory(db, id),
+    db
+      .prepare(
+        'SELECT message,state,partial,stop_requested,failure,workspace,model FROM turns JOIN messages ON messages.id=turns.message WHERE thread_id=? ORDER BY started DESC LIMIT 100'
+      )
+      .bind(id)
+      .all(),
+  ]);
+  return { ...history, turns: turns.results };
+}
+export const GET: APIRoute = async ({ request, url }) => {
+  const owner = await signedInOwner(request, env);
+  if (!owner) return new Response(null, { status: 401 });
+  const db = env.DB;
+  const id = url.searchParams.get('id');
+  const threads = await listThreads(db);
+  const current = threads.find((t) => t.id === id);
+  if (!url.searchParams.has('workspace')) {
+    if (id && !current) return new Response(null, { status: 404 });
+    return Response.json({
+      threads,
+      ...(current
+        ? await transcript(db, current.id)
+        : { messages: [], turns: [] }),
+    });
+  }
+  const selected = new Set([id, url.searchParams.get('second')]);
+  const [logs, hosts, revisions, profiles, usage] = await Promise.all([
+    Promise.all(
+      threads
+        .filter((t) => selected.has(t.id))
+        .map(async (t) => [t.id, await transcript(db, t.id)])
+    ),
+    devices(db),
+    listRoles(db),
+    listEnvironments(db),
+    db
+      .prepare(
+        `SELECT t.id,a.controller,s.spent,
+   EXISTS(SELECT 1 FROM messages m JOIN turns u ON m.id=u.message WHERE m.thread_id=t.id AND u.state='claimed') AS running
+   FROM threads t JOIN thread_costs s ON s.id=t.id LEFT JOIN assignments a ON a.thread=t.id`
+      )
+      .all<{
+        id: string;
+        controller: string | null;
+        spent: number;
+        running: number;
+      }>(),
+  ]);
+  const counts = new Map(usage.results.map((u) => [u.id, u]));
+  return Response.json({
+    owner: owner.name,
+    logs: Object.fromEntries(logs),
+    threads: threads.map((t) => ({ ...t, ...counts.get(t.id) })),
+    devices: hosts
+      .filter((h) => !h.revoked)
+      .map((h) => ({
+        id: h.id,
+        name: h.label,
+        features: h.last_check ? JSON.parse(h.capabilities) : [],
+        seen: h.seen,
+      })),
+    roles,
+    harnesses,
+    revisions: revisions
+      .filter((r) => r.published && !r.retired)
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        revision: r.revision,
+        harness: r.harness,
+        budget: r.budget,
+        environment: r.environment,
+        children: JSON.parse(r.children),
+      })),
+    profiles: profiles.map(
+      ({ id, name, revision, profile, target, revoked, review }) => ({
+        review: review ? JSON.parse(review) : null,
+        id,
+        name,
+        revision,
+        profile,
+        target,
+        revoked,
+      })
+    ),
+  });
+};
+
+export const POST: APIRoute = async ({ request }) => {
+  if (!sameOrigin(request, env) || !(await signedInOwner(request, env)))
+    return new Response(null, { status: 403 });
+  const data = await request.formData();
+  const db = env.DB;
+  try {
+    const action = data.get('action');
+    if (action === 'approve-review') {
+      const thread = field(data, 'thread');
+      await approveReview(env, thread, field(data, 'messageId'));
+      return Response.json({ id: thread });
+    }
+    if (action === 'assign') {
+      await changeDevice(db, data);
+      return Response.json({ id: field(data, 'thread') });
+    }
+    if (data.get('thread')) {
+      if (
+        ![
+          'send',
+          'stop',
+          'forward',
+          'active',
+          'sleeping',
+          'archived',
+          'ack',
+        ].includes(String(action))
+      )
+        throw new InputError('Unknown thread action.');
+      const id = await actOnThread(db, data);
+      if (action === 'stop')
+        await stopReview(env, id, field(data, 'messageId'));
+      return Response.json({ id });
+    }
+    if (action !== 'launch' && action !== 'send')
+      throw new InputError('Choose a thread.');
+    const device = String(data.get('device') || '');
+    const body = data.get('message') ? field(data, 'message', 8000) : '';
+    const key = field(data, 'request');
+    if (!/^[a-f0-9-]{36}$/.test(key)) throw new InputError('Invalid request.');
+    if (body) {
+      const previous = await db
+        .prepare(
+          "SELECT thread_id FROM messages WHERE id=? AND body=? AND actor='Owner'"
+        )
+        .bind(key, body)
+        .first<string>('thread_id');
+      if (previous) return Response.json({ id: previous });
+      if (!String(data.get('title') || '').trim())
+        data.set('title', body.replace(/\s+/g, ' ').slice(0, 72));
+    }
+    if (action === 'send') {
+      // Keep older quick-chat tabs working during a release.
+      if (!body) throw new InputError('Enter a message.');
+      data.set('role', 'Developer');
+      data.set('budget', '40000');
+      data.set(
+        'target',
+        data.get('harness') === 'Manual' ? 'Owner inbox' : 'Mac controller'
+      );
+      if (data.get('harness') !== 'Manual' && !device)
+        throw new InputError('Choose a paired machine.');
+    }
+    const id = await createThread(db, data, {
+      device,
+      message: body ? { key, body } : undefined,
+    });
+    return Response.json({ id });
+  } catch (e) {
+    if (!(e instanceof InputError)) throw e;
+    return Response.json({ error: e.message }, { status: 400 });
+  }
+};
