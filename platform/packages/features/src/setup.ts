@@ -5,8 +5,14 @@ import type { ReviewConfig } from './review-config';
 
 export type SetupCaller =
   | { message: string; controller: string }
-  | { apiKeyId: string; user: string }
-  | { consent: string; user: string };
+  | { apiKeyId: string; user: string; allowRuns?: number }
+  | {
+      consent: string;
+      user: string;
+      allowRuns?: number;
+      sessionId: string;
+      expiresAt: number;
+    };
 export type SetupEnv = { DB: D1Database; COMPUTE?: Fetcher; APP_URL: string };
 export type Definition = ReviewConfig & { name: string; profile: string };
 
@@ -19,8 +25,8 @@ function access(caller: SetupCaller) {
     };
   if ('consent' in caller)
     return {
-      sql: 'EXISTS(SELECT 1 FROM oauth_consent c JOIN oauth_client a ON a.client_id=c.client_id WHERE c.id=? AND c.user_id=? AND coalesce(a.disabled,0)=0)',
-      args: [caller.consent, caller.user],
+      sql: "EXISTS(SELECT 1 FROM oauth_consent c JOIN oauth_client a ON a.client_id=c.client_id JOIN session s ON s.user_id=c.user_id WHERE c.id=? AND c.user_id=? AND coalesce(a.disabled,0)=0 AND s.id=? AND min(s.expires_at,?)>unixepoch('subsec')*1000)",
+      args: [caller.consent, caller.user, caller.sessionId, caller.expiresAt],
     };
   return {
     sql: `EXISTS(SELECT 1 FROM turns u JOIN messages m ON m.id=u.message
@@ -101,17 +107,18 @@ export async function prepareEnvironment(
       'Inactive authorization or setup limit reached (three tests per chat turn or client minute).'
     );
   try {
+    const id = existing || crypto.randomUUID();
     const verified = await checkout(
       env,
       run,
       {
         profile,
         user,
+        environment: id,
         review: JSON.stringify(config),
       },
       'test'
     );
-    const id = existing || crypto.randomUUID();
     const commit = verified.workspace.sha;
     const pinned = !existing || config.ref.toLowerCase() === commit;
     const finish = db
@@ -162,9 +169,7 @@ export async function prepareEnvironment(
       name,
       revision: revision?.revision,
       ...verified,
-      status: verified.configured
-        ? 'Checkout verified. Subscription presence only, model access untested.'
-        : 'Checkout verified. Subscription secret missing on compute.',
+      status: 'Checkout verified. Select a provider when starting a thread.',
       ...(pinned
         ? { start: env.APP_URL + '/app?cloud=' + id }
         : {

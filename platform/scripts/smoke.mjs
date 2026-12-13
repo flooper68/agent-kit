@@ -44,6 +44,7 @@ for (const page of [
   'roles',
   'limits',
   'connections',
+  'providers',
   'credentials',
   'environments',
 ]) {

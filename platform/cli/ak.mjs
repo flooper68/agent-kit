@@ -8,6 +8,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const commands = {
+  providers: { list: 'list_providers', link: 'manage_credentials' },
+  setup: { status: 'get_setup', link: 'manage_credentials' },
   threads: {
     list: 'list_threads',
     read: 'read_thread',
@@ -45,6 +47,7 @@ const usage =
   `
 
 Examples
+  ak setup status
   ak threads start '{"title":"Plan a review"}'
   ak environments create '{"name":"Review","repository":"flooper68/agent-kit"}'
   ak help manage_credentials
@@ -295,6 +298,8 @@ async function main([command, sub, arg, ...rest]) {
     !Object.hasOwn(input, 'request')
   )
     input.request = randomUUID();
+  if (['setup', 'providers'].includes(command) && sub === 'link')
+    input = { change: { ...input, provider: 'claude', action: 'link' } };
   return post('/api/cli', { action: 'call', name: action, input }, token);
 }
 try {

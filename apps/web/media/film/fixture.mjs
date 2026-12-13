@@ -11,6 +11,9 @@ export default {
           { provider: 'claude', slot: 'AK_OWNER_CLAUDE_WORK' },
           { provider: 'claude', slot: 'AK_OWNER_CLAUDE_NEXT' },
           { provider: 'claude', slot: 'AK_OWNER_CLAUDE_FRESH' },
+          { provider: 'claude', slot: 'AK_OWNER_ANTHROPIC_TEST' },
+          { provider: 'claude', slot: 'AK_OWNER_CLAUDE_REVIEW' },
+          { provider: 'claude', slot: 'AK_OWNER_CLAUDE_CLIENT' },
           { provider: 'github', slot: 'AK_OWNER_GITHUB_READ' },
         ],
       });

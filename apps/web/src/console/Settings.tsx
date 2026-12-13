@@ -68,10 +68,16 @@ const groups = [
         'mac machines device ssh pair mcp clients credentials',
       ],
       [
-        '/credentials',
-        'Credentials',
+        '/providers',
+        'Providers',
         KeyRound,
         'subscriptions tokens accounts secrets rotate expiry',
+      ],
+      [
+        '/credentials',
+        'Environment credentials',
+        KeyRound,
+        'github tokens secrets',
       ],
       ['/environments', 'Environments', Boxes, 'runtime network connectors'],
       ['/roles', 'Roles', Bot, 'decisions approval'],
@@ -340,16 +346,17 @@ function SettingsPage({ name }: { name?: string }) {
         <h2>Prepare a workspace from Chat</h2>
         <p>
           Start in Chat without a repository. Ask for a GitHub repository, ref,
-          packages and setup checks. Approve the chat turn, inspect the verified
-          commit, then choose Start thread. Cloud reviews need a configured
-          subscription and a separate approval.
+          packages and setup checks. Inspect the verified commit, then choose
+          Start thread. Cloud reviews need a configured provider. Private
+          checkouts need a GitHub credential for that revision.
         </p>
         <h2>Review a repository on Cloudflare</h2>
         <p>
           <a href="/environments?new=1&cloud=1">Publish a review environment</a>
           , then test its checkout. Start a thread from that revision or select
-          Cloudflare above the composer. Send a question and approve one review.
-          Follow-ups use the same commit and the last four completed exchanges.
+          Cloudflare above the composer. Sending starts the review
+          automatically. Follow-ups use the same commit and the last four
+          completed exchanges.
         </p>
         <h2>Run on a Mac</h2>
         <p>
