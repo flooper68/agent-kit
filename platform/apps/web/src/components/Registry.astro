@@ -1,8 +1,0 @@
----
-interface Props {columns:[string,string,string,string]}
-const {columns}=Astro.props;
----
-<div class="data-list registry">
-  <div class="record-row captions" aria-hidden="true">{columns.map(c=><span>{c}</span>)}<span></span></div>
-  <slot/>
-</div>
