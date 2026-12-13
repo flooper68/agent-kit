@@ -88,6 +88,9 @@ export async function editEnvironment(db: D1Database, form: FormData) {
       ...(form.get('image') ? { image: field(form, 'image', 63) } : {}),
       ...(form.get('setup') ? { setup: field(form, 'setup', 4000) } : {}),
       privateRepo: form.get('privateRepo') === 'on',
+      ...(form.get('privateRepo') === 'on' && form.get('githubProfile')
+        ? { githubProfile: field(form, 'githubProfile', 31) }
+        : {}),
       repository: field(form, 'repository'),
       ref: field(form, 'ref', 160),
       model: field(form, 'model'),

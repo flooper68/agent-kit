@@ -16,6 +16,7 @@ import {
   ChevronDown,
   Columns2,
   Cloud,
+  KeyRound,
   Copy,
   CornerDownRight,
   Ellipsis,
@@ -233,7 +234,7 @@ function Messages({
                   <div className="review-approval">
                     <strong>Chat · Claude Code · Opus 5.5 · medium</strong>
                     <span>
-                      Uses your default subscription. No repo attached.
+                      Account · {t.account || 'default'}. No repo attached.
                     </span>
                     {mine && (
                       <span>
@@ -320,7 +321,7 @@ function Messages({
                     </strong>
                     <span>
                       {modelTitle(cloud.review.model)} · {cloud.review.effort} ·{' '}
-                      {cloud.profile}
+                      {t.account || cloud.profile}
                     </span>
                     {cloud.review.packages?.length ? (
                       <span>Install · {cloud.review.packages.join(', ')}</span>
@@ -411,6 +412,9 @@ function Details({
             ['Role', t.role],
             ['Harness', t.harness],
             ['Target', t.target],
+            ...(['Chat', 'Cloud sandbox'].includes(t.target)
+              ? [['Account', t.account || profile?.profile || 'default']]
+              : []),
             [
               'Tokens',
               t.spent.toLocaleString() + ' / ' + t.budget.toLocaleString(),
@@ -427,7 +431,7 @@ function Details({
         {profile && (
           <p>
             {profile.name} · v{profile.revision} ·{' '}
-            {profile.revoked ? 'Revoked' : profile.profile}
+            {profile.revoked ? 'Revoked' : t.account || profile.profile}
           </p>
         )}
         {profile?.review && (
@@ -778,6 +782,7 @@ export function Pane(props: Props) {
 }
 
 type Setup = {
+  account?: string;
   role: string;
   harness: string;
   device: string;
@@ -905,11 +910,20 @@ function Composer({
   const target = revision ? 'Mac controller' : setup.target;
   const cloud = (t?.target || target) === 'Cloud sandbox';
   const chat = (t?.target || target) === 'Chat';
+  const selectedProfile = profiles.find(
+    (v) =>
+      v.id === (t?.environment_id || revision?.environment || setup.environment)
+  );
+  const defaultAccount = selectedProfile?.profile || 'default';
+  const account = t?.account || setup.account || defaultAccount;
+  const accounts = (inbox.credentials || []).filter(
+    (c) => c.provider === 'claude'
+  );
   const [chatReady, setChatReady] = useState<boolean>();
   useEffect(() => {
     if (!chat) return;
     const controller = new AbortController();
-    fetch('/api/chat?chat-ready=1', {
+    fetch('/api/chat?chat-ready=1&account=' + encodeURIComponent(account), {
       signal: controller.signal,
       cache: 'no-store',
     })
@@ -921,7 +935,7 @@ function Composer({
         if (!controller.signal.aborted) setChatReady(false);
       });
     return () => controller.abort();
-  }, [chat]);
+  }, [chat, account]);
   const currentDevice = devices.find(
     (d) => d.id === (t ? t.controller : setup.device)
   );
@@ -982,6 +996,7 @@ function Composer({
       value.target = 'Mac controller';
     if (value.target !== setup.target || changes.revision !== undefined)
       value.environment = '';
+    if (!['Cloud sandbox', 'Chat'].includes(value.target)) delete value.account;
     if (value.target === 'Chat') {
       value.harness = 'Claude Code';
       value.device = '';
@@ -1071,10 +1086,6 @@ function Composer({
     ? t.target !== 'Owner inbox' && !t.controller
     : target !== 'Owner inbox' && !setup.device;
   const threadName = to?.title || t?.title;
-  const selectedProfile = profiles.find(
-    (v) =>
-      v.id === (t?.environment_id || revision?.environment || setup.environment)
-  );
   const form = (
     <form
       className="ak-editor"
@@ -1436,6 +1447,31 @@ function Composer({
         >
           <Plus />
         </button>
+        {!t &&
+          (chat || cloud) &&
+          (accounts.length ? (
+            <Pick
+              label="Claude account"
+              text={account}
+              icon={<KeyRound />}
+              value={setup.account || ''}
+              onChange={(v) => patch({ account: v })}
+            >
+              <option value="">Suggested · {defaultAccount}</option>
+              {accounts.map((c) => (
+                <option
+                  key={c.alias}
+                  value={c.alias}
+                  disabled={c.status === 'Expired'}
+                >
+                  {c.alias}
+                  {c.status === 'Active' ? '' : ' · ' + c.status}
+                </option>
+              ))}
+            </Pick>
+          ) : (
+            <a href="/credentials">Link account ↗</a>
+          ))}
         {!t ? (
           <Pick
             label="Harness"
@@ -1521,9 +1557,7 @@ function Composer({
     <div className="ak-hint">
       {chatReady === false ? (
         <>
-          <a href="/environments?new=1&cloud=1#cloud-help">
-            Connect Claude on Cloudflare ↗
-          </a>
+          <a href="/credentials">Manage Claude credentials ↗</a>
           {!t && eligible.length > 0 && (
             <>
               {' '}
@@ -1540,7 +1574,7 @@ function Composer({
           )}
         </>
       ) : (
-        <>No repository attached · Cloudflare · Opus 5.5 · medium</>
+        <>No repository attached · Cloudflare · Opus 5.5 · medium · {account}</>
       )}
     </div>
   ) : (t?.role || setup.role) === 'Chat' && currentDevice ? (
@@ -1553,8 +1587,7 @@ function Composer({
       {review && !selectedProfile?.revoked ? (
         <>
           {review.repository} · {t?.checkout_sha?.slice(0, 12) || review.ref} ·{' '}
-          {modelTitle(review.model)} · {review.effort} ·{' '}
-          {selectedProfile?.profile}
+          {modelTitle(review.model)} · {review.effort} · {account}
           <br />
           Read only · Each message waits for approval ·{' '}
           <a href={'/environments?from=' + selectedProfile?.id}>

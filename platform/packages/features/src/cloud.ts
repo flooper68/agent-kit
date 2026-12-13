@@ -1,5 +1,8 @@
 import { InputError, eventStmt } from './threads';
 import type { Platform } from './runs';
+import type { References } from './credential-ref';
+import { resolveCredentials, revision } from './credentials';
+import { OWNER_ID } from './owner';
 import { chatDefaults, validReview, type ReviewConfig } from './review-config';
 
 type Cloud = Pick<Platform, 'DB' | 'APP_QUEUE'> & { COMPUTE?: Fetcher };
@@ -23,10 +26,35 @@ type Receipt = {
   cached: number;
   model: string;
 };
-type Source = { review: string; profile: string; checkout_sha?: string | null };
+type Source = {
+  user?: string;
+  review: string | null;
+  profile: string;
+  checkout_sha?: string | null;
+};
+async function credentials(db: D1Database, source: Source, required = true) {
+  const config = source.review
+    ? (JSON.parse(source.review) as ReviewConfig)
+    : null;
+  const refs = await resolveCredentials(
+    db,
+    source.user ?? OWNER_ID,
+    source.profile,
+    config?.privateRepo ? config.githubProfile || 'default' : undefined
+  );
+  if (required && !refs.claude)
+    throw new InputError(
+      'Claude subscription missing or expired. Open Settings → Credentials.'
+    );
+  if (config?.privateRepo && !refs.github)
+    throw new InputError(
+      'GitHub credential missing or expired. Open Settings → Credentials.'
+    );
+  return refs;
+}
 const failures: Record<string, string> = {
   profile:
-    'Claude subscription is missing on compute. Configure the profile in Environments or use Chat on a paired machine.',
+    'Claude subscription is missing on compute. Configure the profile in Credentials or use Chat on a paired machine.',
   packages:
     'Failed to install Debian packages. Check names and bookworm availability.',
   setup: 'Workspace setup failed. Check the script and installed tools.',
@@ -51,17 +79,22 @@ function compute(
   });
 }
 export async function checkout(
-  env: Pick<Cloud, 'COMPUTE'>,
+  env: Pick<Cloud, 'DB' | 'COMPUTE'>,
   id: string,
   source: Source,
-  test = false
+  mode: 'test' | { approved: References }
 ) {
+  if (!source.review) throw new InputError('No checkout configured.');
   const config: ReviewConfig = JSON.parse(source.review);
   if (source.checkout_sha) config.ref = source.checkout_sha;
   if (!validReview(config)) throw new InputError('Invalid review environment.');
+  // Use the same version-checked references for preparation, even across a rotation.
+  const test = mode === 'test';
+  const refs = test ? await credentials(env.DB, source, false) : mode.approved;
   const result = await compute(env, test ? 'test' : 'prepare', id, {
     ...config,
     profile: source.profile,
+    credentials: refs,
   });
   if (!result.ok)
     throw new InputError(
@@ -88,11 +121,12 @@ export async function checkout(
     )
   )
     throw new InputError('Invalid checkout receipt.');
-  return { workspace, configured };
+  return { workspace, configured: !!refs.claude && configured };
 }
 export async function testCheckout(
   env: Pick<Cloud, 'DB' | 'COMPUTE'>,
-  revision: string
+  revision: string,
+  user = OWNER_ID
 ) {
   const source = await env.DB.prepare(
     "SELECT review,profile FROM environments WHERE id=? AND target='Cloud sandbox' AND revoked IS NULL AND review IS NOT NULL"
@@ -101,7 +135,12 @@ export async function testCheckout(
     .first<Source>();
   if (!source) throw new InputError('Choose an active cloud review revision.');
   try {
-    return await checkout(env, crypto.randomUUID(), source, true);
+    return await checkout(
+      env,
+      crypto.randomUUID(),
+      { ...source, user },
+      'test'
+    );
   } catch (e) {
     if (e instanceof InputError) throw e;
     throw new InputError('Cloudflare checkout unavailable.');
@@ -127,35 +166,56 @@ async function fail(db: D1Database, id: string, reason: string) {
 
 // Only the authenticated, same-origin owner route calls this. Saving a message,
 // scheduling work or sending an MCP request never implies permission to spend.
-export async function approveReview(env: Cloud, thread: string, id: string) {
+export async function approveReview(
+  env: Cloud,
+  thread: string,
+  id: string,
+  user = OWNER_ID
+) {
   if (!env.COMPUTE) throw new InputError('Cloudflare compute is unavailable.');
   const db = env.DB;
   // Check bindings without starting a guest or consuming the message.
   const source = await db
     .prepare(
-      `SELECT t.target,e.profile,e.review FROM threads t LEFT JOIN environments e ON e.id=t.environment_id
-    JOIN messages m ON m.thread_id=t.id WHERE t.id=? AND m.id=? AND (t.target='Chat' OR (t.target='Cloud sandbox' AND e.review IS NOT NULL)) AND e.revoked IS NULL AND m.received_at IS NULL
+      `SELECT t.target,t.account_id,t.github_account_id,t.credential_user AS user,coalesce(t.account,e.profile,'default') AS profile,e.review FROM threads t LEFT JOIN environments e ON e.id=t.environment_id
+    JOIN messages m ON m.thread_id=t.id WHERE t.id=? AND t.credential_user=? AND m.id=? AND (t.target='Chat' OR (t.target='Cloud sandbox' AND e.review IS NOT NULL)) AND e.revoked IS NULL AND m.received_at IS NULL
     AND NOT EXISTS(SELECT 1 FROM turns WHERE message=m.id)`
     )
-    .bind(thread, id)
-    .first<Source & { target: string }>();
+    .bind(thread, user, id)
+    .first<
+      Source & {
+        target: string;
+        account_id: string | null;
+        github_account_id: string | null;
+      }
+    >();
   if (!source)
     throw new InputError('Review message or environment unavailable.');
+  const refs = await credentials(db, source);
+  if (
+    (source.account_id && source.account_id !== refs.claude!.id) ||
+    (source.github_account_id && source.github_account_id !== refs.github?.id)
+  )
+    throw new InputError(
+      'This thread’s account was removed. Start a new thread with the replacement.'
+    );
   try {
     const response = await compute(env, 'ready', id, {
-      ...(source.target === 'Chat'
-        ? { profile: chatDefaults.profile, chat: true }
-        : {
-            profile: source.profile,
-            privateRepo: JSON.parse(source.review).privateRepo,
-          }),
+      credentials: refs,
+      chat: source.target === 'Chat',
+      privateRepo: !!refs.github,
     });
     if (!response.ok) throw Error();
     const status = await response.json<{
       configured?: boolean;
       chat?: boolean;
+      scoped?: boolean;
       failure?: string;
     }>();
+    if (status.configured && !status.scoped)
+      throw new InputError(
+        'Upgrade private compute to use per-user credentials.'
+      );
     if (source.target === 'Chat' && status.configured && !status.chat)
       throw new InputError(
         'The Chat service is unavailable. Check the compute deployment.'
@@ -163,7 +223,7 @@ export async function approveReview(env: Cloud, thread: string, id: string) {
     if (!status.configured)
       throw new InputError(
         (failures[status.failure || 'profile'] || 'Compute is unavailable.') +
-          ' Check Environments before approving.'
+          ' Check Credentials before approving.'
       );
   } catch (e) {
     if (e instanceof InputError) throw e;
@@ -171,19 +231,38 @@ export async function approveReview(env: Cloud, thread: string, id: string) {
       'Cannot reach the Cloudflare review service. Your message is still waiting.'
     );
   }
-  const claim = await db
-    .prepare(
-      `INSERT OR IGNORE INTO turns(message,controller,started,state,partial)
-    SELECT m.id,'cloud-review',?,'claimed','Waiting for Cloudflare…' FROM messages m
+  const [claim] = await db.batch([
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO turns(message,controller,started,state,partial,credential_revision)
+    SELECT m.id,'cloud-review',?,'claimed','Waiting for Cloudflare…',? FROM messages m
     JOIN threads t ON t.id=m.thread_id LEFT JOIN environments e ON e.id=t.environment_id
-    WHERE m.id=? AND t.id=? AND m.received_at IS NULL AND m.reply_to IS NULL
+    WHERE m.id=? AND t.id=? AND (t.account_id IS NULL OR t.account_id=?) AND (t.github_account_id IS NULL OR t.github_account_id=?) AND m.received_at IS NULL AND m.reply_to IS NULL
       AND t.harness='Claude Code' AND t.state='active'
       AND ((t.target='Chat' AND t.role='Chat' AND t.environment_id IS NULL) OR
            (t.target='Cloud sandbox' AND e.target=t.target AND e.review IS NOT NULL AND e.revoked IS NULL))`
-    )
-    .bind(Date.now(), id, thread)
-    .run();
-  if (!claim.meta.changes)
+      )
+      .bind(
+        Date.now(),
+        revision(refs),
+        id,
+        thread,
+        refs.claude!.id,
+        refs.github?.id ?? null
+      ),
+    db
+      .prepare(
+        `UPDATE threads SET account_id=?,github_account_id=? WHERE id=? AND account_id IS NULL AND EXISTS (SELECT 1 FROM turns WHERE message=? AND credential_revision=? AND state='claimed')`
+      )
+      .bind(
+        refs.claude!.id,
+        refs.github?.id ?? null,
+        thread,
+        id,
+        revision(refs)
+      ),
+  ]);
+  if (!claim!.meta.changes)
     throw new InputError(
       'Cannot start this turn. Check for an active cloud review, a revoked environment or a token limit.'
     );
@@ -226,15 +305,33 @@ export async function processReview(env: Cloud, id: string) {
   try {
     const source = await db
       .prepare(
-        `SELECT m.thread_id,m.body,t.target,e.profile,e.review,t.checkout_sha FROM messages m
+        `SELECT m.thread_id,m.body,t.target,t.credential_user AS user,coalesce(t.account,e.profile,'default') AS profile,e.review,t.checkout_sha,u.credential_revision FROM messages m JOIN turns u ON u.message=m.id
       JOIN threads t ON t.id=m.thread_id LEFT JOIN environments e ON e.id=t.environment_id
       WHERE m.id=? AND e.revoked IS NULL AND t.state='active'`
       )
       .bind(id)
-      .first<Source & { thread_id: string; body: string; target: string }>();
+      .first<
+        Source & {
+          thread_id: string;
+          body: string;
+          target: string;
+          credential_revision: string;
+        }
+      >();
     if (!source) throw new InputError('Environment unavailable.');
+    const currentRefs = async () => {
+      const refs = await credentials(db, source);
+      if (revision(refs) !== source.credential_revision)
+        throw new InputError(
+          'Credentials changed after approval. Submit a new request.'
+        );
+      return refs;
+    };
+    const approved = await currentRefs();
     const chat = source.target === 'Chat';
-    const workspace = chat ? null : (await checkout(env, id, source)).workspace;
+    const workspace = chat
+      ? null
+      : (await checkout(env, id, source, { approved })).workspace;
     const history = await db
       .prepare(
         `SELECT m.body AS question,r.body AS answer FROM messages m JOIN messages r ON r.reply_to=m.id
@@ -281,6 +378,7 @@ export async function processReview(env: Cloud, id: string) {
     reason =
       'Claude Code did not return a valid response. Check subscription access and compute availability.';
     const response = await compute(env, chat ? 'chat' : 'review', id, {
+      credentials: await currentRefs(),
       previous: history.results.reverse(),
       question: source.body,
     });
@@ -296,7 +394,7 @@ export async function processReview(env: Cloud, id: string) {
         : null;
     const requested = chat
       ? chatDefaults.model
-      : (JSON.parse(source.review) as ReviewConfig).model;
+      : (JSON.parse(source.review!) as ReviewConfig).model;
     const matches =
       model === requested ||
       (model?.startsWith(requested + '-') &&

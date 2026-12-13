@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import {
+  listCredentials,
+  resolveCredentials,
   actOnThread,
   approveReview,
   stopReview,
@@ -48,18 +50,31 @@ export const GET: APIRoute = async ({ request, url }) => {
   const owner = await signedInOwner(request, env);
   if (!owner) return new Response(null, { status: 401 });
   if (url.searchParams.has('chat-ready')) {
+    const credentials = await resolveCredentials(
+      env.DB,
+      owner.id,
+      url.searchParams.get('account') || 'default'
+    );
+    if (!credentials.claude) return Response.json({ configured: false });
     const response = await env.COMPUTE?.fetch(
       'https://internal/ready/' + crypto.randomUUID(),
       {
         method: 'POST',
-        body: JSON.stringify({ chat: true, profile: 'default' }),
+        body: JSON.stringify({ chat: true, credentials }),
       }
     ).catch(() => null);
     const ready = response?.ok
-      ? await response.json<{ configured?: boolean; chat?: boolean }>()
+      ? await response.json<{
+          configured?: boolean;
+          chat?: boolean;
+          scoped?: boolean;
+        }>()
       : null;
     return Response.json({
-      configured: ready?.configured === true && ready.chat === true,
+      configured:
+        ready?.configured === true &&
+        ready.chat === true &&
+        ready.scoped === true,
     });
   }
   const db = env.DB;
@@ -101,6 +116,14 @@ export const GET: APIRoute = async ({ request, url }) => {
   const counts = new Map(usage.results.map((u) => [u.id, u]));
   return Response.json({
     owner: owner.name,
+    credentials: (await listCredentials(db, owner.id)).map(
+      ({ provider, alias, status, expires_at }) => ({
+        provider,
+        alias,
+        status,
+        expires_at,
+      })
+    ),
     logs: Object.fromEntries(logs),
     threads: threads.map((t) => ({ ...t, ...counts.get(t.id) })),
     devices: hosts
@@ -139,7 +162,8 @@ export const GET: APIRoute = async ({ request, url }) => {
 };
 
 export const POST: APIRoute = async ({ request }) => {
-  if (!sameOrigin(request, env) || !(await signedInOwner(request, env)))
+  const owner = await signedInOwner(request, env);
+  if (!sameOrigin(request, env) || !owner)
     return new Response(null, { status: 403 });
   const data = await request.formData();
   const db = env.DB;
@@ -147,7 +171,7 @@ export const POST: APIRoute = async ({ request }) => {
     const action = data.get('action');
     if (action === 'approve-review') {
       const thread = field(data, 'thread');
-      await approveReview(env, thread, field(data, 'messageId'));
+      await approveReview(env, thread, field(data, 'messageId'), owner.id);
       return Response.json({ id: thread });
     }
     if (action === 'assign') {
@@ -203,6 +227,7 @@ export const POST: APIRoute = async ({ request }) => {
     }
     const id = await createThread(db, data, {
       device,
+      user: owner.id,
       message: body ? { key, body } : undefined,
     });
     return Response.json({ id });

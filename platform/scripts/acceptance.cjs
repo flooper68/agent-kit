@@ -36,10 +36,82 @@ const { chromium } = require('playwright'),
         await p.getByLabel('Machine', { exact: true }).inputValue(),
         'chat'
       );
+      const outsider = await browser.newContext();
+      assert.equal(
+        (
+          await outsider.request.get(url + '/credentials', { maxRedirects: 0 })
+        ).status(),
+        302
+      );
+      const denied = await outsider.request.post(url + '/credentials', {
+        maxRedirects: 0,
+        form: { action: 'remove_all', confirmation: 'REMOVE ALL' },
+      });
+      assert.equal(denied.status(), 302);
+      assert.equal(
+        new URL(denied.headers().location, url).pathname,
+        '/sign-in'
+      );
+      const crossSite = await p.request.post(url + '/credentials', {
+        headers: { origin: 'https://example.test' },
+        maxRedirects: 0,
+        form: { action: 'remove_all', confirmation: 'REMOVE ALL' },
+      });
+      assert.equal(crossSite.status(), 403);
+      await outsider.close();
+      await p.goto(url + '/credentials');
+      await p
+        .getByRole('heading', { name: 'Credentials', exact: true })
+        .waitFor();
+      await p
+        .locator('select[name=binding]')
+        .selectOption('claude/AK_OWNER_CLAUDE_WORK');
+      await p.getByLabel('Account alias').fill('work');
+      const soon = new Date(Date.now() + 86400000).toISOString().slice(0, 16);
+      await p.getByLabel('Expires (UTC)', { exact: true }).first().fill(soon);
+      await button('Link credential').click();
+      await p.getByText('Expiring soon', { exact: true }).waitFor();
+      await p.screenshot({
+        path: 'tmp/credentials-desktop.png',
+        fullPage: true,
+      });
+      await p.setViewportSize({ width: 390, height: 844 });
+      await p.emulateMedia({ colorScheme: 'dark' });
+      await p.locator('html.dark').waitFor({ state: 'attached' });
+      await p.screenshot({
+        path: 'tmp/credentials-mobile.png',
+        fullPage: true,
+      });
+      await p.setViewportSize({ width: 1366, height: 850 });
+      await p.emulateMedia({ colorScheme: 'light' });
+      await p
+        .locator('summary')
+        .filter({ hasText: 'Rotate all credentials' })
+        .click();
+      await p
+        .locator('select[name=slot0]')
+        .selectOption('AK_OWNER_CLAUDE_FRESH');
+      await p
+        .locator('select[name=slot1]')
+        .selectOption('AK_OWNER_CLAUDE_NEXT');
+      await p.locator('input[name=expiry0]').fill(soon);
+      await p.locator('input[name=expiry1]').fill('2099-01-01T12:00');
+      await button('Rotate all').click();
+      await button('Confirm').click();
+      await p.getByText('v2', { exact: true }).first().waitFor();
+      console.log(
+        'Anonymous denial, linking, expiry warning and atomic bulk rotation passed'
+      );
+      await p.goto(url + '/app');
+      await p.locator('.credential-warning').waitFor();
+      await p
+        .getByLabel('Claude account', { exact: true })
+        .selectOption('work');
       await p.screenshot({ path: 'tmp/chat-default.png' });
       await button('Set up a cloud environment').click();
       await button('Send message').click();
       await button('Approve one chat turn').waitFor();
+      await p.getByText(/Account · work/).waitFor();
       assert.equal(await p.locator('.setup-receipt').count(), 0);
       await button('Approve one chat turn').click();
       await p
@@ -124,6 +196,21 @@ const { chromium } = require('playwright'),
           .locator('select[name=' + k + ']')
           .selectOption({ label: v + ' v1 · Manual' });
       await p.getByText('Create mission').click();
+      // A server-rendered result advances the assignment on a new document.
+      // Register before clicking so a fast redirect cannot race the next fill.
+      const submitResult = async (text) => {
+        // The console moves the server form into .ak-pages during hydration.
+        const result = p
+          .locator('.ak-pages #workspace')
+          .getByLabel('Manual result');
+        await result.fill(text);
+        assert.equal(await result.inputValue(), text);
+        await Promise.all([
+          p.waitForEvent('framenavigated', (frame) => frame === p.mainFrame()),
+          p.getByText('Return result').click(),
+        ]);
+        await p.waitForLoadState('domcontentloaded');
+      };
       for (const text of [
         'Plan ready',
         'First candidate',
@@ -131,9 +218,7 @@ const { chromium } = require('playwright'),
         'Second candidate',
         'APPROVE: passes',
       ]) {
-        await p.getByLabel('Manual result').fill(text);
-        await p.getByText('Return result').click();
-        await p.waitForLoadState('domcontentloaded');
+        await submitResult(text);
       }
       await p.getByText('Accept result').click();
       await p.getByText(/Engineering epic · accepted · Round 2/).waitFor();
@@ -172,9 +257,7 @@ const { chromium } = require('playwright'),
             .selectOption({ label: v + ' v1 · Manual' });
         await p.getByText('Create mission').click();
         for (const text of ['Plan ready', 'Candidate', 'APPROVE: passes']) {
-          await p.getByLabel('Manual result').fill(text);
-          await p.getByText('Return result').click();
-          await p.waitForLoadState('domcontentloaded');
+          await submitResult(text);
         }
         await p.getByText('Accept result').waitFor();
       }
@@ -313,19 +396,15 @@ const { chromium } = require('playwright'),
       assert.ok((await tools.text()).includes('result'));
       await p.goto(url + '/connections');
       if (film) {
-        assert.ok(!(await list.text()).includes('create_environment'));
-        const grant = p.locator('form').filter({ hasText: label }).first();
-        await p
-          .getByRole('button', { name: 'Back to app', exact: true })
-          .waitFor();
-        await grant.getByText('Allow environment access').click();
-        await p.getByRole('button', { name: 'Confirm', exact: true }).click();
-        await grant.getByText('Remove environment access').waitFor();
-        const available = await (await rpc('tools/list', {})).text();
+        const available = await list.text();
+        assert.equal(await p.getByText('Allow environment access').count(), 0);
         for (const name of [
           'create_environment',
           'test_environment',
           'list_environments',
+          'manage_credentials',
+          'list_credentials',
+          'list_credential_bindings',
           'start_environment_thread',
         ])
           assert.ok(available.includes(name), name);
@@ -353,18 +432,61 @@ const { chromium } = require('playwright'),
         const opened = await call('start_environment_thread', {
           environment: created.id,
           title: 'MCP review',
+          account: 'work',
         });
         assert.ok(opened.url.includes(opened.id));
+        assert.equal(
+          (await call('list_threads', {})).find((t) => t.id === opened.id)
+            .account,
+          'work'
+        );
         const plain = await call('start_environment_thread', {
           title: 'Plain Chat',
         });
-        await grant.getByText('Remove environment access').click();
-        await grant.getByText('Allow environment access').waitFor();
-        assert.ok(
-          !(await (await rpc('tools/list', {})).text()).includes(
-            'create_environment'
-          )
+        const current = await call('list_credentials', {});
+        const work = current.find((c) => c.alias === 'work');
+        assert.equal(work.status, 'Expiring soon');
+        assert.equal(work.version, 2);
+        const choices = await call('list_credential_bindings', {});
+        assert.ok(choices.some((b) => b.slot === 'AK_OWNER_CLAUDE_NEXT'));
+        const expiresAt = '2098-01-01T00:00:00Z';
+        const manage = (change) => call('manage_credentials', { change });
+        assert.equal(
+          (
+            await manage({
+              action: 'rotate',
+              id: work.id,
+              version: work.version,
+              slot: 'AK_OWNER_CLAUDE_WORK',
+              expiresAt,
+            })
+          ).rotated,
+          1
         );
+        assert.equal(
+          (
+            await manage({
+              action: 'remove',
+              id: work.id,
+              version: work.version + 1,
+            })
+          ).removed,
+          1
+        );
+        await manage({
+          action: 'link',
+          provider: 'github',
+          alias: 'read',
+          slot: 'AK_OWNER_GITHUB_READ',
+          expiresAt,
+        });
+        assert.equal((await call('list_credentials', {})).length, 2);
+        assert.equal(
+          (await manage({ action: 'remove_all', confirm: 'REMOVE ALL' }))
+            .removed,
+          2
+        );
+        assert.equal((await call('list_credentials', {})).length, 0);
         await call('send_message', {
           thread: plain.id,
           message: 'A message from MCP',
@@ -373,7 +495,7 @@ const { chromium } = require('playwright'),
         const external = await call('read_thread', { thread: plain.id });
         assert.equal(external.messages[0].actor, 'MCP client');
         console.log(
-          'Environment grant, create, test, thread and removal passed'
+          'Automatic environment tools and scoped credential management passed'
         );
       }
       await p

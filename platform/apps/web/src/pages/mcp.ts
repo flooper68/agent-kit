@@ -5,6 +5,9 @@ import { z } from 'zod';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import {
   OWNER_ID,
+  createThread,
+  slots,
+  changeCredential,
   actOnThread,
   listThreads,
   listRoles,
@@ -17,7 +20,7 @@ import {
 import { environmentCall, environmentTools } from '../server/environment-tools';
 import { auth } from '../server/auth';
 
-function toolbox(consent?: string) {
+function toolbox(user: string, consent: string) {
   const server = new McpServer({ name: 'agent-kit', version: '1.0.0' });
   const db = env.DB;
   const answer = async (task: () => Promise<unknown>) => {
@@ -149,44 +152,105 @@ function toolbox(consent?: string) {
         )
       )
   );
-  if (consent) {
-    for (const [name, tool] of environmentTools) {
-      server.registerTool(
-        name,
-        { description: tool.description, inputSchema: tool.schema },
-        async (input: unknown) =>
-          answer(() => environmentCall(env, { consent }, name, input))
-      );
-    }
+  for (const [name, tool] of environmentTools) {
     server.registerTool(
-      'start_environment_thread',
-      {
-        description:
-          'Open an empty thread in a cloud review revision. Omit environment for a plain Chat. No model approval.',
-        inputSchema: z.strictObject({
-          title: z.string().min(1).max(120),
-          environment: z.uuid().optional(),
-          budget: z.number().int().positive().max(1000000).default(40000),
-        }),
-      },
-      async ({ title, environment, budget }) =>
-        answer(async () => {
-          const id = await actOnThread(
-            db,
-            form({
-              action: 'create',
-              target: environment ? 'Cloud sandbox' : 'Chat',
-              environment: environment || '',
-              role: environment ? 'Reviewer' : 'Chat',
-              harness: 'Claude Code',
-              title,
-              budget,
-            })
-          );
-          return { id, url: env.APP_URL + '/threads?id=' + id };
-        })
+      name,
+      { description: tool.description, inputSchema: tool.schema },
+      async (input: unknown) =>
+        answer(() => environmentCall(env, { consent, user }, name, input))
     );
   }
+  server.registerTool(
+    'start_environment_thread',
+    {
+      description:
+        'Open an empty thread in a cloud review revision. Omit environment for a plain Chat. No model approval.',
+      inputSchema: z.strictObject({
+        title: z.string().min(1).max(120),
+        environment: z.uuid().optional(),
+        account: z
+          .string()
+          .regex(/^[a-z][a-z0-9_]{0,30}$/)
+          .optional()
+          .describe(
+            'Claude credential alias for this thread. Defaults to the revision profile or default.'
+          ),
+        budget: z.number().int().positive().max(1000000).default(40000),
+      }),
+    },
+    async ({ title, environment, account, budget }) =>
+      answer(async () => {
+        const id = await createThread(
+          db,
+          form({
+            action: 'create',
+            target: environment ? 'Cloud sandbox' : 'Chat',
+            environment: environment || '',
+            account: account || '',
+            role: environment ? 'Reviewer' : 'Chat',
+            harness: 'Claude Code',
+            title,
+            budget,
+          }),
+          { device: '', user }
+        );
+        return { id, url: env.APP_URL + '/threads?id=' + id };
+      })
+  );
+  const id = z.uuid(),
+    version = z.number().int().positive(),
+    slot = z.string().max(128),
+    expiresAt = z
+      .string()
+      .max(30)
+      .describe('Future UTC ISO timestamp ending in Z');
+  const replacement = z.strictObject({ id, version, slot, expiresAt });
+  server.registerTool(
+    'list_credential_bindings',
+    {
+      description:
+        'List available Cloudflare binding names for this user, without secret values.',
+      inputSchema: z.strictObject({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => answer(() => slots(env, user))
+  );
+  server.registerTool(
+    'manage_credentials',
+    {
+      description:
+        'Link an existing Cloudflare binding, update expiry, rotate to a fresh binding, or unlink one or all credentials in Agent Kit. Use list_credentials for id and version. Never provide a token. Removing does not delete the Cloudflare secret.',
+      inputSchema: z.strictObject({
+        change: z.discriminatedUnion('action', [
+          z.strictObject({
+            action: z.literal('link'),
+            provider: z.enum(['claude', 'github']),
+            alias: z.string().max(31),
+            slot,
+            expiresAt,
+          }),
+          replacement.extend({ action: z.literal('rotate') }),
+          z.strictObject({
+            action: z.literal('expiry'),
+            id,
+            version,
+            expiresAt,
+          }),
+          z.strictObject({ action: z.literal('remove'), id, version }),
+          z.strictObject({
+            action: z.literal('rotate_all'),
+            replacements: z.array(replacement).min(1),
+          }),
+          z.strictObject({
+            action: z.literal('remove_all'),
+            confirm: z.literal('REMOVE ALL'),
+          }),
+        ]),
+      }),
+      annotations: { destructiveHint: true, readOnlyHint: false },
+    },
+    async ({ change }) => answer(() => changeCredential(env, user, change))
+  );
   return server;
 }
 
@@ -227,7 +291,7 @@ export const ALL: APIRoute = async ({ request }) => {
     )
       return denied();
     const valid = await env.DB.prepare(
-      `SELECT (SELECT consent FROM environment_grants WHERE consent=c.id) AS setup FROM session s JOIN oauth_consent c ON s.user_id=c.user_id JOIN oauth_client a ON a.client_id=c.client_id
+      `SELECT c.id AS consent,s.user_id FROM session s JOIN oauth_consent c ON s.user_id=c.user_id JOIN oauth_client a ON a.client_id=c.client_id
     WHERE s.id=? AND s.user_id=? AND s.expires_at>? AND c.client_id=? AND c.created_at<? AND coalesce(a.disabled,0)=0`
     )
       .bind(
@@ -237,9 +301,11 @@ export const ALL: APIRoute = async ({ request }) => {
         payload.azp,
         (payload.iat + 1) * 1000
       )
-      .first<{ setup: string | null }>();
+      .first<{ consent: string; user_id: string }>();
     if (!valid) return denied();
-    const handler = createMcpHandler(() => toolbox(valid.setup ?? undefined));
+    const handler = createMcpHandler(() =>
+      toolbox(valid.user_id, valid.consent)
+    );
     return handler.fetch(request, {
       authInfo: {
         token,
