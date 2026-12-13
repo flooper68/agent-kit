@@ -73,7 +73,8 @@ export async function registerWorkspace(
     repository.includes('..') ||
     repository.endsWith('.git') ||
     typeof profile !== 'string' ||
-    !validAlias(profile) ||
+    !/^[a-z][a-z0-9_-]{0,30}$/.test(profile) ||
+    profile === 'gateway' ||
     typeof model !== 'string' ||
     !/^([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/.test(model) ||
     typeof effort !== 'string' ||
