@@ -21,7 +21,7 @@ function UserMessage({ item, client }: { item: Item; client: Client }) {
   const sender =
     from.kind === 'thread'
       ? `From ${from.title}`
-      : from.kind === 'service'
+      : from.kind === 'report'
         ? 'From Agent Kit'
         : null;
   return (
