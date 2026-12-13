@@ -91,7 +91,7 @@ export async function overview(db: D1Database) {
             : spent >= t.budget
               ? 'At limit'
               : t.pending
-                ? t.target === 'Cloud sandbox'
+                ? ['Chat', 'Cloud sandbox'].includes(t.target)
                   ? 'Needs approval'
                   : 'Queued'
                 : 'Active';

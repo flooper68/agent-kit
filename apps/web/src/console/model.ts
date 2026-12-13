@@ -25,6 +25,25 @@ export type Device = {
   seen: number | null;
 };
 export type Transcript = {
+  setups: {
+    message: string;
+    name: string;
+    environment: string | null;
+    finished: number | null;
+    failure: string | null;
+    receipt: {
+      configured: boolean;
+      workspace: {
+        sha: string;
+        node: string;
+        pnpm: string;
+        bun?: string;
+        ffmpeg?: string;
+        setup?: string;
+      };
+    } | null;
+  }[];
+
   messages: {
     id: string;
     body: string;
@@ -56,6 +75,9 @@ export type Inbox = {
     profile: string;
     target: string;
     review: {
+      setup?: string;
+      image?: string;
+      packages?: string[];
       repository: string;
       ref: string;
       model: string;
@@ -96,7 +118,7 @@ export const status = (t: Thread) =>
         : t.spent >= t.budget
           ? 'At limit'
           : t.pending
-            ? t.target === 'Cloud sandbox'
+            ? ['Chat', 'Cloud sandbox'].includes(t.target)
               ? 'Needs approval'
               : 'Queued'
             : 'Open';

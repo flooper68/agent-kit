@@ -74,3 +74,17 @@ test('optional adapters parse synthetic receipts without invoking either provide
   assert.ok(nativeArgs('Pi', id).includes('--no-tools'));
   assert.ok(nativeArgs('Antigravity', id).includes('--conversation'));
 });
+
+test('only Chat receives the setup allowlist and multi-step budget', () => {
+  const plain = nativeArgs('Claude Code', null);
+  const chat = nativeArgs('Claude Code', null, true);
+  assert.equal(plain.includes('--allowedTools'), false);
+  assert.equal(plain[plain.indexOf('--max-turns') + 1], '1');
+  assert.equal(chat[chat.indexOf('--tools') + 1], '');
+  assert.ok(
+    chat[chat.indexOf('--allowedTools') + 1].includes(
+      'mcp__agentkit__create_environment'
+    )
+  );
+  assert.equal(chat[chat.indexOf('--max-turns') + 1], '12');
+});

@@ -17,4 +17,6 @@ Run `bun run --cwd packages/sessions test` for offline session storage tests. Th
 
 Run `bun run verify` for the shared offline checks before integration. It includes docs, film type and timeline checks, release tests, controller tests, platform tests and both platform and React typechecks. The build, browser, remote and subscription checks are separate. Report failures and skipped coverage explicitly.
 
+For the full local Chat and OAuth test, build the platform, run `bun run film:serve` and wait for port 8896. In a separate terminal run `node platform/scripts/acceptance.cjs 8896 --film`. The simulator exercises private service callbacks, real D1 transitions and a disposable OAuth client with a simulated agent and checkout. Restart with fresh state for a new run.
+
 Use synthetic data and local bindings for tests. Keep screenshots, logs and recordings in ignored scratch space. Label evidence as simulated, real local, hosted or live provider and state exactly which parts ran. A successful dry run establishes packaging only.

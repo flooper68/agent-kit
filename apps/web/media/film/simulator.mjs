@@ -77,6 +77,9 @@ output(
   JSON.stringify({
     name: 'film-compute',
     main: 'fixture.mjs',
+    services: [
+      { binding: 'CHAT_TOOLS', service: 'film-web', entrypoint: 'ChatTools' },
+    ],
     compatibility_date: local.compatibility_date,
   })
 );

@@ -195,7 +195,7 @@ function Messages({
                   <span>
                     {turn?.state === 'claimed'
                       ? 'Running'
-                      : cloud
+                      : cloud || t.target === 'Chat'
                         ? 'Needs approval'
                         : 'Queued'}
                   </span>
@@ -226,6 +226,89 @@ function Messages({
                   {copied === m.id ? <Check /> : <Copy />}
                 </button>
               </div>
+              {t.target === 'Chat' &&
+                !turn &&
+                !m.received_at &&
+                t.state === 'active' && (
+                  <div className="review-approval">
+                    <strong>Chat · Claude Code · Opus 5.5 · medium</strong>
+                    <span>
+                      Uses your default subscription. No repo attached.
+                    </span>
+                    {mine && (
+                      <span>
+                        Can test and save environments using up to three
+                        isolated Cloudflare setup runs.
+                      </span>
+                    )}
+                    <button
+                      disabled={!!live || t.spent >= t.budget}
+                      onClick={() => act('approve-review', m.id)}
+                    >
+                      <Bot /> Approve one chat turn
+                    </button>
+                  </div>
+                )}
+              {log.setups
+                ?.filter((run) => run.message === m.id)
+                .map((run, i) => {
+                  const profile = inbox.profiles.find(
+                    (v) => v.id === run.environment
+                  );
+                  const w = run.receipt?.workspace;
+                  return (
+                    <section className="review-approval setup-receipt" key={i}>
+                      <strong>
+                        <Cloud /> {run.name}
+                        {profile ? ' · v' + profile.revision : ''}
+                      </strong>
+                      {run.failure ? (
+                        <span>{run.failure}</span>
+                      ) : w ? (
+                        <>
+                          <span>
+                            Checkout verified · {profile?.review?.repository} ·{' '}
+                            <code title={w.sha}>{w.sha.slice(0, 12)}</code>
+                          </span>
+                          <span>
+                            Node {w.node} · pnpm {w.pnpm}
+                            {w.bun ? ' · Bun ' + w.bun : ''}
+                            {w.ffmpeg ? ' · FFmpeg ' + w.ffmpeg : ''}
+                          </span>
+                          {profile?.review?.packages?.length ? (
+                            <span>
+                              Installed · {profile.review.packages.join(', ')}
+                            </span>
+                          ) : null}
+                          {w.setup && <span>Setup script passed</span>}
+                          {!run.receipt?.configured && (
+                            <span>Subscription secret missing on compute.</span>
+                          )}
+                          {profile &&
+                          !profile.revoked &&
+                          profile.review?.ref.toLowerCase() !== w.sha ? (
+                            <span>
+                              This revision follows a branch or tag. Ask Chat to
+                              pin the verified commit.
+                            </span>
+                          ) : profile && !profile.revoked ? (
+                            <a href={'/app?cloud=' + profile.id}>
+                              Start thread <ArrowUpRight />
+                            </a>
+                          ) : (
+                            <span>Revision unavailable</span>
+                          )}
+                        </>
+                      ) : (
+                        <span>
+                          {turn?.state === 'claimed'
+                            ? 'Testing checkout…'
+                            : 'No verified result'}
+                        </span>
+                      )}
+                    </section>
+                  );
+                })}
               {cloud?.review &&
                 !turn &&
                 !m.received_at &&
@@ -239,6 +322,17 @@ function Messages({
                       {modelTitle(cloud.review.model)} · {cloud.review.effort} ·{' '}
                       {cloud.profile}
                     </span>
+                    {cloud.review.packages?.length ? (
+                      <span>Install · {cloud.review.packages.join(', ')}</span>
+                    ) : null}
+                    {cloud.review.setup && (
+                      <details>
+                        <summary>
+                          Setup script · {cloud.review.image || 'runner'}
+                        </summary>
+                        <pre>{cloud.review.setup}</pre>
+                      </details>
+                    )}
                     {cloud.revoked ? (
                       <span>Environment revoked</span>
                     ) : (
@@ -350,7 +444,8 @@ function Details({
             <a href={'/environments?from=' + profile.id}>Copy as revision ↗</a>
           </>
         )}
-        {t.target !== 'Cloud sandbox' &&
+        {t.target !== 'Chat' &&
+          t.target !== 'Cloud sandbox' &&
           t.target !== 'Owner inbox' &&
           !closed &&
           t.harness !== 'Local fixture' && (
@@ -773,6 +868,17 @@ function Composer({
         title: '',
         budget: '40000',
       };
+    if (!spec.parent && !spec.revision && !spec.advanced)
+      return {
+        role: 'Chat',
+        harness: 'Claude Code',
+        device: '',
+        target: 'Chat',
+        revision: '',
+        environment: '',
+        title: '',
+        budget: '40000',
+      };
     const host = devices.find((d) => d.id === parent?.controller) || devices[0];
     const chosen = revisions.find((r) => r.id === spec.revision);
     const harness =
@@ -798,6 +904,24 @@ function Composer({
   const harness = revision?.harness || setup.harness;
   const target = revision ? 'Mac controller' : setup.target;
   const cloud = (t?.target || target) === 'Cloud sandbox';
+  const chat = (t?.target || target) === 'Chat';
+  const [chatReady, setChatReady] = useState<boolean>();
+  useEffect(() => {
+    if (!chat) return;
+    const controller = new AbortController();
+    fetch('/api/chat?chat-ready=1', {
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!controller.signal.aborted) setChatReady(data.configured);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setChatReady(false);
+      });
+    return () => controller.abort();
+  }, [chat]);
   const currentDevice = devices.find(
     (d) => d.id === (t ? t.controller : setup.device)
   );
@@ -826,12 +950,44 @@ function Composer({
   function patch(changes: Partial<Setup>) {
     const value = { ...setup, ...changes };
     const rev = revisions.find((r) => r.id === value.revision);
+    if (changes.role && changes.role !== 'Chat' && value.target === 'Chat')
+      value.target = 'Mac controller';
+    if (
+      changes.harness &&
+      changes.harness !== 'Claude Code' &&
+      value.target === 'Chat'
+    )
+      value.target =
+        changes.harness === 'Manual' ? 'Owner inbox' : 'Mac controller';
+    if (changes.target === 'Owner inbox') value.harness = 'Manual';
+    if (
+      value.role === 'Chat' &&
+      (changes.environment ||
+        !['Claude Code', 'Codex'].includes(value.harness) ||
+        rev)
+    )
+      value.role = 'Product manager';
+    if (
+      changes.role === 'Chat' &&
+      !['Claude Code', 'Codex'].includes(value.harness)
+    )
+      value.harness = 'Claude Code';
+    if (
+      changes.role === 'Chat' &&
+      !['Mac controller', 'SSH host'].includes(value.target)
+    )
+      value.target = 'Chat';
     const h = rev?.harness || value.harness;
     if (rev || (h !== 'Manual' && value.target === 'Owner inbox'))
       value.target = 'Mac controller';
     if (value.target !== setup.target || changes.revision !== undefined)
       value.environment = '';
-    if (value.target === 'Cloud sandbox') {
+    if (value.target === 'Chat') {
+      value.harness = 'Claude Code';
+      value.device = '';
+      value.role = 'Chat';
+      value.environment = '';
+    } else if (value.target === 'Cloud sandbox') {
       value.device = '';
       value.harness = 'Claude Code';
       if (setup.target !== value.target) {
@@ -933,14 +1089,18 @@ function Composer({
           <Pick
             label="Machine"
             text={
-              cloud
-                ? 'Cloudflare'
-                : target === 'Owner inbox'
-                  ? target
-                  : currentDevice?.name || 'Assign later'
+              chat
+                ? 'Chat'
+                : cloud
+                  ? 'Cloudflare'
+                  : target === 'Owner inbox'
+                    ? target
+                    : currentDevice?.name || 'Assign later'
             }
             icon={
-              cloud ? (
+              chat ? (
+                <Bot />
+              ) : cloud ? (
                 <Cloud />
               ) : target === 'Owner inbox' ? (
                 <InboxIcon />
@@ -949,30 +1109,33 @@ function Composer({
               )
             }
             value={
-              cloud
-                ? 'cloud'
-                : target === 'Owner inbox'
-                  ? 'owner'
-                  : setup.device
+              chat
+                ? 'chat'
+                : cloud
+                  ? 'cloud'
+                  : target === 'Owner inbox'
+                    ? 'owner'
+                    : setup.device
             }
             onChange={(v) =>
               patch({
-                device: v === 'owner' || v === 'cloud' ? '' : v,
+                device: ['owner', 'cloud', 'chat'].includes(v) ? '' : v,
                 target:
-                  v === 'cloud'
-                    ? 'Cloud sandbox'
-                    : v === 'owner'
-                      ? 'Owner inbox'
-                      : target === 'SSH host'
-                        ? target
-                        : 'Mac controller',
+                  v === 'chat'
+                    ? 'Chat'
+                    : v === 'cloud'
+                      ? 'Cloud sandbox'
+                      : v === 'owner'
+                        ? 'Owner inbox'
+                        : target === 'SSH host'
+                          ? target
+                          : 'Mac controller',
               })
             }
           >
+            {!revision && <option value="chat">Chat</option>}
             {!revision && <option value="cloud">Cloudflare</option>}
-            {harness === 'Manual' && !revision && (
-              <option value="owner">Owner inbox</option>
-            )}
+            {!revision && <option value="owner">Owner inbox</option>}
             {eligible.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
@@ -1011,6 +1174,7 @@ function Composer({
             </button>
           )}
           {!cloud &&
+            !chat &&
             (revision ||
               setup.role !== (parent ? 'Developer' : 'Product manager')) && (
               <button type="button" title="Role" onClick={() => more(true)}>
@@ -1148,7 +1312,8 @@ function Composer({
                     value={target}
                     onChange={(e) => patch({ target: e.target.value })}
                   >
-                    <option disabled={harness !== 'Manual'}>Owner inbox</option>
+                    <option>Chat</option>
+                    <option>Owner inbox</option>
                     <option>Mac controller</option>
                     <option value="Cloud sandbox">Cloudflare</option>
                     <option
@@ -1164,7 +1329,7 @@ function Composer({
                   Environment revision
                   <select
                     name="environment"
-                    disabled={!!revision}
+                    disabled={!!revision || chat}
                     value={revision?.environment || setup.environment}
                     onChange={(e) => patch({ environment: e.target.value })}
                   >
@@ -1234,9 +1399,11 @@ function Composer({
               ? 'Send a follow-up…'
               : spec.parent
                 ? 'Describe the task for this child…'
-                : cloud
-                  ? 'Ask Claude to review the codebase…'
-                  : 'Describe a task or ask a question…'
+                : chat
+                  ? 'Ask a question or describe a cloud environment…'
+                  : cloud
+                    ? 'Ask Claude to review the codebase…'
+                    : 'Describe a task or ask a question…'
         }
         onChange={(e) => update(e.target.value)}
         onKeyDown={(e) => {
@@ -1305,12 +1472,12 @@ function Composer({
           ['Claude Code', 'Codex', 'Pi', 'Antigravity'].includes(t.harness) && (
             <button
               type="button"
-              disabled={!!live.stop_requested && !cloud}
+              disabled={!!live.stop_requested && !cloud && !chat}
               className="stop"
               onClick={() => act('stop', live.message)}
             >
               <Square />
-              {live.stop_requested && cloud ? 'Retry Stop' : 'Stop'}
+              {live.stop_requested && (cloud || chat) ? 'Retry Stop' : 'Stop'}
             </button>
           )}
         <button
@@ -1350,7 +1517,38 @@ function Composer({
   );
 
   const review = selectedProfile?.review;
-  const hint = cloud ? (
+  const hint = chat ? (
+    <div className="ak-hint">
+      {chatReady === false ? (
+        <>
+          <a href="/environments?new=1&cloud=1#cloud-help">
+            Connect Claude on Cloudflare ↗
+          </a>
+          {!t && eligible.length > 0 && (
+            <>
+              {' '}
+              ·{' '}
+              <button
+                type="button"
+                onClick={() =>
+                  patch({ target: 'Mac controller', device: eligible[0]!.id })
+                }
+              >
+                Use Chat on {eligible[0]!.name}
+              </button>
+            </>
+          )}
+        </>
+      ) : (
+        <>No repository attached · Cloudflare · Opus 5.5 · medium</>
+      )}
+    </div>
+  ) : (t?.role || setup.role) === 'Chat' && currentDevice ? (
+    <div className="ak-hint">
+      Chat on {currentDevice.name} · Approve on the{' '}
+      <a href="/machines">controller ↗</a>
+    </div>
+  ) : cloud ? (
     <div className="ak-hint">
       {review && !selectedProfile?.revoked ? (
         <>
@@ -1404,6 +1602,20 @@ function Composer({
                 ? 'Start a thread'
                 : 'What should we work on?'}
           </h1>
+          {chat && !body && !parent && (
+            <button
+              className="setup-suggestion"
+              type="button"
+              onClick={() => {
+                update(
+                  'Set up and test a Cloudflare environment for flooper68/agent-kit on main. Verify Node.js, pnpm, Bun and FFmpeg. Use Opus 5.5 at medium effort.'
+                );
+                entry.current?.focus();
+              }}
+            >
+              <Cloud /> Set up a cloud environment
+            </button>
+          )}
           {split && !parent && !body && suggestions.length > 0 && (
             <div className="split-options">
               {suggestions.map((r) => (

@@ -11,6 +11,7 @@ export type Device = {
   revoked: number | null;
 };
 export type Work = {
+  chat_tools: number;
   profile: string;
   connectors: string;
   id: string;
@@ -148,7 +149,8 @@ export async function pending(db: D1Database, id: string) {
   return (
     await db
       .prepare(
-        `SELECT m.id,m.body,m.thread_id,t.title,t.harness,t.budget,r.instructions,r.children,r.id AS revision,coalesce(e.profile,'default') AS profile,coalesce(e.connectors,'[]') AS connectors,
+        `SELECT m.id,m.body,m.thread_id,t.title,t.harness,t.budget,
+ (t.role='Chat' AND t.role_id IS NULL AND t.environment_id IS NULL AND m.actor='Owner' AND m.sender_id IS NULL) AS chat_tools,r.instructions,r.children,r.id AS revision,coalesce(e.profile,'default') AS profile,coalesce(e.connectors,'[]') AS connectors,
  (SELECT spent FROM thread_costs WHERE id=t.id) AS spent
  FROM assignments a JOIN controllers host ON host.id=a.controller JOIN threads t ON t.id=a.thread JOIN messages m ON m.thread_id=t.id LEFT JOIN environments e ON e.id=t.environment_id LEFT JOIN roles r ON r.id=t.role_id
  WHERE e.revoked IS NULL AND r.retired IS NULL AND host.revoked IS NULL

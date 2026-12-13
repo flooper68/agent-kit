@@ -14,9 +14,10 @@ import {
   ownerEmail,
   InputError,
 } from '@agent-kit/features';
+import { environmentCall, environmentTools } from '../server/environment-tools';
 import { auth } from '../server/auth';
 
-function toolbox() {
+function toolbox(consent?: string) {
   const server = new McpServer({ name: 'agent-kit', version: '1.0.0' });
   const db = env.DB;
   const answer = async (task: () => Promise<unknown>) => {
@@ -72,7 +73,9 @@ function toolbox() {
       }),
     },
     async (input) =>
-      answer(() => actOnThread(db, form({ ...input, action: 'send' })))
+      answer(() =>
+        actOnThread(db, form({ ...input, action: 'send' }), 'MCP client')
+      )
   );
   server.registerTool(
     'list_roles',
@@ -146,6 +149,44 @@ function toolbox() {
         )
       )
   );
+  if (consent) {
+    for (const [name, tool] of environmentTools) {
+      server.registerTool(
+        name,
+        { description: tool.description, inputSchema: tool.schema },
+        async (input: unknown) =>
+          answer(() => environmentCall(env, { consent }, name, input))
+      );
+    }
+    server.registerTool(
+      'start_environment_thread',
+      {
+        description:
+          'Open an empty thread in a cloud review revision. Omit environment for a plain Chat. No model approval.',
+        inputSchema: z.strictObject({
+          title: z.string().min(1).max(120),
+          environment: z.uuid().optional(),
+          budget: z.number().int().positive().max(1000000).default(40000),
+        }),
+      },
+      async ({ title, environment, budget }) =>
+        answer(async () => {
+          const id = await actOnThread(
+            db,
+            form({
+              action: 'create',
+              target: environment ? 'Cloud sandbox' : 'Chat',
+              environment: environment || '',
+              role: environment ? 'Reviewer' : 'Chat',
+              harness: 'Claude Code',
+              title,
+              budget,
+            })
+          );
+          return { id, url: env.APP_URL + '/threads?id=' + id };
+        })
+    );
+  }
   return server;
 }
 
@@ -186,7 +227,7 @@ export const ALL: APIRoute = async ({ request }) => {
     )
       return denied();
     const valid = await env.DB.prepare(
-      `SELECT 1 FROM session s JOIN oauth_consent c ON s.user_id=c.user_id JOIN oauth_client a ON a.client_id=c.client_id
+      `SELECT (SELECT consent FROM environment_grants WHERE consent=c.id) AS setup FROM session s JOIN oauth_consent c ON s.user_id=c.user_id JOIN oauth_client a ON a.client_id=c.client_id
     WHERE s.id=? AND s.user_id=? AND s.expires_at>? AND c.client_id=? AND c.created_at<? AND coalesce(a.disabled,0)=0`
     )
       .bind(
@@ -196,9 +237,9 @@ export const ALL: APIRoute = async ({ request }) => {
         payload.azp,
         (payload.iat + 1) * 1000
       )
-      .first();
+      .first<{ setup: string | null }>();
     if (!valid) return denied();
-    const handler = createMcpHandler(() => toolbox());
+    const handler = createMcpHandler(() => toolbox(valid.setup ?? undefined));
     return handler.fetch(request, {
       authInfo: {
         token,

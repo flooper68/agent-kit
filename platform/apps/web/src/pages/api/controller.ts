@@ -1,3 +1,4 @@
+import { agentEnvironmentRequest } from '../../server/environment-tools';
 import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import {
@@ -16,6 +17,14 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     const data = JSON.parse(raw);
     if (!data || typeof data !== 'object') throw new InputError('Invalid data');
+    if (data.action === 'environment')
+      return Response.json(
+        await agentEnvironmentRequest(
+          env,
+          { controller: id, message: String(data.message) },
+          data.request
+        )
+      );
     const result =
       data.action === 'gateway'
         ? await gatewayCall(

@@ -84,7 +84,7 @@ export function decodeEvent(harness, event, result) {
   }
 }
 
-export function nativeArgs(harness, session) {
+export function nativeArgs(harness, session, chat = false) {
   if (session && !uuid.test(session))
     throw new Error('Invalid local session reference');
   if (harness === 'Pi')
@@ -139,7 +139,15 @@ export function nativeArgs(harness, session) {
       '--tools',
       '',
       '--max-turns',
-      '1',
+      chat ? '12' : '1',
+      ...(chat
+        ? [
+            '--allowedTools',
+            'mcp__agentkit__list_environments,mcp__agentkit__create_environment,mcp__agentkit__test_environment',
+            '--permission-mode',
+            'dontAsk',
+          ]
+        : []),
       ...(session ? ['--resume', session] : []),
     ];
   throw new Error('No approved adapter');
@@ -155,6 +163,10 @@ export async function nativeTurn({ dir, job, progress, profile = {} }) {
       'Optional provider is disabled. Choose a client explicitly on this host.'
     );
   const claude = job.harness === 'Claude Code';
+  if (process.env.AK_LOCAL_TEST) {
+    env.AK_LOCAL_TEST = process.env.AK_LOCAL_TEST;
+    env.AK_TEST_DIR = process.env.AK_TEST_DIR;
+  }
   if (claude && profile.claudeConfigDir)
     env.CLAUDE_CONFIG_DIR = profile.claudeConfigDir;
   if (!claude && profile.codexHome) env.CODEX_HOME = profile.codexHome;
@@ -170,18 +182,25 @@ export async function nativeTurn({ dir, job, progress, profile = {} }) {
       previous.profile !== (job.profile || 'default'))
   )
     throw new Error('Session profile mismatch');
-  const args = nativeArgs(job.harness, previous?.id);
+  const args = nativeArgs(job.harness, previous?.id, !!job.chat_tools);
   const connectors = JSON.parse(job.connectors || '[]');
   if (optional && connectors.length)
     throw new Error('Gateway adapter unavailable on this runtime');
-  if (connectors.length) {
+  if (connectors.length || job.chat_tools) {
     const server = {
       command: process.execPath,
-      args: [
-        fileURLToPath(new URL('./bridge.mjs', import.meta.url)),
-        job.id,
-        JSON.stringify(connectors),
-      ],
+      args: job.chat_tools
+        ? [
+            fileURLToPath(
+              new URL('../compute/environment-bridge.mjs', import.meta.url)
+            ),
+            job.id,
+          ]
+        : [
+            fileURLToPath(new URL('./bridge.mjs', import.meta.url)),
+            job.id,
+            JSON.stringify(connectors),
+          ],
     };
     if (claude)
       args.push(
@@ -195,7 +214,15 @@ export async function nativeTurn({ dir, job, progress, profile = {} }) {
         '-c',
         'mcp_servers.agentkit.command=' + JSON.stringify(server.command),
         '-c',
-        'mcp_servers.agentkit.args=' + JSON.stringify(server.args)
+        'mcp_servers.agentkit.args=' + JSON.stringify(server.args),
+        ...(job.chat_tools
+          ? [
+              '-c',
+              'mcp_servers.agentkit.tool_timeout_sec=250',
+              '-c',
+              'mcp_servers.agentkit.required=true',
+            ]
+          : [])
       );
   }
   const name = optional
@@ -258,22 +285,26 @@ export async function nativeTurn({ dir, job, progress, profile = {} }) {
       reporting = false;
     }
   };
-  const timer = setTimeout(stop, 120000),
+  const timeout = job.chat_tools ? 540000 : 120000;
+  const timer = setTimeout(stop, timeout),
     poll = setInterval(pulse, 1200);
-  const hard = setTimeout(() => child.kill('SIGKILL'), 125000);
+  const hard = setTimeout(() => child.kill('SIGKILL'), timeout + 5000);
   child.stdin.on('error', () => stop());
-  const prompt = job.instructions
-    ? [
-        'Role instructions:',
-        job.instructions,
-        job.children && job.children !== '[]'
-          ? 'To propose a child, return only JSON with action "delegate", role (an allowed revision ID), title and task. Allowed revision IDs: ' +
-            job.children
-          : '',
-        'Message:',
-        job.body,
-      ].join('\n')
-    : job.body;
+  const prompt = job.chat_tools
+    ? 'This is a repository-free Agent Kit chat. For an explicit cloud setup request, use agentkit list_environments then create_environment, which tests checkout and setup before saving. Only claim what the receipt verifies. Return the start link. Never request secrets. Owner message: ' +
+      job.body
+    : job.instructions
+      ? [
+          'Role instructions:',
+          job.instructions,
+          job.children && job.children !== '[]'
+            ? 'To propose a child, return only JSON with action "delegate", role (an allowed revision ID), title and task. Allowed revision IDs: ' +
+              job.children
+            : '',
+          'Message:',
+          job.body,
+        ].join('\n')
+      : job.body;
   child.stdin.end(
     job.harness === 'Antigravity'
       ? JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n'
