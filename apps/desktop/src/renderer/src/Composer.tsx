@@ -375,7 +375,12 @@ export function Composer({
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             const plain = !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
-            if (plain && suggestions.onKey(e.key)) return e.preventDefault();
+            // A command typed in full is sent, not completed.
+            const whole =
+              e.key === 'Enter' &&
+              suggestions.list[suggestions.chosen]?.key.toLowerCase() === typed;
+            if (plain && !whole && suggestions.onKey(e.key))
+              return e.preventDefault();
             if (e.key === 'Escape' && suggested.length)
               return setClosedAt(text);
             if (e.key === 'Backspace' && plain && removeMention())

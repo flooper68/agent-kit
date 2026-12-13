@@ -112,6 +112,9 @@ describe('Claude messages', () => {
     const ids = of(events, 'session').map((e) => e.sessionId);
     expect(new Set(ids).size).toBe(ids.length);
     expect(of(events, 'turn_ended')).toHaveLength(6);
+    // Messages the compaction kept are sent again, and shown once.
+    const texts = of(events, 'text_ended').map((e) => e.text);
+    expect(new Set(texts).size).toBe(texts.length);
   });
 
   it('keeps questions as ordinary tool calls', () =>
