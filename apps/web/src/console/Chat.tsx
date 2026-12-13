@@ -1,0 +1,1422 @@
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { Markdown, remarkGfm } from '@agent-kit/ui/console';
+import {
+  ArrowUp,
+  ArrowUpRight,
+  Archive,
+  Bot,
+  Check,
+  ChevronDown,
+  Columns2,
+  Cloud,
+  Copy,
+  CornerDownRight,
+  Ellipsis,
+  GitBranch,
+  Inbox as InboxIcon,
+  Laptop,
+  Plus,
+  PanelRight,
+  Route,
+  Square,
+  X,
+} from 'lucide-react';
+import {
+  keyFor,
+  post,
+  status,
+  supports,
+  type Inbox,
+  type PaneSpec,
+  type Thread,
+  type Transcript,
+} from './model';
+
+const modelTitle = (model: string) =>
+  model === 'claude-opus-5-5'
+    ? 'Opus 5.5'
+    : model === 'claude-sonnet-5'
+      ? 'Sonnet 5'
+      : model;
+interface Props {
+  inbox?: Inbox;
+  spec: PaneSpec;
+  selected: boolean;
+  multi: boolean;
+  mobile: boolean;
+  leading: ReactNode;
+  layoutActions: ReactNode;
+  other?: string;
+  sent: (id: string, forward: boolean) => void;
+  close: () => void;
+  focus: () => void;
+  split: () => void;
+  choose: (id: string) => void;
+  beside: (id: string) => void;
+  child: () => void;
+  refresh: () => void;
+}
+function Pick({
+  label,
+  icon,
+  text,
+  children,
+  value,
+  onChange,
+  disabled = false,
+}: {
+  label: string;
+  icon: ReactNode;
+  text: string;
+  children: ReactNode;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <label title={label + ' · ' + text} className="ak-picker pick">
+      {icon}
+      <span>{text}</span>
+      {!disabled && <ChevronDown />}
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+      >
+        {children}
+      </select>
+    </label>
+  );
+}
+const MessageBody = memo(function MessageBody({ text }: { text: string }) {
+  return (
+    <div className="ak-markdown">
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          img: ({ alt }) => <span>{alt}</span>,
+          a: ({ href, children }) => (
+            <a target="_blank" rel="noopener noreferrer" href={href}>
+              {children}
+            </a>
+          ),
+        }}
+      >
+        {text}
+      </Markdown>
+    </div>
+  );
+});
+function Messages({
+  thread: t,
+  log,
+  inbox,
+  act,
+  choose,
+}: {
+  thread: Thread;
+  log: Transcript;
+  inbox: Inbox;
+  act: (key: string, messageId?: string) => void;
+  choose: Props['choose'];
+}) {
+  const scroller = useRef<HTMLDivElement>(null),
+    pinned = useRef(true);
+  const live = log.turns.find((v) => v.state === 'claimed');
+  const cloud = inbox.profiles.find(
+    (p) => p.id === t.environment_id && p.review
+  );
+  const [copied, copy] = useState('');
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [log]);
+  return (
+    <div
+      className="ak-log"
+      role="log"
+      ref={scroller}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70;
+      }}
+    >
+      <div className="messages">
+        {!log.messages.length && (
+          <div className="thread-empty">
+            <Bot />
+            <h2>What should {t.role.toLowerCase()} work on?</h2>
+          </div>
+        )}
+        {log.messages.map((m) => {
+          const turn = log.turns.find((j) => j.message === m.id);
+          const from = inbox.threads.find((v) => v.id === m.sender_id);
+          const mine = m.actor === 'Owner' && !from;
+          return (
+            <article key={m.id} className={mine ? 'outgoing' : 'incoming'}>
+              {!mine && (
+                <div className="author">
+                  <Bot />
+                  {m.actor}
+                  {from && (
+                    <button onClick={() => choose(from.id)}>
+                      via {from.title} ↗
+                    </button>
+                  )}
+                </div>
+              )}
+              {mine ? (
+                <div className="bubble">{m.body}</div>
+              ) : t.harness === 'Local fixture' ? (
+                <pre className="receipt">{m.body}</pre>
+              ) : (
+                <MessageBody text={m.body} />
+              )}
+              <div className="stamp">
+                <time title={new Date(m.created_at).toLocaleString()}>
+                  {new Date(m.created_at).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </time>
+                {turn?.state === 'failed' ? (
+                  <a href={'/activity?message=' + m.id}>
+                    {turn.failure || 'Failed'} · View trace
+                  </a>
+                ) : !m.received_at ? (
+                  <span>
+                    {turn?.state === 'claimed'
+                      ? 'Running'
+                      : cloud
+                        ? 'Needs approval'
+                        : 'Queued'}
+                  </span>
+                ) : mine ? (
+                  <span>
+                    {turn?.state === 'completed' ? 'Completed' : 'Acknowledged'}
+                  </span>
+                ) : null}
+                {!m.received_at &&
+                  t.harness === 'Manual' &&
+                  t.target === 'Owner inbox' &&
+                  t.state !== 'archived' && (
+                    <button onClick={() => act('ack', m.id)}>
+                      Acknowledge
+                    </button>
+                  )}
+                <button
+                  title="Copy message"
+                  aria-label="Copy message"
+                  className="copy"
+                  onClick={() =>
+                    navigator.clipboard.writeText(m.body).then(() => {
+                      copy(m.id);
+                      setTimeout(() => copy(''), 1500);
+                    })
+                  }
+                >
+                  {copied === m.id ? <Check /> : <Copy />}
+                </button>
+              </div>
+              {cloud?.review &&
+                !turn &&
+                !m.received_at &&
+                t.state === 'active' && (
+                  <div className="review-approval">
+                    <strong>
+                      {cloud.review.repository} ·{' '}
+                      {t.checkout_sha?.slice(0, 12) || cloud.review.ref}
+                    </strong>
+                    <span>
+                      {modelTitle(cloud.review.model)} · {cloud.review.effort} ·{' '}
+                      {cloud.profile}
+                    </span>
+                    {cloud.revoked ? (
+                      <span>Environment revoked</span>
+                    ) : (
+                      <>
+                        <span>
+                          Shares source with Claude. Uses your subscription and
+                          Cloudflare compute.
+                        </span>
+                        <button
+                          disabled={!!live || t.spent >= t.budget}
+                          onClick={() => act('approve-review', m.id)}
+                        >
+                          <Cloud /> Approve one review
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+            </article>
+          );
+        })}
+        {live && (
+          <article className="incoming">
+            <div className="author">
+              <i className="signal" data-state="Running" />
+              {t.harness} · {live.stop_requested ? 'Stopping' : 'Running'}
+            </div>
+            <MessageBody text={live.partial || 'Waiting for output…'} />
+          </article>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Details({
+  t,
+  data,
+  log,
+  act,
+  choose,
+  beside,
+  child,
+  close,
+}: {
+  t: Thread;
+  data: Inbox;
+  log: Transcript;
+  act: (action: string, id?: string, device?: string) => void;
+  choose: Props['choose'];
+  beside: Props['beside'];
+  child: Props['child'];
+  close: () => void;
+}) {
+  const profile = data.profiles.find((e) => e.id === t.environment_id);
+  const family = data.threads.filter(
+    (r) => r.id === t.parent_id || r.parent_id === t.id
+  );
+  const revision = data.revisions.find((r) => r.id === t.role_id);
+  const delegates = data.revisions.filter((r) =>
+    revision?.children.includes(r.id)
+  );
+  const [machine, setMachine] = useState(t.controller || '');
+  const closed = t.state === 'archived';
+  return (
+    <div className="ak-pop details" role="region" aria-label="Thread details">
+      <div className="details-head">
+        <strong>Thread details</strong>
+        <button className="icon-btn" aria-label="Close details" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div className="details-body">
+        <dl>
+          {[
+            ['Role', t.role],
+            ['Harness', t.harness],
+            ['Target', t.target],
+            [
+              'Tokens',
+              t.spent.toLocaleString() + ' / ' + t.budget.toLocaleString(),
+            ],
+          ].map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <progress aria-label="Tokens used" value={t.spent} max={t.budget} />
+        <small>Soft target including child threads</small>
+        {profile && (
+          <p>
+            {profile.name} · v{profile.revision} ·{' '}
+            {profile.revoked ? 'Revoked' : profile.profile}
+          </p>
+        )}
+        {profile?.review && (
+          <>
+            <p>
+              {profile.review.repository} · {profile.review.ref}
+            </p>
+            <p>
+              {profile.review.model} · {profile.review.effort} · Read only
+            </p>
+            {t.checkout_sha && (
+              <p style={{ overflowWrap: 'anywhere' }}>{t.checkout_sha}</p>
+            )}
+            <a href={'/environments?from=' + profile.id}>Copy as revision ↗</a>
+          </>
+        )}
+        {t.target !== 'Cloud sandbox' &&
+          t.target !== 'Owner inbox' &&
+          !closed &&
+          t.harness !== 'Local fixture' && (
+            <div className="assign">
+              <select
+                aria-label="Assigned machine"
+                value={machine}
+                onChange={(e) => setMachine(e.target.value)}
+              >
+                <option value="">Choose machine</option>
+                {data.devices
+                  .filter(
+                    (d) =>
+                      supports(d, t.harness) &&
+                      (t.target !== 'SSH host' ||
+                        d.features.includes('SSH host'))
+                  )
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+              </select>
+              <button
+                disabled={!machine || machine === t.controller || !!t.running}
+                onClick={() => act('assign', '', machine)}
+              >
+                Assign
+              </button>
+              <a href="/machines?pair=1">Pair a machine ↗</a>
+            </div>
+          )}
+        <h3>Agent threads</h3>
+        {family.map((r) => (
+          <div key={r.id} className="relative-thread">
+            <button onClick={() => choose(r.id)}>
+              <i className="signal" data-state={status(r)} />
+              <span>
+                {r.id === t.parent_id ? 'Parent' : 'Child'} · {r.title}
+              </span>
+            </button>
+            <button
+              aria-label={'Split with ' + r.title}
+              title="Open beside"
+              onClick={() => beside(r.id)}
+            >
+              <Columns2 />
+            </button>
+          </div>
+        ))}
+        {!closed && t.depth < 3 && (
+          <button onClick={child}>
+            <GitBranch />
+            New child thread
+          </button>
+        )}
+        {delegates.length > 0 && !closed && (
+          <details>
+            <summary>Propose a child task</summary>
+            <form method="post" action="/roles">
+              <input type="hidden" name="id" value={t.id} />
+              <input type="hidden" name="key" value={crypto.randomUUID()} />
+              <label>
+                Worker
+                <select name="role">
+                  {delegates.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} v{r.revision}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Task title
+                <input name="title" required maxLength={120} />
+              </label>
+              <label>
+                Assignment
+                <textarea name="task" required maxLength={2000} />
+              </label>
+              <button name="action" value="request">
+                Request decision
+              </button>
+            </form>
+          </details>
+        )}
+        <h3>Controls</h3>
+        <button
+          disabled={!!t.running}
+          onClick={() => act(t.state === 'active' ? 'sleeping' : 'active')}
+        >
+          {t.state === 'active' ? 'Sleep' : closed ? 'Reopen' : 'Wake'}
+        </button>
+        {!closed && (
+          <button disabled={!!t.running} onClick={() => act('archived')}>
+            <Archive />
+            Archive
+          </button>
+        )}
+        <details>
+          <summary>Activity · {log.events.length}</summary>
+          {log.events.map((e) => (
+            <p key={e.id}>
+              {new Date(e.at).toLocaleTimeString()} · {e.event}
+            </p>
+          ))}
+        </details>
+        {log.messages.length > 0 && (
+          <a
+            href={
+              '/activity?message=' +
+              (
+                [...log.messages].reverse().find((m) => m.actor === 'Owner') ||
+                log.messages.at(-1)
+              )?.id
+            }
+          >
+            View trace <ArrowUpRight />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function Pane(props: Props) {
+  const {
+    spec,
+    selected,
+    focus,
+    inbox,
+    mobile,
+    multi,
+    choose,
+    child,
+    split,
+    leading,
+    layoutActions,
+    close,
+  } = props;
+  const [details, inspect] = useState(false);
+  const [arrange, layoutMenu] = useState(false);
+  const t = inbox?.threads.find((v) => v.id === spec.id);
+  const log = inbox?.logs[spec.id];
+  const [error, setError] = useState('');
+  const [sending, busy] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!selected) {
+      inspect(false);
+      layoutMenu(false);
+    }
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        inspect(false);
+        layoutMenu(false);
+      }
+    };
+    addEventListener('keydown', esc);
+    return () => removeEventListener('keydown', esc);
+  }, [selected]);
+  async function act(action: string, messageId = '', device = '') {
+    if (sending) return;
+    busy(true);
+    setError('');
+    try {
+      await post({ thread: spec.id, action, messageId, device });
+      props.refresh();
+      if (action !== 'ack') inspect(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      busy(false);
+    }
+  }
+  async function send(data: Record<string, string>, clear: () => void) {
+    if (sending) return;
+    busy(true);
+    setError('');
+    try {
+      const next = await post(data);
+      clear();
+      props.refresh();
+      if (alive.current && next !== spec.id) {
+        props.sent(next, data.action === 'forward');
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      busy(false);
+    }
+  }
+  const [waited, wait] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => wait(true), 1800);
+    return () => clearTimeout(timer);
+  }, []);
+  const pending = spec.id && (!t || !log);
+  const readonly =
+    t && (t.state === 'archived' || t.harness === 'Local fixture');
+  return (
+    <section
+      className="ak-pane"
+      data-selected={selected}
+      hidden={mobile && multi && !selected}
+      aria-label={t?.title || 'New thread'}
+      onFocusCapture={focus}
+      onPointerDown={focus}
+    >
+      <header className="pane-head">
+        {leading}
+        <div className="pane-name">
+          {t && log && (
+            <button
+              aria-label="Thread details"
+              title={t.title + ' · ' + t.role + ' · ' + status(t)}
+              aria-expanded={details}
+              onClick={() => inspect(!details)}
+            >
+              <span>{t.title}</span>
+              <ChevronDown />
+              {status(t) !== 'Open' && (
+                <small>
+                  <i className="signal" data-state={status(t)} />
+                  {status(t)}
+                </small>
+              )}
+            </button>
+          )}
+        </div>
+        {!multi && (
+          <button aria-label="Split view" title="Split view" onClick={split}>
+            <PanelRight />
+          </button>
+        )}
+        {multi && !mobile && (
+          <button
+            title="Pane layout"
+            aria-label="Pane layout"
+            aria-expanded={arrange}
+            onClick={() => layoutMenu(!arrange)}
+          >
+            <Ellipsis />
+          </button>
+        )}
+        {multi && (
+          <button title="Close pane" aria-label="Close pane" onClick={close}>
+            <X />
+          </button>
+        )}
+      </header>
+      {arrange && multi && !mobile && (
+        <>
+          <button
+            className="detail-backdrop"
+            aria-label="Dismiss pane menu"
+            onClick={() => layoutMenu(false)}
+          />
+          <div
+            className="ak-pop layout-actions"
+            onClick={() => layoutMenu(false)}
+          >
+            {layoutActions}
+          </div>
+        </>
+      )}
+      {error && (
+        <div className="ak-error" role="alert">
+          {error}
+          <button onClick={() => setError('')} aria-label="Dismiss error">
+            <X />
+          </button>
+        </div>
+      )}
+      {details && t && inbox && log && (
+        <>
+          <button
+            className="detail-backdrop"
+            aria-label="Dismiss details"
+            onClick={() => inspect(false)}
+          />
+          <Details
+            t={t}
+            data={inbox}
+            log={log}
+            {...{ act, choose, child }}
+            beside={props.beside}
+            close={() => inspect(false)}
+          />
+        </>
+      )}
+      {!inbox || pending ? (
+        <div className="thread-empty">
+          {waited && inbox && !t
+            ? 'Thread unavailable. Choose a thread from the sidebar.'
+            : 'Loading…'}
+        </div>
+      ) : (
+        <>
+          {t && log && <Messages thread={t} {...{ log, inbox, act, choose }} />}
+          {readonly ? (
+            <div className="readonly-note">
+              {t.state === 'archived' ? (
+                <button onClick={() => act('active')}>
+                  Reopen archived thread
+                </button>
+              ) : (
+                <a href="/cases">Read-only test · Open cases ↗</a>
+              )}
+            </div>
+          ) : (
+            <Composer
+              child={child}
+              {...{ spec, t, log, inbox, send, sending, act, choose }}
+              assign={() => inspect(true)}
+              split={multi}
+              other={props.other}
+            />
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+type Setup = {
+  role: string;
+  harness: string;
+  device: string;
+  target: string;
+  revision: string;
+  environment: string;
+  title: string;
+  budget: string;
+};
+function Composer({
+  spec,
+  t,
+  log,
+  inbox,
+  send,
+  sending,
+  act,
+  choose,
+  assign,
+  split,
+  other,
+  child,
+}: {
+  child: () => void;
+  spec: PaneSpec;
+  t?: Thread;
+  log?: Transcript;
+  inbox: Inbox;
+  send: (data: Record<string, string>, clear: () => void) => Promise<void>;
+  sending: boolean;
+  act: (action: string, id: string) => void;
+  choose: Props['choose'];
+  assign: () => void;
+  split: boolean;
+  other?: string;
+}) {
+  const { devices, revisions, profiles, threads } = inbox;
+  const cloudProfiles = profiles.filter((v) => v.review && !v.revoked);
+  const parent = threads.find((r) => r.id === (t?.parent_id || spec.parent));
+  const storage =
+    'ak.composer.' + keyFor(spec) + (spec.revision ? '.' + spec.revision : '');
+  const [body, edit] = useState(() => sessionStorage.getItem(storage) || '');
+  const [advanced, more] = useState(!!spec.advanced || !!spec.revision);
+  const [handoff, showHandoff] = useState(false);
+  const areaRef = useRef<HTMLFormElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!advanced) return;
+    const dismiss = (e: PointerEvent) => {
+      if (e.target instanceof Node && !areaRef.current?.contains(e.target))
+        more(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        more(false);
+        add.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [advanced]);
+  function destination(id: string) {
+    route(id);
+    sessionStorage.setItem(storage + '.to', id);
+    rekey(crypto.randomUUID());
+    more(false);
+    requestAnimationFrame(() => entry.current?.focus());
+  }
+
+  const [recipient, route] = useState(
+    () => sessionStorage.getItem(storage + '.to') || ''
+  );
+  const [setup, set] = useState<Setup>(() => {
+    const saved = sessionStorage.getItem(storage + '.options');
+    if (saved) return JSON.parse(saved);
+    if (spec.cloud)
+      return {
+        role: 'Reviewer',
+        harness: 'Claude Code',
+        device: '',
+        target: 'Cloud sandbox',
+        revision: '',
+        environment: spec.cloud,
+        title: '',
+        budget: '40000',
+      };
+    const host = devices.find((d) => d.id === parent?.controller) || devices[0];
+    const chosen = revisions.find((r) => r.id === spec.revision);
+    const harness =
+      chosen?.harness ||
+      (host && ['Claude Code', 'Codex'].find((h) => supports(host, h))) ||
+      'Manual';
+    return {
+      role: spec.parent ? 'Developer' : 'Product manager',
+      harness,
+      device: host && supports(host, harness) ? host.id : '',
+      target: host || chosen ? 'Mac controller' : 'Owner inbox',
+      revision: spec.revision || '',
+      environment: '',
+      title: '',
+      budget: String(parent ? Math.min(parent.budget, 10000) : 40000),
+    };
+  });
+  const [key, rekey] = useState(
+    () => sessionStorage.getItem(storage + '.request') || crypto.randomUUID()
+  );
+  const entry = useRef<HTMLTextAreaElement>(null);
+  const revision = revisions.find((r) => r.id === setup.revision);
+  const harness = revision?.harness || setup.harness;
+  const target = revision ? 'Mac controller' : setup.target;
+  const cloud = (t?.target || target) === 'Cloud sandbox';
+  const currentDevice = devices.find(
+    (d) => d.id === (t ? t.controller : setup.device)
+  );
+  const eligible = devices.filter(
+    (d) =>
+      supports(d, harness) &&
+      (target !== 'SSH host' || d.features.includes('SSH host'))
+  );
+  const limit = Math.min(
+    parent?.budget || 1000000,
+    revision?.budget || 1000000
+  );
+  const max = Math.min(limit, Number(setup.budget));
+  const live = log?.turns.find((v) => v.state === 'claimed');
+  const destinations = threads.filter(
+    (r) =>
+      r.id !== t?.id && r.state !== 'archived' && r.harness !== 'Local fixture'
+  );
+  const to = destinations.find((r) => r.id === recipient);
+  function update(text: string) {
+    if (sending) return;
+    edit(text);
+    sessionStorage.setItem(storage, text);
+    rekey(crypto.randomUUID());
+  }
+  function patch(changes: Partial<Setup>) {
+    const value = { ...setup, ...changes };
+    const rev = revisions.find((r) => r.id === value.revision);
+    const h = rev?.harness || value.harness;
+    if (rev || (h !== 'Manual' && value.target === 'Owner inbox'))
+      value.target = 'Mac controller';
+    if (value.target !== setup.target || changes.revision !== undefined)
+      value.environment = '';
+    if (value.target === 'Cloud sandbox') {
+      value.device = '';
+      value.harness = 'Claude Code';
+      if (setup.target !== value.target) {
+        value.environment = cloudProfiles[0]?.id || '';
+        value.role = 'Reviewer';
+      }
+    } else if (value.target === 'Owner inbox' || changes.device === '')
+      value.device = '';
+    else if (
+      !devices.some(
+        (d) =>
+          d.id === value.device &&
+          supports(d, h) &&
+          (value.target !== 'SSH host' || d.features.includes('SSH host'))
+      )
+    )
+      value.device =
+        devices.find(
+          (d) =>
+            supports(d, h) &&
+            (value.target !== 'SSH host' || d.features.includes('SSH host'))
+        )?.id || '';
+    value.budget = String(
+      Math.min(
+        Number(value.budget || 0),
+        parent?.budget || 1000000,
+        rev?.budget || 1000000
+      ) || ''
+    );
+    set(value);
+    sessionStorage.setItem(storage + '.options', JSON.stringify(value));
+    rekey(crypto.randomUUID());
+  }
+  function submit() {
+    if (
+      sending ||
+      (!body.trim() && (t || !setup.title.trim())) ||
+      (recipient && !to)
+    )
+      return;
+    if (!t && cloud && !cloudProfiles.some((v) => v.id === setup.environment))
+      return;
+    if (!t && (!max || max < 1)) {
+      more(true);
+      return;
+    }
+    more(false);
+    const data: Record<string, string> = t
+      ? { thread: t.id, action: recipient ? 'forward' : 'send', recipient }
+      : {
+          ...setup,
+          parent: spec.parent || '',
+          action: 'launch',
+          budget: String(max),
+          target,
+          harness,
+        };
+    sessionStorage.setItem(storage + '.request', key);
+    void send({ ...data, message: body.trim(), request: key }, () => {
+      for (const suffix of ['', '.options', '.request', '.to'])
+        sessionStorage.removeItem(storage + suffix);
+      edit('');
+      route('');
+      rekey(crypto.randomUUID());
+    });
+  }
+  useLayoutEffect(() => {
+    const area = entry.current;
+    if (area) {
+      area.style.height = 'auto';
+      area.style.height = area.scrollHeight + 'px';
+    }
+  }, [body]);
+  const suggestions = threads
+    .filter((r) => r.id !== other && r.state !== 'archived')
+    .slice(0, 3);
+  const title = revision
+    ? revision.name + ' v' + revision.revision
+    : setup.role;
+  const unassigned = t
+    ? t.target !== 'Owner inbox' && !t.controller
+    : target !== 'Owner inbox' && !setup.device;
+  const threadName = to?.title || t?.title;
+  const selectedProfile = profiles.find(
+    (v) =>
+      v.id === (t?.environment_id || revision?.environment || setup.environment)
+  );
+  const form = (
+    <form
+      className="ak-editor"
+      ref={areaRef}
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      {!t && (
+        <div className="machine-bar">
+          <Pick
+            label="Machine"
+            text={
+              cloud
+                ? 'Cloudflare'
+                : target === 'Owner inbox'
+                  ? target
+                  : currentDevice?.name || 'Assign later'
+            }
+            icon={
+              cloud ? (
+                <Cloud />
+              ) : target === 'Owner inbox' ? (
+                <InboxIcon />
+              ) : (
+                <Laptop />
+              )
+            }
+            value={
+              cloud
+                ? 'cloud'
+                : target === 'Owner inbox'
+                  ? 'owner'
+                  : setup.device
+            }
+            onChange={(v) =>
+              patch({
+                device: v === 'owner' || v === 'cloud' ? '' : v,
+                target:
+                  v === 'cloud'
+                    ? 'Cloud sandbox'
+                    : v === 'owner'
+                      ? 'Owner inbox'
+                      : target === 'SSH host'
+                        ? target
+                        : 'Mac controller',
+              })
+            }
+          >
+            {!revision && <option value="cloud">Cloudflare</option>}
+            {harness === 'Manual' && !revision && (
+              <option value="owner">Owner inbox</option>
+            )}
+            {eligible.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+            <option value="">Assign later</option>
+          </Pick>
+
+          {cloud && cloudProfiles.length > 0 && (
+            <Pick
+              label="Review environment"
+              icon={null}
+              text={
+                selectedProfile
+                  ? selectedProfile.name + ' v' + selectedProfile.revision
+                  : 'Choose environment'
+              }
+              value={setup.environment}
+              onChange={(v) => patch({ environment: v })}
+            >
+              <option value="">Choose environment</option>
+              {cloudProfiles.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} v{v.revision} · {v.review?.repository}
+                </option>
+              ))}
+            </Pick>
+          )}
+          {!cloud && selectedProfile && (
+            <button
+              type="button"
+              title="Environment"
+              onClick={() => more(true)}
+            >
+              {selectedProfile.name}
+            </button>
+          )}
+          {!cloud &&
+            (revision ||
+              setup.role !== (parent ? 'Developer' : 'Product manager')) && (
+              <button type="button" title="Role" onClick={() => more(true)}>
+                {title}
+              </button>
+            )}
+        </div>
+      )}
+      {advanced && (
+        <div className="ak-pop compose-menu">
+          {t ? (
+            <div className="thread-actions">
+              {t.depth < 3 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    more(false);
+                    child();
+                  }}
+                >
+                  <GitBranch />
+                  New child thread
+                </button>
+              )}
+              {destinations.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    aria-expanded={handoff}
+                    onClick={() => showHandoff(!handoff)}
+                  >
+                    <Route />
+                    Send to thread
+                    <ChevronDown />
+                  </button>
+                  {handoff && (
+                    <select
+                      aria-label="Destination"
+                      value={recipient}
+                      onChange={(e) => destination(e.target.value)}
+                    >
+                      <option value="">This thread</option>
+                      {destinations.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.title}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  more(false);
+                  assign();
+                }}
+              >
+                <Bot />
+                Thread details
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="options-title">
+                Thread settings
+                <button
+                  className="icon-btn"
+                  type="button"
+                  aria-label="Close thread settings"
+                  onClick={() => more(false)}
+                >
+                  <X />
+                </button>
+              </div>
+              <fieldset className="ak-fields" disabled={sending}>
+                <div className="role-choice">
+                  <span>Role</span>
+                  <Pick
+                    label="Role"
+                    text={title}
+                    icon={<GitBranch />}
+                    value={setup.revision || setup.role}
+                    onChange={(r) =>
+                      patch(
+                        inbox.roles.includes(r)
+                          ? { role: r, revision: '' }
+                          : { revision: r }
+                      )
+                    }
+                  >
+                    {!cloud && revisions.length > 0 && (
+                      <optgroup label="Published roles">
+                        {revisions.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name} v{r.revision} · {r.harness}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="Custom setup">
+                      {inbox.roles.map((r) => (
+                        <option key={r}>{r}</option>
+                      ))}
+                    </optgroup>
+                  </Pick>
+                </div>
+                <label>
+                  Thread title
+                  <input
+                    aria-label="Thread title"
+                    maxLength={120}
+                    value={setup.title}
+                    onChange={(e) => patch({ title: e.target.value })}
+                    placeholder="Use the first message"
+                  />
+                </label>
+                <label>
+                  Token target
+                  <input
+                    type="number"
+                    min={1}
+                    max={limit}
+                    required
+                    value={
+                      setup.budget ? Math.min(limit, Number(setup.budget)) : ''
+                    }
+                    onChange={(e) => patch({ budget: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Preferred environment
+                  <select
+                    disabled={!!revision}
+                    value={target}
+                    onChange={(e) => patch({ target: e.target.value })}
+                  >
+                    <option disabled={harness !== 'Manual'}>Owner inbox</option>
+                    <option>Mac controller</option>
+                    <option value="Cloud sandbox">Cloudflare</option>
+                    <option
+                      disabled={
+                        !devices.some((d) => d.features.includes('SSH host'))
+                      }
+                    >
+                      SSH host
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  Environment revision
+                  <select
+                    name="environment"
+                    disabled={!!revision}
+                    value={revision?.environment || setup.environment}
+                    onChange={(e) => patch({ environment: e.target.value })}
+                  >
+                    <option value="">
+                      {cloud ? 'Choose environment' : 'Default'}
+                    </option>
+                    {profiles
+                      .filter(
+                        (v) =>
+                          !v.revoked &&
+                          v.target === target &&
+                          v.profile !== 'gateway' &&
+                          (!cloud || !!v.review)
+                      )
+                      .map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name} v{v.revision} · {v.target}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              </fieldset>
+              <div className="options-end">
+                {cloud ? (
+                  <a href="/environments?new=1&cloud=1">Configure Cloudflare</a>
+                ) : (
+                  <a href="/machines?pair=1">Pair a machine</a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    more(false);
+                    entry.current?.focus();
+                  }}
+                >
+                  Done
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {recipient && (
+        <button
+          type="button"
+          className="target-chip"
+          onClick={() => destination('')}
+          title="Remove destination"
+        >
+          <Route />
+          <span>To {to?.title || 'unavailable thread'}</span>
+          <X />
+        </button>
+      )}
+      <textarea
+        aria-label="Message"
+        ref={entry}
+        onFocus={() => more(false)}
+        value={body}
+        rows={1}
+        disabled={sending}
+        maxLength={8000}
+        placeholder={
+          to
+            ? 'Message ' + to.title + '…'
+            : t
+              ? 'Send a follow-up…'
+              : spec.parent
+                ? 'Describe the task for this child…'
+                : cloud
+                  ? 'Ask Claude to review the codebase…'
+                  : 'Describe a task or ask a question…'
+        }
+        onChange={(e) => update(e.target.value)}
+        onKeyDown={(e) => {
+          if (
+            e.key === 'Enter' &&
+            !e.shiftKey &&
+            !e.nativeEvent.isComposing &&
+            (localStorage.getItem('ak.enter') !== 'modifier' ||
+              e.metaKey ||
+              e.ctrlKey)
+          ) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
+        }}
+      />
+
+      <fieldset className="ak-tools" disabled={sending}>
+        <button
+          type="button"
+          ref={add}
+          className="opt-btn"
+          aria-label={t ? 'Thread actions' : 'Thread settings'}
+          title={t ? 'Thread actions' : 'Thread settings'}
+          aria-expanded={advanced}
+          onClick={() => {
+            more(!advanced);
+            showHandoff(false);
+          }}
+        >
+          <Plus />
+        </button>
+        {!t ? (
+          <Pick
+            label="Harness"
+            text={harness}
+            icon={null}
+            value={harness}
+            disabled={!!revision || cloud}
+            onChange={(h) => patch({ harness: h })}
+          >
+            {inbox.harnesses.map((h) => (
+              <option
+                key={h}
+                disabled={
+                  ['Pi', 'Antigravity'].includes(h) &&
+                  !devices.some((d) => supports(d, h))
+                }
+              >
+                {h}
+              </option>
+            ))}
+          </Pick>
+        ) : (
+          <button
+            className="runtime"
+            title={t.role + ' · ' + (currentDevice?.name || t.target)}
+            type="button"
+            onClick={assign}
+          >
+            {t.harness}
+          </button>
+        )}
+        {t &&
+          live &&
+          ['Claude Code', 'Codex', 'Pi', 'Antigravity'].includes(t.harness) && (
+            <button
+              type="button"
+              disabled={!!live.stop_requested && !cloud}
+              className="stop"
+              onClick={() => act('stop', live.message)}
+            >
+              <Square />
+              {live.stop_requested && cloud ? 'Retry Stop' : 'Stop'}
+            </button>
+          )}
+        <button
+          className="go"
+          type="submit"
+          disabled={
+            sending ||
+            (!t &&
+              cloud &&
+              !cloudProfiles.some((v) => v.id === setup.environment)) ||
+            (!body.trim() && (!!t || !setup.title.trim())) ||
+            (!!recipient && !to)
+          }
+          aria-label={
+            recipient
+              ? 'Send to destination'
+              : !t && !body.trim()
+                ? 'Create thread'
+                : 'Send message'
+          }
+          title={
+            recipient
+              ? 'Send to ' + threadName
+              : !body.trim() && !t
+                ? 'Create thread'
+                : 'Send message'
+          }
+        >
+          {!body.trim() && !t && setup.title.trim() ? (
+            'Create thread'
+          ) : (
+            <ArrowUp />
+          )}
+        </button>
+      </fieldset>
+    </form>
+  );
+
+  const review = selectedProfile?.review;
+  const hint = cloud ? (
+    <div className="ak-hint">
+      {review && !selectedProfile?.revoked ? (
+        <>
+          {review.repository} · {t?.checkout_sha?.slice(0, 12) || review.ref} ·{' '}
+          {modelTitle(review.model)} · {review.effort} ·{' '}
+          {selectedProfile?.profile}
+          <br />
+          Read only · Each message waits for approval ·{' '}
+          <a href={'/environments?from=' + selectedProfile?.id}>
+            Environment ↗
+          </a>
+        </>
+      ) : (
+        <a href="/environments?new=1&cloud=1">
+          Configure a Cloudflare review environment →
+        </a>
+      )}
+    </div>
+  ) : unassigned ? (
+    <div className="ak-hint">
+      {t ? (
+        <button onClick={assign}>Assign a machine to run queued work →</button>
+      ) : (
+        <a href="/machines?pair=1">Pair a machine to run this thread →</a>
+      )}
+    </div>
+  ) : null;
+  const editor = (
+    <div className="reply">
+      {form}
+      {hint}
+    </div>
+  );
+  if (t) return editor;
+  return (
+    <>
+      <div className="ak-start">
+        <div className="launch">
+          {parent ? (
+            <button className="parent-link" onClick={() => choose(parent.id)}>
+              <CornerDownRight />
+              {parent.title}
+            </button>
+          ) : (
+            <Bot className="ak-emblem" aria-hidden="true" />
+          )}
+          <h1>
+            {parent
+              ? 'What should I delegate?'
+              : split
+                ? 'Start a thread'
+                : 'What should we work on?'}
+          </h1>
+          {split && !parent && !body && suggestions.length > 0 && (
+            <div className="split-options">
+              {suggestions.map((r) => (
+                <button key={r.id} onClick={() => choose(r.id)}>
+                  <ArrowUpRight />
+                  <span>{r.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      {editor}
+    </>
+  );
+}

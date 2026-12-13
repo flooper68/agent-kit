@@ -1,51 +1,74 @@
-import { Link } from 'react-router-dom';
-import { Text } from '@agent-kit/ui';
+import { ArrowUp, ArrowRight, Plus } from 'lucide-react';
+import { Brand } from './Header';
 
-const footerLinks = [
-  { label: 'Privacy', href: '#' },
-  { label: 'Terms', href: '#' },
-  { label: 'Contact', href: '#' },
+const questions = [
+  [
+    'What can I try today?',
+    'The thread tour, six films, GPU placement simulator and trace explorer use sample data. They work without an account. No machines are paired or model calls made by this preview.',
+  ],
+  [
+    'Can the PM and developer use different models?',
+    'Yes, that’s the design. The development demo pairs a Claude Code product manager with an Antigravity developer and a Codex reviewer. Each keeps its own thread, runtime and budget.',
+  ],
+  [
+    'Where do credentials live?',
+    'The planned gateway holds API keys and injects them only for approved calls. An environment declares its MCP servers and allowed operations. Native sign-ins stay with their provider client on a trusted device.',
+  ],
+  [
+    'What if a machine goes offline?',
+    'The controller will queue messages and reconcile the previous job before resuming from a checkpoint. A GPU job waits for an approved GPU machine. You can try both cases in the marketing demo.',
+  ],
+  [
+    'How will I know what an agent spent?',
+    'Each model call should record its provider receipt, tokens and cost against one run. The trace explorer shows how a missing network receipt leaves an action unverified, even when the task succeeds.',
+  ],
 ];
 
-export function Footer() {
+export function FAQ() {
   return (
-    <footer className="border-t border-border/50 bg-muted/30 px-4 py-8 animate-fade-in">
-      <div className="mx-auto max-w-6xl">
-        <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
-          {/* Logo and copyright */}
-          <div className="flex items-center gap-2">
-            <Link to="/" className="flex items-center gap-2">
-              <div className="flex h-6 w-6 items-center justify-center rounded-md bg-primary">
-                <Text
-                  as="span"
-                  size="13"
-                  variant="strong"
-                  className="text-primary-foreground"
-                >
-                  AK
-                </Text>
-              </div>
-              <Text as="span" size="14" variant="strong">
-                Agent Kit
-              </Text>
-            </Link>
-            <Text as="span" size="14" variant="muted">
-              &copy; {new Date().getFullYear()}
-            </Text>
-          </div>
+    <section className="ak-width ak-zone ak-faq" id="faq">
+      <div>
+        <p className="ak-kicker">06 / FAQ</p>
+        <h2 className="ak-title">Questions, answered.</h2>
+      </div>
+      <div>
+        {questions.map(([question, answer]) => (
+          <details key={question}>
+            <summary>
+              {question}
+              <Plus size={19} />
+            </summary>
+            <p>{answer}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+  );
+}
 
-          {/* Links */}
-          <nav className="flex items-center gap-6">
-            {footerLinks.map((link) => (
-              <a
-                key={link.label}
-                href={link.href}
-                className="text-copy-14 text-muted-foreground transition-colors hover:text-foreground"
-              >
-                {link.label}
-              </a>
-            ))}
-          </nav>
+export function Footer({ landing = false }) {
+  return (
+    <footer className="ak-footer">
+      <div className="ak-width">
+        {landing && (
+          <div className="ak-footer-links">
+            <Brand />
+            <nav aria-label="Footer">
+              <a href="#platform">Platform</a>
+              <a href="#machines">Machines</a>
+              <a href="#trace">Trace explorer</a>
+              <a href="#verification">Delivery checks</a>
+            </nav>
+            <a href="#workflows" className="ak-more">
+              Browse demos <ArrowRight size={16} />
+            </a>
+          </div>
+        )}
+        <div className="ak-legal">
+          <span>Agent Kit &copy; {new Date().getFullYear()}</span>
+          <a href="#top">
+            Back to top <ArrowUp size={14} />
+          </a>
         </div>
       </div>
     </footer>

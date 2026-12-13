@@ -1,0 +1,116 @@
+---
+import Registry from '../components/Registry.astro';
+import Record from '../components/Record.astro';
+import Icon from '../components/Icon.astro';
+import {timeAgo} from '../server/overview';
+import {env} from 'cloudflare:workers';
+import {listEnvironments,editEnvironment,InputError,connectors,destinations,testCheckout,models,efforts,type ReviewConfig} from '@agent-kit/features';
+import {signedInOwner,sameOrigin} from '../server/auth';
+import Console from '../layouts/Console.astro';
+if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+let error='',testing='';
+let report:Awaited<ReturnType<typeof testCheckout>> | undefined;
+if(Astro.request.method==='POST'){
+ if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
+ const form=await Astro.request.formData();
+ try{
+   if(form.get('action')==='test'){
+     testing=String(form.get('id'));
+     report=await testCheckout(env,testing);
+   }else{
+     await editEnvironment(env.DB,form);
+     return Astro.redirect('/environments',303);
+   }
+ }
+ catch(e){if(!(e instanceof InputError))throw e;error=e.message;Astro.response.status=400}
+}
+const environments=await listEnvironments(env.DB);
+const base=environments.find(e=>e.id===Astro.url.searchParams.get('from'));
+const editing=!!base||Astro.url.searchParams.has('new')||(!testing&&!!error);
+const cloud=base?base.target==='Cloud sandbox':Astro.url.searchParams.has('cloud');
+const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefined;
+---
+<Console title="Environments" owner>
+ <div class="head"><h1>{editing?'Environment settings':'Environments'}</h1>
+ {editing?<a href="/environments" class="btn quiet"><Icon name="ArrowLeft" size={16}/>Environments</a>:<div class="actions"><a class="btn quiet" href="/environments?new=1&cloud=1">Cloudflare review</a><a class="btn" href="/environments?new=1"><Icon name="Plus" size={16}/>New environment</a></div>}</div>
+ {error&&<p role="alert" class="error">{error}</p>}
+ {editing?<div class="editor-layout">
+ <form method="post" class="panel">
+  <h2>{base?'Revise '+base.name:'Publish an environment'}</h2>
+  <p>Threads retain their revision. A revoked revision stops new turns.</p>
+  <label>Name<input name="name" required maxlength="60" value={base?.name??(cloud?'Agent Kit review':'')} placeholder="Local development"/></label>
+  <label>Target<select name="target">{Object.keys(destinations).map(key=><option data-isolation={destinations[key as keyof typeof destinations].isolation} data-ingress={destinations[key as keyof typeof destinations].ingress} data-egress={destinations[key as keyof typeof destinations].egress} selected={key===(cloud?'Cloud sandbox':base?.target)}>{key}</option>)}</select></label>
+  <label>Profile alias<input name="profile" value={base?.profile??'default'} required maxlength="31" pattern={cloud?"[a-z][a-z0-9_]{0,30}":undefined}/></label>
+  <fieldset id="cloud-settings" hidden={!cloud} disabled={!cloud} style="padding:0;border:0;min-width:0">
+    <p>Use default or a subscription alias starting with a lowercase letter. Only lowercase letters, digits and underscores are allowed. Never paste credentials here.</p>
+    <label>GitHub repository<input name="repository" required maxlength="120" value={review?.repository??'flooper68/agent-kit'} /></label>
+    <label>Branch, tag or commit<input name="ref" required maxlength="160" value={review?.ref??'main'} /></label>
+    <label style="display:block"><input type="checkbox" name="privateRepo" checked={review?.privateRepo} style="display:inline;width:auto;margin-right:8px"/>Use private GitHub access</label>
+    <label>Model<select aria-label="Model" name="model">{models.map(m=><option value={m} selected={m===(review?.model??models[0])}>{m==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5'}</option>)}</select></label>
+    <label>Effort<select aria-label="Effort" name="effort">{efforts.map(e=><option selected={e===(review?.effort??'medium')}>{e}</option>)}</select></label>
+    <p class="notice">Node.js 24 · pnpm 10 · Git · Claude Code. Read-only review of committed files. No install scripts. The first checkout pins the commit for this thread.</p>
+  </fieldset>
+  <fieldset id="host-settings" hidden={cloud} disabled={cloud} style="padding:0;border:0;min-width:0">
+  <p>Use a local sign-in alias on trusted hosts or <code>gateway</code> for isolated jobs. Never enter keys here.</p>
+  <h2 class="compact">Allowed gateway connectors</h2>
+  {connectors.map(name=><label style="display:block"><input type="checkbox" name="connector" value={name} checked={JSON.parse(base?.connectors??'[]').includes(name)} style="display:inline;width:auto;margin-right:8px"/>{name}</label>)}
+  <p class="notice">No public ingress. Local jobs use the host network. Isolated targets must enforce deny-by-default egress. A connector requires an enabled Worker binding.</p>
+  </fieldset>
+  <div class="row"><a href="/environments" class="btn quiet">Cancel</a><button name="action" value="publish">Publish revision</button></div>
+ </form>
+ <aside class="surface"><h2>Network and access</h2><dl class="facts">
+   <div><dt>Isolation</dt><dd id="isolation"></dd></div>
+   <div><dt>Ingress</dt><dd id="ingress"></dd></div>
+   <div><dt>Egress</dt><dd id="egress"></dd></div>
+ </dl><p>Profiles are references to credentials. Publishing a revision does not sign in to a service or start a model.</p>
+ <div id="cloud-help" hidden={!cloud}>
+   <h2 class="compact">Connect your subscription</h2>
+   <p>Run <code>claude setup-token</code> locally and sign in with Anthropic. From <code>platform/compute</code> run the command below and paste the token at Wrangler’s private prompt.</p>
+   <pre class="log">../apps/web/node_modules/.bin/wrangler secret put <span id="secret-name">CLAUDE_CODE_OAUTH_TOKEN</span></pre>
+   <p>Private repositories also need a fine-grained <code>GITHUB_READ_TOKEN</code> secret with read-only Contents access to the chosen repository. Public repositories use anonymous checkout by default.</p>
+ </div></aside>
+ </div>:<>
+  {environments.length?<Registry columns={['Environment','Target','Network','Status']}>
+   {environments.map(e=>{const config:ReviewConfig|null=e.review?JSON.parse(e.review):null;return <Record open={testing===e.id} name={e.name} icon="Boxes" note={'v'+e.revision+' · '+e.profile} first={e.target} second={e.egress} status={e.revoked?'Revoked':'Published'}>
+    <p>{e.ingress} · {e.isolation} · {timeAgo(e.created)}</p>
+    {config?<>
+      <p>{config.repository} · {config.ref} · {config.privateRepo?'Private access':'Anonymous checkout'}</p>
+      <p>Claude Code · {config.model} · {config.effort} · Node.js 24 · pnpm 10</p>
+      {!e.revoked&&<div class="row compact">
+        <form method="post"><input type="hidden" name="id" value={e.id}/><button class="quiet" name="action" value="test">Test checkout</button></form>
+        <a class="btn" href={'/app?cloud='+e.id}>Start review thread →</a>
+      </div>}
+      <p>Testing uses Cloudflare compute without calling Claude.</p>
+      {testing===e.id&&report&&<div role="status" class="notice wrap">
+        <p>Checked out <code>{report.workspace.sha}</code></p>
+        <p>Node {report.workspace.node} · pnpm {report.workspace.pnpm} · {report.workspace.git} · {report.workspace.claude}</p>
+        <p>{report.configured?'Subscription secret present. Access is verified on the first approved turn.':'Subscription secret missing. Open Copy as revision for setup instructions.'}</p>
+      </div>}
+    </>:<p>Connectors · {JSON.parse(e.connectors).join(', ')||'None'}</p>}
+    <div class="row compact"><a href={'/environments?from='+e.id}>Copy as revision →</a>
+    {!e.revoked&&<form method="post"><input type="hidden" name="id" value={e.id}/><button class="mini quiet" name="action" value="revoke" data-confirm="Revoke this revision and prevent new turns?">Revoke</button></form>}</div>
+   </Record>})}
+  </Registry>:<div class="empty-state"><Icon name="Boxes" size={32}/><h2>No saved environments</h2><p>Set a runtime target, choose a profile and allow only the connectors this agent needs.</p><a href="/environments?new=1" class="btn">Configure an environment</a></div>}
+  <div class="callout"><Icon name="Layers"/><p>Each thread keeps its chosen revision. Updates apply to new threads.</p><a href="/threads?new=1">New thread →</a></div>
+ </>}
+ <script>
+ const target=document.querySelector('select[name=target]') as HTMLSelectElement|null;
+ const profile=document.querySelector<HTMLInputElement>('input[name=profile]');
+ function display(){
+   const data=target?.selectedOptions[0]?.dataset;
+   if(!data)return;
+   const cloud=target?.value==='Cloud sandbox';
+   for(const id of ['cloud-settings','host-settings']){
+     const section=document.getElementById(id) as HTMLFieldSetElement;
+     section.hidden=section.disabled=(id==='cloud-settings')!==cloud;
+   }
+   document.getElementById('cloud-help')!.hidden=!cloud;
+   if(profile) profile.pattern=cloud?'[a-z][a-z0-9_]{0,30}':'.+';
+   const alias=profile?.value||'default';
+   document.getElementById('secret-name')!.textContent='CLAUDE_CODE_OAUTH_TOKEN'+(alias==='default'?'':'_'+alias.toUpperCase());
+   for(const name of ['isolation','ingress','egress'])document.getElementById(name)!.textContent=data[name]||'';
+ }
+ profile?.addEventListener('input',display);
+ target?.addEventListener('change',display);display();
+ </script>
+</Console>

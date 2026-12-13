@@ -1,0 +1,61 @@
+---
+import {env} from 'cloudflare:workers';
+import {ownerEmail,normalizeEmail} from '@agent-kit/features';
+import {auth,signedInOwner,redirectWithCookies,sameOrigin} from '../server/auth';
+import Console from '../layouts/Console.astro';
+
+const flow=Astro.url.searchParams.get('flow');
+const destination=flow?'/api/auth/oauth2/authorize?'+new URLSearchParams(flow).toString():'/app';
+const path='/sign-in'+(flow?'?flow='+encodeURIComponent(flow):'');
+const check=path+(flow?'&':'?')+'step=code';
+if(await signedInOwner(Astro.request,env))return Astro.redirect(destination);
+const verifying=Astro.url.searchParams.get('step')==='code';
+let error='';
+if(Astro.request.method==='POST'){
+  if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
+  const headers=Astro.request.headers;
+  const ip=headers.get('cf-connecting-ip')??'local';
+  const limit=await env.RL_AUTH_IP.limit({key:(verifying?'code:':'request:')+ip});
+  if(!limit.success){
+    Astro.response.status=429;
+    error='Please wait a minute before trying again.';
+  }else{
+    const form=await Astro.request.formData();
+    const email=await ownerEmail(env.DB);
+    if(!email)return new Response('Sign-in is unavailable.',{status:503});
+    try{
+      if(verifying){
+        const otp=String(form.get('code')??'').trim();
+        if(/^\d{8}$/.test(otp)){
+          const result=await auth(env).api.signInEmailOTP({body:{email,otp},headers,asResponse:true});
+          if(result.ok && result.headers.has('set-cookie'))return redirectWithCookies(result,destination);
+        }
+        error='That code is invalid or expired. Request a new one if needed.';
+      }else{
+        if(normalizeEmail(form.get('email'))===email){
+          const sent=await auth(env).api.sendVerificationOTP({body:{email,type:'sign-in'},headers,asResponse:true});
+          if(!sent.ok)throw new Error('Mail service unavailable');
+        }
+        return Astro.redirect(check,303);
+      }
+    }catch{
+      Astro.response.status=503;
+      error='We couldn’t complete that request. Please try again in a minute.';
+      console.error(JSON.stringify({event:verifying?'login.error':'mail.error'}));
+    }
+  }
+}
+---
+<Console title="Sign in">
+  <section class="panel login">
+    <span class="tag">Private console</span>
+    <h1>{verifying?'Check your email':'Sign in to Agent Kit'}</h1>
+    <p>{verifying?'If the address matches the owner account, an eight-digit code is on its way. It expires in 10 minutes.':'Enter the owner email address to receive a one-time sign-in code.'}</p>
+    <form method="post" action={verifying?check:path}>
+      {verifying?<label>Sign-in code<input inputmode="numeric" name="code" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required/></label>:<label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" required/></label>}
+      <button>{verifying?'Open console':'Email me a code'} →</button>
+    </form>
+    {error && <p class="error" role="alert">{error}</p>}
+    <small>{verifying?<a href={path}>Use another address or request a new code</a>:'Only the owner can access this workspace.'}</small>
+  </section>
+</Console>

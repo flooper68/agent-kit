@@ -1,0 +1,72 @@
+---
+import Icon from '../components/Icon.astro';
+import {env} from 'cloudflare:workers';
+import {businessTemplates,listRoles,devices,playbooks,missionAction,InputError,type Mission,type Handoff} from '@agent-kit/features';
+import {signedInOwner,sameOrigin} from '../server/auth';
+import Console from '../layouts/Console.astro';
+if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+const db=env.DB;
+let error='';
+if(Astro.request.method==='POST'){
+ if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
+ try{const id=await missionAction(db,await Astro.request.formData());return Astro.redirect('/missions?id='+id,303)}
+ catch(e){if(!(e instanceof InputError))throw e;error=e.message;Astro.response.status=400}
+}
+const roles=(await listRoles(db)).filter(r=>r.published&&!r.retired);
+const controllers=(await devices(db)).filter(c=>!c.revoked);
+const rows=(await db.prepare('SELECT * FROM missions ORDER BY updated DESC LIMIT 100').all<Mission>()).results;
+const selected=Astro.url.searchParams.has('new')?null:rows.find(m=>m.id===Astro.url.searchParams.get('id'))??rows[0];
+const history=selected?(await db.prepare('SELECT h.*,t.harness FROM handoffs h JOIN threads t ON t.id=h.destination WHERE mission=? ORDER BY h.rowid DESC').bind(selected.id).all<Handoff>()).results:[];
+const signals=(await db.prepare('SELECT event_key,kind FROM business_events WHERE mission IS NULL ORDER BY received DESC LIMIT 20').all<{event_key:string;kind:string}>()).results;
+const incoming=signals.find(x=>x.event_key===Astro.url.searchParams.get('event'));
+const files=selected?(await db.prepare('SELECT id,name,bytes,digest FROM attachments WHERE mission=? ORDER BY created DESC').bind(selected.id).all<{id:string;name:string;bytes:number;digest:string}>()).results:[];
+const current=history.find(h=>h.message===selected?.current_message);
+---
+<Console title="Missions" owner>
+ <div class="head row"><h1>Missions</h1><a class="btn" href="/missions?new=1"><Icon name="Plus" size={16}/>New mission</a></div>
+ {error&&<p role="alert" class="error">{error}</p>}
+ <div class="split">
+  <aside class="panel thread-list">
+   {signals.length>0&&<p>Incoming events</p>}
+   {signals.map(x=><a href={'/missions?new=1&event='+encodeURIComponent(x.event_key)}>{x.event_key}</a>)}
+   <p>{rows.length} missions</p>
+   {rows.map(m=><a href={'/missions?id='+m.id} aria-current={m===selected?'true':undefined}><strong>{m.title}</strong><small>{m.stage} · Round {m.round}</small></a>)}
+  </aside>
+  {!selected?<form method="post" class="panel">
+    <h2>Start a mission</h2>
+    <div class="callout"><Icon name="Users"/><p>Publish a worker and a reviewer first. Then publish a manager that can delegate to both roles.</p><a href="/roles">Manage roles →</a></div>
+    {incoming&&<><input type="hidden" name="incoming" value={incoming.event_key}/><p>{incoming.event_key}</p></>}
+    <label>Playbook<select name="kind">{Object.entries(playbooks).map(([v,n])=><option value={v} selected={incoming?.kind===v}>{n}</option>)}</select></label>
+    <label>Title<input name="title" required maxlength="85"/></label>
+    <label>Brief<textarea name="brief" required maxlength="2400"></textarea></label>
+    {['manager','worker','reviewer'].map(key=><label>{key}<select name={key} required>{roles.map(r=><option value={r.id}>{r.name} v{r.revision} · {r.harness}</option>)}</select></label>)}
+    <label>Controller<select name="device"><option value="">Assign each thread later</option>{controllers.map(c=><option value={c.id}>{c.label}</option>)}</select></label>
+    <p class="notice compact">Creating the team queues discovery. Native turns require local approval. A returned result queues the next step. No external publication or merge.</p>
+    <button disabled={roles.length<3} name="action" value="plan">Create mission</button>
+  </form>:<div class="stack">
+   <section class="panel wrap">
+    <span class="tag">{playbooks[selected.kind]} · {selected.stage} · Round {selected.round}</span>
+    <h2>{selected.title}</h2><p>{selected.brief}</p><p class="notice compact">Expected evidence · {businessTemplates[selected.kind]?.proof}. Acceptance records a decision only.</p>
+    <div class="actions compact"><a class="btn quiet" href={'/threads?id='+selected.manager}>Manager</a><a class="btn quiet" href={'/threads?id='+selected.worker}>Worker</a><a class="btn quiet" href={'/threads?id='+selected.reviewer}>Reviewer</a><a href={'/missions?id='+selected.id}>Refresh</a></div>
+    {current&&current.harness!=='Manual'&&<pre class="log">node platform/controller/ak.mjs run {current.message}</pre>}
+    {(current?.harness==='Manual'||['blocked','owner'].includes(selected.stage))&&<form method="post">
+      <input type="hidden" name="id" value={selected.id}/><input type="hidden" name="message" value={selected.current_message}/>
+      {selected.stage==='owner'&&<button name="action" value="accept" formnovalidate>Accept result</button>}
+      <label>{current?'Manual result':'Revision request'}<textarea name="result" required maxlength="4000"></textarea></label>
+      <button name="action" value={current?'respond':'revision'}>{current?'Return result':'Request changes'}</button>
+    </form>}
+   </section>
+   <section class="panel wrap"><h2>Private evidence</h2>
+      {files.map(file=><div class="note"><a href={'/api/artifacts?id='+file.id}>{file.name}</a> · {file.bytes} bytes<small class="log" style="display:block">{file.digest}</small></div>)}
+      <form method="post" action="/api/artifacts" enctype="multipart/form-data" class="compact">
+        <input type="hidden" name="mission" value={selected.id}/><label>Attach evidence · up to 12 MiB<input name="file" type="file" required/></label>
+        <button class="quiet mini">Save artifact</button>
+      </form>
+      {selected.stage!=='accepted'&&<details><summary>Notify manager of new evidence</summary>
+       <form method="post"><input type="hidden" name="id" value={selected.id}/><label>Deployment or artifact reference<input name="key" maxlength="100" required/></label><button name="action" value="signal">Queue notification</button></form>
+      </details>}
+   </section>
+   {history.map(h=><section class="panel wrap"><span class="tag">{h.stage} · {h.harness}</span><p style="white-space:pre-wrap">{h.body}</p>{h.result&&<div class="note"><strong>Result</strong><p>{h.result}</p></div>}<a href={'/activity?message='+h.message}>Inspect trace →</a></section>)}
+  </div>}
+ </div>
+</Console>
