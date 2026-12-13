@@ -1,6 +1,6 @@
 import { useState, FormEvent } from 'react';
 import { useSignIn } from '@clerk/clerk-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { FormCard, Input, Button } from '@agent-kit/ui';
 import { SignInPageSkeleton } from '../../components/skeletons';
 
@@ -64,18 +64,7 @@ export function SignInPage() {
 
   return (
     <div className="flex flex-1 items-center justify-center p-4">
-      <FormCard
-        title="Log in to Agent Kit"
-        className="animate-slide-up"
-        footer={
-          <>
-            Don&apos;t have an account?{' '}
-            <Link to="/sign-up" className="text-primary hover:underline">
-              Sign Up
-            </Link>
-          </>
-        }
-      >
+      <FormCard title="Log in to Agent Kit" className="animate-slide-up">
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input
             type="email"

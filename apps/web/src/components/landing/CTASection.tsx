@@ -22,7 +22,7 @@ export function CTASection() {
 
         {/* CTA Button */}
         <Link
-          to="/sign-up"
+          to="/app"
           className={cn(buttonVariants({ size: 'lg' }), 'group min-w-[200px]')}
         >
           Start Building

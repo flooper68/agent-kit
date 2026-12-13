@@ -1,5 +1,10 @@
 import { Suspense, lazy } from 'react';
-import { createBrowserRouter, RouterProvider, Outlet } from 'react-router-dom';
+import {
+  createBrowserRouter,
+  RouterProvider,
+  Outlet,
+  Navigate,
+} from 'react-router-dom';
 
 // Re-export route validation utilities
 export { VALID_ROUTES } from './routes';
@@ -16,7 +21,6 @@ import { AdminPageLayout } from '../layouts/AdminPageLayout';
 import {
   LandingPageSkeleton,
   SignInPageSkeleton,
-  SignUpPageSkeleton,
   SSOCallbackSkeleton,
   SettingsPageSkeleton,
   AnalyticsPageSkeleton,
@@ -34,9 +38,6 @@ const LandingPage = lazy(() =>
 );
 const SignInPage = lazy(() =>
   import('../pages/auth/SignInPage').then((m) => ({ default: m.SignInPage }))
-);
-const SignUpPage = lazy(() =>
-  import('../pages/auth/SignUpPage').then((m) => ({ default: m.SignUpPage }))
 );
 const SSOCallbackPage = lazy(() =>
   import('../pages/auth/SSOCallbackPage').then((m) => ({
@@ -162,6 +163,22 @@ function ProvidersWrapper() {
 }
 
 const router = createBrowserRouter([
+  // The public showcase has no dependency on an owner session, Clerk or tRPC.
+  {
+    path: '/',
+    element: <RootLayout />,
+    children: [
+      {
+        index: true,
+        element: (
+          <Suspense fallback={<LandingPageSkeleton />}>
+            <LandingPage />
+          </Suspense>
+        ),
+      },
+    ],
+  },
+  { path: '/sign-up/*', element: <Navigate to="/" replace /> },
   {
     element: <ProvidersWrapper />,
     errorElement: (
@@ -179,31 +196,15 @@ const router = createBrowserRouter([
           </Suspense>
         ),
         children: [
-          // Public routes (landing + auth) with shared header
+          // Owner authentication
           {
             element: <PublicLayout />,
             children: [
-              {
-                index: true,
-                element: (
-                  <Suspense fallback={<LandingPageSkeleton />}>
-                    <LandingPage />
-                  </Suspense>
-                ),
-              },
               {
                 path: 'sign-in/*',
                 element: (
                   <Suspense fallback={<SignInPageSkeleton />}>
                     <SignInPage />
-                  </Suspense>
-                ),
-              },
-              {
-                path: 'sign-up/*',
-                element: (
-                  <Suspense fallback={<SignUpPageSkeleton />}>
-                    <SignUpPage />
                   </Suspense>
                 ),
               },
