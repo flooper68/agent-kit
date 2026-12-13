@@ -238,7 +238,7 @@ test('a different head at final verification cannot complete the workflow', asyn
 
 test('revoking a workflow key fences the workflow before the Mac can claim and between push and dispatch', async () => {
   for (const afterPush of [false, true]) {
-    const { raw, db, send, key, parent, workspace, mac, env, calls, state } =
+    const { raw, send, key, parent, workspace, mac, env, calls, state } =
       await fixture();
     raw.exec(`INSERT INTO cli_keys VALUES('client','owner','test','fixture',0,4102444800000,'["workflows"]');
  UPDATE review_flows SET initiator='{"key":"client"}'`);
@@ -271,7 +271,7 @@ test('late completion releases the cancelled Mac lease and cannot launch a revie
   raw.close();
 });
 test('a revoked revision releases the single cloud lane before work starts', async () => {
-  const { db, raw, review, mac, state, env } = await fixture();
+  const { raw, review, mac, state, env } = await fixture();
   await mac(first);
   await dispatchQueuedReview(env);
   const id = state().request;
