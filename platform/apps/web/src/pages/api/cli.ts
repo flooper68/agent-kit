@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { z } from 'zod';
-import { InputError, keyCaller } from '@agent-kit/features';
+import { InputError, keyCaller, permitted } from '@agent-kit/features';
 import { bearer, oauthClient, disconnect } from '../../server/client-auth';
 import { actions } from '../../server/actions';
 
@@ -34,6 +34,9 @@ export const POST: APIRoute = async ({ request }) => {
     return Response.json({ disconnected: true });
   }
   const tools = actions(caller, 'CLI client');
+  if ('permissions' in caller)
+    for (const name of tools.keys())
+      if (!permitted(caller.permissions, name)) tools.delete(name);
   if (body.action === 'tools')
     return Response.json(
       Array.from(tools, ([name, t]) => ({
@@ -43,6 +46,8 @@ export const POST: APIRoute = async ({ request }) => {
       }))
     );
   const tool = tools.get(body.name);
+  if (!tool && 'permissions' in caller)
+    return error(403, 'Action unavailable for this API key.');
   if (!tool) return error(404, 'Unknown action. Run ak tools.');
   try {
     return Response.json((await tool.run(body.input)) ?? null);

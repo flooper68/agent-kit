@@ -4,6 +4,8 @@
 
 ### Added
 
+- Configure [provider accounts](platform/compute/README.md#connect-your-claude-subscription) separately from environment credentials. The first-run screen, CLI and MCP guide setup. Cloud messages start on send for the owner and newly authorized OAuth clients. API keys have selectable permissions. Follow the [coordinated upgrade](docs/processes/release.md#upgrade-from-release-21) for migration 0021.
+
 - Run the [management CLI](platform/cli/README.md) with browser OAuth or expiring Agent Kit keys from Settings → Connections. It shares the MCP action catalogue and uses a JSON endpoint. Apply migration 0020 before deploying web.
 
 - Choose a Claude account per cloud thread. [Credentials](platform/compute/README.md#connect-your-claude-subscription) manages private Claude and GitHub bindings, expiration reminders and bulk rotation or removal through Settings and MCP. Apply migration 0019 and explicitly link existing bindings before use.

@@ -69,7 +69,10 @@ export async function editEnvironment(db: D1Database, form: FormData) {
   }
   if (action !== 'publish') throw new InputError('Unknown action');
   const name = field(form, 'name', 60);
-  const profile = profileName(field(form, 'profile'));
+  const profile =
+    form.get('target') === 'Cloud sandbox'
+      ? 'default'
+      : profileName(field(form, 'profile'));
   const target = field(form, 'target') as keyof typeof destinations;
   if (!Object.hasOwn(destinations, target))
     throw new InputError('Invalid target');

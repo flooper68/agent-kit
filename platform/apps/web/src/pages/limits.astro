@@ -13,9 +13,9 @@ if(Astro.request.method==='POST'){
 }
 const limit=await db.prepare("SELECT daily, concurrency FROM limits WHERE id=1").first<{daily:number|null;concurrency:number}>();
 const today=Math.floor(Date.now()/86400000)*86400000;
-const totals=(await db.prepare(`SELECT t.harness,coalesce(t.account,e.profile,'default') AS profile,count(*) AS turns,sum(u.input_tokens+u.output_tokens) AS tokens,
+const totals=(await db.prepare(`SELECT t.harness,coalesce(t.account,CASE WHEN t.target!='Cloud sandbox' THEN e.profile END,'default') AS profile,count(*) AS turns,sum(u.input_tokens+u.output_tokens) AS tokens,
  sum(u.estimated_micros) AS price,count(u.estimated_micros) AS priced FROM turns u JOIN messages m ON m.id=u.message JOIN threads t ON t.id=m.thread_id
- LEFT JOIN environments e ON e.id=t.environment_id WHERE u.finished>=? AND u.input_tokens IS NOT NULL AND u.output_tokens IS NOT NULL GROUP BY t.harness,coalesce(t.account,e.profile,'default')`).bind(today).all<{harness:string;profile:string;turns:number;tokens:number;price:number;priced:number}>()).results;
+ LEFT JOIN environments e ON e.id=t.environment_id WHERE u.finished>=? AND u.input_tokens IS NOT NULL AND u.output_tokens IS NOT NULL GROUP BY t.harness,coalesce(t.account,CASE WHEN t.target!='Cloud sandbox' THEN e.profile END,'default')`).bind(today).all<{harness:string;profile:string;turns:number;tokens:number;price:number;priced:number}>()).results;
 const audit=(await db.prepare("SELECT * FROM audit_log ORDER BY id DESC LIMIT 100").all<{at:number;actor:string;action:string;resource:string}>()).results;
 const used=totals.reduce((sum,t)=>sum+t.tokens,0);
 ---

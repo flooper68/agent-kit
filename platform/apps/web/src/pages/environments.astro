@@ -41,9 +41,9 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
   <p>Threads retain their revision. A revoked revision stops new turns.</p>
   <label>Name<input name="name" required maxlength="60" value={base?.name??(cloud?'Agent Kit review':'')} placeholder="Local development"/></label>
   <label>Target<select name="target">{Object.keys(destinations).map(key=><option data-isolation={destinations[key as keyof typeof destinations].isolation} data-ingress={destinations[key as keyof typeof destinations].ingress} data-egress={destinations[key as keyof typeof destinations].egress} selected={key===(cloud?'Cloud sandbox':base?.target)}>{key}</option>)}</select></label>
-  <label>Profile alias<input name="profile" value={base?.profile??'default'} required maxlength="31" pattern={cloud?"[a-z][a-z0-9_]{0,30}":undefined}/></label>
+
   <fieldset id="cloud-settings" hidden={!cloud} disabled={!cloud} style="padding:0;border:0;min-width:0">
-    <p>Use default or a subscription alias starting with a lowercase letter. Only lowercase letters, digits and underscores are allowed. Never paste credentials here.</p>
+    <p class="notice">Publishing authorizes automatic read-only Claude runs when you or an authorized client send a message. Runs share source with Claude and use Cloudflare compute and the linked subscription or API key. Copies do not inherit credentials.</p>
     <label>GitHub repository<input name="repository" required maxlength="120" value={review?.repository??'flooper68/agent-kit'} /></label>
     <label>Branch, tag or commit<input name="ref" required maxlength="160" value={review?.ref??'main'} /></label>
     <label style="display:block"><input type="checkbox" name="privateRepo" checked={review?.privateRepo} style="display:inline;width:auto;margin-right:8px"/>Use private GitHub access</label>
@@ -58,6 +58,7 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
     <p class="notice">Runs after each checkout as a separate user with restricted network access. No secrets. Keep tracked files unchanged. Claude reviews the prepared files with read-only tools.</p>
   </fieldset>
   <fieldset id="host-settings" hidden={cloud} disabled={cloud} style="padding:0;border:0;min-width:0">
+  <label>Profile alias<input name="profile" value={base?.profile??'default'} required maxlength="31"/></label>
   <p>Use a local sign-in alias on trusted hosts or <code>gateway</code> for isolated jobs. Never enter keys here.</p>
   <h2 class="compact">Allowed gateway connectors</h2>
   {connectors.map(name=><label style="display:block"><input type="checkbox" name="connector" value={name} checked={JSON.parse(base?.connectors??'[]').includes(name)} style="display:inline;width:auto;margin-right:8px"/>{name}</label>)}
@@ -72,11 +73,11 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
  </dl><p>Profiles are references to credentials. Publishing a revision does not sign in to a service or start a model.</p>
  <div id="cloud-help" hidden={!cloud}>
    <h2 class="compact">Cloud credentials</h2>
-   <p>Manage your Claude and GitHub aliases in <a href="/credentials">Credentials</a>. A new thread can use a different Claude account without changing this revision.</p>
+   <p>Private GitHub credentials belong only to this revision. Choose a <a href="/providers">provider</a> separately when starting a thread.</p>
  </div></aside>
  </div>:<>
   {environments.length?<Registry columns={['Environment','Target','Network','Status']}>
-   {environments.map(e=>{const config:ReviewConfig|null=e.review?JSON.parse(e.review):null;return <Record open={testing===e.id} name={e.name} icon="Boxes" note={'v'+e.revision+' · '+e.profile} first={e.target} second={e.egress} status={e.revoked?'Revoked':'Published'}>
+   {environments.map(e=>{const config:ReviewConfig|null=e.review?JSON.parse(e.review):null;return <Record open={testing===e.id} name={e.name} icon="Boxes" note={'v'+e.revision+(config?'':' · '+e.profile)} first={e.target} second={e.egress} status={e.revoked?'Revoked':'Published'}>
     <p>{e.ingress} · {e.isolation} · {timeAgo(e.created)}</p>
     {config?<>
       <p>{config.repository} · {config.ref} · {config.privateRepo?'Private access':'Anonymous checkout'}</p>
@@ -85,6 +86,7 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
       {config.setup&&<details><summary>Workspace setup</summary><pre class="log">{config.setup}</pre></details>}
       {!e.revoked&&<div class="row compact">
         <form method="post"><input type="hidden" name="id" value={e.id}/><button class="quiet" name="action" value="test">Test checkout</button></form>
+        {config.privateRepo&&<a class="btn quiet" href={'/credentials?environment='+e.id}>GitHub access</a>}
         <a class="btn" href={'/app?cloud='+e.id}>Start review thread →</a>
       </div>}
       <p>Testing uses Cloudflare compute without calling Claude.</p>
@@ -92,7 +94,7 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
         <p>Checked out <code>{report.workspace.sha}</code></p>
         <p>Node {report.workspace.node} · pnpm {report.workspace.pnpm} · {report.workspace.git} · {report.workspace.claude}</p>
         <p>{report.workspace.image} {report.workspace.bun&&'· Bun '+report.workspace.bun} {report.workspace.ffmpeg&&'· FFmpeg '+report.workspace.ffmpeg} {report.workspace.setup&&'· Setup passed'}</p>
-        <p>{report.configured?'Subscription secret present. Access is verified on the first approved turn.':'Subscription secret missing. Open Settings → Credentials.'}</p>
+        <p>Checkout complete. No provider required.</p>
       </div>}
     </>:<p>Connectors · {JSON.parse(e.connectors).join(', ')||'None'}</p>}
     <div class="row compact"><a href={'/environments?from='+e.id}>Copy as revision →</a>

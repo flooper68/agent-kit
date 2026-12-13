@@ -27,6 +27,7 @@ type Receipt = {
   model: string;
 };
 type Source = {
+  environment: string;
   user?: string;
   review: string | null;
   profile: string;
@@ -39,28 +40,65 @@ async function credentials(db: D1Database, source: Source, required = true) {
   const refs = await resolveCredentials(
     db,
     source.user ?? OWNER_ID,
-    source.profile,
+    source.environment,
+    required ? source.profile : '',
     config?.privateRepo ? config.githubProfile || 'default' : undefined
   );
-  if (required && !refs.claude)
+  for (const [provider, alias] of [
+    ['claude', required && !refs.claude ? source.profile : null],
+    [
+      'github',
+      config?.privateRepo && !refs.github
+        ? config.githubProfile || 'default'
+        : null,
+    ],
+  ] as const) {
+    if (!alias) continue;
+    const link = await db
+      .prepare(
+        'SELECT expires_at FROM user_credentials WHERE user_id=? AND environment IS ? AND provider=? AND alias=?'
+      )
+      .bind(
+        source.user ?? OWNER_ID,
+        provider === 'claude' ? null : source.environment,
+        provider,
+        alias
+      )
+      .first<{ expires_at: number }>();
+    const label = provider === 'claude' ? 'Claude' : 'GitHub';
+    if (link && link.expires_at <= Date.now())
+      throw new InputError(
+        label +
+          ' credential expired. Rotate it in Settings → ' +
+          (provider === 'claude' ? 'Providers' : 'Environment credentials') +
+          '.'
+      );
+    if (provider === 'claude')
+      throw new InputError(
+        'Connect the Claude provider account “' +
+          alias +
+          '” in Settings → Providers.'
+      );
     throw new InputError(
-      'Claude subscription missing or expired. Open Settings → Credentials.'
+      'No ' +
+        label +
+        ' credential linked to this environment for “' +
+        alias +
+        '”. Open Settings → Environment credentials.'
     );
-  if (config?.privateRepo && !refs.github)
-    throw new InputError(
-      'GitHub credential missing or expired. Open Settings → Credentials.'
-    );
+  }
   return refs;
 }
 const failures: Record<string, string> = {
   profile:
-    'Claude subscription is missing on compute. Configure the profile in Credentials or use Chat on a paired machine.',
+    'Claude binding is unavailable on private compute. Check Settings → Providers.',
   packages:
     'Failed to install Debian packages. Check names and bookworm availability.',
   setup: 'Workspace setup failed. Check the script and installed tools.',
   image: 'That image is unavailable on private compute.',
   github: 'GitHub read access is missing on the compute Worker.',
-  authentication: 'Claude sign-in failed. Check the subscription profile.',
+  authentication:
+    'Claude sign-in failed. Check the selected Claude credential.',
   limit: 'Claude reported a usage limit.',
   model: 'Claude rejected this model or effort. Check your plan.',
   turns: 'Claude reached the review step limit. Try a narrower question.',
@@ -90,19 +128,26 @@ export async function checkout(
   if (!validReview(config)) throw new InputError('Invalid review environment.');
   // Use the same version-checked references for preparation, even across a rotation.
   const test = mode === 'test';
-  const refs = test ? await credentials(env.DB, source, false) : mode.approved;
+  const refs = test
+    ? config.privateRepo
+      ? await credentials(env.DB, source, false)
+      : { claude: null, github: null }
+    : mode.approved;
   const result = await compute(env, test ? 'test' : 'prepare', id, {
     ...config,
-    profile: source.profile,
-    credentials: refs,
+    environment: source.environment,
+    credentials: { claude: null, github: refs.github },
+    providerIdentity:
+      !test && refs.claude
+        ? { id: refs.claude.id, version: refs.claude.version }
+        : null,
   });
   if (!result.ok)
     throw new InputError(
       'Checkout failed. Check repository access, ref and compute availability.'
     );
-  const { workspace, configured, failure } = await result.json<{
+  const { workspace, failure } = await result.json<{
     workspace: Workspace;
-    configured: boolean;
     failure?: string;
   }>();
   if (failure) throw new InputError(failures[failure] || 'Checkout failed.');
@@ -112,7 +157,6 @@ export async function checkout(
     (config.packages?.length &&
       JSON.stringify(config.packages) !== JSON.stringify(workspace.packages)) ||
     (config.image && workspace.image !== config.image) ||
-    typeof configured !== 'boolean' ||
     !/^[a-f0-9]{40}$/.test(workspace.sha) ||
     (/^[a-f0-9]{40}$/i.test(config.ref) &&
       config.ref.toLowerCase() !== workspace.sha) ||
@@ -121,7 +165,7 @@ export async function checkout(
     )
   )
     throw new InputError('Invalid checkout receipt.');
-  return { workspace, configured: !!refs.claude && configured };
+  return { workspace };
 }
 export async function testCheckout(
   env: Pick<Cloud, 'DB' | 'COMPUTE'>,
@@ -129,7 +173,7 @@ export async function testCheckout(
   user = OWNER_ID
 ) {
   const source = await env.DB.prepare(
-    "SELECT review,profile FROM environments WHERE id=? AND target='Cloud sandbox' AND revoked IS NULL AND review IS NOT NULL"
+    "SELECT id AS environment,review,profile FROM environments WHERE id=? AND target='Cloud sandbox' AND revoked IS NULL AND review IS NOT NULL"
   )
     .bind(revision)
     .first<Source>();
@@ -164,24 +208,113 @@ async function fail(db: D1Database, id: string, reason: string) {
   ]);
 }
 
-// Only the authenticated, same-origin owner route calls this. Saving a message,
-// scheduling work or sending an MCP request never implies permission to spend.
-export async function approveReview(
+// The grant is supplied by the authenticated transport. A tool argument cannot opt in.
+export type RunClient = { user: string; allowRuns?: number } & (
+  | { apiKeyId: string }
+  | { consent: string; sessionId: string; expiresAt: number }
+);
+export function runGrant(client: RunClient) {
+  if (client.allowRuns !== 1)
+    throw new InputError(
+      'Reconnect the OAuth client or use an API key with threads and runs permissions.'
+    );
+  return 'apiKeyId' in client
+    ? 'key:' + client.apiKeyId
+    : JSON.stringify({
+        consent: client.consent,
+        session: client.sessionId,
+        expires: client.expiresAt,
+      });
+}
+async function checkRunGrant(
+  db: D1Database,
+  user: string,
+  grant: string | null
+) {
+  if (!grant) return;
+  const now = Date.now();
+  let active;
+  if (grant.startsWith('key:')) {
+    active = await db
+      .prepare(
+        `SELECT 1 FROM cli_keys k JOIN user u ON u.id=k.user_id
+      WHERE k.user_id=? AND k.id=? AND EXISTS(SELECT 1 FROM json_each(k.permissions) WHERE value='runs')
+      AND k.expires_at>? AND u.email_verified=1 AND coalesce(u.banned,0)=0`
+      )
+      .bind(user, grant.slice(4), now)
+      .first();
+  } else {
+    const { consent, session, expires } = JSON.parse(grant);
+    active =
+      expires > now &&
+      (await db
+        .prepare(
+          `SELECT 1 FROM oauth_consent c JOIN oauth_client a ON a.client_id=c.client_id
+      JOIN session s ON s.user_id=c.user_id JOIN user u ON u.id=c.user_id
+      WHERE c.user_id=? AND c.id=? AND coalesce(a.disabled,0)=0 AND c.owner_runs>0
+      AND s.id=? AND s.expires_at>? AND u.email_verified=1 AND coalesce(u.banned,0)=0`
+        )
+        .bind(user, consent, session, now)
+        .first());
+  }
+  if (!active) throw new InputError('Cloud run access expired or was revoked.');
+}
+
+// Save the message even if its environment needs attention. Only a fresh
+// direct send dispatches automatically. No scanning or replaying old messages.
+export async function dispatchMessage(
   env: Cloud,
   thread: string,
   id: string,
-  user = OWNER_ID
+  user: string,
+  client?: RunClient
 ) {
+  const message = await env.DB.prepare(
+    `SELECT m.actor FROM messages m JOIN threads t ON t.id=m.thread_id WHERE t.id=? AND m.id=? AND t.credential_user=? AND t.target IN ('Chat','Cloud sandbox') AND m.sender_id IS NULL AND m.received_at IS NULL AND NOT EXISTS(SELECT 1 FROM turns WHERE message=m.id)`
+  )
+    .bind(thread, id, user)
+    .first<{ actor: string }>();
+  if (!message) return;
+  if (
+    client
+      ? client.user !== user ||
+        !['CLI client', 'MCP client'].includes(message.actor)
+      : message.actor !== 'Owner'
+  )
+    throw new InputError('Message sender mismatch.');
+  try {
+    await startCloudTurn(env, thread, id, user, client);
+  } catch (e) {
+    const reason =
+      e instanceof InputError
+        ? e.message
+        : 'Cloud run unavailable. Check your environment.';
+    await env.DB.prepare(
+      'UPDATE messages SET cloud_error=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM turns WHERE message=?)'
+    )
+      .bind(reason, id, id)
+      .run();
+    if (client) throw new InputError(reason);
+  }
+}
+export async function startCloudTurn(
+  env: Cloud,
+  thread: string,
+  id: string,
+  user = OWNER_ID,
+  client?: RunClient
+) {
+  const grant = client ? runGrant(client) : null;
   if (!env.COMPUTE) throw new InputError('Cloudflare compute is unavailable.');
   const db = env.DB;
   // Check bindings without starting a guest or consuming the message.
   const source = await db
     .prepare(
-      `SELECT t.target,t.account_id,t.github_account_id,t.credential_user AS user,coalesce(t.account,e.profile,'default') AS profile,e.review FROM threads t LEFT JOIN environments e ON e.id=t.environment_id
-    JOIN messages m ON m.thread_id=t.id WHERE t.id=? AND t.credential_user=? AND m.id=? AND (t.target='Chat' OR (t.target='Cloud sandbox' AND e.review IS NOT NULL)) AND e.revoked IS NULL AND m.received_at IS NULL
+      `SELECT coalesce(t.environment_id,'chat') AS environment,t.target,t.account_id,t.github_account_id,t.credential_user AS user,coalesce(t.account,'default') AS profile,e.review FROM threads t LEFT JOIN environments e ON e.id=t.environment_id
+    JOIN messages m ON m.thread_id=t.id WHERE t.id=? AND t.credential_user=? AND m.id=? AND m.sender_id IS NULL AND ((? IS NULL AND m.actor='Owner') OR (? IS NOT NULL AND m.actor IN ('CLI client','MCP client'))) AND (t.target='Chat' OR (t.target='Cloud sandbox' AND e.review IS NOT NULL)) AND e.revoked IS NULL AND m.received_at IS NULL
     AND NOT EXISTS(SELECT 1 FROM turns WHERE message=m.id)`
     )
-    .bind(thread, user, id)
+    .bind(thread, user, id, grant, grant)
     .first<
       Source & {
         target: string;
@@ -191,6 +324,7 @@ export async function approveReview(
     >();
   if (!source)
     throw new InputError('Review message or environment unavailable.');
+  await checkRunGrant(db, user, grant);
   const refs = await credentials(db, source);
   if (
     (source.account_id && source.account_id !== refs.claude!.id) ||
@@ -202,6 +336,7 @@ export async function approveReview(
   try {
     const response = await compute(env, 'ready', id, {
       credentials: refs,
+      environment: source.environment,
       chat: source.target === 'Chat',
       privateRepo: !!refs.github,
     });
@@ -223,7 +358,7 @@ export async function approveReview(
     if (!status.configured)
       throw new InputError(
         (failures[status.failure || 'profile'] || 'Compute is unavailable.') +
-          ' Check Credentials before approving.'
+          ' Check Providers and environment credentials.'
       );
   } catch (e) {
     if (e instanceof InputError) throw e;
@@ -234,8 +369,8 @@ export async function approveReview(
   const [claim] = await db.batch([
     db
       .prepare(
-        `INSERT OR IGNORE INTO turns(message,controller,started,state,partial,credential_revision)
-    SELECT m.id,'cloud-review',?,'claimed','Waiting for Cloudflare…',? FROM messages m
+        `INSERT OR IGNORE INTO turns(message,controller,started,state,partial,credential_revision,run_grant)
+    SELECT m.id,'cloud-review',?,'claimed','Waiting for Cloudflare…',?,? FROM messages m
     JOIN threads t ON t.id=m.thread_id LEFT JOIN environments e ON e.id=t.environment_id
     WHERE m.id=? AND t.id=? AND (t.account_id IS NULL OR t.account_id=?) AND (t.github_account_id IS NULL OR t.github_account_id=?) AND m.received_at IS NULL AND m.reply_to IS NULL
       AND t.harness='Claude Code' AND t.state='active'
@@ -245,6 +380,7 @@ export async function approveReview(
       .bind(
         Date.now(),
         revision(refs),
+        grant,
         id,
         thread,
         refs.claude!.id,
@@ -267,7 +403,7 @@ export async function approveReview(
       'Cannot start this turn. Check for an active cloud review, a revoked environment or a token limit.'
     );
   try {
-    await eventStmt(db, thread, id, 'cloud.approved').run();
+    await eventStmt(db, thread, id, 'cloud.dispatched').run();
     await env.APP_QUEUE.send({ id, kind: 'cloud.review' });
   } catch {
     await fail(db, id, 'Queue unavailable.');
@@ -305,7 +441,7 @@ export async function processReview(env: Cloud, id: string) {
   try {
     const source = await db
       .prepare(
-        `SELECT m.thread_id,m.body,t.target,t.credential_user AS user,coalesce(t.account,e.profile,'default') AS profile,e.review,t.checkout_sha,u.credential_revision FROM messages m JOIN turns u ON u.message=m.id
+        `SELECT coalesce(t.environment_id,'chat') AS environment,u.run_grant,m.thread_id,m.body,t.target,t.credential_user AS user,coalesce(t.account,'default') AS profile,e.review,t.checkout_sha,u.credential_revision FROM messages m JOIN turns u ON u.message=m.id
       JOIN threads t ON t.id=m.thread_id LEFT JOIN environments e ON e.id=t.environment_id
       WHERE m.id=? AND e.revoked IS NULL AND t.state='active'`
       )
@@ -316,14 +452,16 @@ export async function processReview(env: Cloud, id: string) {
           body: string;
           target: string;
           credential_revision: string;
+          run_grant: string | null;
         }
       >();
     if (!source) throw new InputError('Environment unavailable.');
     const currentRefs = async () => {
+      await checkRunGrant(db, source.user!, source.run_grant);
       const refs = await credentials(db, source);
       if (revision(refs) !== source.credential_revision)
         throw new InputError(
-          'Credentials changed after approval. Submit a new request.'
+          'Credentials changed after dispatch. Submit a new request.'
         );
       return refs;
     };
@@ -378,7 +516,8 @@ export async function processReview(env: Cloud, id: string) {
     reason =
       'Claude Code did not return a valid response. Check subscription access and compute availability.';
     const response = await compute(env, chat ? 'chat' : 'review', id, {
-      credentials: await currentRefs(),
+      credentials: { claude: (await currentRefs()).claude, github: null },
+      environment: source.environment,
       previous: history.results.reverse(),
       question: source.body,
     });

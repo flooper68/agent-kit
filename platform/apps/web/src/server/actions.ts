@@ -3,6 +3,11 @@ import { z } from 'zod';
 import {
   type SetupCaller,
   createThread,
+  agentSetup,
+  listCredentials,
+  isApiBinding,
+  dispatchMessage,
+  runGrant,
   slots,
   changeCredential,
   actOnThread,
@@ -75,14 +80,31 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
   register(
     'send_message',
     {
-      description: 'Queue a message. Does not authorize a model turn.',
+      description:
+        'Send a message. Cloud messages automatically run Claude with owner OAuth or the threads and runs API key permissions.',
       inputSchema: z.object({
         thread: z.uuid(),
         message: z.string().min(1).max(8000),
         request: z.uuid(),
       }),
     },
-    async (input) => actOnThread(db, form({ ...input, action: 'send' }), actor)
+    async (input) => {
+      if (
+        await db
+          .prepare(
+            "SELECT 1 FROM threads WHERE id=? AND target IN ('Chat','Cloud sandbox')"
+          )
+          .bind(input.thread)
+          .first()
+      )
+        runGrant(caller);
+      return actOnThread(
+        db,
+        form({ ...input, action: 'send' }),
+        actor,
+        (thread, id) => dispatchMessage(env, thread, id, user, caller)
+      );
+    }
   );
   register(
     'list_roles',
@@ -163,7 +185,7 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
     'start_environment_thread',
     {
       description:
-        'Open an empty thread in a cloud review revision. Omit environment for a plain Chat. No model approval.',
+        'Open an empty thread in a cloud review revision. Omit environment for a plain Chat. No run until a message is sent.',
       inputSchema: z.strictObject({
         title: z.string().min(1).max(120),
         environment: z.uuid().optional(),
@@ -172,7 +194,7 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
           .regex(/^[a-z][a-z0-9_]{0,30}$/)
           .optional()
           .describe(
-            'Claude credential alias for this thread. Defaults to the revision profile or default.'
+            'Claude provider alias for this thread, independent of the environment. Defaults to default.'
           ),
         budget: z.number().int().positive().max(1000000).default(40000),
       }),
@@ -202,6 +224,83 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
       .string()
       .max(30)
       .describe('Future UTC ISO timestamp ending in Z');
+  register(
+    'list_providers',
+    {
+      description:
+        'List Claude provider accounts, billing method and expiration. No secret values.',
+      inputSchema: z.strictObject({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () =>
+      (await listCredentials(env.DB, user))
+        .filter((c) => c.provider === 'claude')
+        .map((c) => ({
+          id: c.id,
+          alias: c.alias,
+          status: c.status,
+          billing: isApiBinding(user, c.slot)
+            ? 'Anthropic API'
+            : 'Claude subscription',
+          expiresAt: new Date(c.expires_at).toISOString(),
+          version: c.version,
+        }))
+  );
+  const environment = z
+    .union([z.literal('chat'), z.uuid()])
+    .describe(
+      'Exact cloud revision ID, or chat for the default empty environment.'
+    );
+  register(
+    'get_setup',
+    {
+      description:
+        'Check first-run setup for Chat or a cloud revision without starting a model. Use list_credential_bindings then manage_credentials to link a subscription or Anthropic API key. Never send a secret value.',
+      inputSchema: z.strictObject({
+        environment: environment.default('chat'),
+        account: z.string().max(31).optional(),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ environment, account }) => {
+      const status = await agentSetup(env, user, environment, account);
+      return {
+        ...status,
+        settings: env.APP_URL + status.settings,
+        start:
+          environment === 'chat'
+            ? env.APP_URL + '/app'
+            : env.APP_URL + '/app?cloud=' + environment,
+        ...(!status.configured && status.state === 'github'
+          ? {
+              link: {
+                action: 'link',
+                provider: 'github',
+                environment,
+                alias: status.githubAlias,
+                slot: 'BINDING_NAME',
+                expiresAt: 'UTC_EXPIRATION',
+              },
+              instructions:
+                'Link a read-only GitHub binding to this private revision using manage_credentials, then test_environment.',
+            }
+          : !status.configured &&
+              ['unlinked', 'missing_binding'].includes(status.state)
+            ? {
+                instructions:
+                  'Provision a Workers-scoped Cloudflare Secrets Store binding on agent-kit-compute. Use AK_OWNER_CLAUDE_BLUE for a subscription or AK_OWNER_ANTHROPIC_BLUE for an API key billed by Anthropic. Link an unused binding by name and set its actual UTC expiry. Provider accounts are independent of checkout environments.',
+                link: {
+                  action: 'link',
+                  provider: 'claude',
+                  alias: status.alias,
+                  slot: 'BINDING_NAME',
+                  expiresAt: 'UTC_EXPIRATION',
+                },
+              }
+            : {}),
+      };
+    }
+  );
   const replacement = z.strictObject({ id, version, slot, expiresAt });
   register(
     'list_credential_bindings',
@@ -217,15 +316,25 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
     'manage_credentials',
     {
       description:
-        'Link an existing Cloudflare binding, update expiry, rotate to a fresh binding, or unlink one or all credentials in Agent Kit. Use list_credentials for id and version. Never provide a token. Removing does not delete the Cloudflare secret.',
+        'Connect a Claude provider without an environment, link a GitHub binding to one private environment revision, assign an unscoped legacy GitHub link, update expiry, rotate to a fresh binding, or unlink one or all credentials in Agent Kit. Use list_credentials for id and version. Never provide a token. Removing does not delete the Cloudflare secret.',
       inputSchema: z.strictObject({
         change: z.discriminatedUnion('action', [
           z.strictObject({
             action: z.literal('link'),
+            environment: z
+              .uuid()
+              .optional()
+              .describe('Required only for GitHub.'),
             provider: z.enum(['claude', 'github']),
             alias: z.string().max(31),
             slot,
             expiresAt,
+          }),
+          z.strictObject({
+            action: z.literal('assign'),
+            id,
+            version,
+            environment: z.uuid(),
           }),
           replacement.extend({ action: z.literal('rotate') }),
           z.strictObject({

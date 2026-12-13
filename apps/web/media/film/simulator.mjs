@@ -103,7 +103,7 @@ execFileSync(
     'DB',
     ...args,
     '--command',
-    "INSERT INTO user(id,name,email,email_verified) VALUES('owner','Demo owner','owner@example.test',1); INSERT INTO user_credentials VALUES('9f7d0084-9f35-410a-83e4-7ff1181ef501','owner','claude','default','AK_OWNER_CLAUDE_DEMO',4102444800000,1,1)",
+    "INSERT INTO user(id,name,email,email_verified) VALUES('owner','Demo owner','owner@example.test',1); INSERT INTO user_credentials VALUES('9f7d0084-9f35-410a-83e4-7ff1181ef501','owner','claude','default','AK_OWNER_CLAUDE_DEMO',4102444800000,1,1,NULL)",
   ],
   options
 );

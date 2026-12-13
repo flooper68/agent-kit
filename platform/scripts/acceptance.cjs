@@ -39,14 +39,32 @@ const { chromium } = require('playwright'),
         await p.getByLabel('Machine', { exact: true }).inputValue(),
         'chat'
       );
+      const legacy = await p.request.post(url + '/api/chat', {
+        headers: { origin: url },
+        form: {
+          action: 'launch',
+          role: 'Chat',
+          harness: 'Claude Code',
+          target: 'Chat',
+          budget: '40000',
+          message: 'Saved legacy message',
+          request: require('node:crypto').randomUUID(),
+        },
+      });
+      const oldThread = await legacy.json();
+      assert.ok(oldThread.id);
+      const oldLog = await (
+        await p.request.get(url + '/api/chat?id=' + oldThread.id)
+      ).json();
+      assert.equal(oldLog.turns.length, 0);
       const outsider = await browser.newContext();
       assert.equal(
         (
-          await outsider.request.get(url + '/credentials', { maxRedirects: 0 })
+          await outsider.request.get(url + '/providers', { maxRedirects: 0 })
         ).status(),
         302
       );
-      const denied = await outsider.request.post(url + '/credentials', {
+      const denied = await outsider.request.post(url + '/providers', {
         maxRedirects: 0,
         form: { action: 'remove_all', confirmation: 'REMOVE ALL' },
       });
@@ -55,16 +73,16 @@ const { chromium } = require('playwright'),
         new URL(denied.headers().location, url).pathname,
         '/sign-in'
       );
-      const crossSite = await p.request.post(url + '/credentials', {
+      const crossSite = await p.request.post(url + '/providers', {
         headers: { origin: 'https://example.test' },
         maxRedirects: 0,
         form: { action: 'remove_all', confirmation: 'REMOVE ALL' },
       });
       assert.equal(crossSite.status(), 403);
       await outsider.close();
-      await p.goto(url + '/credentials');
+      await p.goto(url + '/providers');
       await p
-        .getByRole('heading', { name: 'Credentials', exact: true })
+        .getByRole('heading', { name: 'Providers', exact: true })
         .waitFor();
       await p
         .locator('select[name=binding]')
@@ -72,7 +90,7 @@ const { chromium } = require('playwright'),
       await p.getByLabel('Account alias').fill('work');
       const soon = new Date(Date.now() + 86400000).toISOString().slice(0, 16);
       await p.getByLabel('Expires (UTC)', { exact: true }).first().fill(soon);
-      await button('Link credential').click();
+      await button('Connect provider').click();
       await p.getByText('Expiring soon', { exact: true }).waitFor();
       await p.screenshot({
         path: 'tmp/credentials-desktop.png',
@@ -108,15 +126,12 @@ const { chromium } = require('playwright'),
       await p.goto(url + '/app');
       await p.locator('.credential-warning').waitFor();
       await p
-        .getByLabel('Claude account', { exact: true })
+        .getByLabel('Provider account', { exact: true })
         .selectOption('work');
       await p.screenshot({ path: 'tmp/chat-default.png' });
       await button('Set up a cloud environment').click();
       await button('Send message').click();
-      await button('Approve one chat turn').waitFor();
-      await p.getByText(/Account · work/).waitFor();
-      assert.equal(await p.locator('.setup-receipt').count(), 0);
-      await button('Approve one chat turn').click();
+      assert.equal(await button('Approve one chat turn').count(), 0);
       await p
         .locator('.setup-receipt')
         .getByText('Setup script passed')
@@ -149,15 +164,11 @@ const { chromium } = require('playwright'),
       );
       await message.fill('Review cancellation.');
       await button('Send message').click();
-      await button('Approve one review').waitFor();
-      assert.equal(await p.locator('.incoming').count(), 0);
-      await button('Approve one review').click();
+      assert.equal(await button('Approve one review').count(), 0);
       await p
         .getByText(/Simulated review · Thread cancellation/)
         .waitFor({ timeout: 18000 });
-      console.log(
-        'Chat → tested environment → separate approved review passed'
-      );
+      console.log('Chat → tested environment → automatic review passed');
     }
     {
       await p.goto(url + '/limits');
@@ -418,7 +429,12 @@ const { chromium } = require('playwright'),
             raw.startsWith('{') ? raw : raw.split('data:').at(-1).trim()
           );
           if (!json.result || json.result.isError)
-            throw Error('MCP request failed: ' + name);
+            throw Error(
+              'MCP request failed: ' +
+                name +
+                ' ' +
+                (json.result?.content[0]?.text || '')
+            );
           return JSON.parse(json.result.content[0].text);
         };
         const listed = await call('list_environments', {});
@@ -428,6 +444,37 @@ const { chromium } = require('playwright'),
           repository: 'flooper68/agent-kit',
         });
         assert.equal(created.workspace.sha.length, 40);
+        const privateRevision = await call('create_environment', {
+          name: 'Private example',
+          repository: 'example/private',
+          githubProfile: 'work',
+          privateRepo: true,
+        });
+        assert.equal(privateRevision.verified, false);
+        const missing = await call('get_setup', {
+          environment: privateRevision.id,
+        });
+        assert.equal(missing.state, 'github');
+        assert.equal(missing.link.alias, 'work');
+        await p.goto(missing.settings);
+        await p.locator('.ak-pages #workspace').waitFor();
+        await p
+          .locator('select[name=binding]')
+          .selectOption('github/AK_OWNER_GITHUB_READ');
+        await p.locator('input[name=expiry]').fill('2098-01-01T00:00');
+        await p.getByRole('button', { name: 'Link credential' }).click();
+        await p.getByText('Credential links updated.').waitFor();
+        assert.equal(
+          (await call('list_credentials', {})).find(
+            (c) => c.environment === privateRevision.id
+          )?.alias,
+          'work'
+        );
+        assert.equal(
+          (await call('get_setup', { environment: privateRevision.id }))
+            .configured,
+          true
+        );
         const tested = await call('test_environment', {
           environment: created.id,
         });
@@ -476,20 +523,11 @@ const { chromium } = require('playwright'),
           ).removed,
           1
         );
-        await manage({
-          action: 'link',
-          provider: 'github',
-          alias: 'read',
-          slot: 'AK_OWNER_GITHUB_READ',
-          expiresAt,
-        });
-        assert.equal((await call('list_credentials', {})).length, 2);
+        assert.equal((await call('list_providers', {})).length, 1);
         assert.equal(
-          (await manage({ action: 'remove_all', confirm: 'REMOVE ALL' }))
-            .removed,
-          2
+          (await call('get_setup', { environment: created.id })).configured,
+          true
         );
-        assert.equal((await call('list_credentials', {})).length, 0);
         await call('send_message', {
           thread: plain.id,
           message: 'A message from MCP',
@@ -497,6 +535,36 @@ const { chromium } = require('playwright'),
         });
         const external = await call('read_thread', { thread: plain.id });
         assert.equal(external.messages[0].actor, 'MCP client');
+        await p.goto(url + '/threads?id=' + plain.id);
+        await p
+          .getByText(/Simulated Chat\. Ask me/)
+          .waitFor({ timeout: 18000 });
+        assert.equal(
+          (await manage({ action: 'remove_all', confirm: 'REMOVE ALL' }))
+            .removed,
+          2
+        );
+        assert.equal((await call('get_setup', {})).state, 'unlinked');
+        const noProvider = await call('test_environment', {
+          environment: created.id,
+        });
+        assert.equal(noProvider.workspace.sha, created.workspace.sha);
+        await p.goto(url + '/app?new=1');
+        await p.getByRole('heading', { name: 'Connect Claude' }).waitFor();
+        await p.screenshot({ path: 'tmp/setup-light.png' });
+        await p.setViewportSize({ width: 390, height: 844 });
+        await p.emulateMedia({ colorScheme: 'dark' });
+        await p.locator('html.dark').waitFor({ state: 'attached' });
+        await p.getByRole('button', { name: /Anthropic API key/ }).click();
+        await p.screenshot({ path: 'tmp/setup-dark.png' });
+        assert.ok(
+          await p
+            .locator('.agent-setup')
+            .evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+        );
+        await p.setViewportSize({ width: 1366, height: 850 });
+        await p.emulateMedia({ colorScheme: 'light' });
+        await p.goto(url + '/connections');
         console.log(
           'Automatic environment tools and scoped credential management passed'
         );

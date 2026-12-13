@@ -197,7 +197,7 @@ function Messages({
                     {turn?.state === 'claimed'
                       ? 'Running'
                       : cloud || t.target === 'Chat'
-                        ? 'Needs approval'
+                        ? 'Not started'
                         : 'Queued'}
                   </span>
                 ) : mine ? (
@@ -227,27 +227,34 @@ function Messages({
                   {copied === m.id ? <Check /> : <Copy />}
                 </button>
               </div>
-              {t.target === 'Chat' &&
+              {(cloud || t.target === 'Chat') &&
                 !turn &&
                 !m.received_at &&
                 t.state === 'active' && (
                   <div className="review-approval">
-                    <strong>Chat · Claude Code · Opus 5.5 · medium</strong>
                     <span>
-                      Account · {t.account || 'default'}. No repo attached.
+                      {m.cloud_error ||
+                        'This message was saved without starting Claude.'}
                     </span>
-                    {mine && (
-                      <span>
-                        Can test and save environments using up to three
-                        isolated Cloudflare setup runs.
-                      </span>
+                    {mine && !cloud?.revoked && (
+                      <div>
+                        <a
+                          href={
+                            m.cloud_error?.includes('GitHub')
+                              ? '/credentials?environment=' + t.environment_id
+                              : '/providers'
+                          }
+                        >
+                          Check credentials
+                        </a>{' '}
+                        <button
+                          disabled={!!live || t.spent >= t.budget}
+                          onClick={() => act('retry-cloud', m.id)}
+                        >
+                          Retry message
+                        </button>
+                      </div>
                     )}
-                    <button
-                      disabled={!!live || t.spent >= t.budget}
-                      onClick={() => act('approve-review', m.id)}
-                    >
-                      <Bot /> Approve one chat turn
-                    </button>
                   </div>
                 )}
               {log.setups
@@ -282,9 +289,7 @@ function Messages({
                             </span>
                           ) : null}
                           {w.setup && <span>Setup script passed</span>}
-                          {!run.receipt?.configured && (
-                            <span>Subscription secret missing on compute.</span>
-                          )}
+
                           {profile &&
                           !profile.revoked &&
                           profile.review?.ref.toLowerCase() !== w.sha ? (
@@ -310,48 +315,6 @@ function Messages({
                     </section>
                   );
                 })}
-              {cloud?.review &&
-                !turn &&
-                !m.received_at &&
-                t.state === 'active' && (
-                  <div className="review-approval">
-                    <strong>
-                      {cloud.review.repository} ·{' '}
-                      {t.checkout_sha?.slice(0, 12) || cloud.review.ref}
-                    </strong>
-                    <span>
-                      {modelTitle(cloud.review.model)} · {cloud.review.effort} ·{' '}
-                      {t.account || cloud.profile}
-                    </span>
-                    {cloud.review.packages?.length ? (
-                      <span>Install · {cloud.review.packages.join(', ')}</span>
-                    ) : null}
-                    {cloud.review.setup && (
-                      <details>
-                        <summary>
-                          Setup script · {cloud.review.image || 'runner'}
-                        </summary>
-                        <pre>{cloud.review.setup}</pre>
-                      </details>
-                    )}
-                    {cloud.revoked ? (
-                      <span>Environment revoked</span>
-                    ) : (
-                      <>
-                        <span>
-                          Shares source with Claude. Uses your subscription and
-                          Cloudflare compute.
-                        </span>
-                        <button
-                          disabled={!!live || t.spent >= t.budget}
-                          onClick={() => act('approve-review', m.id)}
-                        >
-                          <Cloud /> Approve one review
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
             </article>
           );
         })}
@@ -413,7 +376,7 @@ function Details({
             ['Harness', t.harness],
             ['Target', t.target],
             ...(['Chat', 'Cloud sandbox'].includes(t.target)
-              ? [['Account', t.account || profile?.profile || 'default']]
+              ? [['Account', t.account || 'default']]
               : []),
             [
               'Tokens',
@@ -431,7 +394,9 @@ function Details({
         {profile && (
           <p>
             {profile.name} · v{profile.revision} ·{' '}
-            {profile.revoked ? 'Revoked' : t.account || profile.profile}
+            {profile.revoked
+              ? 'Revoked'
+              : t.account || (profile.review ? 'default' : profile.profile)}
           </p>
         )}
         {profile?.review && (
@@ -914,28 +879,58 @@ function Composer({
     (v) =>
       v.id === (t?.environment_id || revision?.environment || setup.environment)
   );
-  const defaultAccount = selectedProfile?.profile || 'default';
+  const defaultAccount = 'default';
   const account = t?.account || setup.account || defaultAccount;
+  const scope = chat ? 'chat' : cloud ? selectedProfile?.id : '';
   const accounts = (inbox.credentials || []).filter(
     (c) => c.provider === 'claude'
   );
-  const [chatReady, setChatReady] = useState<boolean>();
+  const otherProviders = accounts.filter(
+    (c) => c.alias !== account && c.status !== 'Expired'
+  );
+  const [checkCount, refreshCheck] = useState(0);
+  const [apiBilling, setApiBilling] = useState(false);
+  const [showChoices, setShowChoices] = useState(false);
+  const checkId = scope + '/' + account + '/' + checkCount;
+  const [check, setCheck] = useState<{
+    id: string;
+    configured: boolean;
+    detail: string;
+    state: string;
+    billing?: string;
+  }>();
   useEffect(() => {
-    if (!chat) return;
+    if (!scope) return;
     const controller = new AbortController();
-    fetch('/api/chat?chat-ready=1&account=' + encodeURIComponent(account), {
-      signal: controller.signal,
-      cache: 'no-store',
-    })
+    fetch(
+      '/api/chat?chat-ready=1&environment=' +
+        encodeURIComponent(scope) +
+        '&account=' +
+        encodeURIComponent(account),
+      { signal: controller.signal, cache: 'no-store' }
+    )
       .then((r) => r.json())
       .then((data) => {
-        if (!controller.signal.aborted) setChatReady(data.configured);
+        if (!controller.signal.aborted) setCheck({ ...data, id: checkId });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setChatReady(false);
+        if (!controller.signal.aborted)
+          setCheck({
+            id: checkId,
+            configured: false,
+            state: 'unavailable',
+            detail: 'Could not check the connection. Please retry.',
+          });
       });
     return () => controller.abort();
-  }, [chat, account]);
+  }, [scope, account, checkId]);
+  const ready = check?.id === checkId ? check : undefined;
+  const setupLink =
+    ready?.state === 'github'
+      ? '/credentials?environment=' + encodeURIComponent(scope || 'chat')
+      : '/providers';
+  const blocked = !!scope && !ready?.configured;
+
   const currentDevice = devices.find(
     (d) => d.id === (t ? t.controller : setup.device)
   );
@@ -1043,6 +1038,7 @@ function Composer({
       (recipient && !to)
     )
       return;
+    if (blocked && !recipient) return;
     if (!t && cloud && !cloudProfiles.some((v) => v.id === setup.environment))
       return;
     if (!t && (!max || max < 1)) {
@@ -1061,13 +1057,16 @@ function Composer({
           harness,
         };
     sessionStorage.setItem(storage + '.request', key);
-    void send({ ...data, message: body.trim(), request: key }, () => {
-      for (const suffix of ['', '.options', '.request', '.to'])
-        sessionStorage.removeItem(storage + suffix);
-      edit('');
-      route('');
-      rekey(crypto.randomUUID());
-    });
+    void send(
+      { ...data, message: body.trim(), request: key, runOnSend: '1' },
+      () => {
+        for (const suffix of ['', '.options', '.request', '.to'])
+          sessionStorage.removeItem(storage + suffix);
+        edit('');
+        route('');
+        rekey(crypto.randomUUID());
+      }
+    );
   }
   useLayoutEffect(() => {
     const area = entry.current;
@@ -1451,7 +1450,7 @@ function Composer({
           (chat || cloud) &&
           (accounts.length ? (
             <Pick
-              label="Claude account"
+              label="Provider account"
               text={account}
               icon={<KeyRound />}
               value={setup.account || ''}
@@ -1470,7 +1469,7 @@ function Composer({
               ))}
             </Pick>
           ) : (
-            <a href="/credentials">Link account ↗</a>
+            <a href={setupLink}>Link account ↗</a>
           ))}
         {!t ? (
           <Pick
@@ -1521,6 +1520,7 @@ function Composer({
           type="submit"
           disabled={
             sending ||
+            (blocked && !recipient) ||
             (!t &&
               cloud &&
               !cloudProfiles.some((v) => v.id === setup.environment)) ||
@@ -1553,29 +1553,22 @@ function Composer({
   );
 
   const review = selectedProfile?.review;
-  const hint = chat ? (
+  const hint = blocked ? (
     <div className="ak-hint">
-      {chatReady === false ? (
+      {ready?.detail || 'Checking environment…'}{' '}
+      {ready && (
         <>
-          <a href="/credentials">Manage Claude credentials ↗</a>
-          {!t && eligible.length > 0 && (
-            <>
-              {' '}
-              ·{' '}
-              <button
-                type="button"
-                onClick={() =>
-                  patch({ target: 'Mac controller', device: eligible[0]!.id })
-                }
-              >
-                Use Chat on {eligible[0]!.name}
-              </button>
-            </>
-          )}
+          <a href={setupLink}>Set up credentials ↗</a> ·{' '}
+          <button type="button" onClick={() => refreshCheck((n) => n + 1)}>
+            Check again
+          </button>
         </>
-      ) : (
-        <>No repository attached · Cloudflare · Opus 5.5 · medium · {account}</>
       )}
+    </div>
+  ) : chat ? (
+    <div className="ak-hint">
+      No repository attached · Cloudflare · Opus 5.5 · medium · {account} ·{' '}
+      {ready?.billing} · Runs on send
     </div>
   ) : (t?.role || setup.role) === 'Chat' && currentDevice ? (
     <div className="ak-hint">
@@ -1589,7 +1582,7 @@ function Composer({
           {review.repository} · {t?.checkout_sha?.slice(0, 12) || review.ref} ·{' '}
           {modelTitle(review.model)} · {review.effort} · {account}
           <br />
-          Read only · Each message waits for approval ·{' '}
+          Read only · {ready?.billing} · Runs on send ·{' '}
           <a href={'/environments?from=' + selectedProfile?.id}>
             Environment ↗
           </a>
@@ -1616,6 +1609,151 @@ function Composer({
     </div>
   );
   if (t) return editor;
+  if (blocked && !showChoices)
+    return (
+      <div className="ak-start">
+        <section className="agent-setup">
+          <div className="agent-scope">
+            <Cloud size={16} />{' '}
+            {chat
+              ? 'Chat'
+              : selectedProfile?.name + ' v' + selectedProfile?.revision}
+          </div>
+          {!ready ? (
+            <p role="status">Checking your connection…</p>
+          ) : (
+            <>
+              <h1>
+                {ready.state === 'expired'
+                  ? 'Renew your credential'
+                  : ready.state === 'github'
+                    ? 'Connect GitHub'
+                    : ready.state === 'unavailable'
+                      ? 'Check your connection'
+                      : 'Connect Claude'}
+              </h1>
+              <p>{ready.detail}</p>
+              {otherProviders.length > 0 && ready.state !== 'github' && (
+                <div className="agent-options">
+                  {otherProviders.map((p) => (
+                    <button
+                      type="button"
+                      key={p.alias}
+                      onClick={() => patch({ account: p.alias })}
+                    >
+                      <Bot size={18} />
+                      <strong>Use {p.alias}</strong>
+                      <small>Connected provider</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {['missing_binding', 'unlinked'].includes(ready.state) && (
+                <>
+                  <div className="agent-options">
+                    {[false, true].map((api) => (
+                      <button
+                        type="button"
+                        key={String(api)}
+                        aria-pressed={apiBilling === api}
+                        onClick={() => setApiBilling(api)}
+                      >
+                        {api ? <KeyRound size={18} /> : <Bot size={18} />}
+                        <strong>
+                          {api ? 'Anthropic API key' : 'Claude subscription'}
+                        </strong>
+                        <small>
+                          {api ? 'Pay per token' : 'Use your Claude plan'}
+                        </small>
+                      </button>
+                    ))}
+                  </div>
+                  <ol>
+                    <li>
+                      {apiBilling ? (
+                        <>
+                          Create an API key in the{' '}
+                          <a
+                            href="https://platform.claude.com/settings/keys"
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Claude Console ↗
+                          </a>
+                          .
+                        </>
+                      ) : (
+                        <>
+                          Run <code>claude setup-token</code> in your terminal
+                          and sign in.
+                        </>
+                      )}
+                    </li>
+                    <li>
+                      Save it in{' '}
+                      <a
+                        href="https://dash.cloudflare.com/"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Cloudflare Secrets Store ↗
+                      </a>
+                      . Bind it to <code>agent-kit-compute</code> as{' '}
+                      <code>
+                        {apiBilling
+                          ? 'AK_OWNER_ANTHROPIC_BLUE'
+                          : 'AK_OWNER_CLAUDE_BLUE'}
+                      </code>{' '}
+                      or use another unused suffix.
+                    </li>
+                    <li>
+                      In <strong>Providers</strong>, link the binding as{' '}
+                      <code>{account}</code> and set its expiration.
+                    </li>
+                  </ol>
+                  <p>
+                    Keep the value in Cloudflare. Choose your provider
+                    independently of the workspace. Messages run automatically
+                    on send.
+                  </p>
+                </>
+              )}
+              <div className="agent-steps">
+                <a
+                  className="agent-next"
+                  href={
+                    setupLink +
+                    (apiBilling && setupLink === '/providers'
+                      ? '?billing=api'
+                      : '')
+                  }
+                >
+                  {ready.state === 'expired'
+                    ? 'Rotate credential'
+                    : ready.state === 'github'
+                      ? 'Set up GitHub'
+                      : 'Set up provider'}{' '}
+                  <ArrowUpRight size={16} />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => refreshCheck((n) => n + 1)}
+                >
+                  Check again
+                </button>
+              </div>
+              <button
+                type="button"
+                className="agent-other"
+                onClick={() => setShowChoices(true)}
+              >
+                Choose another environment or machine →
+              </button>
+            </>
+          )}
+        </section>
+      </div>
+    );
   return (
     <>
       <div className="ak-start">

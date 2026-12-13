@@ -3,11 +3,12 @@ import Icon from '../components/Icon.astro';
 import ThreadTable from '../components/ThreadTable.astro';
 import {overview} from '../server/overview';
 import {env} from 'cloudflare:workers';
-import {actOnThread,InputError,field,stopReview} from '@agent-kit/features';
+import {dispatchMessage,actOnThread,InputError,field,stopReview} from '@agent-kit/features';
 import {signedInOwner,sameOrigin} from '../server/auth';
 import Console from '../layouts/Console.astro';
 
-if(!await signedInOwner(Astro.request,env))return Astro.redirect('/sign-in');
+const owner=await signedInOwner(Astro.request,env);
+if(!owner)return Astro.redirect('/sign-in');
 const db=env.DB;
 const url=Astro.url.searchParams;
 let error='';
@@ -15,7 +16,7 @@ if(Astro.request.method==='POST'){
   if(!sameOrigin(Astro.request,env))return new Response(null,{status:403});
   try{
     const data=await Astro.request.formData();
-    const id=await actOnThread(db,data);
+    const id=await actOnThread(db,data,'Owner',data.get('runOnSend')==='1'?(thread,id)=>dispatchMessage(env,thread,id,owner.id):undefined);
     if(data.get('action')==='stop')await stopReview(env,id,field(data,'messageId'));
     return Astro.redirect('/threads?id='+id,303);
   }catch(e){
