@@ -281,7 +281,7 @@
 .signal[data-state='Sleeping'] {
   background: #ce9235;
 }
-.signal[data-state='At limit'] {
+.signal[data-state='Needs attention'] {
   background: #e55855;
 }
 .ak-pop {
@@ -586,17 +586,7 @@
   max-width: 100%;
   color: var(--dim);
 }
-.ak-picker select {
-  opacity: 0;
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
-  color: var(--ink);
-  background: var(--paper);
-}
-.ak-picker:has(select:disabled) {
+.ak-picker:has(button:disabled) {
   cursor: default;
 }
 .ak-pane .pick,

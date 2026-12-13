@@ -1,5 +1,7 @@
 // Named imports for the private console, without the legacy chat service.
 export * from './primitives';
+export * as SelectPopover from '@radix-ui/react-popover';
+export { Select, type SelectOption } from './components/Select';
 export { AppLayout } from './components/AppLayout';
 export { Avatar } from './components/Avatar';
 export { ChatInput } from './components/Chat/Core/ChatInput';

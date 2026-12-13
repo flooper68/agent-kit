@@ -1,19 +1,3 @@
-import { field, InputError } from './threads';
-export async function saveLimits(db: D1Database, data: FormData) {
-  const concurrency = Number(field(data, 'concurrency', 2));
-  const daily = data.get('daily') ? Number(data.get('daily')) : null;
-  if (
-    !Number.isInteger(concurrency) ||
-    concurrency < 1 ||
-    concurrency > 16 ||
-    (daily !== null && (!Number.isInteger(daily) || daily < 1 || daily > 1e8))
-  )
-    throw new InputError('Invalid daily or concurrency limit.');
-  await db
-    .prepare('UPDATE limits SET daily=?, concurrency=?, updated=? WHERE id=1')
-    .bind(daily, concurrency, Date.now())
-    .run();
-}
 export async function expireStale(db: D1Database, now: number) {
   const threshold = now - 1800000;
   await db.batch([

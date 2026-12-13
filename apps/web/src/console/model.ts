@@ -13,7 +13,6 @@ export type Thread = {
   last_at: number;
   running: number;
   spent: number;
-  budget: number;
   checkout_sha: string | null;
   account: string | null;
   environment_id: string | null;
@@ -101,7 +100,6 @@ export type Inbox = {
     name: string;
     revision: number;
     harness: string;
-    budget: number;
     environment: string | null;
     children: string[];
   }[];
@@ -125,13 +123,11 @@ export const status = (t: Thread) =>
       ? 'Running'
       : t.state === 'sleeping'
         ? 'Sleeping'
-        : t.spent >= t.budget
-          ? 'At limit'
-          : t.pending
-            ? ['Chat', 'Cloud sandbox'].includes(t.target)
-              ? 'Needs attention'
-              : 'Queued'
-            : 'Open';
+        : t.pending
+          ? ['Chat', 'Cloud sandbox'].includes(t.target)
+            ? 'Needs attention'
+            : 'Queued'
+          : 'Open';
 export const supports = (d: Device, h: string) =>
   h === 'Manual' ||
   d.features.includes(h) ||
@@ -191,7 +187,7 @@ export function useInbox(layout: Layout, enabled: boolean) {
   const [problem, setProblem] = useState(false);
   const [rev, bump] = useState(0);
   const query = new URLSearchParams({
-    workspace: '1',
+    workspace: '2',
     id: enabled ? layout.panes[0]?.id || '' : '',
     second: enabled ? layout.panes[1]?.id || '' : '',
   }).toString();

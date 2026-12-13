@@ -47,11 +47,7 @@ const clients=(await env.DB.prepare("SELECT DISTINCT c.client_id,c.name,g.owner_
    <button class="quiet" data-confirm="Revoke this API key immediately?" name="action" value="revoke-key">Revoke</button>
   </form>)}
  </section>
- <script>
-  const key=document.querySelector<HTMLInputElement>('#issued-key');
-  key?.addEventListener('focus',()=>key.select());
-  window.addEventListener('pagehide',()=>key?.remove());
- </script>
+
  <div class="panel">
   <div class="form-heading"><span class="case-icon"><Icon name="Terminal"/></span><h2>Connect an MCP client</h2></div>
   <p>Streamable HTTP with OAuth</p><pre class="log">{env.APP_URL}/mcp</pre>

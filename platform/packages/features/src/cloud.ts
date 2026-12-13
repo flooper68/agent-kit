@@ -410,7 +410,7 @@ export async function startCloudTurn(
   ]);
   if (!claim!.meta.changes)
     throw new InputError(
-      'Cannot start this turn. Check for an active cloud review, a revoked environment or a token limit.'
+      'Cannot start this turn. Check for an active cloud turn or a revoked environment.'
     );
   try {
     await eventStmt(db, thread, id, 'cloud.dispatched').run();

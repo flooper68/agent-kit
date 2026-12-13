@@ -12,7 +12,6 @@ export type Thread = {
   target: string;
   state: string;
   depth: number;
-  budget: number;
   created_at: number;
   pending: number;
   last_at: number;
@@ -70,9 +69,9 @@ export async function listThreads(db: D1Database) {
   return (
     await db
       .prepare(
-        `SELECT t.*, coalesce((SELECT max(created_at) FROM messages WHERE thread_id=t.id),t.created_at) AS last_at,
+        `SELECT t.id,t.parent_id,t.title,t.role,t.role_id,t.harness,t.target,t.state,t.depth,t.created_at,t.environment_id,t.checkout_sha,t.account, coalesce((SELECT max(created_at) FROM messages WHERE thread_id=t.id),t.created_at) AS last_at,
     (SELECT count(*) FROM messages WHERE thread_id=t.id AND received_at IS NULL AND NOT EXISTS (SELECT 1 FROM turns WHERE message=messages.id)) AS pending
-    FROM threads t ORDER BY t.state='archived', last_at DESC`
+    FROM threads t WHERE t.harness!='Local fixture' ORDER BY t.state='archived', last_at DESC`
       )
       .all<Thread>()
   ).results;
@@ -129,16 +128,10 @@ export async function createThread(
           name: string;
           harness: string;
           environment: string | null;
-          budget: number;
         }>()
     : null;
   if (revision && !pinned) throw new InputError('Role unavailable');
-  const budget = Math.min(
-    pinned?.budget ?? 1000000,
-    Number(field(form, 'budget'))
-  );
-  if (!Number.isInteger(budget) || budget < 1 || budget > 1000000)
-    throw new InputError('Choose a budget between 1 and 1,000,000 tokens.');
+
   const id = crypto.randomUUID();
   const role = pinned?.name ?? option(form, 'role', roles),
     harness = pinned?.harness ?? option(form, 'harness', harnesses),
@@ -230,7 +223,7 @@ export async function createThread(
     .prepare(
       `INSERT INTO threads(id,parent_id,title,role,harness,target,state,depth,budget,created_at,environment_id,role_id,credential_user,account)
    SELECT ?,?,?,?,?,?,'active',coalesce(t.depth+1,0),?,?,?,?,?,? FROM (SELECT 1) LEFT JOIN threads t ON t.id=?
-   WHERE ? IS NULL OR (t.depth < 3 AND t.state!='archived' AND t.budget>=?)`
+   WHERE ? IS NULL OR (t.depth < 3 AND t.state!='archived')`
     )
     .bind(
       id,
@@ -239,15 +232,14 @@ export async function createThread(
       role,
       harness,
       target,
-      budget,
+      1, // Legacy NOT NULL column. No token ceiling.
       Date.now(),
       environment,
       revision,
       launch?.user ?? OWNER_ID,
       account,
       parent,
-      parent,
-      budget
+      parent
     );
   const [result] = await db.batch([
     insert,
@@ -281,7 +273,7 @@ export async function createThread(
       : []),
   ]);
   if (!result!.meta.changes)
-    throw new InputError('Check the parent, depth and budget.');
+    throw new InputError('Check the parent and depth.');
   return id;
 }
 export async function actOnThread(
@@ -312,7 +304,7 @@ export async function actOnThread(
   }
   if (action === 'send' || action === 'forward') {
     if (thread.harness === 'Local fixture')
-      throw new InputError('Start a new case to rerun this test.');
+      throw new InputError('Thread unavailable.');
     const dest = action === 'send' ? id : field(form, 'recipient');
     const body = field(form, 'message', 8000);
     const requestId = field(form, 'request');

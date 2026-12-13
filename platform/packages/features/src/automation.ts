@@ -1,9 +1,7 @@
 import { field, InputError } from './threads';
 export const sources = {
-  schedule: 'Scheduled message',
-  incident: 'Incident webhook or poll',
-  pipeline: 'Failed pipeline checks',
-  github: 'GitHub workflow failure',
+  schedule: 'Schedule',
+  webhook: 'Webhook',
 };
 export type Rule = {
   id: string;
@@ -43,7 +41,7 @@ export async function applyRule(db: D1Database, form: FormData) {
   const action = field(form, 'action');
   if (action === 'create') {
     const source = field(form, 'source');
-    const cadence = Number(field(form, 'cadence'));
+    const cadence = source === 'webhook' ? 60 : Number(field(form, 'cadence'));
     if (!Object.hasOwn(sources, source) || ![5, 15, 60, 1440].includes(cadence))
       throw new InputError('Invalid source or frequency.');
     const result = await db
@@ -71,8 +69,7 @@ export async function applyRule(db: D1Database, form: FormData) {
       .run();
     return 'Rule updated';
   }
-  if (!['poll', 'webhook'].includes(action))
-    throw new InputError('Invalid event.');
+  if (action !== 'test') throw new InputError('Invalid event.');
   return (await route(db, id, 'test:' + field(form, 'event', 110), action))
     ? 'Test message queued'
     : 'Duplicate or inactive target · no message sent';
@@ -85,25 +82,6 @@ export async function tick(db: D1Database, now: number) {
       const slot = Math.floor(now / interval) * interval;
       if (slot >= rule.created)
         await route(db, rule.id, 'schedule:' + slot, 'cron');
-    }
-    if (rule.source === 'pipeline') {
-      const rows = (
-        await db
-          .prepare(
-            "SELECT rowid AS checkpoint,id FROM runs WHERE state='failed' AND NOT EXISTS (SELECT 1 FROM deliveries WHERE rule=? AND event_key='failure:'||runs.id) AND finished_at>=? ORDER BY rowid LIMIT 20"
-          )
-          .bind(rule.id, rule.created)
-          .all<{ checkpoint: number; id: string }>()
-      ).results;
-      for (const row of rows) {
-        await route(db, rule.id, 'failure:' + row.id, 'poll');
-        await db
-          .prepare(
-            'UPDATE rules SET cursor=max(cursor,?) WHERE id=? AND EXISTS(SELECT 1 FROM deliveries WHERE rule=? AND event_key=?)'
-          )
-          .bind(row.checkpoint, rule.id, rule.id, 'failure:' + row.id)
-          .run();
-      }
     }
   }
 }
@@ -125,31 +103,13 @@ export async function verifyHook(
   );
   return crypto.subtle.verify('HMAC', key, bytes, new Uint8Array(raw));
 }
-export function eventKey(input: unknown, source: Rule['source']) {
-  if (!input || typeof input !== 'object') return null;
-  const obj = input as {
-    incident?: unknown;
-    repository?: { id: number };
-    workflow_run?: { id: number; run_attempt: number; conclusion: string };
-    action?: unknown;
-  };
-  if (
-    source === 'incident' &&
-    typeof obj.incident === 'string' &&
-    /^[a-zA-Z0-9_-]{1,70}$/.test(obj.incident)
-  )
-    return 'incident:' + obj.incident;
-  const run = obj.workflow_run;
-  if (
-    source === 'github' &&
-    obj.action === 'completed' &&
-    run?.conclusion === 'failure' &&
-    [obj.repository?.id, run.id, run.run_attempt].every((n) =>
-      Number.isSafeInteger(n)
-    )
-  )
-    return (
-      'github:' + obj.repository!.id + ':' + run.id + ':' + run.run_attempt
-    );
-  return null;
+export function eventKey(input: unknown, rule: Rule) {
+  if (rule.source !== 'webhook' || !input || typeof input !== 'object')
+    return null;
+  const { trigger, event } = input as { trigger?: unknown; event?: unknown };
+  return trigger === rule.id &&
+    typeof event === 'string' &&
+    /^[a-zA-Z0-9._:/-]{1,110}$/.test(event)
+    ? 'event:' + event
+    : null;
 }

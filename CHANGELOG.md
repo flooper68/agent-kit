@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Simplify the landing page and Overview. The console uses TanStack Router, compact screens and shared selects. Thread drafts and split layouts survive navigation.
+- Apply migration 0022 before shipping the console. Triggers support schedules and signed webhooks. Existing schedules retain delivery keys. Prior incident, pipeline and GitHub rules become historical records.
+- Retire Missions, the Cases UI and configurable token and concurrency limits. Keep usage reporting, policy history, per-controller capacity, provider permissions and local approvals. Development fixtures remain available from the terminal.
+
 ### Fixed
 
 - Handle a single Claude subscription token wrapped across terminal lines on private compute. API keys and GitHub bindings keep their existing behavior.

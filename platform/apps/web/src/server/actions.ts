@@ -128,7 +128,6 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
           'Pi',
           'Antigravity',
         ]),
-        budget: z.number().int().positive().max(1000000),
         children: z.array(z.uuid()).max(12),
       }),
     },
@@ -146,7 +145,6 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
       inputSchema: z.object({
         revision: z.uuid(),
         title: z.string().max(120),
-        budget: z.number().int().positive().max(1000000),
       }),
     },
     async (input) => actOnThread(db, form({ ...input, action: 'create' }))
@@ -196,10 +194,9 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
           .describe(
             'Claude provider alias for this thread, independent of the environment. Defaults to default.'
           ),
-        budget: z.number().int().positive().max(1000000).default(40000),
       }),
     },
-    async ({ title, environment, account, budget }) => {
+    async ({ title, environment, account }) => {
       const id = await createThread(
         db,
         form({
@@ -210,7 +207,6 @@ export function actions(caller: Client, actor: 'CLI client' | 'MCP client') {
           role: environment ? 'Reviewer' : 'Chat',
           harness: 'Claude Code',
           title,
-          budget,
         }),
         { device: '', user }
       );

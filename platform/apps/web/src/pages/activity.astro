@@ -8,41 +8,29 @@ const db=env.DB;
 interface Entry {
  workspace:string|null; model:string|null;estimated_micros:number|null;failure:string|null;message:string;thread:string;parent:string|null;title:string;harness:string;role:string;actor:string;created_at:number;
  input_tokens:number|null;output_tokens:number|null;cached_tokens:number|null;state:string|null;device:string|null;
- started:number|null;finished:number|null;origin:string|null;event_key:string|null;reply:string|null;scenario:string|null
+ started:number|null;finished:number|null;origin:string|null;event_key:string|null
 }
 const query=Astro.url.searchParams.get('message');
 const rows=(await db.prepare(`SELECT m.id AS message,m.thread_id AS thread,m.actor,m.created_at,
  t.title,t.harness,t.role,t.parent_id AS parent,u.state,u.workspace,u.model,u.failure,u.estimated_micros,u.input_tokens,u.output_tokens,u.cached_tokens,u.started,u.finished,
- c.label AS device,d.origin,d.event_key,j.scenario,r.body AS reply FROM messages m
+ c.label AS device,coalesce(d.origin,h.origin) AS origin,coalesce(d.event_key,h.event_key) AS event_key FROM messages m
  JOIN threads t ON t.id=m.thread_id LEFT JOIN turns u ON u.message=m.id
- LEFT JOIN controllers c ON c.id=u.controller LEFT JOIN deliveries d ON d.id=m.id
- LEFT JOIN cases j ON j.id=m.id LEFT JOIN messages r ON r.reply_to=m.id
- WHERE m.reply_to IS NULL ORDER BY m.created_at DESC LIMIT 100`).all<Entry>()).results;
+ LEFT JOIN controllers c ON c.id=u.controller LEFT JOIN deliveries d ON d.id=m.id LEFT JOIN historical_deliveries h ON h.id=m.id
+ WHERE t.harness!='Local fixture' AND m.reply_to IS NULL ORDER BY m.created_at DESC LIMIT 100`).all<Entry>()).results;
 const selected=rows.find(r=>r.message===query)??rows[0];
 const events=selected?(await db.prepare('SELECT event,at FROM activity WHERE cause=? AND thread_id=? ORDER BY id').bind(selected.message,selected.thread).all<{event:string;at:number}>()).results:[];
 const total=await db.prepare(`SELECT COUNT(*) AS n,coalesce(SUM(input_tokens+output_tokens),0) AS tokens,coalesce(SUM(cached_tokens),0) AS cached,SUM(CASE WHEN state='failed' THEN 1 ELSE 0 END) AS errors FROM turns`).first<{n:number;tokens:number;cached:number;errors:number}>();
-type Step={seq:number;actor:string;event:string;detail:string;ms:number};
-function steps(entry:Entry){
- if(entry.scenario&&entry.reply){
-   try{
-    const report=JSON.parse(entry.reply);
-    if(report.mode==='fixture'&&report.scenario===entry.scenario&&Array.isArray(report.events)){
-      return report.events.filter((e:Step)=>e&&typeof e.event==='string'&&typeof e.actor==='string'&&typeof e.detail==='string'&&Number.isSafeInteger(e.ms)) as Step[];
-    }
-   }catch{/* The raw receipt stays available in the thread. */}
- }
- return [];
-}
 const network=selected?(await db.prepare('SELECT * FROM request_log WHERE cause=? ORDER BY started').bind(selected.message).all<{id:string;tool:string;target:string;outcome:string;started:number;finished:number|null}>()).results:[];
+const audit=(await db.prepare("SELECT at, actor, action, resource FROM audit_log ORDER BY id DESC LIMIT 100").all<{at:number;actor:string;action:string;resource:string}>()).results;
 const time=(at:number)=>new Date(at).toISOString().slice(0,19).replace('T',' ')+' UTC';
 ---
 <Console title="Activity" owner>
   <div class="head row"><h1>Activity</h1><a class="btn quiet" href={selected?"/activity?message="+selected.message:"/activity"}>Refresh</a></div>
-  <div class="grid">
-    <section class="panel"><strong>{total?.n??0}</strong><small>Model and controller turns</small></section>
-    <section class="panel"><strong>{total?.tokens.toLocaleString('en-US')??0}</strong><small>Reported tokens</small></section>
-    <section class="panel"><strong>{total?.cached.toLocaleString('en-US')??0}</strong><small>Cached input included</small></section>
-    <section class="panel"><strong>{total?.errors??0}</strong><small>Failed turns</small></section>
+  <div class="summary-line">
+    <span><strong>{total?.n??0}</strong> turns</span>
+    <span><strong>{total?.tokens.toLocaleString('en-US')??0}</strong> reported tokens</span>
+    <span><strong>{total?.cached.toLocaleString('en-US')??0}</strong> cached input</span>
+    <span><strong>{total?.errors??0}</strong> failed</span>
   </div>
   <div class="split">
     <aside class="panel thread-list">
@@ -52,12 +40,12 @@ const time=(at:number)=>new Date(at).toISOString().slice(0,19).replace('T',' ')+
     </aside>
     {selected?<div class="stack">
       <section class="panel wrap">
-        <span class="tag">{selected.scenario?'Local fixture':'Thread activity'}</span>
+        <span class="tag">Thread activity</span>
         <h2>{selected.title}</h2><code>{selected.message}</code>
         <p>{selected.role} · {selected.harness} · {selected.device??'No device receipt'}</p>
         <p>Initiator · {selected.actor}{selected.event_key?' · '+selected.event_key:''}</p>
         <div class="row compact"><a href={'/threads?id='+selected.thread}>Open thread</a>{selected.parent&&<a href={'/threads?id='+selected.parent}>Parent thread</a>}</div>
-        <p class="notice">{selected.scenario?'Test evidence only. No live integration is certified.':'Controller receipts cover reported turns. Provider-internal network traffic and unmetered costs are unknown.'}</p>
+        <p class="notice">Usage includes reported turns only.</p>
       </section>
       <section class="panel timeline">
         <div class="form-heading"><Icon name="Activity"/><h2>Timeline</h2></div>
@@ -67,9 +55,11 @@ const time=(at:number)=>new Date(at).toISOString().slice(0,19).replace('T',' ')+
         {selected.estimated_micros!==null&&<p>Harness estimate · {(selected.estimated_micros/1e6).toFixed(4)} USD</p>}
         {network.map(n=><div class="note"><strong>{n.tool} · {n.outcome}</strong><p>{n.target} · {n.finished===null?'No duration':(n.finished-n.started)+' ms'}</p><code>{n.id}</code></div>)}
         {events.map(e=><div class="note row"><code>{e.event}</code><small>{time(e.at)}</small></div>)}
-        {steps(selected).map(s=><div class="note"><div class="row"><strong>{s.actor} · {s.event}</strong><code>+{s.ms} ms</code></div><p>{s.detail}</p></div>)}
         {selected.input_tokens!==null&&<p class="compact">{selected.input_tokens} input · {selected.output_tokens} output · {selected.cached_tokens} cached tokens</p>}
       </section>
-    </div>:<section class="panel"><h2>Follow a message</h2><p>Send a message or queue a local case to see its trace here.</p><a href="/cases">Open cases →</a></section>}
+    </div>:<section class="panel"><h2>Follow a message</h2><p>Send a message to see its trace here.</p><a href="/app">Open chat →</a></section>}
   </div>
+  {audit.length>0&&<details class="compact"><summary>Recent policy changes</summary>
+   {audit.map(e=><div class="note row"><strong>{e.action}</strong><code>{e.resource}</code><small>{e.actor} · {time(e.at)}</small></div>)}
+  </details>}
 </Console>

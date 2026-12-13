@@ -6,7 +6,6 @@ export type Role = {
   instructions: string;
   harness: string;
   environment: string | null;
-  budget: number;
   children: string;
   created: number;
   published: number | null;
@@ -25,24 +24,20 @@ export type Decision = {
 export async function listRoles(db: D1Database) {
   return (
     await db
-      .prepare('SELECT * FROM roles ORDER BY name,revision DESC')
+      .prepare(
+        'SELECT id,name,revision,instructions,harness,environment,children,created,published,retired FROM roles ORDER BY name,revision DESC'
+      )
       .all<Role>()
   ).results;
 }
 export async function draftRole(db: D1Database, form: FormData) {
   const name = field(form, 'name', 60),
     instructions = field(form, 'instructions', 3000);
-  const harness = field(form, 'harness'),
-    budget = Number(field(form, 'budget'));
+  const harness = field(form, 'harness');
   if (
-    !['Claude Code', 'Codex', 'Manual', 'Pi', 'Antigravity'].includes(
-      harness
-    ) ||
-    !Number.isSafeInteger(budget) ||
-    budget < 1 ||
-    budget > 1000000
+    !['Claude Code', 'Codex', 'Manual', 'Pi', 'Antigravity'].includes(harness)
   )
-    throw new InputError('Unsupported harness or budget');
+    throw new InputError('Unsupported harness');
   const environment = String(form.get('environment') || '') || null;
   if (
     environment &&
@@ -74,7 +69,7 @@ export async function draftRole(db: D1Database, form: FormData) {
       instructions,
       harness,
       environment,
-      budget,
+      1, // Retained for schema compatibility.
       JSON.stringify(children),
       Date.now(),
       name
