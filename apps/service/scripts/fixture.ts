@@ -43,7 +43,13 @@ const lines = readFileSync(from, 'utf8')
   .split('\n')
   .filter(Boolean)
   .map((line) => JSON.parse(line) as Record<string, unknown>)
-  .filter((m) => m.type && !IGNORED.test(String(m.subtype ?? '')))
+  .filter((m) =>
+    m.method
+      ? /^(item\/|turn\/(started|completed)|serverRequest|thread\/tokenUsage)/.test(
+          `${m.method as string}/`
+        )
+      : m.type && !IGNORED.test(String(m.subtype ?? ''))
+  )
   .map((m) => JSON.stringify(clean(m)));
 writeFileSync(to, `${lines.join('\n')}\n`);
 console.log(`${lines.length} messages written to ${to}`);

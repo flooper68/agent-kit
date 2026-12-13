@@ -1,0 +1,232 @@
+import type { Limit } from '@agent-kit/protocol';
+import type { AgentEvent } from '../types.ts';
+import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
+import type { ThreadItem } from './protocol/v2/ThreadItem.ts';
+import type { ThreadTokenUsage } from './protocol/v2/ThreadTokenUsage.ts';
+import type { Turn } from './protocol/v2/Turn.ts';
+
+// From Codex's notifications to the events every agent shares.
+
+type Json = Record<string, unknown>;
+type ToolCall = { name: string; input: Json; output?: string; failed: boolean };
+
+const textOf = (content: unknown): string =>
+  Array.isArray(content)
+    ? content
+        .map((part: Json) =>
+          typeof part?.text === 'string' ? part.text : `[${part?.type}]`
+        )
+        .join('\n')
+    : '';
+
+/** Codex wraps every command as `/bin/zsh -lc '…'`, quoted for a shell. */
+export const plainCommand = (command: string) => {
+  const inner = command.match(/^\S*\/(?:ba|z)?sh -l?c ([\s\S]+)$/)?.[1];
+  if (!inner) return command;
+  return inner.replace(
+    /'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])/g,
+    (_, single?: string, double?: string, escaped?: string) =>
+      single ?? double?.replace(/\\(["\\$`])/g, '$1') ?? escaped ?? ''
+  );
+};
+
+export const changesOf = (
+  item: Extract<ThreadItem, { type: 'fileChange' }>
+) => ({
+  file_path: item.changes.map((c) => c.path).join(', '),
+  diff: item.changes
+    .map((c) =>
+      c.kind.type === 'update'
+        ? `--- ${c.path}\n+++ ${c.kind.move_path ?? c.path}\n${c.diff}`
+        : c.kind.type === 'add'
+          ? `+++ ${c.path}\n${c.diff.replace(/^(?!\+)/gm, '+')}`
+          : `--- ${c.path}\n(deleted)`
+    )
+    .join('\n'),
+});
+
+/** The items that are something the agent did, not something it said. */
+const toolCall = (item: ThreadItem): ToolCall | null => {
+  switch (item.type) {
+    case 'commandExecution':
+      return {
+        name: 'Bash',
+        input: { command: plainCommand(item.command) },
+        output: item.aggregatedOutput ?? undefined,
+        failed: item.status === 'failed' || item.status === 'declined',
+      };
+    case 'fileChange':
+      return {
+        name: 'Edit',
+        input: changesOf(item),
+        failed: item.status === 'failed' || item.status === 'declined',
+      };
+    case 'mcpToolCall':
+      return {
+        name: `mcp__${item.server}__${item.tool}`,
+        input: (item.arguments ?? {}) as Json,
+        output: item.error?.message ?? textOf(item.result?.content),
+        failed: item.status === 'failed',
+      };
+    case 'dynamicToolCall':
+      return {
+        name: item.tool,
+        input: (item.arguments ?? {}) as Json,
+        output: textOf(item.contentItems),
+        failed: item.success === false,
+      };
+    case 'webSearch':
+      return { name: 'WebSearch', input: { query: item.query }, failed: false };
+    case 'imageView':
+      return { name: 'Read', input: { file_path: item.path }, failed: false };
+    case 'imageGeneration':
+      return { name: 'Create an image', input: {}, failed: false };
+    case 'collabAgentToolCall':
+      return item.tool === 'spawnAgent'
+        ? {
+            name: 'Agent',
+            input: { description: item.prompt?.split('\n')[0] ?? 'Helper' },
+            failed: item.status === 'failed',
+          }
+        : null;
+    default:
+      return null;
+  }
+};
+
+export const toUsage = (usage: ThreadTokenUsage) =>
+  usage.modelContextWindow
+    ? { used: usage.last.totalTokens, total: usage.modelContextWindow }
+    : null;
+
+/** The window that is used up, or the one that comes nearest to it. */
+export const toLimit = (
+  limits: RateLimitSnapshot | null,
+  text: string
+): Limit => {
+  const windows = [limits?.primary, limits?.secondary].flatMap((w) => w ?? []);
+  const [full] = windows.sort((a, b) => b.usedPercent - a.usedPercent);
+  return { text, resetsAt: full?.resetsAt ? full.resetsAt * 1000 : null };
+};
+
+/** Turns one thread's notifications into events. Keeps what is needed to pair them. */
+export function createCodexMapper() {
+  const outputs = new Map<string, string>();
+  const reasoning = new Map<string, Set<string>>();
+
+  const item = (
+    value: ThreadItem,
+    ended: boolean,
+    parentCall?: string
+  ): AgentEvent[] => {
+    const child = parentCall ? { parentCall } : {};
+    const tool = toolCall(value);
+    if (tool) {
+      const { name, input, output, failed } = tool;
+      if (!ended)
+        return [
+          { type: 'tool_started', callId: value.id, name, input, ...child },
+        ];
+      outputs.delete(value.id);
+      return [
+        // A search says what it looked for only at the end.
+        { type: 'tool_updated', callId: value.id, input },
+        { type: 'tool_ended', callId: value.id, output, isError: failed },
+      ];
+    }
+    if (!ended) return [];
+    switch (value.type) {
+      case 'agentMessage':
+      case 'plan':
+        return [
+          {
+            type: 'text_ended',
+            id: value.id,
+            kind: 'text',
+            text: value.text,
+            ...child,
+          },
+        ];
+      case 'reasoning': {
+        const ids = reasoning.get(value.id);
+        reasoning.delete(value.id);
+        const streamed = [...(ids ?? [])];
+        return value.summary.map((text, i) => ({
+          type: 'text_ended',
+          id: streamed[i] ?? `${value.id}-${i}`,
+          kind: 'reasoning',
+          text,
+          ...child,
+        }));
+      }
+      case 'contextCompaction':
+        return [{ type: 'notice', text: 'Conversation compacted' }];
+      default:
+        return [];
+    }
+  };
+
+  return (method: string, params: Json, parentCall?: string): AgentEvent[] => {
+    const child = parentCall ? { parentCall } : {};
+    const itemId = params.itemId as string;
+    switch (method) {
+      case 'item/started':
+        return item(params.item as ThreadItem, false, parentCall);
+      case 'item/completed':
+        return item(params.item as ThreadItem, true, parentCall);
+      case 'item/agentMessage/delta':
+      case 'item/plan/delta':
+        return [
+          {
+            type: 'text_delta',
+            id: itemId,
+            text: params.delta as string,
+            ...child,
+          },
+        ];
+      case 'item/reasoning/summaryTextDelta': {
+        const id = `${itemId}-${params.summaryIndex as number}`;
+        const ids = reasoning.get(itemId) ?? new Set();
+        reasoning.set(itemId, ids.add(id));
+        return [
+          {
+            type: 'reasoning_delta',
+            id,
+            text: params.delta as string,
+            ...child,
+          },
+        ];
+      }
+      case 'item/commandExecution/outputDelta': {
+        const output = `${outputs.get(itemId) ?? ''}${params.delta as string}`;
+        outputs.set(itemId, output);
+        return [{ type: 'tool_updated', callId: itemId, output }];
+      }
+      case 'thread/tokenUsage/updated': {
+        // A helper has a context of its own.
+        const usage =
+          !parentCall && toUsage(params.tokenUsage as ThreadTokenUsage);
+        return usage ? [{ type: 'usage', usage }] : [];
+      }
+      case 'turn/completed': {
+        if (parentCall) return [];
+        const { status, error } = params.turn as Turn;
+        return [
+          {
+            type: 'turn_ended',
+            outcome: status === 'inProgress' ? 'completed' : status,
+            ...(error
+              ? {
+                  error: [error.message, error.additionalDetails]
+                    .filter(Boolean)
+                    .join('\n'),
+                }
+              : {}),
+          },
+        ];
+      }
+      default:
+        return [];
+    }
+  };
+}
