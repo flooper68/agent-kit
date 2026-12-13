@@ -24,6 +24,7 @@ Start with the task you have. Procedures apply to the current checkout. Check [w
 
 ## Product and operations
 
+- [Record a walkthrough](guides/how-to-record-walkthrough-videos.md) — rehearse locally, capture the console and deliver a checked film.
 - [Platform guide](../platform/README.md) — run the Cloudflare app, understand the owner console, verify a deployment or roll back.
 - [Controller guide](../platform/controller/README.md) — pair a Mac or SSH host, approve a turn or run a fixture.
 - [Cloud review guide](../platform/compute/README.md) — prepare a checkout, select a subscription profile and approve read-only Claude Code turns.
