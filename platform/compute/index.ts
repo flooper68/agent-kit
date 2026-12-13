@@ -1,5 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import {
+  chatDefaults,
   validReview,
   type ReviewConfig,
 } from '../packages/features/src/review-config';
@@ -17,6 +18,7 @@ interface Env {
   GITHUB_READ_TOKEN?: string;
 
   GUEST: DurableObjectNamespace<RunGuest>;
+  CHAT_TOOLS: Fetcher;
 }
 type Setup = ReviewConfig & { profile: string };
 function credential(env: Env, profile: string) {
@@ -33,8 +35,7 @@ export class ReviewNetwork extends WorkerEntrypoint<
 > {
   fetch(request: Request) {
     const url = new URL(request.url);
-    if (url.origin === 'https://api.anthropic.com')
-      return fetch(request, { redirect: 'manual' });
+
     const root = '/' + this.ctx.props.repository + '.git/';
     if (
       url.origin !== 'https://github.com' ||
@@ -58,17 +59,59 @@ export class ReviewNetwork extends WorkerEntrypoint<
   }
 }
 
+// Only package metadata and archives from the image's signed Debian sources.
+export class PackageNetwork extends WorkerEntrypoint<Env> {
+  fetch(request: Request) {
+    const u = new URL(request.url);
+    if (
+      u.origin !== 'https://deb.debian.org' ||
+      !/^\/debian(-security)?\/(dists|pool)\//.test(u.pathname) ||
+      u.search ||
+      !['HEAD', 'GET'].includes(request.method)
+    )
+      return new Response(null, { status: 403 });
+    return fetch(request, { redirect: 'manual' });
+  }
+}
+
+export class ClaudeNetwork extends WorkerEntrypoint<Env> {
+  fetch(request: Request) {
+    if (new URL(request.url).origin !== 'https://api.anthropic.com')
+      return new Response(null, { status: 403 });
+    return fetch(request, { redirect: 'manual' });
+  }
+}
+
+// The guest has no web session or OAuth token. Only Chat gets this private route.
+export class EnvironmentNetwork extends WorkerEntrypoint<
+  Env,
+  { message: string }
+> {
+  fetch(request: Request) {
+    if (
+      request.url !== 'http://agentkit.internal/tools' ||
+      request.method !== 'POST'
+    )
+      return new Response(null, { status: 403 });
+    return this.env.CHAT_TOOLS.fetch(
+      'https://internal/' + this.ctx.props.message,
+      { method: 'POST', body: request.body }
+    );
+  }
+}
+
 export class RunGuest extends DurableObject<Env> {
   private ready?: Setup;
+  private stopped = false;
   private async run(
-    phase: 'prepare' | 'review',
+    phase: 'prepare' | 'review' | 'chat',
     data: unknown,
     token?: string
-  ): Promise<Record<string, string | number>> {
+  ): Promise<Record<string, string | number | string[]>> {
     const task = await this.ctx.container!.exec(
       ['node', '/workspace/review.mjs', phase],
       {
-        user: 'node',
+        user: phase === 'prepare' ? 'setup' : 'node',
         env: {
           CLOUDFLARE_CA: '/etc/cloudflare/certs/cloudflare-containers-ca.crt',
           ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}),
@@ -83,6 +126,41 @@ export class RunGuest extends DurableObject<Env> {
       throw Error('Guest failed');
     return JSON.parse(new TextDecoder().decode(output.stdout));
   }
+  images() {
+    return Object.keys(this.ctx.container!.images);
+  }
+  async chat(message: string, prompt: string) {
+    const c = this.ctx.container!;
+    const token = credential(this.env, chatDefaults.profile);
+    if (!token || c.running || !this.env.CHAT_TOOLS)
+      throw Error('Chat unavailable');
+    try {
+      await c.interceptOutboundHttps(
+        'api.anthropic.com',
+        this.ctx.exports.ClaudeNetwork
+      );
+      await c.interceptOutboundHttp(
+        'agentkit.internal',
+        this.ctx.exports.EnvironmentNetwork({ props: { message } })
+      );
+      // A stop can race the asynchronous interceptor registration.
+      if ((await this.ctx.storage.get('closed')) || this.stopped)
+        throw Error('Chat closed');
+      c.start({
+        image: c.images.runner,
+        instance: 'standard-1',
+        enableInternet: false,
+      });
+      await c.setInactivityTimeout(600000);
+      return await this.run(
+        'chat',
+        { ...chatDefaults, prompt: JSON.parse(prompt) },
+        token
+      );
+    } finally {
+      await this.stop();
+    }
+  }
   async prepare(config: Setup) {
     const c = this.ctx.container!;
     if (c.running || !validReview(config)) throw Error('Unavailable');
@@ -94,17 +172,69 @@ export class RunGuest extends DurableObject<Env> {
         },
       });
       await c.interceptOutboundHttps('github.com', network);
-      await c.interceptOutboundHttps('api.anthropic.com', network);
+      if (config.packages?.length)
+        await c.interceptOutboundHttps(
+          'deb.debian.org',
+          this.ctx.exports.PackageNetwork
+        );
+      const image = config.image || 'runner';
+      if (!Object.hasOwn(c.images, image)) throw Error('Missing image');
       c.start({
-        image: c.images.runner,
+        image: c.images[image],
         instance: 'standard-1',
         enableInternet: false,
       });
       await c.setInactivityTimeout(180000);
+      if (config.packages?.length) {
+        const signal = AbortSignal.timeout(80000);
+        const apt = async (args: string[]) => {
+          const task = await c.exec(
+            [
+              '/usr/bin/apt-get',
+              '-o',
+              'Acquire::https::CaInfo=/etc/cloudflare/certs/cloudflare-containers-ca.crt',
+              '-o',
+              'Acquire::Retries=1',
+              '-o',
+              'Acquire::Languages=none',
+              ...args,
+            ],
+            {
+              user: 'root',
+              env: { DEBIAN_FRONTEND: 'noninteractive' },
+              stdout: 'ignore',
+              stderr: 'ignore',
+              signal,
+            }
+          );
+          return (await task.exitCode) === 0;
+        };
+        if (
+          !(await apt(['update', '--error-on=any'])) ||
+          !(await apt([
+            'install',
+            '-y',
+            '--no-install-recommends',
+            '--no-remove',
+            '--',
+            ...config.packages,
+          ]))
+        ) {
+          await this.stop();
+          return { failure: 'packages' };
+        }
+      }
       const versions = await this.run('prepare', {
         repository: config.repository,
         ref: config.ref,
+        image,
+        packages: config.packages,
+        setup: config.setup,
       });
+      if (versions.failure) {
+        await this.stop();
+        return versions;
+      }
       this.ready = config;
       return versions;
     } catch {
@@ -119,6 +249,10 @@ export class RunGuest extends DurableObject<Env> {
     try {
       const token = credential(this.env, setup.profile);
       if (!token) throw Error('No profile');
+      await this.ctx.container.interceptOutboundHttps(
+        'api.anthropic.com',
+        this.ctx.exports.ClaudeNetwork
+      );
       await this.ctx.container.setInactivityTimeout(600000);
       return await this.run(
         'review',
@@ -129,7 +263,13 @@ export class RunGuest extends DurableObject<Env> {
       await this.stop();
     }
   }
+  async cancel() {
+    this.stopped = true;
+    await this.ctx.storage.put('closed', true);
+    await this.stop();
+  }
   async stop() {
+    this.stopped = true;
     this.ready = undefined;
     if (this.ctx.container?.running) await this.ctx.container.destroy();
   }
@@ -168,16 +308,33 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (request.method !== 'POST') return new Response(null, { status: 405 });
-    const route = /^\/(ready|prepare|review|stop|test)\/([0-9a-f-]{36})$/.exec(
-      path
-    );
+    if (path === '/images') {
+      const guest = env.GUEST.get(env.GUEST.idFromName('image-catalogue'));
+      return Response.json({
+        images: await guest.images(),
+        githubRead: !!env.GITHUB_READ_TOKEN,
+        defaultSubscription: !!env.CLAUDE_CODE_OAUTH_TOKEN,
+      });
+    }
+    const route =
+      /^\/(ready|prepare|review|stop|cleanup|test|chat)\/([0-9a-f-]{36})$/.exec(
+        path
+      );
     if (route) {
       const guest = env.GUEST.get(env.GUEST.idFromName('review-' + route[2]));
       try {
-        if (route[1] === 'stop') {
+        if (route[1] === 'cleanup') {
           await guest.stop();
           return new Response(null, { status: 204 });
         }
+        if (route[1] === 'stop') {
+          await guest.cancel();
+          return new Response(null, { status: 204 });
+        }
+        if (route[1] === 'chat')
+          return Response.json(
+            await guest.chat(route[2], await request.text())
+          );
         if (route[1] === 'review')
           return Response.json(await guest.review(await request.text()));
         const config = await request.json<Setup>();
@@ -186,8 +343,14 @@ export default {
           return Response.json({ failure: 'profile' });
         if (config.privateRepo && !env.GITHUB_READ_TOKEN)
           return Response.json({ failure: 'github' });
-        if (route[1] === 'ready') return Response.json({ configured });
+        if (route[1] === 'ready')
+          return Response.json({ configured, chat: !!env.CHAT_TOOLS });
+        if (!validReview(config)) return new Response(null, { status: 400 });
+        if (!(await guest.images()).includes(config.image || 'runner'))
+          return Response.json({ failure: 'image' });
         const workspace = await guest.prepare(config);
+        if (workspace.failure)
+          return Response.json({ failure: workspace.failure });
         if (route[1] === 'test') await guest.stop();
         return Response.json({ workspace, configured });
       } catch {

@@ -19,7 +19,7 @@ import {
 import { sameOrigin, signedInOwner } from '../../server/auth';
 
 async function transcript(db: D1Database, id: string) {
-  const [history, turns] = await Promise.all([
+  const [history, turns, setups] = await Promise.all([
     threadHistory(db, id),
     db
       .prepare(
@@ -27,12 +27,41 @@ async function transcript(db: D1Database, id: string) {
       )
       .bind(id)
       .all(),
+    db
+      .prepare(
+        `SELECT r.message,r.name,r.environment,r.finished,r.failure,r.receipt FROM environment_runs r
+       JOIN messages m ON m.id=r.message WHERE m.thread_id=? ORDER BY r.created DESC LIMIT 50`
+      )
+      .bind(id)
+      .all<{ receipt: string | null }>(),
   ]);
-  return { ...history, turns: turns.results };
+  return {
+    ...history,
+    turns: turns.results,
+    setups: setups.results.map((row) => ({
+      ...row,
+      receipt: row.receipt ? JSON.parse(row.receipt) : null,
+    })),
+  };
 }
 export const GET: APIRoute = async ({ request, url }) => {
   const owner = await signedInOwner(request, env);
   if (!owner) return new Response(null, { status: 401 });
+  if (url.searchParams.has('chat-ready')) {
+    const response = await env.COMPUTE?.fetch(
+      'https://internal/ready/' + crypto.randomUUID(),
+      {
+        method: 'POST',
+        body: JSON.stringify({ chat: true, profile: 'default' }),
+      }
+    ).catch(() => null);
+    const ready = response?.ok
+      ? await response.json<{ configured?: boolean; chat?: boolean }>()
+      : null;
+    return Response.json({
+      configured: ready?.configured === true && ready.chat === true,
+    });
+  }
   const db = env.DB;
   const id = url.searchParams.get('id');
   const threads = await listThreads(db);

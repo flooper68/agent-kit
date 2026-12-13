@@ -17,3 +17,7 @@ Use Bun workspaces, ES modules, strict TypeScript and checked indexed access. Us
 Platform schema changes use ordered, additive D1 SQL migrations tested against a fresh local database and the previous schema. Retain compatibility during rolling deploys. Legacy Drizzle migrations include the generated journal. Keep the two migration histories separate.
 
 The [verification matrix](testing.md) covers these boundaries. Record significant design choices in the [decision index](../decisions/README.md).
+
+## Chat and environment setup
+
+The [environment tools](../../platform/apps/web/src/server/environment-tools.ts) share validation and the [setup service](../../platform/packages/features/src/setup.ts) across OAuth, controller and private Worker calls. A setup receipt is distinct from a model authorization. See the [proposed decision](../decisions/0002-chat-setup.md) and [operating guide](../../platform/compute/README.md).

@@ -6,6 +6,13 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true, "traces": { "enabled": true } },
+  "services": [
+    {
+      "binding": "CHAT_TOOLS",
+      "service": "agent-kit-production",
+      "entrypoint": "ChatTools",
+    },
+  ],
   "containers": [
     {
       "class_name": "RunGuest",
