@@ -1,0 +1,12 @@
+{
+  // The public landing page: static files only, no code and no bindings.
+  "name": "agent-kit-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "404-page"
+  },
+  "routes": [{ "pattern": "agent-kit.flooper.me", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}
