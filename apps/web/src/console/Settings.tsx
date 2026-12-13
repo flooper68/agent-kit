@@ -1,3 +1,4 @@
+import { Choice } from './Choice';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTheme } from '@agent-kit/ui/console';
 import {
@@ -6,12 +7,10 @@ import {
   BookOpen,
   Bot,
   Boxes,
-  ChartNoAxesColumn,
   Check,
   ChevronRight,
   ChevronsUpDown,
   CircleUserRound,
-  FlaskConical,
   Globe,
   Keyboard,
   KeyRound,
@@ -26,7 +25,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { bindConfirmation } from './workspace';
+import { go } from './navigation';
 
 const groups = [
   [
@@ -81,14 +80,7 @@ const groups = [
       ],
       ['/environments', 'Environments', Boxes, 'runtime network connectors'],
       ['/roles', 'Roles', Bot, 'decisions approval'],
-      ['/workflows', 'Workflows', Workflow, 'triggers schedules webhook'],
-      [
-        '/limits',
-        'Limits & audit',
-        ChartNoAxesColumn,
-        'tokens budget usage costs',
-      ],
-      ['/cases', 'Test cases', FlaskConical, 'fixtures development support'],
+      ['/triggers', 'Triggers', Workflow, 'triggers schedules webhook'],
     ],
   ],
   [
@@ -103,14 +95,12 @@ const groups = [
     ],
   ],
 ] as const;
-const path = location.pathname,
-  tab = new URLSearchParams(location.search).get('tab');
-export const isSettings =
+export const isSettings = (path: string) =>
   path === '/connections' ||
   groups.some(([, rows]) => rows.some(([href]) => href === path));
 export function backToApp() {
   const saved = sessionStorage.getItem('ak.workspace');
-  location.assign(saved && /^\/(app|threads)\?/.test(saved) ? saved : '/app');
+  go(saved && /^\/(app|threads)\?/.test(saved) ? saved : '/app');
 }
 export function signOut() {
   for (const key of Object.keys(sessionStorage))
@@ -163,7 +153,14 @@ export function Profile({ owner }: { owner?: string }) {
     };
   }, [open]);
   return (
-    <div className="ak-settings" ref={box}>
+    <div
+      className="ak-settings"
+      ref={box}
+      onClick={(event) => {
+        if (event.target instanceof Element && event.target.closest('a'))
+          toggle(false);
+      }}
+    >
       {open && (
         <div className="ak-pop profile-pop" onMouseLeave={() => show(false)}>
           <a
@@ -233,7 +230,7 @@ export function Profile({ owner }: { owner?: string }) {
     </div>
   );
 }
-function SettingsPage({ name }: { name?: string }) {
+function SettingsPage({ name, tab }: { name?: string; tab: string | null }) {
   const { theme, setTheme } = useTheme();
   const [label, rename] = useState(display(name));
   const [saved, save] = useState(false);
@@ -340,7 +337,7 @@ function SettingsPage({ name }: { name?: string }) {
         <h2>Send a first message</h2>
         <p>
           Choose Manual and Owner inbox to test delivery without a model. Use +
-          for a role, a title or a token target. Press Enter to send with the
+          for a role, a title or an environment. Press Enter to send with the
           default keyboard setting.
         </p>
         <h2>Prepare a workspace from Chat</h2>
@@ -366,8 +363,8 @@ function SettingsPage({ name }: { name?: string }) {
         </p>
         <pre className="log">node platform/controller/ak.mjs watch</pre>
         <p>
-          Type ACK for manual delivery. RUN approves one fixture or a model turn
-          that may use your subscription.
+          Type ACK for manual delivery. RUN approves one model turn that may use
+          your subscription.
         </p>
         <h2>Delegate and compare</h2>
         <p>
@@ -384,7 +381,8 @@ function SettingsPage({ name }: { name?: string }) {
       <h2>Threads</h2>
       <label className="pref-row">
         Send messages with
-        <select
+        <Choice
+          aria-label="Send messages with"
           value={enter}
           onChange={(e) => {
             setEnter(e.target.value);
@@ -393,11 +391,12 @@ function SettingsPage({ name }: { name?: string }) {
         >
           <option value="enter">Enter</option>
           <option value="modifier">⌘ / Ctrl + Enter</option>
-        </select>
+        </Choice>
       </label>
       <label className="pref-row">
         Open new splits
-        <select
+        <Choice
+          aria-label="Open new splits"
           value={direction}
           onChange={(e) => {
             orient(e.target.value);
@@ -406,7 +405,7 @@ function SettingsPage({ name }: { name?: string }) {
         >
           <option value="horizontal">Side by side</option>
           <option value="vertical">Stacked</option>
-        </select>
+        </Choice>
       </label>
       <h2>Workspace</h2>
       <a href="/machines" className="pref-row">
@@ -416,12 +415,7 @@ function SettingsPage({ name }: { name?: string }) {
         </span>
         <ChevronRight />
       </a>
-      <a href="/limits" className="pref-row">
-        <span>
-          Limits & audit<small>Set token targets and concurrent turns.</small>
-        </span>
-        <ChevronRight />
-      </a>
+
       <a className="pref-row" href="/overview">
         Overview
         <ArrowUpRight />
@@ -434,15 +428,18 @@ function SettingsPage({ name }: { name?: string }) {
   );
 }
 export function Settings({
+  url,
   workspace,
   owner,
 }: {
-  workspace: HTMLElement;
+  url: URL;
+  workspace: React.ReactNode;
   owner?: string;
 }) {
   const [q, filter] = useState('');
   const [drawer, open] = useState(false);
-  const mount = useRef<HTMLDivElement>(null);
+  const path = url.pathname,
+    tab = url.searchParams.get('tab');
   const quick = path === '/settings';
   const current =
     quick && tab
@@ -451,13 +448,9 @@ export function Settings({
         ? '/machines'
         : path;
   useLayoutEffect(() => {
-    if (quick) workspace.hidden = true;
-    else {
-      mount.current!.append(workspace);
-      bindConfirmation(workspace);
-      document.getElementById(location.hash.slice(1))?.scrollIntoView();
-    }
-  }, [quick, workspace]);
+    open(false);
+    filter('');
+  }, [path, tab]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') open(false);
@@ -506,7 +499,7 @@ export function Settings({
             onChange={(e) => filter(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && list[0]?.items[0])
-                location.assign(list[0].items[0][0]);
+                go(list[0].items[0][0]);
             }}
           />
         </label>
@@ -542,10 +535,10 @@ export function Settings({
         </div>
         {quick ? (
           <div id="workspace-settings" className="pref-content">
-            <SettingsPage name={owner} />
+            <SettingsPage name={owner} tab={tab} />
           </div>
         ) : (
-          <div ref={mount} />
+          workspace
         )}
       </main>
     </div>

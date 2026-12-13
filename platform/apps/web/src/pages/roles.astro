@@ -35,19 +35,19 @@ const editing=!!existing||Astro.url.searchParams.has('new')||!!error;
   <h2>Responsibilities and access</h2>
   <label>Name<input name="name" value={existing?.name} maxlength="60" required/></label>
   <label>Instructions<textarea name="instructions" maxlength="3000" required>{existing?.instructions}</textarea></label>
-  <label>Native harness<select name="harness">{providers.map(h=><option selected={h===existing?.harness}>{h}</option>)}</select></label>
-  <label>Environment<select name="environment"><option value="">Mac · default</option>{envs.map(e=><option selected={e.id===existing?.environment} value={e.id}>{e.name} v{e.revision}</option>)}</select></label>
-  <label>Soft token cap<input type="number" name="budget" value={existing?.budget??40000} min="1" max="1000000" required/></label>
+  <div class="form-pair"><label>Native harness<select name="harness">{providers.map(h=><option selected={h===existing?.harness}>{h}</option>)}</select></label>
+  <label>Environment<select name="environment"><option value="">Mac · default</option>{envs.map(e=><option selected={e.id===existing?.environment} value={e.id}>{e.name} v{e.revision}</option>)}</select></label></div>
+
   <strong>Allowed child revisions</strong>{!active.length&&<p>No other roles have been published yet.</p>}
   {active.map(r=><label style="display:block"><input type="checkbox" name="child" checked={JSON.parse(existing?.children??'[]').includes(r.id)} value={r.id} style="display:inline;width:auto;margin-right:8px"/>{r.name} v{r.revision}</label>)}
   <p class="notice compact">The owner publishes revisions and approves delegation. Running threads retain their original revision.</p>
   <div class="row"><a class="btn quiet" href="/roles">Cancel</a><button name="action" value="draft">Save draft</button></div>
  </form>
 
-    <aside class="surface"><h2>Before publishing</h2><dl class="facts"><div><dt>Approval</dt><dd>Owner</dd></div><div><dt>Existing threads</dt><dd>Unchanged</dd></div><div><dt>Maximum depth</dt><dd>3 levels</dd></div></dl><p>Publish the worker and reviewer first. Then give their manager access to those revisions.</p></aside>
+    <aside class="surface"><h2>Before publishing</h2><dl class="facts"><div><dt>Approval</dt><dd>Owner</dd></div><div><dt>Existing threads</dt><dd>Unchanged</dd></div><div><dt>Maximum depth</dt><dd>3 levels</dd></div></dl><p>Publish a role before assigning it to a thread.</p></aside>
  </div>:<>
- {roles.length?<Registry columns={['Role','Harness','Token target','Status']}>
- {roles.map(r=><Record name={r.name} icon="Bot" note={'Revision '+r.revision+' · '+timeAgo(r.created)} first={r.harness} second={r.budget.toLocaleString('en-US')} status={r.retired?'Retired':r.published?'Published':'Draft'} open={!r.retired&&!r.published}>
+ {roles.length?<Registry columns={['Role','Harness','Delegates','Status']}>
+ {roles.map(r=><Record name={r.name} icon="Bot" note={'Revision '+r.revision+' · '+timeAgo(r.created)} first={r.harness} second={String(JSON.parse(r.children).length)} status={r.retired?'Retired':r.published?'Published':'Draft'} open={!r.retired&&!r.published}>
    <p class="compact">{r.instructions}</p>
    <p>May delegate to {roles.filter(c=>JSON.parse(r.children).includes(c.id)).map(c=>c.name+' v'+c.revision).join(', ')||'no roles'}</p>
    <form class="row compact" method="post">

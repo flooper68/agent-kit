@@ -1,12 +1,6 @@
 import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
-import {
-  receiveBusinessEvent,
-  activeRules,
-  eventKey,
-  route,
-  verifyHook,
-} from '@agent-kit/features';
+import { activeRules, eventKey, route, verifyHook } from '@agent-kit/features';
 
 export const POST: APIRoute = async ({ request }) => {
   if (!env.WEBHOOK_SECRET || env.WEBHOOK_SECRET.length < 32)
@@ -28,9 +22,9 @@ export const POST: APIRoute = async ({ request }) => {
   } catch {
     return new Response(null, { status: 400 });
   }
-  let count = (await receiveBusinessEvent(env.DB, input)) ? 1 : 0;
+  let count = 0;
   for (const rule of await activeRules(env.DB)) {
-    const key = eventKey(input, rule.source);
+    const key = eventKey(input, rule);
     if (key && (await route(env.DB, rule.id, key, 'webhook'))) count++;
   }
   return Response.json({ queued: count }, { status: 202 });

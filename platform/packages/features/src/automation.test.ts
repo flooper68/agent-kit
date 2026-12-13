@@ -22,44 +22,29 @@ async function local() {
   form.set('cadence', '5');
   return { db, raw, form };
 }
-test('signed payloads only and a stable key per failed attempt', async () => {
+test('signed payloads only and a stable key for the addressed webhook', async () => {
   const secret = 'fixture-only';
   const body = '{"incident":"T-1"}';
   const sig =
     'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
   expect(await verifyHook(secret, Buffer.from(body), sig)).toBe(true);
   expect(await verifyHook(secret, Buffer.from(body + ' '), sig)).toBe(false);
-  expect(eventKey(JSON.parse(body), 'incident')).toBe('incident:T-1');
-  expect(
-    eventKey(
-      {
-        action: 'completed',
-        repository: { id: 5 },
-        workflow_run: { id: 4, run_attempt: 2, conclusion: 'failure' },
-      },
-      'github'
-    )
-  ).toBe('github:5:4:2');
-  expect(
-    eventKey(
-      {
-        action: 'completed',
-        repository: { id: 5 },
-        workflow_run: { id: 4, run_attempt: 2, conclusion: 'success' },
-      },
-      'github'
-    )
-  ).toBeNull();
+  const rule = { id: 'a', source: 'webhook' } as import('./automation').Rule;
+  expect(eventKey({ trigger: 'a', event: 'build-42' }, rule)).toBe(
+    'event:build-42'
+  );
+  expect(eventKey({ trigger: 'b', event: 'build-42' }, rule)).toBeNull();
+  expect(eventKey(JSON.parse(body), rule)).toBeNull();
 });
-test('late webhook dedupes a poll and wakes the thread once', async () => {
+test('a retried webhook wakes the thread once', async () => {
   const { db, raw, form } = await local();
-  form.set('source', 'incident');
+  form.set('source', 'webhook');
   await applyRule(db, form);
   const rule = raw.query('SELECT id FROM rules').get() as { id: string };
   form.set('action', 'sleeping');
   await actOnThread(db, form);
-  expect(await route(db, rule.id, 'incident:42', 'poll')).toBe(true);
-  expect(await route(db, rule.id, 'incident:42', 'webhook')).toBe(false);
+  expect(await route(db, rule.id, 'event:42', 'webhook')).toBe(true);
+  expect(await route(db, rule.id, 'event:42', 'webhook')).toBe(false);
   expect(raw.query('SELECT state FROM threads').get()).toEqual({
     state: 'active',
   });
@@ -81,7 +66,7 @@ test('a repeated cron occurrence delivers once, pause stops the next occurrence'
   expect(raw.query('SELECT * FROM messages').all()).toHaveLength(1);
   raw.close();
 });
-test('a completed child turn counts toward the parent cap and cannot be billed twice', async () => {
+test('child usage remains visible and does not block the next turn', async () => {
   const { db, raw, form } = await local();
   const parent = String(form.get('thread'));
   form.set('parent', parent);
@@ -117,7 +102,7 @@ test('a completed child turn counts toward the parent cap and cannot be billed t
         "INSERT INTO turns(message,controller,started,state) VALUES(?,'mac',1,'claimed')"
       )
       .run(second).changes
-  ).toBe(0);
+  ).toBe(1);
   raw.close();
 });
 import { editEnvironment, gatewayCall } from './environments';
@@ -199,9 +184,9 @@ test('environment pins permissions and records gateway calls without upstream cr
   ).rejects.toThrow();
   raw.close();
 });
-import { expireStale, saveLimits } from './limits';
+import { expireStale } from './leases';
 import { dispatch } from './controller';
-test('receipts are charged once, excess claims refused and stale jobs fenced', async () => {
+test('receipts are charged once, legacy targets ignored and stale jobs fenced', async () => {
   const { db, raw, form } = await local();
   form.set('target', 'Mac controller');
   form.set('harness', 'Codex');
@@ -213,9 +198,7 @@ test('receipts are charged once, excess claims refused and stale jobs fenced', a
   form.set('thread', thread);
   form.set('message', 'Synthetic check');
   form.set('action', 'send');
-  form.set('daily', '100');
-  form.set('concurrency', '1');
-  await saveLimits(db, form);
+  raw.exec('UPDATE limits SET daily=100, concurrency=1');
   const a = crypto.randomUUID(),
     b = crypto.randomUUID();
   for (const request of [a, b]) {
@@ -245,11 +228,6 @@ test('receipts are charged once, excess claims refused and stale jobs fenced', a
   expect(
     raw.query('SELECT sum(estimated_micros) AS amount FROM turns').get()
   ).toEqual({ amount: 123 });
-  await expect(
-    dispatch(db, 'mac', { action: 'claim', message: b })
-  ).rejects.toThrow();
-  form.set('daily', '500');
-  await saveLimits(db, form);
   await dispatch(db, 'mac', { action: 'claim', message: b });
   await expireStale(db, Date.now() + 1900000);
   expect(await dispatch(db, 'mac', { ...finish, message: b })).toMatchObject({

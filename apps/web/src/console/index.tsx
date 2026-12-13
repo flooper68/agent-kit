@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Choice } from './Choice';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   CommandPalette,
@@ -10,11 +11,8 @@ import {
   Activity,
   Bot,
   Boxes,
-  ChartNoAxesColumn,
   ChevronRight,
   Columns2,
-  FlaskConical,
-  FolderKanban,
   KeyRound,
   LayoutList,
   FolderOpen,
@@ -27,13 +25,13 @@ import {
   Workflow,
   MessagesSquare,
   RefreshCw,
-  SlidersHorizontal,
   ArrowLeft,
   Rows2,
   ArrowRightLeft,
 } from 'lucide-react';
-import { bindConfirmation } from './workspace';
-import { enhanceThreads } from './threads';
+import { RouterProvider, useRouterState, Outlet } from '@tanstack/react-router';
+import { consoleRouter, go, followLink } from './navigation';
+import { ManagementPage } from './ManagementPage';
 import {
   address,
   keyFor,
@@ -49,37 +47,53 @@ import '@agent-kit/ui/styles.css';
 import './console.css';
 import './desk.css';
 import './settings.css';
+import './compact.css';
 import { Profile, Settings, backToApp, isSettings } from './Settings';
 
 const pages = [
   ['/settings', 'Settings', Settings2],
   ['/threads', 'All threads', LayoutList],
-  ['/missions', 'Missions', FolderKanban],
   ['/overview', 'Overview', PanelsTopLeft],
   ['/activity', 'Activity', Activity],
-  ['/workflows', 'Workflows', Workflow],
+  ['/triggers', 'Triggers', Workflow],
   ['/roles', 'Roles', Bot],
   ['/environments', 'Environments', Boxes],
   ['/machines', 'Machines', Server],
-  ['/limits', 'Limits & audit', ChartNoAxesColumn],
   ['/connections', 'Connections', KeyRound],
   ['/providers', 'Providers', KeyRound],
   ['/credentials', 'Environment credentials', KeyRound],
-  ['/cases', 'Cases', FlaskConical],
 ] as const;
-const root = document.getElementById('console-shell'),
-  workspace = document.getElementById('workspace')!;
-const desk = root?.dataset.desk === 'true';
+const root = document.getElementById('console-shell');
 const last = 'ak.workspace';
-const initial = () => readLayout(new URL(location.href));
+
 const preferredSplit = () =>
   localStorage.getItem('ak.orientation') === 'vertical';
+function PageRoute() {
+  const route = useRouterState({ select: (s) => s.location });
+  return (
+    <ManagementPage
+      key={route.state.__TSR_key || route.href}
+      href={route.href}
+    />
+  );
+}
 function Shell() {
-  const slot = useRef<HTMLDivElement>(null),
-    splitter = useRef<HTMLDivElement>(null);
-  const [layout, setLayout] = useState<Layout>(initial);
+  const route = useRouterState({ select: (s) => s.location });
+  const url = useMemo(() => new URL(route.href, location.origin), [route.href]);
+  const desk =
+    url.pathname === '/app' ||
+    (url.pathname === '/threads' &&
+      (url.searchParams.has('id') || url.searchParams.has('new')));
+  const settings = isSettings(url.pathname);
+  const splitter = useRef<HTMLDivElement>(null);
+  const parsed = useMemo(() => readLayout(url), [url]);
+  const latest = useRef<Layout>(parsed);
+  const layout = desk ? parsed : latest.current;
+  useLayoutEffect(() => {
+    if (url.pathname === '/settings') document.title = 'Settings · Agent Kit';
+    openDrawer(false);
+  }, [url]);
   const { panes, active, stack } = layout;
-  const latest = useRef(layout);
   useLayoutEffect(() => {
     latest.current = layout;
   }, [layout]);
@@ -97,7 +111,7 @@ function Shell() {
   const [percent, setPercent] = useState(
     () => Number(localStorage.getItem('ak.split')) || 50
   );
-  const { inbox, problem, refresh } = useInbox(layout, desk);
+  const { inbox, problem, refresh } = useInbox(layout, true);
   const threads = inbox?.threads || [];
   const find = (id: string) => threads.find((t) => t.id === id);
   const caption = (p: PaneSpec) =>
@@ -118,14 +132,8 @@ function Shell() {
   };
   function change(next: Layout, replace = false) {
     const href = address(next);
-    if (!desk) {
-      location.assign(href);
-      return;
-    }
-    if (replace) history.replaceState(null, '', href);
-    else history.pushState(null, '', href);
+    go(href, replace);
     latest.current = next;
-    setLayout(next);
     openDrawer(false);
   }
   function focus(index: number) {
@@ -193,33 +201,23 @@ function Shell() {
     setPercent(value);
     localStorage.setItem('ak.split', String(value));
   }
-  useLayoutEffect(() => {
-    if (!desk) {
-      slot.current!.append(workspace);
-      bindConfirmation(workspace);
-      if (location.pathname === '/threads') enhanceThreads();
-      document.getElementById(location.hash.slice(1))?.scrollIntoView();
-    } else {
-      workspace.hidden = true;
-      if (location.hash === '#checks') location.replace('/overview#checks');
-    }
+  useEffect(() => {
+    document.addEventListener('click', followLink);
+    return () => document.removeEventListener('click', followLink);
   }, []);
   useEffect(() => {
     if (desk) sessionStorage.setItem(last, address(layout));
-  }, [layout]);
+  }, [layout, desk]);
   useEffect(() => {
     const measure = () => {
       resize(innerWidth);
       if (innerWidth >= 1110) openDrawer(false);
     };
-    const back = () => {
-      setLayout(initial());
-      openDrawer(false);
-    };
+
     const keys = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault();
-        location.assign('/settings');
+        go('/settings');
         return;
       }
       if (e.key === 'Escape') {
@@ -233,12 +231,10 @@ function Shell() {
         setPalette(true);
       }
     };
-    addEventListener('popstate', back);
     addEventListener('keydown', keys);
     addEventListener('resize', measure);
 
     return () => {
-      removeEventListener('popstate', back);
       removeEventListener('keydown', keys);
       removeEventListener('resize', measure);
     };
@@ -271,7 +267,7 @@ function Shell() {
       id,
       label,
       icon: <Icon />,
-      onSelect: () => location.assign(id),
+      onSelect: () => go(id),
     })),
   ];
   const shown = threads.filter((t) =>
@@ -356,7 +352,7 @@ function Shell() {
   const pageTitle = caption(panes[active]!);
   useEffect(() => {
     if (desk) document.title = pageTitle + ' · Agent Kit';
-  }, [pageTitle]);
+  }, [pageTitle, desk]);
   const menuButton = (
     <button
       className="icon-btn"
@@ -369,7 +365,14 @@ function Shell() {
   );
   return (
     <TooltipProvider>
-      <div className="ak-shell">
+      {settings && (
+        <Settings
+          url={url}
+          workspace={<Outlet />}
+          owner={inbox?.owner || root?.dataset.owner}
+        />
+      )}
+      <div className="ak-shell" hidden={settings}>
         {drawer && !visible && (
           <button
             className="ak-scrim"
@@ -403,20 +406,10 @@ function Shell() {
                 <SquarePen />
                 New thread
               </button>
-              <a
-                href="/missions"
-                aria-current={
-                  location.pathname === '/missions' ? 'page' : undefined
-                }
-              >
-                <FolderKanban />
-                Missions
-              </a>
+
               <a
                 href="/overview"
-                aria-current={
-                  location.pathname === '/overview' ? 'page' : undefined
-                }
+                aria-current={url.pathname === '/overview' ? 'page' : undefined}
               >
                 <PanelsTopLeft />
                 Overview
@@ -424,11 +417,10 @@ function Shell() {
             </div>
             <div className="ak-list-head">
               <a href="/threads" title="View all threads">
-                {filter === 'Open' ? 'Threads' : filter}{' '}
+                Threads
               </a>
               <label className="ak-picker" title="Filter threads">
-                <SlidersHorizontal size={15} />
-                <select
+                <Choice
                   aria-label="Filter threads"
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
@@ -438,12 +430,12 @@ function Shell() {
                     'Running',
                     'Queued',
                     'Sleeping',
-                    'At limit',
+                    'Needs attention',
                     'Archived',
                   ].map((name) => (
                     <option key={name}>{name}</option>
                   ))}
-                </select>
+                </Choice>
               </label>
             </div>
             <div className="ak-tree">
@@ -488,7 +480,7 @@ function Shell() {
                   Workspace
                 </button>
               </header>
-              <main className="ak-pages" ref={slot} />
+              <main className="ak-pages">{!settings && <Outlet />}</main>
             </>
           ) : (
             <>
@@ -634,11 +626,7 @@ function Shell() {
 if (root)
   createRoot(root).render(
     <ThemeProvider>
-      {isSettings ? (
-        <Settings workspace={workspace} owner={root.dataset.owner} />
-      ) : (
-        <Shell />
-      )}
+      <RouterProvider router={consoleRouter(Shell, PageRoute)} />
     </ThemeProvider>
   );
 const theme = document.getElementById('theme-control');

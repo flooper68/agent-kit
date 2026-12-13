@@ -39,22 +39,19 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
  <form method="post" class="panel">
   <h2>{base?'Revise '+base.name:'Publish an environment'}</h2>
   <p>Threads retain their revision. A revoked revision stops new turns.</p>
-  <label>Name<input name="name" required maxlength="60" value={base?.name??(cloud?'Agent Kit review':'')} placeholder="Local development"/></label>
-  <label>Target<select name="target">{Object.keys(destinations).map(key=><option data-isolation={destinations[key as keyof typeof destinations].isolation} data-ingress={destinations[key as keyof typeof destinations].ingress} data-egress={destinations[key as keyof typeof destinations].egress} selected={key===(cloud?'Cloud sandbox':base?.target)}>{key}</option>)}</select></label>
+  <div class="form-pair"><label>Name<input name="name" required maxlength="60" value={base?.name??(cloud?'Agent Kit review':'')} placeholder="Local development"/></label>
+  <label>Target<select name="target">{Object.keys(destinations).map(key=><option data-isolation={destinations[key as keyof typeof destinations].isolation} data-ingress={destinations[key as keyof typeof destinations].ingress} data-egress={destinations[key as keyof typeof destinations].egress} selected={key===(cloud?'Cloud sandbox':base?.target)}>{key}</option>)}</select></label></div>
 
   <fieldset id="cloud-settings" hidden={!cloud} disabled={!cloud} style="padding:0;border:0;min-width:0">
     <p class="notice">Publishing authorizes automatic read-only Claude runs when you or an authorized client send a message. Runs share source with Claude and use Cloudflare compute and the linked subscription or API key. Copies do not inherit credentials.</p>
-    <label>GitHub repository<input name="repository" required maxlength="120" value={review?.repository??'flooper68/agent-kit'} /></label>
-    <label>Branch, tag or commit<input name="ref" required maxlength="160" value={review?.ref??'main'} /></label>
-    <label style="display:block"><input type="checkbox" name="privateRepo" checked={review?.privateRepo} style="display:inline;width:auto;margin-right:8px"/>Use private GitHub access</label>
-    <label>GitHub credential alias for private access<input name="githubProfile" maxlength="31" value={review?.githubProfile||'default'}/></label>
-    <label>Model<select aria-label="Model" name="model">{models.map(m=><option value={m} selected={m===(review?.model??models[0])}>{m==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5'}</option>)}</select></label>
-    <label>Effort<select aria-label="Effort" name="effort">{efforts.map(e=><option selected={e===(review?.effort??'medium')}>{e}</option>)}</select></label>
-    <label>Runtime image<input name="image" value={review?.image||'runner'} maxlength="63" required/></label>
-    <p>The runner image includes Node.js 24, pnpm, Bun, Git, FFmpeg and Claude Code. Use the name of a deployed Docker image.</p>
-    <label>Extra Debian packages<input name="packages" maxlength="768" value={review?.packages?.join(' ')} placeholder="jq imagemagick"/></label>
-    <p>Optional. Up to 12 package names, installed from Debian before checkout.</p>
-    <label>Workspace setup (optional Bash)<textarea name="setup" rows="5" maxlength="4000" placeholder="test -f package.json&#10;ffmpeg -version">{review?.setup||''}</textarea></label>
+    <div class="form-pair"><label>GitHub repository<input name="repository" required maxlength="120" value={review?.repository??'flooper68/agent-kit'} /></label>
+    <label>Branch, tag or commit<input name="ref" required maxlength="160" value={review?.ref??'main'} /></label></div>
+    <div class="form-pair"><label style="display:block"><input type="checkbox" name="privateRepo" checked={review?.privateRepo} style="display:inline;width:auto;margin-right:8px"/>Use private GitHub access</label>
+    <label>GitHub credential alias for private access<input name="githubProfile" maxlength="31" value={review?.githubProfile||'default'}/></label></div>
+    <div class="form-pair"><label>Model<select aria-label="Model" name="model">{models.map(m=><option value={m} selected={m===(review?.model??models[0])}>{m==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5'}</option>)}</select></label>
+    <label>Effort<select aria-label="Effort" name="effort">{efforts.map(e=><option selected={e===(review?.effort??'medium')}>{e}</option>)}</select></label></div>
+    <div class="form-pair"><div>    <label>Runtime image<input name="image" value={review?.image||'runner'} maxlength="63" required/></label>    <p>The runner image includes Node.js 24, pnpm, Bun, Git, FFmpeg and Claude Code. Use the name of a deployed Docker image.</p></div><div>    <label>Extra Debian packages<input name="packages" maxlength="768" value={review?.packages?.join(' ')} placeholder="jq imagemagick"/></label>    <p>Optional. Up to 12 package names, installed from Debian before checkout.</p></div></div>
+    <label>Workspace setup (optional Bash)<textarea name="setup" rows="3" maxlength="4000" placeholder="test -f package.json&#10;ffmpeg -version">{review?.setup||''}</textarea></label>
     <p class="notice">Runs after each checkout as a separate user with restricted network access. No secrets. Keep tracked files unchanged. Claude reviews the prepared files with read-only tools.</p>
   </fieldset>
   <fieldset id="host-settings" hidden={cloud} disabled={cloud} style="padding:0;border:0;min-width:0">
@@ -103,22 +100,5 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
   </Registry>:<div class="empty-state"><Icon name="Boxes" size={32}/><h2>No saved environments</h2><p>Set a runtime target, choose a profile and allow only the connectors this agent needs.</p><a href="/environments?new=1" class="btn">Configure an environment</a></div>}
   <div class="callout"><Icon name="Layers"/><p>Each thread keeps its chosen revision. Updates apply to new threads.</p><a href="/threads?new=1">New thread →</a></div>
  </>}
- <script>
- const target=document.querySelector('select[name=target]') as HTMLSelectElement|null;
- const profile=document.querySelector<HTMLInputElement>('input[name=profile]');
- function display(){
-   const data=target?.selectedOptions[0]?.dataset;
-   if(!data)return;
-   const cloud=target?.value==='Cloud sandbox';
-   for(const id of ['cloud-settings','host-settings']){
-     const section=document.getElementById(id) as HTMLFieldSetElement;
-     section.hidden=section.disabled=(id==='cloud-settings')!==cloud;
-   }
-   document.getElementById('cloud-help')!.hidden=!cloud;
-   if(profile) profile.pattern=cloud?'[a-z][a-z0-9_]{0,30}':'.+';
-   for(const name of ['isolation','ingress','egress'])document.getElementById(name)!.textContent=data[name]||'';
- }
- profile?.addEventListener('input',display);
- target?.addEventListener('change',display);display();
- </script>
+
 </Console>

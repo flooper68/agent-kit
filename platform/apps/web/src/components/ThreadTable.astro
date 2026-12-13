@@ -1,5 +1,5 @@
 ---
-import {compact,type SummaryThread} from '../server/overview';
+import {timeAgo,type SummaryThread} from '../server/overview';
 import Icon from './Icon.astro';
 interface Props {rows:SummaryThread[];all:SummaryThread[]}
 const {rows,all}=Astro.props;
@@ -8,11 +8,11 @@ const counts=new Map<string,number>();
 for(const t of all)if(t.parent_id)counts.set(t.parent_id,(counts.get(t.parent_id)||0)+1);
 ---
 <div class="data-list">
- <div class="table-row captions" aria-hidden="true"><span>Thread</span><span>Harness</span><span>Machine</span><span>Tokens</span><span>State</span><span></span></div>
- {rows.map(t=><a href={'/threads?id='+t.id} class="table-row" data-state={t.state} data-find={[t.title,t.role,t.machine,t.harness].join(' ')}>
+ <div class="table-row captions" aria-hidden="true"><span>Thread</span><span>Harness</span><span>Machine</span><span>Updated</span><span>State</span><span></span></div>
+ {rows.map(t=><a href={'/threads?id='+t.id} class="table-row" title={t.title+" · "+t.role+" · "+t.harness+" · "+t.machine} data-state={t.state} data-find={[t.title,t.role,t.machine,t.harness].join(' ')}>
    <span class="cell-title"><strong>{t.title}</strong><small>{t.role}{t.parent_id?'  /  '+titles.get(t.parent_id):counts.has(t.id)?'  /  '+counts.get(t.id)+(counts.get(t.id)===1?' child':' children'):''}</small></span>
    <span class="cell-secondary">{t.harness}</span><span class="cell-secondary">{t.machine}</span>
-   <span class="cell-secondary">{compact(t.spent)} / {compact(t.budget)}</span><span><span data-status={t.state} class="pill">{t.state}</span></span><Icon name="ArrowUpRight" size={16}/>
+   <span class="cell-secondary">{timeAgo(t.last_at)}</span><span><span data-status={t.state} class="pill">{t.state}</span></span><Icon name="ArrowUpRight" size={16}/>
  </a>)}
  {!rows.length&&<div class="empty-row"><Icon name="MessagesSquare" size={20}/>No conversations yet. <a href="/threads?new=1">Start a thread <Icon name="ArrowRight" size={14}/></a></div>}
 </div>
