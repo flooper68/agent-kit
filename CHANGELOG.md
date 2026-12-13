@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Handle a single Claude subscription token wrapped across terminal lines on private compute. API keys and GitHub bindings keep their existing behavior.
+
 - Claude setup flags malformed values before launch. Cloud failures distinguish denied access, rejected credentials and missing sign-in without storing upstream error text.
 
 ### Added
