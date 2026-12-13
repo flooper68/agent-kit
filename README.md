@@ -2,6 +2,7 @@
 
 Agent Kit is a single-owner workspace for threads, delegated tasks and approved model turns. The Cloudflare application lives in [platform/](platform/README.md). The web build also uses the React console and shared UI in this root workspace.
 
+- [Management CLI](platform/cli/README.md) for OAuth login, API keys and terminal access to all client actions
 - [Documentation index](docs/README.md) for setup, architecture and verification
 - [Working with agents](docs/README.md#working-with-agents) for project context, Brain handoffs and review
 - [Development process](docs/processes/development.md) for changes and releases

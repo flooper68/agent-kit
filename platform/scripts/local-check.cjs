@@ -122,7 +122,7 @@ const { chromium } = require('playwright'),
       await p.getByRole('link', { name: 'Connections', exact: true }).click();
       await p.getByRole('link', { name: 'SSH', exact: true }).click();
       await p.getByRole('heading', { name: 'SSH hosts' }).waitFor();
-      await p.getByRole('link', { name: 'MCP clients' }).click();
+      await p.getByRole('link', { name: 'CLI & MCP' }).click();
       await p.getByRole('heading', { name: 'Authorized clients' }).waitFor();
       await p.getByRole('link', { name: 'Environments', exact: true }).click();
       await btn('Back to app').click();

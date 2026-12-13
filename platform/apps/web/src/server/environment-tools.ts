@@ -101,7 +101,7 @@ export async function environmentCall(
         expiresAt: new Date(expires_at).toISOString(),
         status,
         version,
-        ...('consent' in caller ? { slot } : {}),
+        ...('user' in caller ? { slot } : {}),
       })
     );
   }
