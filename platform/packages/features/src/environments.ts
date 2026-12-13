@@ -1,4 +1,4 @@
-import { validReview } from './review-config';
+import { validReview, type ReviewConfig } from './review-config';
 import { field, InputError } from './threads';
 export const destinations = {
   'Mac controller': {
@@ -79,44 +79,82 @@ export async function editEnvironment(db: D1Database, form: FormData) {
     throw new InputError('Unknown integration');
   let review = null;
   if (target === 'Cloud sandbox') {
-    if (profile === 'gateway' || profile.includes('-') || selected.length)
-      throw new InputError(
-        'Use a Claude subscription alias with letters, digits or underscores and no gateway connectors.'
-      );
+    if (selected.length)
+      throw new InputError('Cloud reviews cannot use gateway connectors.');
     const config = {
+      ...(form.get('packages')
+        ? { packages: field(form, 'packages', 768).split(/[\s,]+/) }
+        : {}),
+      ...(form.get('image') ? { image: field(form, 'image', 63) } : {}),
+      ...(form.get('setup') ? { setup: field(form, 'setup', 4000) } : {}),
       privateRepo: form.get('privateRepo') === 'on',
       repository: field(form, 'repository'),
       ref: field(form, 'ref', 160),
       model: field(form, 'model'),
       effort: field(form, 'effort'),
     };
-    if (!validReview(config))
-      throw new InputError(
-        'Check the GitHub owner/repository, branch, tag or commit, model and effort.'
-      );
+    validateCloud(profile, config);
     review = JSON.stringify(config);
   }
   if (policy.egress === 'Deny by default' && profile !== 'gateway')
     throw new InputError('Isolated environments require the gateway profile.');
-  await db
+  await environmentInsert(
+    db,
+    { name, target, profile, review, selected },
+    crypto.randomUUID()
+  ).run();
+}
+
+export function validateCloud(profile: string, config: ReviewConfig) {
+  if (
+    profileName(profile) === 'gateway' ||
+    profile.includes('-') ||
+    !validReview(config)
+  )
+    throw new InputError(
+      'Check the subscription alias, GitHub owner/repository, ref, image, Debian package names, setup, model and effort.'
+    );
+}
+
+export function environmentInsert(
+  db: D1Database,
+  input: {
+    name: string;
+    target: keyof typeof destinations;
+    profile: string;
+    review: string | null;
+    selected: string[];
+  },
+  id: string,
+  run?: string
+) {
+  const { name, target, profile, review, selected } = input;
+  const policy = destinations[target];
+  const egress =
+    review && JSON.parse(review).packages?.length
+      ? 'Debian packages, GitHub and Anthropic HTTPS'
+      : policy.egress;
+  return db
     .prepare(
       `INSERT INTO environments(id,name,revision,target,profile,isolation,ingress,egress,connectors,created,review)
- SELECT ?,?,coalesce(max(revision),0)+1,?,?,?,?,?,?,?,? FROM environments WHERE name=?`
+ SELECT ?,?,coalesce((SELECT max(revision) FROM environments WHERE name=?),0)+1,?,?,?,?,?,?,?,?
+ WHERE ? IS NULL OR EXISTS (SELECT 1 FROM environment_runs WHERE id=? AND receipt IS NOT NULL AND failure IS NULL AND environment IS NULL)`
     )
     .bind(
-      crypto.randomUUID(),
+      id,
+      name,
       name,
       target,
       profile,
       policy.isolation,
       policy.ingress,
-      policy.egress,
+      egress,
       JSON.stringify(selected),
       Date.now(),
       review,
-      name
-    )
-    .run();
+      run ?? null,
+      run ?? null
+    );
 }
 
 export const operations = {
