@@ -13,6 +13,7 @@ const files = [
   'CLAUDE.md',
   'CHANGELOG.md',
   'docs/README.md',
+  'docs/guides/how-to-record-walkthrough-videos.md',
   'docs/architecture/overview.md',
   'docs/architecture/testing.md',
   '.github/pull_request_template.md',
