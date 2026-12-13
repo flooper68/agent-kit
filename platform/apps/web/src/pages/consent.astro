@@ -17,7 +17,7 @@ if(!row)return new Response('Unknown client',{status:400});
   <p class="notice"><strong>Owner access</strong> · Cloud messages automatically run Claude using the selected subscription or API billing, the selected environment’s source and Cloudflare compute. You won’t be asked again for each message.</p>
   <p class="compact">Requested scopes · {params.get('scope')}</p>
   <p>Callback · <code>{params.get('redirect_uri')}</code></p>
-  <form id="decision" method="post"><button name="decision" value="yes">Allow</button><button name="decision" value="no" class="quiet compact">Decline</button></form>
+  <form id="decision" method="post"><button disabled name="decision" value="yes">Allow</button><button disabled name="decision" value="no" class="quiet compact">Decline</button></form>
  <p id="issue" role="alert"></p>
  </section>
  <script>
@@ -37,5 +37,7 @@ if(!row)return new Response('Unknown client',{status:400});
    location.assign(data.url);
   }catch{document.getElementById('issue')!.textContent='Consent could not be recorded. Restart the connection.'}
  });
+ // Prevent a native form submission while the consent handler is still loading.
+ consent?.querySelectorAll<HTMLButtonElement>('button[name="decision"]').forEach(button=>button.disabled=false);
  </script>
 </Console>
