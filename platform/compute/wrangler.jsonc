@@ -13,9 +13,14 @@
       "entrypoint": "ChatTools",
     },
   ],
-  // Bind the owner’s Cloudflare Secrets Store entries here before deploying.
-  // See README.md for user/provider naming, rotation and a complete example.
-  // "secrets_store_secrets": [{ "binding": "AK_OWNER_CLAUDE_BLUE", "store_id": "<store-id>", "secret_name": "personal-blue" }],
+  // Private compute only. This binding references the owner's Claude Code subscription.
+  "secrets_store_secrets": [
+    {
+      "binding": "AK_OWNER_CLAUDE_BLUE",
+      "store_id": "2758aa884b2a41be9b2fca263157961f",
+      "secret_name": "agent-kit-owner-claude-blue",
+    },
+  ],
   "containers": [
     {
       "class_name": "RunGuest",

@@ -26,7 +26,7 @@ bun run deploy
 
 1. On a trusted machine, run `claude setup-token` and complete [Anthropic’s own flow](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token). Use your own subscription with the unmodified Claude Code client. This is a private single-owner deployment. See [Anthropic’s credential rules](https://code.claude.com/docs/en/legal-and-compliance). Never paste a token into Chat, MCP, a profile field, a setup script, a source file or a release record.
 2. In [Cloudflare Secrets Store](https://developers.cloudflare.com/secrets-store/integrations/workers/), create a secret with Workers scope. For a private repository use a separate fine-grained GitHub credential with read-only Contents access for the intended repositories. Public checkout needs none.
-3. Attach each secret to **agent-kit-compute** through a named Secrets Store binding. Keep binding definitions in the reviewed compute Wrangler configuration so deployments retain them. An example block for [wrangler.jsonc](wrangler.jsonc) follows. Substitute the store ID and secret names. Never add a value to this file.
+3. Attach each secret to **agent-kit-compute** through a named Secrets Store binding. Keep binding definitions in the reviewed compute Wrangler configuration so deployments retain them. The [production configuration](wrangler.jsonc) references the owner’s subscription through `AK_OWNER_CLAUDE_BLUE`. Create the corresponding Secrets Store entry before deployment. For another account, use the appropriate store and binding names. An example block follows. Substitute the store ID and secret names. Never add a value to this file.
 
 ```json
 {
