@@ -66,6 +66,8 @@ const launchctl = (...args: string[]) =>
 const isLoaded = async () =>
   (await launchctl('print', `${domain}/${LABEL}`)).ok;
 
+const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+
 const onlyOnMac = () => {
   if (platform() !== 'darwin')
     throw new Error('Installing the service works on macOS only so far.');
@@ -82,14 +84,17 @@ export async function start() {
   for (let attempt = 0; ; attempt++) {
     const { ok, output } = await launchctl('bootstrap', domain, plist);
     if (ok) return;
-    if (attempt === 10) throw new Error(output);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (attempt === 20) throw new Error(output);
+    await pause();
   }
 }
 
 export async function stop() {
   onlyOnMac();
-  if (await isLoaded()) await launchctl('bootout', `${domain}/${LABEL}`);
+  if (!(await isLoaded())) return;
+  await launchctl('bootout', `${domain}/${LABEL}`);
+  // `bootout` returns before the old process is gone.
+  for (let i = 0; i < 60 && (await isLoaded()); i++) await pause();
 }
 
 /** Copies this program into the service's folder, so that the app can move or go. */
