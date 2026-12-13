@@ -1,4 +1,5 @@
 // Setup runs as a separate user without the subscription or a general network.
+import { providerFailure } from './provider-failure.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, mkdirSync } from 'node:fs';
 
@@ -156,14 +157,7 @@ function review() {
       models[0],
   };
   if (outcome.status !== 0 || result.is_error || result.subtype !== 'success') {
-    const reason = String(result.result || result.subtype);
-    let failure = 'runner';
-    if (/authenticat|login|401|403|not logged/i.test(reason))
-      failure = 'authentication';
-    else if (/rate.limit|429|usage limit/i.test(reason)) failure = 'limit';
-    else if (/max_turns/.test(result.subtype)) failure = 'turns';
-    else if (/model|effort/i.test(reason)) failure = 'model';
-    return { ...usage, failure };
+    return { ...usage, failure: providerFailure(result) };
   }
   const body = result.result.trim();
   if (!body || body.includes(key || token)) throw Error();
