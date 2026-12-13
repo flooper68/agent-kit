@@ -22,6 +22,9 @@ const receipt = {
 };
 async function setup() {
   const { db, raw } = await testDb();
+  raw.exec(
+    "INSERT INTO user(id,name,email,email_verified) VALUES('owner','Test','owner@example.test',1);INSERT INTO user_credentials VALUES('c','owner','claude','default','AK_OWNER_CLAUDE_BLUE',4102444800000,1,1)"
+  );
   const form = new FormData();
   for (const [key, value] of Object.entries({
     name: 'My cloud review',
@@ -65,7 +68,9 @@ async function setup() {
           data: init.body ? JSON.parse(String(init.body)) : null,
         });
         return Response.json(
-          phase === 'review' ? receipt : { workspace, configured: true }
+          phase === 'review'
+            ? receipt
+            : { workspace, configured: true, scoped: true }
         );
       },
     } as unknown as Fetcher,
@@ -90,7 +95,7 @@ test('cloud checkout is separate from owner authorization and duplicate queue de
     'review',
     'cleanup',
   ]);
-  expect(calls[2]?.data).toEqual({
+  expect(calls[2]?.data).toMatchObject({
     repository: 'flooper68/agent-kit',
     privateRepo: false,
     ref: 'main',
@@ -250,4 +255,111 @@ test('unverified models and failed turns retain reported usage without a reply',
     ).toHaveLength(0);
     raw.close();
   }
+});
+
+test('two threads use independent accounts and a changed credential fences an already approved turn', async () => {
+  const { db, raw, thread, env, form, key, calls } = await setup();
+  raw.exec(
+    "INSERT INTO user_credentials VALUES('w','owner','claude','work','AK_OWNER_CLAUDE_WORK',4102444800000,1,1)"
+  );
+  form.set('account', 'work');
+  const second = crypto.randomUUID();
+  const other = await createThread(db, form, {
+    device: '',
+    message: { key: second, body: 'On work' },
+  });
+  await expect(approveReview(env, thread, key, 'other')).rejects.toThrow();
+  await approveReview(env, thread, key);
+  expect(calls[0]?.data.credentials).toMatchObject({
+    claude: { slot: 'AK_OWNER_CLAUDE_BLUE' },
+  });
+  raw.exec(
+    "UPDATE user_credentials SET version=version+1 WHERE alias='default'"
+  );
+  await processReview(env, key);
+  expect(calls.some((c) => c.phase === 'review')).toBe(false);
+  await approveReview(env, other, second);
+  await processReview(env, second);
+  expect(
+    calls.find((c) => c.phase === 'review')?.data.credentials
+  ).toMatchObject({ claude: { slot: 'AK_OWNER_CLAUDE_WORK' } });
+  raw.close();
+});
+
+test('removal during checkout stops dispatch and an absent private-repo credential blocks setup', async () => {
+  const { env, raw, key, thread, calls, id } = await setup();
+  raw.exec(
+    "UPDATE environments SET review=json_set(review,'$.privateRepo',json('true'))"
+  );
+  await expect(testCheckout(env, id)).rejects.toThrow('GitHub');
+  raw.exec(
+    "INSERT INTO user_credentials VALUES('g','owner','github','default','AK_OWNER_GITHUB_READ',4102444800000,1,1)"
+  );
+  await approveReview(env, thread, key);
+  const original = env.COMPUTE.fetch;
+  env.COMPUTE.fetch = async (url, init) => {
+    if (String(url).includes('/prepare/'))
+      raw.exec('DELETE FROM user_credentials');
+    return original(url, init);
+  };
+  await processReview(env, key);
+  expect(calls.map((c) => c.phase)).toEqual(['ready', 'prepare', 'cleanup']);
+  expect(raw.query('SELECT state FROM turns').get()).toEqual({
+    state: 'failed',
+  });
+  raw.close();
+});
+
+test('reusing a removed alias cannot silently resume a previously approved thread', async () => {
+  const { env, thread, key, form, raw, db } = await setup();
+  await approveReview(env, thread, key);
+  await processReview(env, key);
+  raw.exec(
+    "DELETE FROM user_credentials;INSERT INTO user_credentials VALUES('new','owner','claude','default','AK_OWNER_CLAUDE_BLUE',4102444800000,1,1)"
+  );
+  const next = crypto.randomUUID();
+  form.set('thread', thread);
+  form.set('action', 'send');
+  form.set('message', 'Another question');
+  form.set('request', next);
+  await actOnThread(db, form);
+  await expect(approveReview(env, thread, next)).rejects.toThrow('removed');
+  raw.close();
+});
+
+test('private checkout uses the approved GitHub identity and cannot resume on alias reuse', async () => {
+  const { env, raw, key, thread, calls, form, db } = await setup();
+  raw.exec(`UPDATE environments SET review=json_set(review,'$.privateRepo',json('true'));
+    INSERT INTO user_credentials VALUES('github-first','owner','github','default','AK_OWNER_GITHUB_READ',4102444800000,1,1)`);
+  await approveReview(env, thread, key);
+  const original = env.COMPUTE.fetch;
+  env.COMPUTE.fetch = async (url, init) => {
+    if (String(url).includes('/prepare/')) {
+      raw.exec(
+        "UPDATE user_credentials SET version=2,slot='AK_OWNER_GITHUB_NEXT' WHERE provider='github'"
+      );
+    }
+    return original(url, init);
+  };
+  await processReview(env, key);
+  expect(
+    calls.find((c) => c.phase === 'prepare')?.data.credentials
+  ).toMatchObject({
+    github: { id: 'github-first', slot: 'AK_OWNER_GITHUB_READ', version: 1 },
+  });
+  expect(calls.some((c) => c.phase === 'review')).toBe(false);
+  raw.exec(`DELETE FROM user_credentials WHERE provider='github';
+    INSERT INTO user_credentials VALUES('github-replacement','owner','github','default','AK_OWNER_GITHUB_READ',4102444800000,1,1)`);
+  const request = crypto.randomUUID();
+  form.set('thread', thread);
+  form.set('message', 'Follow up');
+  form.set('action', 'send');
+  form.set('request', request);
+  await actOnThread(db, form);
+  await expect(approveReview(env, thread, request)).rejects.toThrow('removed');
+  form.set('action', 'publish');
+  form.set('privateRepo', 'on');
+  form.set('githubProfile', 'gateway');
+  await expect(editEnvironment(db, form)).rejects.toThrow();
+  raw.close();
 });

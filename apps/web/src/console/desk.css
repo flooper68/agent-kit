@@ -1251,3 +1251,24 @@ article:hover .copy,
   max-height: 150px;
   overflow: auto;
 }
+
+.credential-warning {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--ink);
+  background: color-mix(in srgb, #eca82a 18%, var(--paper));
+  font-size: 13px;
+  white-space: nowrap;
+}
+.credential-warning span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ak-tools > a {
+  font-size: 13px;
+  color: var(--dim);
+}

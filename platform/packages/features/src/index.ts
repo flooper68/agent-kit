@@ -20,3 +20,4 @@ export * from './limits';
 export * from './review-config';
 export * from './cloud';
 export * from './setup';
+export * from './credentials';

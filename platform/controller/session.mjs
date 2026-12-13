@@ -143,7 +143,7 @@ export function nativeArgs(harness, session, chat = false) {
       ...(chat
         ? [
             '--allowedTools',
-            'mcp__agentkit__list_environments,mcp__agentkit__create_environment,mcp__agentkit__test_environment',
+            'mcp__agentkit__list_credentials,mcp__agentkit__list_environments,mcp__agentkit__create_environment,mcp__agentkit__test_environment',
             '--permission-mode',
             'dontAsk',
           ]

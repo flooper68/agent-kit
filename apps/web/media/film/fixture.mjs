@@ -4,13 +4,21 @@ export default {
     const action = new URL(request.url).pathname.split('/')[1];
     if (action === 'stop' || action === 'cleanup')
       return new Response(null, { status: 204 });
+    if (action === 'credentials')
+      return Response.json({
+        bindings: [
+          { provider: 'claude', slot: 'AK_OWNER_CLAUDE_DEMO' },
+          { provider: 'claude', slot: 'AK_OWNER_CLAUDE_WORK' },
+          { provider: 'claude', slot: 'AK_OWNER_CLAUDE_NEXT' },
+          { provider: 'claude', slot: 'AK_OWNER_CLAUDE_FRESH' },
+          { provider: 'github', slot: 'AK_OWNER_GITHUB_READ' },
+        ],
+      });
     if (action === 'ready')
-      return Response.json({ configured: true, chat: true });
+      return Response.json({ configured: true, chat: true, scoped: true });
     if (action === 'images')
       return Response.json({
         images: ['runner'],
-        githubRead: false,
-        defaultSubscription: true,
       });
     if (action === 'chat') {
       const { question } = await request.json();

@@ -5,7 +5,7 @@ import type { ReviewConfig } from './review-config';
 
 export type SetupCaller =
   | { message: string; controller: string }
-  | { consent: string };
+  | { consent: string; user: string };
 export type SetupEnv = { DB: D1Database; COMPUTE?: Fetcher; APP_URL: string };
 export type Definition = ReviewConfig & { name: string; profile: string };
 
@@ -13,8 +13,8 @@ export type Definition = ReviewConfig & { name: string; profile: string };
 function access(caller: SetupCaller) {
   if ('consent' in caller)
     return {
-      sql: 'EXISTS(SELECT 1 FROM environment_grants WHERE consent=?)',
-      args: [caller.consent],
+      sql: 'EXISTS(SELECT 1 FROM oauth_consent c JOIN oauth_client a ON a.client_id=c.client_id WHERE c.id=? AND c.user_id=? AND coalesce(a.disabled,0)=0)',
+      args: [caller.consent, caller.user],
     };
   return {
     sql: `EXISTS(SELECT 1 FROM turns u JOIN messages m ON m.id=u.message
@@ -31,14 +31,22 @@ function access(caller: SetupCaller) {
 
 export async function assertSetupAccess(env: SetupEnv, caller: SetupCaller) {
   const grant = access(caller);
-  if (
-    !(await env.DB.prepare('SELECT 1 WHERE ' + grant.sql)
-      .bind(...grant.args)
-      .first())
-  )
+  const row =
+    'consent' in caller
+      ? await env.DB.prepare('SELECT ? AS user WHERE ' + grant.sql)
+          .bind(caller.user, ...grant.args)
+          .first<{ user: string }>()
+      : await env.DB.prepare(
+          'SELECT t.credential_user AS user FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.id=? AND ' +
+            grant.sql
+        )
+          .bind(caller.message, ...grant.args)
+          .first<{ user: string }>();
+  if (!row)
     throw new InputError(
-      'Environment tools require an approved, active Chat turn or explicit client access.'
+      'Environment tools require an approved, active Chat turn or active MCP consent.'
     );
+  return row.user;
 }
 
 export async function prepareEnvironment(
@@ -47,6 +55,7 @@ export async function prepareEnvironment(
   definition: Definition,
   existing?: string
 ) {
+  const user = await assertSetupAccess(env, caller);
   const { name, profile, ...config } = definition;
   if (!name.trim() || name.length > 60)
     throw new InputError('Choose an environment name.');
@@ -83,8 +92,12 @@ export async function prepareEnvironment(
     const verified = await checkout(
       env,
       run,
-      { profile, review: JSON.stringify(config) },
-      true
+      {
+        profile,
+        user,
+        review: JSON.stringify(config),
+      },
+      'test'
     );
     const id = existing || crypto.randomUUID();
     const commit = verified.workspace.sha;
