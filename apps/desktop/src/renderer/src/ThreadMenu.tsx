@@ -26,6 +26,7 @@ export function ThreadMenu({
   entry,
   selected = false,
   className,
+  align = 'end',
   open,
   onOpenChange,
   onRename,
@@ -34,6 +35,7 @@ export function ThreadMenu({
   /** The thread is open, so it cannot be unread. */
   selected?: boolean;
   className?: string;
+  align?: 'start' | 'end';
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** The title is changed where it is shown. */
@@ -75,8 +77,8 @@ export function ThreadMenu({
           />
         </DropdownMenu.Trigger>
         <DropdownMenu.Content
-          align="end"
-          className="w-[250px]"
+          align={align}
+          className="min-w-[208px]"
           // The title or a dialog takes the focus next, once the menu let go of it.
           onCloseAutoFocus={(e) => {
             e.preventDefault();

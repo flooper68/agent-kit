@@ -1,6 +1,6 @@
 import type { Item, ItemContent } from '@agent-kit/protocol';
 import {
-  FilePen,
+  FilePenLine,
   FilePlus,
   FileText,
   GitBranch,
@@ -27,9 +27,9 @@ const FETCH: Verbs = ['Fetch', 'Fetching', 'Fetched'];
 const TOOLS: Record<string, { icon: LucideIcon; verbs: Verbs; arg: string[] }> =
   {
     Bash: { icon: SquareTerminal, verbs: RUN, arg: ['command'] },
-    Edit: { icon: FilePen, verbs: EDIT, arg: ['file_path'] },
-    MultiEdit: { icon: FilePen, verbs: EDIT, arg: ['file_path'] },
-    NotebookEdit: { icon: FilePen, verbs: EDIT, arg: ['notebook_path'] },
+    Edit: { icon: FilePenLine, verbs: EDIT, arg: ['file_path'] },
+    MultiEdit: { icon: FilePenLine, verbs: EDIT, arg: ['file_path'] },
+    NotebookEdit: { icon: FilePenLine, verbs: EDIT, arg: ['notebook_path'] },
     Write: {
       icon: FilePlus,
       verbs: ['Write', 'Writing', 'Wrote'],
@@ -115,11 +115,15 @@ const results = (output = '') => {
 export function toolDetails(
   name: string,
   input: Record<string, unknown>,
-  folder: string
+  folder: string,
+  done = false
 ): { title: string; text: string }[] {
   if (typeof input.old_string === 'string')
     return [
-      { title: 'Replace', text: input.old_string || '(nothing)' },
+      {
+        title: done ? 'Replaced' : 'Replace',
+        text: input.old_string || '(nothing)',
+      },
       { title: 'With', text: text(input.new_string) || '(nothing)' },
     ];
   if (typeof input.diff === 'string')

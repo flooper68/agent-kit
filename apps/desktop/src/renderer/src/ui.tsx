@@ -28,6 +28,15 @@ export const Spin = ({ size = 14 }: { size?: number }) => (
   />
 );
 
+/** Plain words of the service, where a command stands between backticks. */
+export const WithCode = ({ text }: { text: string }) => (
+  <>
+    {text
+      .split('`')
+      .map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}
+  </>
+);
+
 export const IconButton = forwardRef<
   HTMLButtonElement,
   ButtonProps & { icon: LucideIcon; label: string; size?: number }

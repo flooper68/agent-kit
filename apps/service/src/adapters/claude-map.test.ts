@@ -107,7 +107,7 @@ describe('Claude messages', () => {
     const events = replay('compact');
     expect(of(events, 'notice').map((e) => e.text)).toEqual([
       'Conversation compacted (52k → 21k tokens)',
-      'Conversation cleared',
+      'Conversation cleared. The agent starts without the messages above.',
     ]);
     const ids = of(events, 'session').map((e) => e.sessionId);
     expect(new Set(ids).size).toBe(ids.length);

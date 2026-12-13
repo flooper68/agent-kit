@@ -215,7 +215,9 @@ test('creates a named agent, edits it and mentions it', async () => {
   await message().pressSequentially('ask @cri');
   await expect(page.getByRole('option', { name: /Critic/ })).toBeVisible();
   await message().press('Enter');
-  await expect(message()).toHaveValue('ask @Critic ');
+  // Typed on at once, the words follow the mention.
+  await message().pressSequentially('now');
+  await expect(message()).toHaveValue('ask @Critic now');
   await message().press('Enter');
   await log().getByRole('button', { name: '@Critic' }).first().click();
   await expect(title()).toHaveText('Critic');
@@ -247,7 +249,7 @@ test('goes on after the service restarts and after the app closes', async () => 
   await expect(page.getByLabel('Stop', { exact: true })).toBeDisabled();
   await h.startService();
   await expect(
-    page.getByText('The service restarted while this was running.')
+    page.getByText('The service restarted during this turn')
   ).toBeVisible({ timeout: 20_000 });
   await expect(row('wait 60000')).toContainText('Failed');
   await expect(message()).toHaveValue('kept');

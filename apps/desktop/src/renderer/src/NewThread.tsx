@@ -12,7 +12,7 @@ import {
   usePlace,
 } from './places.tsx';
 import { ConnectionBanner } from './Service.tsx';
-import { Banner, Button, Spin } from './ui.tsx';
+import { Banner, Button, Spin, WithCode } from './ui.tsx';
 import { count, folderName, listOf, shortPath } from './words.ts';
 import { keyOf, useWorld } from './world.ts';
 
@@ -54,7 +54,7 @@ export function NewThread({
   } as const;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pb-8 pt-[clamp(24px,17vh,140px)]">
+    <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pb-8 pt-[clamp(24px,17.5vh,140px)]">
       <div className="w-full max-w-[640px]">
         <h1 className="mb-6 text-center text-2xl font-medium leading-8 tracking-[-0.015em]">
           {!all.length
@@ -86,7 +86,7 @@ export function NewThread({
                 </Button>
               }
             >
-              {problem}
+              <WithCode text={problem} />
             </Banner>
           )}
           {sharing.length > 0 && (

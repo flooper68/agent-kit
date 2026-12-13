@@ -109,13 +109,20 @@ export function Composer({
 
   // --- commands and mentions
 
+  // Moved together with the text, so that the next key already lands there.
+  const moveTo = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const at = moveTo.current;
+    if (at === null) return;
+    moveTo.current = null;
+    input.current?.focus();
+    input.current?.setSelectionRange(at, at);
+  });
+
   const place = (next: string, at: number, part: Partial<Draft> = {}) => {
     change({ ...part, text: next });
     setCaret(at);
-    requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.setSelectionRange(at, at);
-    });
+    moveTo.current = at;
   };
   const { all } = useWorld();
   const before = text.slice(0, caret);
@@ -158,7 +165,7 @@ export function Composer({
                 ({ key, thread }) =>
                   key !== self &&
                   !thread.archived &&
-                  thread.title.toLowerCase().includes(asked)
+                  ` ${thread.title.toLowerCase()}`.includes(` ${asked}`)
               )
               .sort(
                 (a, b) =>

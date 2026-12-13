@@ -13,7 +13,15 @@ import {
 import type { Client } from './client.ts';
 import { useStored } from './hooks.ts';
 import type { Choices } from './Pickers.tsx';
-import { Button, Dialog, Field, Input, MenuItem, Pick } from './ui.tsx';
+import {
+  Button,
+  Dialog,
+  Field,
+  Input,
+  MenuItem,
+  Pick,
+  WithCode,
+} from './ui.tsx';
 import { agentName, capital, folderName, shortPath } from './words.ts';
 
 // Where a new thread works: the machine, the folder and the agent.
@@ -126,7 +134,7 @@ export function FolderPicker({
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
         <Pick aria-label="Folder">
-          <Folder {...icon} />
+          {folder ? <Folder {...icon} /> : <FolderX {...icon} />}
           <b>{folder ? folderName(folder) : 'No folder'}</b>
         </Pick>
       </DropdownMenu.Trigger>
@@ -164,8 +172,16 @@ export function FolderPicker({
   );
 }
 
-export const MachineIcon = ({ client }: { client: Client }) =>
-  client.local ? <Laptop {...icon} /> : <Monitor {...icon} />;
+export function MachineIcon({
+  client,
+  size = 14,
+}: {
+  client: Client;
+  size?: number;
+}) {
+  const Icon = client.local ? Laptop : Monitor;
+  return <Icon size={size} strokeWidth={1.75} className="shrink-0" />;
+}
 
 export function MachinePicker({
   clients,
@@ -182,7 +198,7 @@ export function MachinePicker({
       <DropdownMenu.Trigger asChild>
         <Pick aria-label="Machine">
           <MachineIcon client={client} />
-          <b>{client.name}</b>
+          <span className="truncate">{client.name}</span>
         </Pick>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content {...menu} className="w-[340px]">
@@ -240,7 +256,7 @@ export function AgentPicker({
       <DropdownMenu.Trigger asChild>
         <Pick aria-label="Agent" disabled={!agents.length}>
           <Bot {...icon} />
-          <b>{agent ? agentName(agent.kind) : 'No agent'}</b>
+          {agent ? agentName(agent.kind) : 'No agent'}
         </Pick>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content {...menu} className="w-[340px]">
@@ -248,7 +264,7 @@ export function AgentPicker({
           <MenuItem
             key={each.kind}
             icon={Bot}
-            about={agentState(each)}
+            about={<WithCode text={agentState(each)} />}
             disabled={Boolean(each.problem)}
             chosen={each === agent}
             onSelect={() => chooseAgent(each.kind)}
