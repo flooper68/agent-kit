@@ -305,3 +305,32 @@ test('provider readiness catches pasted assignments and wrapped values before la
   });
   raw.close();
 });
+
+test('only an isolated subscription can span terminal lines', async () => {
+  const { env, db, raw, change } = await fixture();
+  await change(link);
+  const ref = (await resolveCredentials(db, 'owner', 'chat', 'default'))
+    .claude!;
+  const sample = 'sk-ant-oat01-fictional_test-only';
+  const read = (value: string, slot = ref.slot) =>
+    readBinding({ [slot]: value }, 'claude', { ...ref, slot });
+  const wrapped = 'sk-ant-oat01-fictional_\r\n  test-only\n';
+  expect(await read(wrapped)).toBe(sample);
+  expect(await read('sk-ant-oat01-fictional_  test-only')).toBe(sample);
+  expect(await read(sample)).toBe(sample);
+  for (const invalid of [
+    'prefix\n' + sample,
+    sample + '\n' + sample,
+    'CLAUDE_CODE_OAUTH_TOKEN=' + wrapped,
+    sample + '\n\nmore',
+    sample + '\nextra text',
+    'other\ntoken',
+  ]) {
+    expect(validProviderValue((await read(invalid))!)).toBe(false);
+  }
+  expect(
+    validProviderValue((await read(wrapped, 'AK_OWNER_ANTHROPIC_TEST'))!)
+  ).toBe(false);
+  expect(await slots(env, 'owner')).toHaveLength(4);
+  raw.close();
+});
