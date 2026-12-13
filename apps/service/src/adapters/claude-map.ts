@@ -1,0 +1,269 @@
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Command } from '@agent-kit/protocol';
+import type { AgentEvent } from './types.ts';
+
+/** Sent by Claude Code 2.1.346 and missing from the SDK's types. */
+interface Lifecycle {
+  type: 'command_lifecycle';
+  command_uuid: string;
+  state: 'queued' | 'started' | 'completed' | string;
+}
+
+type Raw = SDKMessage | Lifecycle;
+
+interface Block {
+  type: string;
+  text?: string;
+  thinking?: string;
+  id?: string;
+  name?: string;
+  input?: unknown;
+  tool_use_id?: string;
+  content?: unknown;
+  is_error?: boolean;
+}
+
+export const toCommands = (
+  list: { name: string; description: string; argumentHint?: string }[]
+): Command[] =>
+  list.map(({ name, description, argumentHint }) => ({
+    name,
+    description: description.replace(/ \((user|project|bundled)\)$/, ''),
+    ...(argumentHint ? { argumentHint } : {}),
+  }));
+
+const toolOutput = (content: unknown): string => {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return (content as Block[])
+    .map((block) => (block.type === 'text' ? block.text : `[${block.type}]`))
+    .join('\n');
+};
+
+const LIMITS: Record<string, string> = {
+  five_hour: '5-hour limit',
+  seven_day: 'weekly limit',
+  seven_day_opus: 'weekly Opus limit',
+  seven_day_sonnet: 'weekly Sonnet limit',
+};
+
+const thousands = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+
+/**
+ * Turns the SDK's messages into Agent Kit events. It keeps what it needs from
+ * earlier messages and touches nothing else, so recordings can be replayed.
+ */
+export function createClaudeMapper() {
+  let inTurn = false;
+  let sessionId: string | null = null;
+  let said = false;
+  let retrying = false;
+  /** Messages sent into a running turn that Claude has not read yet. */
+  const waiting = new Set<string>();
+  /** The open streamed block per conversation: the main one and each helper. */
+  const streams = new Map<string, { message: string; block: string | null }>();
+
+  const map = (raw: Raw): AgentEvent[] => {
+    const out: AgentEvent[] = [];
+    const ensureTurn = () => {
+      if (inTurn) return;
+      begin();
+      out.push({ type: 'turn_started' });
+    };
+    const adopt = (id: string | undefined) => {
+      if (!id || id === sessionId) return;
+      sessionId = id;
+      out.push({ type: 'session', sessionId: id });
+    };
+
+    switch (raw.type) {
+      case 'command_lifecycle':
+        if (raw.state === 'queued' && inTurn) waiting.add(raw.command_uuid);
+        else waiting.delete(raw.command_uuid);
+        break;
+
+      case 'conversation_reset':
+        adopt(raw.new_conversation_id);
+        out.push({ type: 'notice', text: 'Conversation cleared' });
+        break;
+
+      case 'system':
+        switch (raw.subtype) {
+          case 'init':
+            ensureTurn();
+            adopt(raw.session_id);
+            break;
+          case 'compact_boundary': {
+            const { pre_tokens, post_tokens } = raw.compact_metadata;
+            const size = post_tokens
+              ? ` (${thousands(pre_tokens)} → ${thousands(post_tokens)} tokens)`
+              : '';
+            out.push({ type: 'notice', text: `Conversation compacted${size}` });
+            break;
+          }
+          case 'status':
+            if (raw.compact_result === 'failed')
+              out.push({
+                type: 'notice',
+                text: `Compacting failed. ${raw.compact_error ?? ''}`.trim(),
+              });
+            break;
+          case 'api_retry':
+            if (!retrying)
+              out.push({
+                type: 'notice',
+                text: 'Claude’s servers did not answer. Trying again.',
+              });
+            retrying = true;
+            break;
+          case 'commands_changed':
+            out.push({ type: 'commands', commands: toCommands(raw.commands) });
+            break;
+        }
+        break;
+
+      case 'rate_limit_event': {
+        const info = raw.rate_limit_info;
+        if (info.status === 'rejected' && !info.isUsingOverage)
+          out.push({
+            type: 'limit',
+            limit: {
+              text: `Claude’s ${LIMITS[info.rateLimitType ?? ''] ?? 'usage limit'} is reached.`,
+              resetsAt: info.resetsAt ? info.resetsAt * 1000 : null,
+            },
+          });
+        break;
+      }
+
+      case 'stream_event': {
+        const parentCall = raw.parent_tool_use_id ?? undefined;
+        if (!parentCall) ensureTurn();
+        const key = parentCall ?? '';
+        const { event } = raw;
+        if (event.type === 'message_start')
+          streams.set(key, { message: event.message.id, block: null });
+        const stream = streams.get(key);
+        if (!stream) break;
+        if (event.type === 'content_block_start')
+          stream.block = `${stream.message}:${event.index}`;
+        else if (event.type === 'content_block_stop') stream.block = null;
+        else if (event.type === 'content_block_delta' && stream.block) {
+          const { delta } = event;
+          if (delta.type === 'text_delta' && delta.text)
+            out.push({
+              type: 'text_delta',
+              id: stream.block,
+              text: delta.text,
+              parentCall,
+            });
+          else if (delta.type === 'thinking_delta' && delta.thinking)
+            out.push({
+              type: 'reasoning_delta',
+              id: stream.block,
+              text: delta.thinking,
+              parentCall,
+            });
+        }
+        break;
+      }
+
+      // One message per finished block, sent while the block is still open in the stream.
+      case 'assistant': {
+        const parentCall = raw.parent_tool_use_id ?? undefined;
+        if (!parentCall) ensureTurn();
+        // The result message carries the same error.
+        if (raw.error) break;
+        const stream = streams.get(parentCall ?? '');
+        for (const [i, block] of (raw.message.content as Block[]).entries()) {
+          const id =
+            stream?.message === raw.message.id && stream.block
+              ? stream.block
+              : `${raw.uuid}:${i}`;
+          if (block.type === 'text' && block.text) {
+            if (!parentCall) said = true;
+            const { text } = block;
+            out.push({
+              type: 'text_ended',
+              id,
+              kind: 'text',
+              text,
+              parentCall,
+            });
+          } else if (block.type === 'thinking')
+            out.push({
+              type: 'text_ended',
+              id,
+              kind: 'reasoning',
+              text: block.thinking?.trim(),
+              parentCall,
+            });
+          else if (block.type === 'tool_use')
+            out.push({
+              type: 'tool_started',
+              callId: block.id!,
+              name: block.name!,
+              input: (block.input ?? {}) as Record<string, unknown>,
+              parentCall,
+            });
+        }
+        break;
+      }
+
+      case 'user': {
+        const { content } = raw.message;
+        if (typeof content === 'string') break;
+        for (const block of content as Block[])
+          if (block.type === 'tool_result')
+            out.push({
+              type: 'tool_ended',
+              callId: block.tool_use_id!,
+              output: toolOutput(block.content),
+              isError: Boolean(block.is_error),
+            });
+        break;
+      }
+
+      case 'result': {
+        if (!inTurn) break;
+        const aborted = raw.terminal_reason?.startsWith('aborted');
+        const failed = raw.is_error || raw.subtype !== 'success';
+        // Claude answers a message it has not read yet in a turn of its own.
+        // For the person that is still the same turn.
+        if (!aborted && !failed && waiting.size) break;
+        if (!failed && !said && raw.subtype === 'success' && raw.result)
+          out.push({
+            type: 'text_ended',
+            id: raw.uuid,
+            kind: 'text',
+            text: raw.result,
+          });
+        inTurn = false;
+        streams.clear();
+        waiting.clear();
+        if (aborted) out.push({ type: 'turn_ended', outcome: 'interrupted' });
+        else if (failed)
+          out.push({
+            type: 'turn_ended',
+            outcome: 'failed',
+            error:
+              (raw.subtype === 'success'
+                ? raw.result
+                : raw.errors?.filter((e) => !e.startsWith('[')).join('\n')) ||
+              `Claude stopped with an error (${raw.subtype}).`,
+          });
+        else out.push({ type: 'turn_ended', outcome: 'completed' });
+        break;
+      }
+    }
+    return out;
+  };
+
+  const begin = () => {
+    inTurn = true;
+    said = false;
+    retrying = false;
+    waiting.clear();
+  };
+
+  return { map, begin };
+}

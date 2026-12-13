@@ -13,7 +13,7 @@ import { openDb } from './db.ts';
 import { createThreads } from './threads.ts';
 import packageJson from '../package.json' with { type: 'json' };
 
-const PROBE_MS = 10 * 60_000;
+const PROBE_MS = 60 * 60_000;
 
 export interface ServiceOptions {
   home: string;
