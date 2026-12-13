@@ -1,0 +1,8 @@
+---
+import CredentialSettings from '../components/CredentialSettings.astro';
+import {credentialSettings} from '../server/credential-settings';
+const settings=await credentialSettings(Astro.request,true);
+if(settings instanceof Response)return settings;
+if(settings.error)Astro.response.status=400;
+---
+<CredentialSettings {...settings}/>

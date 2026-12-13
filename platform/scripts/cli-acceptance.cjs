@@ -44,6 +44,26 @@ module.exports = async function checkCLI(p, url, mcp, signInFixture) {
     await p.getByLabel('Email address').waitFor();
     await run(['login', '--no-browser'], '', true);
     assert.equal((await run(['status'])).login, 'OAuth');
+    assert.equal((await run(['setup', 'status'])).state, 'unlinked');
+    await run([
+      'setup',
+      'link',
+      JSON.stringify({
+        alias: 'default',
+        slot: 'AK_OWNER_ANTHROPIC_TEST',
+        expiresAt: '2098-01-01T00:00:00Z',
+      }),
+    ]);
+    assert.equal((await run(['setup', 'status'])).billing, 'Anthropic API');
+    assert.equal((await run(['providers', 'list'])).length, 1);
+    const chat = await run(['threads', 'start', '{"title":"OAuth Chat"}']);
+    await run([
+      'threads',
+      'send',
+      JSON.stringify({ thread: chat.id, message: 'Fixture' }),
+    ]);
+    await p.goto(url + '/threads?id=' + chat.id);
+    await p.getByText(/Simulated Chat\. Ask me/).waitFor({ timeout: 18000 });
     const files = fs.readdirSync(join(home, '.agent-kit', 'cli'));
     assert.equal(files.length, 1);
     assert.equal(
@@ -68,6 +88,10 @@ module.exports = async function checkCLI(p, url, mcp, signInFixture) {
     );
     await p.screenshot({ path: 'tmp/cli-connections.png', fullPage: true });
     await p.getByLabel('Key name').fill('Automation test');
+    for (const permission of ['threads', 'setup', 'runs'])
+      await p
+        .locator('input[name=permission][value=' + permission + ']')
+        .check();
     await button('Create API key').click();
     const key = await p.locator('#issued-key').inputValue();
     assert.ok(/^ak_[a-f0-9]{64}$/.test(key));
@@ -82,7 +106,8 @@ module.exports = async function checkCLI(p, url, mcp, signInFixture) {
     await p.setViewportSize({ width: 1366, height: 850 });
     await p.emulateMedia({ colorScheme: 'light' });
     assert.equal((await run(['status'], key)).login, 'API key');
-    assert.deepEqual(names(await run(['tools'], key)), names(mcp));
+    assert.ok(!names(await run(['tools'], key)).includes('manage_credentials'));
+    await run(['credentials', 'list'], key, false, 1);
     await run(['call', 'approve_review'], key, false, 1);
     await run(['threads', 'read', '{}'], key, false, 1);
     const env = await run(

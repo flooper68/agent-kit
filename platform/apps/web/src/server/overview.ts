@@ -92,7 +92,7 @@ export async function overview(db: D1Database) {
               ? 'At limit'
               : t.pending
                 ? ['Chat', 'Cloud sandbox'].includes(t.target)
-                  ? 'Needs approval'
+                  ? 'Needs attention'
                   : 'Queued'
                 : 'Active';
     return { ...t, spent, machine: detail?.machine || t.target, state };

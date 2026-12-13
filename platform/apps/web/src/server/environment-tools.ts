@@ -3,7 +3,8 @@ import {
   assertSetupAccess,
   prepareEnvironment,
   listEnvironments,
-  slots,
+  environmentInsert,
+  validateCloud,
   listCredentials,
   models,
   efforts,
@@ -20,12 +21,12 @@ const tools = {
   },
   list_environments: {
     description:
-      'List active cloud revisions, installed runtimes and available credential bindings. No secrets.',
+      'List active cloud revisions and installed runtimes. No provider required.',
     schema: z.strictObject({}),
   },
   create_environment: {
     description:
-      'Test a GitHub checkout and optional Bash setup in disposable Cloudflare compute, then publish a revision pinned to the tested commit. Costs compute, never calls a model. Use for explicit setup requests. Return the start link. Never accept credentials.',
+      'Test a public GitHub checkout with optional Bash setup and publish the pinned commit. Private repositories create an untested revision first. Link its GitHub credential and call test_environment. Costs compute, never calls a model. Use for explicit setup requests. Return the start link. Never accept credentials.',
     schema: z.strictObject({
       name: z.string().trim().min(1).max(60),
       repository: z
@@ -46,7 +47,7 @@ const tools = {
         .boolean()
         .default(false)
         .describe(
-          'Use the preconfigured read-only GitHub binding only for a requested private repo.'
+          'Reserve a private revision to link a dedicated read-only GitHub binding.'
         ),
       image: z
         .string()
@@ -68,10 +69,6 @@ const tools = {
         .describe(
           'Optional unprivileged Bash after checkout on every guest. Egress restricted. Use for setup and assertions, e.g. test -f package.json && ffmpeg -version. No secrets.'
         ),
-      profile: z
-        .string()
-        .default('default')
-        .describe('Claude subscription alias, never a credential'),
       model: z.enum(models).default('claude-opus-5-5'),
       effort: z.enum(efforts).default('medium'),
     }),
@@ -92,9 +89,21 @@ export async function environmentCall(
 ) {
   const user = await assertSetupAccess(env, caller);
   if (name === 'list_credentials') {
-    const rows = await listCredentials(env.DB, user);
+    const rows = (await listCredentials(env.DB, user)).filter(
+      (c) => 'user' in caller || c.provider === 'claude'
+    );
     return rows.map(
-      ({ id, provider, alias, expires_at, status, version, slot }) => ({
+      ({
+        id,
+        environment,
+        provider,
+        alias,
+        expires_at,
+        status,
+        version,
+        slot,
+      }) => ({
+        environment,
         id,
         provider,
         alias,
@@ -108,14 +117,43 @@ export async function environmentCall(
   if (name === 'create_environment') {
     const parsed = tools.create_environment.schema.safeParse(input);
     if (!parsed.success)
-      throw new InputError(
-        'Check name, repository, profile, model, effort and setup.'
-      );
+      throw new InputError('Check name, repository, model, effort and setup.');
     const repo = parsed.data.repository
       .replace(/^https:\/\/github\.com\//, '')
       .replace(/\.git$/, '');
+    if (parsed.data.privateRepo) {
+      if (!('user' in caller))
+        throw new InputError(
+          'Create private revisions in Settings, the CLI or an external MCP client.'
+        );
+      const { name, ...input } = parsed.data;
+      const config = { ...input, repository: repo };
+      validateCloud('default', config);
+      const id = crypto.randomUUID();
+      await environmentInsert(
+        env.DB,
+        {
+          name,
+          target: 'Cloud sandbox',
+          profile: 'default',
+          review: JSON.stringify(config),
+          selected: [],
+        },
+        id
+      ).run();
+      return {
+        id,
+        name,
+        verified: false,
+        status:
+          'Private revision saved. Link a GitHub binding to this revision and run test_environment.',
+        credentials: env.APP_URL + '/credentials?environment=' + id,
+        githubAlias: config.githubProfile || 'default',
+      };
+    }
     return prepareEnvironment(env, caller, {
       ...parsed.data,
+      profile: 'default',
       repository: repo,
     });
   }
@@ -129,20 +167,8 @@ export async function environmentCall(
     const runtime = response?.ok
       ? await response.json<{ images: string[] }>()
       : null;
-    const available = await slots(env, user).catch(() => []);
-    const accounts = (await listCredentials(env.DB, user)).filter(
-      (c) => c.status !== 'Expired' && available.some((b) => b.slot === c.slot)
-    );
     return {
-      runtime: runtime
-        ? {
-            images: runtime.images,
-            githubRead: accounts.some((c) => c.provider === 'github'),
-            defaultSubscription: accounts.some(
-              (c) => c.provider === 'claude' && c.alias === 'default'
-            ),
-          }
-        : null,
+      runtime: runtime ? { images: runtime.images } : null,
       environments: profiles.map((e) => {
         const { repository, ref, model, effort, image } = JSON.parse(e.review!);
         return {
@@ -153,7 +179,7 @@ export async function environmentCall(
           ref,
           model,
           effort,
-          profile: e.profile,
+          privateRepo: !!JSON.parse(e.review!).privateRepo,
           image: image || 'runner',
           start: env.APP_URL + '/app?cloud=' + e.id,
         };
@@ -166,6 +192,10 @@ export async function environmentCall(
       (e) => parsed.success && e.id === parsed.data.environment
     );
     if (!existing) throw new InputError('Choose an active cloud environment.');
+    if (!('user' in caller) && JSON.parse(existing.review!).privateRepo)
+      throw new InputError(
+        'Test private revisions from their environment settings.'
+      );
     return prepareEnvironment(
       env,
       caller,

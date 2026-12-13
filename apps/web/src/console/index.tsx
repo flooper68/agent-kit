@@ -63,7 +63,8 @@ const pages = [
   ['/machines', 'Machines', Server],
   ['/limits', 'Limits & audit', ChartNoAxesColumn],
   ['/connections', 'Connections', KeyRound],
-  ['/credentials', 'Credentials', KeyRound],
+  ['/providers', 'Providers', KeyRound],
+  ['/credentials', 'Environment credentials', KeyRound],
   ['/cases', 'Cases', FlaskConical],
 ] as const;
 const root = document.getElementById('console-shell'),
@@ -456,7 +457,15 @@ function Shell() {
         )}
         <div className="ak-stage">
           {desk && warnings.length > 0 && (
-            <a className="credential-warning" role="status" href="/credentials">
+            <a
+              className="credential-warning"
+              role="status"
+              href={
+                warnings[0]?.provider === 'claude'
+                  ? '/providers'
+                  : '/credentials'
+              }
+            >
               <KeyRound size={15} />
               <span>
                 {warnings.map((c) => c.alias + ' · ' + c.status).join(' / ')}

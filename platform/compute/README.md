@@ -1,6 +1,6 @@
 # Chat and GitHub reviews on Cloudflare
 
-This private Worker runs repository-free Chat, checkout tests and read-only reviews in separate disposable containers. It also retains the offline machine check. The web Worker is the only service caller. Only the signed-in owner can approve a turn. A message, webhook, schedule or MCP call alone cannot start Claude.
+This private Worker runs repository-free Chat, checkout tests and read-only reviews in separate disposable containers. It also retains the offline machine check. The web Worker is the only service caller. Sending a cloud message as the owner, a freshly authorized OAuth client or an API key with threads and runs permissions starts Claude automatically. Device controllers retain foreground approval.
 
 ## Prepare a release
 
@@ -13,11 +13,12 @@ bun run dry-run
 (cd compute && ../apps/web/node_modules/.bin/wrangler deploy --dry-run)
 ```
 
-Follow the [source and release process](../../docs/processes/release.md). Upgrade release 19 by applying migration `0019_credentials.sql`, then deploy private compute with the required bindings, then web. The existing web Worker already provides ChatTools. Drain running model turns before the upgrade. Queued claims from older versions lack a credential revision and must be submitted again. With mismatched versions, new approvals fail closed.
+Follow the [source and release process](../../docs/processes/release.md). For the provider upgrade, drain active turns and deploy private compute first. It rejects older unscoped requests. Apply migration `0021_environment_access.sql`, then deploy web. Keep provisioning and model use paused until both versions agree. See the [release notes](../../docs/processes/release.md) for rollback constraints.
 
 ```sh
 (cd apps/web && bunx wrangler d1 migrations apply DB --remote)
 bun run deploy:compute
+# Apply the D1 migration as described in the platform guide.
 bun run deploy
 ```
 
@@ -49,8 +50,9 @@ bun run deploy
 }
 ```
 
-4. In **Settings → Credentials**, link an available binding to a provider-specific alias and set a future expiration in UTC. Use `default` for standard use, or a name like `personal` or `work`. You can also use [credential MCP tools](#credential-tools). The alert appears in the workspace and settings starting seven days before expiration. The date is user supplied. It cannot extend the provider's actual validity. Status indicates local expiry, not a live authentication check.
-5. Choose the **Claude account** in the new thread composer. It overrides the suggested environment account and is pinned on first approval. To use GitHub authentication, enable private access in the environment and set its GitHub alias. The network handler attaches the value to the selected Git read requests. No API billing fallback is configured.
+4. In **Settings → Providers**, link a Claude subscription or an Anthropic API key by binding name, choose an alias and set the UTC expiration. Use `default` or select a named provider account in the composer. Anthropic API keys use the separate `AK_OWNER_ANTHROPIC_` prefix and API billing. A rotation cannot switch billing methods. Never supply values to the app or MCP.
+5. In **Settings → Environments**, publish your workspace independently. For a private repository, open **Environment credentials** and link a dedicated GitHub read binding to that revision. Revisions never inherit GitHub access. Removed or rotated slots remain reserved for the original revision. A new revision needs a fresh binding. Legacy GitHub links require explicit assignment.
+6. Use **Check again** on the first-run screen or `ak setup status`. Readiness checks the binding without a model call. The actual provider verifies access on the first message. A thread pins its account identity when the run starts.
 
 The owner binding prefixes are `AK_OWNER_CLAUDE_` and `AK_OWNER_GITHUB_`, followed by an uppercase letter and up to 47 uppercase letters, digits or underscores. The [binding rules](../packages/features/src/credential-ref.ts) reserve a separate namespace for each user. Existing single-owner Worker secrets named `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN_<ALIAS>` and `GITHUB_READ_TOKEN` can be linked explicitly with an expiry. There is no implicit fallback to these secrets. Local controllers retain their native sign-in and local profiles.
 
@@ -58,17 +60,19 @@ The owner binding prefixes are `AK_OWNER_CLAUDE_` and `AK_OWNER_GITHUB_`, follow
 
 Create a fresh Cloudflare binding for the same provider account. Select **Rotate credential** and assign it to the existing alias with a new expiration. **Rotate all credentials** applies a complete set in one database statement. A stale version, duplicate or omitted replacement rejects the set. Avoid overwriting an active binding directly because that bypasses the application’s revision checks.
 
-Rotation and expiry edits invalidate outstanding approvals. Removing a link blocks future use. Recreating the same alias does not reopen a thread pinned to a deleted credential. **Remove all credentials** requires typing `REMOVE ALL` and affects only the signed-in user's links. Credentials already supplied to a running process cannot be recalled. Stop active turns and revoke old tokens at the provider, then remove unused bindings and values in Cloudflare. Application infrastructure secrets and local accounts are outside this page.
+Rotation and expiry edits invalidate queued runs. Removing a link blocks future use. Recreating the same alias does not reopen a thread pinned to a deleted credential. Bulk removal requires typing `REMOVE ALL` and affects the links on that settings page. The management action without a provider filter covers all of the owner’s links. Credentials already supplied to a running process cannot be recalled. Stop active turns and revoke old tokens at the provider, then remove unused bindings and values in Cloudflare. Application infrastructure secrets and local accounts are outside this page.
 
 ### Credential tools
 
-Authenticated MCP clients have these tools with ordinary consent. Hosted and paired Chat agents get only alias metadata from `list_credentials`. Reference changes are restricted to the signed-in UI, authenticated external MCP clients and the [management CLI](../cli/README.md).
+Authenticated MCP clients have these tools with ordinary consent. Hosted and paired Chat agents get only provider alias metadata from `list_credentials`. Reference changes are restricted to the signed-in UI, authenticated external MCP clients and the [management CLI](../cli/README.md).
 
-| Tool                       | Purpose                                                                                                                     |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `list_credentials`         | Read status, expiry, version and ID for this user’s aliases.                                                                |
-| `list_credential_bindings` | Discover eligible private compute bindings by name, without their values.                                                   |
-| `manage_credentials`       | Submit a strict `change` object. Supported actions are `link`, `expiry`, `rotate`, `rotate_all`, `remove` and `remove_all`. |
+| Tool                       | Purpose                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_setup`                | Check Chat or an environment and get the next configuration step.                                                                     |
+| `list_providers`           | List accounts and billing methods independently of workspaces.                                                                        |
+| `list_credentials`         | Read status, expiry, version and ID for this user’s aliases.                                                                          |
+| `list_credential_bindings` | Discover eligible private compute bindings by name, without their values.                                                             |
+| `manage_credentials`       | Submit a strict `change` object. Supported actions are `link`, `assign`, `expiry`, `rotate`, `rotate_all`, `remove` and `remove_all`. |
 
 For example, after attaching a Cloudflare binding, use these arguments with `manage_credentials`. Replace the expiration with the actual cutoff.
 
@@ -92,22 +96,22 @@ Finish the release with the [production checks](../README.md#verify-and-deploy).
 
 1. Open a new thread at `/app`. **Chat** starts without a checkout or environment revision. Choose a linked Claude account. Chat uses Opus 5.5 and medium effort. If the hosted profile is missing, choose a [paired controller](../controller/README.md) with a signed-in Claude Code or Codex client and keep the Chat role.
 2. Type a request, or use **Set up a cloud environment** to fill an editable example. For instance, “Set up a Cloudflare environment called Video review for flooper68/agent-kit on main. Install jq and verify package.json, Node, pnpm, Bun, FFmpeg and jq.”
-3. Send and approve one chat turn. On a controller use its foreground RUN prompt. The agent can test a public checkout or use the preconfigured GitHub read binding. It can never create a GitHub grant. A failed setup leaves a failure receipt and publishes no revision.
+3. Send the message. On a controller use its foreground RUN prompt. Chat can test a public checkout. Configure private access from the owner console or an authorized management client. A failed setup leaves a failure receipt and publishes no revision.
 4. Check the receipt in the thread. **Start thread** opens a new composer with that exact revision. An agent-created revision uses the resolved commit as its ref. Request a new revision to pick up a moving branch. The link starts no model work.
-5. Send the actual review question. Review approval is separate. A passed checkout confirms tools and source, not a valid subscription or model entitlement.
+5. Send the actual review question. Sending starts the review. Checkout only verifies the workspace.
 
 ## Environment tools
 
 The Chat guest receives a stdio MCP server. Its network interceptor routes only the environment tool calls to the private `ChatTools` entrypoint. A paired controller instead signs requests for its assigned turn. Access is limited to direct owner messages on active approved Chat turns. Repository review guests have no management tools.
 
-For external clients, connect through `/mcp` or use the [CLI](../cli/README.md). Environment access is included automatically with valid OAuth consent, including existing connections. Refresh cached tool lists. Disconnect a client in **Settings → Connections → CLI & MCP** to block further calls. Model approval stays separate.
+For external clients, connect through `/mcp` or use the [CLI](../cli/README.md). Environment access is included automatically with valid OAuth consent, including existing connections. Refresh cached tool lists. Disconnect a client in **Settings → Connections → CLI & MCP** to block further calls. New OAuth consent includes running Claude. Older clients need fresh consent.
 
-| Tool                       | Effect                                                                                                            |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `list_environments`        | Read available image names, binding availability and active cloud revisions.                                      |
-| `create_environment`       | Test and publish an immutable revision. The same name creates a new revision.                                     |
-| `test_environment`         | Retest an existing revision by environment ID without a model call.                                               |
-| `start_environment_thread` | External clients only. Supply a title and optional environment ID to create an empty review thread or plain Chat. |
+| Tool                       | Effect                                                                                                                                                                     |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_environments`        | Read available image names, binding availability and active cloud revisions.                                                                                               |
+| `create_environment`       | Test and publish a public revision. Private setup first reserves a revision for linking GitHub access and returns `verified: false`. The same name creates a new revision. |
+| `test_environment`         | Retest an existing revision by environment ID without a model call.                                                                                                        |
+| `start_environment_thread` | External clients only. Supply a title and optional environment ID to create an empty review thread or plain Chat.                                                          |
 
 Example arguments for `create_environment` follow.
 
@@ -120,7 +124,6 @@ Example arguments for `create_environment` follow.
   "image": "runner",
   "packages": ["jq"],
   "setup": "test -f package.json && ffmpeg -version && jq --version",
-  "profile": "default",
   "model": "claude-opus-5-5",
   "effort": "medium"
 }
@@ -133,19 +136,19 @@ Setup costs compute. Each Chat turn permits three tests, or three per minute for
 - The [Dockerfile](Dockerfile) provides Node 24, pnpm, Bun, FFmpeg, Git, ripgrep and Claude Code. Put additional trusted base images under the [Wrangler image map](wrangler.jsonc) and deploy them with the same shim, users and executable contract. MCP selects an installed image name. It cannot deploy an arbitrary Dockerfile.
 - Optional extra package names (up to 12) are passed as arguments to apt before checkout, using the image's Debian bookworm repositories. Package versions follow that repository at each run. Bake versions into a trusted image for reproducible toolchains.
 - Optional Bash runs after checkout as the unprivileged `setup` user. It must exit successfully within 90 seconds, leave tracked files unchanged and preserve HEAD. No arbitrary package registries, interactive input, credentials or background services are provided. The script text is stored in the environment. Never include secret values. Output is discarded and the receipt reports success or failure.
-- Each review recreates the workspace. The setup step and the subsequent Claude process run under separate users. Keep the approved image and setup code within the owner's trust boundary. The owner can inspect setup before approving a review.
+- Each review recreates the workspace. The setup step and the subsequent Claude process run under separate users. Keep the approved image and setup code within the owner's trust boundary. The owner can inspect setup before sending a message.
 
 ## Run one review
 
-1. In **Settings → Environments → Cloudflare review**, choose a profile, GitHub owner/repository, branch, tag or full commit, model and effort. The defaults are `flooper68/agent-kit`, `main`, Opus 5.5 and medium. Select private access only when needed. Publish the revision.
-2. Expand the revision and select **Test checkout**. Verify the commit, Node, pnpm, Git and Claude Code versions and subscription secret presence. This uses Cloudflare compute and makes no model request. It cannot verify plan entitlements. Only pushed files can be reviewed. Use a full SHA to review exactly the tested commit even if the branch advances.
+1. In **Settings → Environments → Cloudflare review**, choose a GitHub owner/repository, branch, tag or full commit, model and effort. The defaults are `flooper68/agent-kit`, `main`, Opus 5.5 and medium. Select private access only when needed. Publish the revision.
+2. Expand the revision and select **Test checkout**. Verify the commit, Node, pnpm, Git and Claude Code versions. This uses Cloudflare compute and makes no model request. It cannot verify plan entitlements. Only pushed files can be reviewed. Use a full SHA to review exactly the tested commit even if the branch advances.
 3. Choose **Start review thread**, or select **Cloudflare** and the revision in the new thread composer. Send a question such as “Review the codebase for correctness regressions. Rank findings by impact and cite file paths and line numbers.”
-4. Check the repository and profile, then click **Approve one review**. This sends source context to Claude and may consume subscription usage and Cloudflare compute. Review the reply and **Activity** receipt. Stop requests guest termination and fences late replies. If compute cannot confirm, retry Stop. The turn keeps its slot until confirmed, finished or expired. Usage already incurred may still count.
-5. Approve follow-ups individually. The first successful thread checkout pins its commit. Each turn starts fresh with the last four completed exchanges from that thread. Choose another account by starting a new thread on the same revision. Changing the ref, model or effort requires a new revision.
+4. Sending shares source context with Claude and consumes Cloudflare compute and the chosen subscription or Anthropic API billing. Review the reply and **Activity** receipt. Stop requests guest termination and fences late replies. If compute cannot confirm, retry Stop. The turn keeps its slot until confirmed, finished or expired. Usage already incurred may still count.
+5. The first successful thread checkout pins its commit. Each turn starts fresh with the last four completed exchanges from that thread. Choose another account by starting a new thread on the same revision. Changing the ref, model or effort requires a new revision.
 
 ## Execution limits
 
 - Review uses Read, Glob and Grep. The model cannot invoke repository hooks, custom settings, MCP, shell, edits or dependency installation. The checkout is shallow and omits submodule contents and Git LFS downloads.
-- Container internet access is off. [HTTPS intercepts](https://developers.cloudflare.com/containers/configuration/outbound-traffic/) allow scoped GitHub reads, signed Debian package downloads when requested and the Anthropic API for the model. Chat uses a separate private HTTP interception for MCP. The unmodified CLI receives the owner's subscription credential only during the approved review. No API key fallback is configured.
+- Container internet access is off. [HTTPS intercepts](https://developers.cloudflare.com/containers/configuration/outbound-traffic/) allow scoped GitHub reads, signed Debian package downloads when requested and the Anthropic API for the model. Chat uses a separate private HTTP interception for MCP. The unmodified CLI receives the selected provider credential only during model execution. Setup runs without it. There is no billing fallback.
 - One active cloud model turn at a time shares the workspace and ancestor token limits. The CLI has a 32-step and nine-minute bound. Replies beyond 8,000 characters are marked truncated. The UI shows checkout and review progress, then the final reply. Reported usage includes cache reads and creation. Missing or interrupted receipts cannot establish total billing.
-- A queue redelivery cannot repeat a started turn. After failure inspect Activity, correct configuration, and send a new question for a fresh approval. Revoke a revision to block future turns. Use Stop for a running turn.
+- A queue redelivery cannot repeat a started turn. After failure inspect Activity, correct configuration, and send a new question. Revoke a revision to block future turns. Use Stop for a running turn.

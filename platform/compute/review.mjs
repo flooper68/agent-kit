@@ -72,7 +72,9 @@ function prepare() {
   return { ...versions, sha, ...(job.setup ? { setup: 'passed' } : {}) };
 }
 function review() {
-  if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) throw Error();
+  const token = process.env.CLAUDE_CODE_OAUTH_TOKEN,
+    key = process.env.ANTHROPIC_API_KEY;
+  if (!!token === !!key) throw Error();
   const chat = process.argv[2] === 'chat';
   const chatTools = [
     'list_environments',
@@ -131,7 +133,9 @@ function review() {
       killSignal: 'SIGKILL',
       env: {
         ...base,
-        CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN,
+        ...(key
+          ? { ANTHROPIC_API_KEY: key }
+          : { CLAUDE_CODE_OAUTH_TOKEN: token }),
         NODE_EXTRA_CA_CERTS: process.env.CLOUDFLARE_CA,
         DISABLE_AUTOUPDATER: '1',
         ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
@@ -162,8 +166,7 @@ function review() {
     return { ...usage, failure };
   }
   const body = result.result.trim();
-  if (!body || body.includes(process.env.CLAUDE_CODE_OAUTH_TOKEN))
-    throw Error();
+  if (!body || body.includes(key || token)) throw Error();
   return {
     body:
       body.length > 8000
