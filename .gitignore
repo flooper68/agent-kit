@@ -62,5 +62,5 @@ tmp
 # Git Worktrees
 .worktrees/
 
-# Playwright MCP screenshots
-.playwright-mcp
+# Wrangler (apps/site)
+.wrangler/

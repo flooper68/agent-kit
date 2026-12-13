@@ -18,7 +18,10 @@
   ],
   "scripts": {
     "dev": "tsc --watch --noEmit",
-    "build": "tsc --noEmit"
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
   },
   "peerDependencies": {
     "react": "^18.2.0 || ^19.0.0",
