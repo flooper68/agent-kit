@@ -62,7 +62,7 @@ Rotation and expiry edits invalidate outstanding approvals. Removing a link bloc
 
 ### Credential tools
 
-Authenticated MCP clients have these tools with ordinary consent. Hosted and paired Chat agents get only alias metadata from `list_credentials`. Reference changes are restricted to the signed-in UI and authenticated external MCP clients.
+Authenticated MCP clients have these tools with ordinary consent. Hosted and paired Chat agents get only alias metadata from `list_credentials`. Reference changes are restricted to the signed-in UI, authenticated external MCP clients and the [management CLI](../cli/README.md).
 
 | Tool                       | Purpose                                                                                                                     |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -100,7 +100,7 @@ Finish the release with the [production checks](../README.md#verify-and-deploy).
 
 The Chat guest receives a stdio MCP server. Its network interceptor routes only the environment tool calls to the private `ChatTools` entrypoint. A paired controller instead signs requests for its assigned turn. Access is limited to direct owner messages on active approved Chat turns. Repository review guests have no management tools.
 
-For external clients, connect through `/mcp`. Environment access is included automatically with valid OAuth consent, including existing connections. Refresh cached tool lists. Disconnect a client in **Settings → Connections → MCP clients** to block further calls. Model approval stays separate.
+For external clients, connect through `/mcp` or use the [CLI](../cli/README.md). Environment access is included automatically with valid OAuth consent, including existing connections. Refresh cached tool lists. Disconnect a client in **Settings → Connections → CLI & MCP** to block further calls. Model approval stays separate.
 
 | Tool                       | Effect                                                                                                            |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |

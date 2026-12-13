@@ -5,12 +5,18 @@ import type { ReviewConfig } from './review-config';
 
 export type SetupCaller =
   | { message: string; controller: string }
+  | { apiKeyId: string; user: string }
   | { consent: string; user: string };
 export type SetupEnv = { DB: D1Database; COMPUTE?: Fetcher; APP_URL: string };
 export type Definition = ReviewConfig & { name: string; profile: string };
 
 // Recheck the grant after the asynchronous guest test, inside the publication batch.
 function access(caller: SetupCaller) {
+  if ('apiKeyId' in caller)
+    return {
+      sql: `EXISTS(SELECT 1 FROM cli_keys k JOIN user u ON u.id=k.user_id WHERE k.id=? AND k.user_id=? AND k.expires_at>unixepoch('subsec')*1000 AND u.email_verified=1 AND coalesce(u.banned,0)=0)`,
+      args: [caller.apiKeyId, caller.user],
+    };
   if ('consent' in caller)
     return {
       sql: 'EXISTS(SELECT 1 FROM oauth_consent c JOIN oauth_client a ON a.client_id=c.client_id WHERE c.id=? AND c.user_id=? AND coalesce(a.disabled,0)=0)',
@@ -32,7 +38,7 @@ function access(caller: SetupCaller) {
 export async function assertSetupAccess(env: SetupEnv, caller: SetupCaller) {
   const grant = access(caller);
   const row =
-    'consent' in caller
+    'user' in caller
       ? await env.DB.prepare('SELECT ? AS user WHERE ' + grant.sql)
           .bind(caller.user, ...grant.args)
           .first<{ user: string }>()
@@ -44,7 +50,7 @@ export async function assertSetupAccess(env: SetupEnv, caller: SetupCaller) {
           .first<{ user: string }>();
   if (!row)
     throw new InputError(
-      'Environment tools require an approved, active Chat turn or active MCP consent.'
+      'Environment tools require an approved, active Chat turn or authorized client.'
     );
   return row.user;
 }
@@ -62,7 +68,13 @@ export async function prepareEnvironment(
   validateCloud(profile, config);
   const grant = access(caller);
   const message = 'message' in caller ? caller.message : null;
-  const consent = 'consent' in caller ? caller.consent : null;
+  // Keep the per-client setup limit and receipts distinct from OAuth grants.
+  const consent =
+    'apiKeyId' in caller
+      ? 'key:' + caller.apiKeyId
+      : 'consent' in caller
+        ? caller.consent
+        : null;
   const db = env.DB;
   const run = crypto.randomUUID();
   const now = Date.now();
