@@ -19,7 +19,7 @@ import type { Threads } from './threads.ts';
 const LEVELS: PermissionLevel[] = ['ask', 'edits', 'auto', 'full'];
 
 const WAKES_YOU =
-  'You will get a message when it stops. End your turn if you have nothing else to do.';
+  'You will get a message with its last reply when it stops. End your turn if you have nothing else to do.';
 
 const start = z.object({
   message: z
@@ -40,13 +40,13 @@ const start = z.object({
     .enum(['ask', 'edits', 'auto', 'full'])
     .optional()
     .describe(
-      'What it may do without asking a person, from least to most. Never more than you may. Default: the same as you'
+      'What it may do without asking: "ask" read, "edits" also edit files, "auto" also run what looks safe, "full" everything. When it has to ask, it waits for a person, who may be away. Default, and the most you can give: the same as you. Leave it out unless a person wants less'
     ),
   name: z
     .string()
     .optional()
     .describe(
-      'Makes it a named agent: one that is kept, that every thread can reach by this name, and that answers with thread_send instead of reporting to you'
+      'Only for a named agent: one that is kept, and that people and all threads can come back to by this name. Leave it out for a helper with one task and use title'
     ),
   instructions: z
     .string()
@@ -115,6 +115,13 @@ export function createTools({ threads, machine, refOf, log }: ToolDeps) {
           ? `${model} has no effort "${effort}". It has: ${known.efforts.join(', ')}.`
           : `${model} has no effort setting.`
       );
+  };
+
+  const named = () => {
+    const names = threads.list().flatMap((t) => t.name ?? []);
+    return names.length
+      ? ` Named agents you can send to: ${names.join(', ')}.`
+      : '';
   };
 
   const describe = (t: Thread, self: string) =>
@@ -198,8 +205,7 @@ export function createTools({ threads, machine, refOf, log }: ToolDeps) {
               : undefined,
           },
           senderOf(me.id),
-          // A named agent works for everyone, so it reports to nobody.
-          name ? null : me.id
+          me.id
         );
         return [
           `Started ${refOf(started.id)}${name ? `, named ${name}` : ''}.`,
@@ -207,9 +213,7 @@ export function createTools({ threads, machine, refOf, log }: ToolDeps) {
             `Its permission is "${permission}", not "${wanted}".`,
           others.length &&
             `Warning: ${others.map((o) => `"${o.title}" (${refOf(o.id)})`).join(', ')} also works in ${folder} right now. If both change files they can overwrite each other.`,
-          name
-            ? 'It answers with thread_send. You get no message when it stops.'
-            : WAKES_YOU,
+          input.message?.trim() && WAKES_YOU,
         ]
           .filter(Boolean)
           .join('\n');
@@ -218,7 +222,7 @@ export function createTools({ threads, machine, refOf, log }: ToolDeps) {
 
     thread_send: {
       about: () =>
-        `Sends a message to a thread. If it is working, the message waits for its next turn. ${WAKES_YOU} That is only so for threads you started. Others answer with thread_send if they need to.`,
+        `Sends a message to a thread. If it is working, the message waits for its next turn. ${WAKES_YOU}${named()}`,
       schema: send,
       run: async (me: Thread, input: z.infer<typeof send>) => {
         const to = find(input.thread);
@@ -237,9 +241,9 @@ export function createTools({ threads, machine, refOf, log }: ToolDeps) {
               : `"${to.title}" is busy and gets it as its next turn.`,
           to.archived
             ? ''
-            : to.parent === me.id
-              ? WAKES_YOU
-              : 'You hear back only if it answers with thread_send. Do not wait for it: end your turn if you have nothing else to do.',
+            : to.id === me.parent
+              ? 'It hears your final reply anyway. You get a message only if it writes to you.'
+              : WAKES_YOU,
         ]
           .filter(Boolean)
           .join('\n');
@@ -248,7 +252,7 @@ export function createTools({ threads, machine, refOf, log }: ToolDeps) {
 
     thread_read: {
       about: () =>
-        'Shows a thread’s status and its latest messages. Not for waiting: you get a message when a thread you started stops.',
+        'Shows a thread’s status and its latest messages. Not for waiting: you get a message when a thread you started or wrote to stops.',
       schema: read,
       run: async (me: Thread, input: z.infer<typeof read>) => {
         const t = find(input.thread);
@@ -388,20 +392,17 @@ export function createTools({ threads, machine, refOf, log }: ToolDeps) {
     }
   };
 
-  /** The one event: a thread stopped, so the thread that started it gets a message. */
-  const report = (child: Thread, outcome: Outcome, stoppedBy?: Sender) => {
-    const parent = child.parent && threads.find(child.parent);
-    if (!parent || parent.archived) return;
-    // It knows: it did this itself.
-    if (stoppedBy?.kind === 'thread' && stoppedBy.ref === refOf(parent.id))
-      return;
+  /** The one event: a thread stopped, so the thread it worked for gets a message. */
+  const report = (child: Thread, outcome: Outcome, ref: string) => {
+    const to = threads.find(ref.slice(ref.indexOf('/') + 1));
+    if (!to || to.archived) return;
     const text =
       outcome === 'failed'
         ? child.statusReason
         : shorten(threads.lastReply(child.id));
     threads
       .send(
-        parent.id,
+        to.id,
         { text: text || '(It said nothing.)' },
         { kind: 'report', ref: refOf(child.id), title: child.title, outcome }
       )

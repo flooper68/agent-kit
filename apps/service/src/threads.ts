@@ -37,8 +37,8 @@ export interface Deps {
   refOf: (id: string) => string;
   adapters: AgentAdapter[];
   publish: (event: ServerEvent) => void;
-  /** The one event: a turn ended and nothing is queued. */
-  onStopped?: (thread: Thread, outcome: Outcome, stoppedBy?: Sender) => void;
+  /** The one event: a thread stopped, and the thread `to` has to know. */
+  onStopped?: (thread: Thread, outcome: Outcome, to: string) => void;
   onWorking?: (count: number) => void;
   /** How many turns a tree may run without a person. 0 means no end. */
   maxTurnsAlone: () => number;
@@ -247,6 +247,36 @@ export function createThreads(deps: Deps) {
     return session;
   };
 
+  // --- who hears about it
+
+  const parentRef = (t: Live) => t.thread.parent && deps.refOf(t.thread.parent);
+
+  /**
+   * The thread that gets the reply to a message from `from`, when it is not the
+   * parent. A child that writes to its parent only informs it. Were it answered,
+   * the two could go on for ever.
+   */
+  const askerAfter = (t: Live, from: Sender) => {
+    if (from.kind === 'person') return null;
+    if (from.kind === 'report') return t.secret.asker ?? null;
+    if (from.ref === parentRef(t)) return null;
+    const fromChild = childrenOf(t.thread.id).some(
+      (c) => deps.refOf(c.thread.id) === from.ref
+    );
+    return fromChild ? (t.secret.asker ?? null) : from.ref;
+  };
+
+  /** Tells whoever asked, or else the parent. Every time. */
+  const tell = (t: Live, outcome: Outcome) => {
+    const to = t.secret.asker ?? parentRef(t);
+    // Whoever asked once is told until nothing runs for it any more.
+    if (!childrenOf(t.thread.id).some((c) => c.busy)) t.secret.asker = null;
+    if (!to) return;
+    // It knows: it did this itself.
+    if (t.stoppedBy?.kind === 'thread' && t.stoppedBy.ref === to) return;
+    deps.onStopped?.(structuredClone(t.thread), outcome, to);
+  };
+
   // --- turns
 
   const updateStatus = (t: Live) => {
@@ -277,14 +307,17 @@ export function createThreads(deps: Deps) {
     if (!item || item.content.kind !== 'user') return false;
     if (item.content.from.kind !== 'person' && !mayRunAlone(t)) return false;
     beginTurn(t);
+    t.secret.asker = askerAfter(t, item.content.from);
     item.turn = t.turn;
     item.order = ++t.order;
     item.state = 'done';
     t.thread.queued--;
     saveItem(item);
     save(t);
-    const parent = t.thread.parent && deps.refOf(t.thread.parent);
-    void run(t, toPrompt(item.content, parent), item.content.attachments);
+    const { from } = item.content;
+    const hears =
+      from.kind === 'thread' && from.ref === (t.secret.asker ?? parentRef(t));
+    void run(t, toPrompt(item.content, hears), item.content.attachments);
     return true;
   };
 
@@ -328,7 +361,15 @@ export function createThreads(deps: Deps) {
     t.busy = false;
     t.lastActive = Date.now();
     reportWorking();
-    if (outcome === 'completed' && startNext(t)) return;
+    if (outcome === 'completed') {
+      // The next message may be for someone else, who waits for another reply.
+      const [next] = db.itemsIn(t.thread.id, 'queued');
+      if (next?.content.kind === 'user') {
+        const asker = askerAfter(t, next.content.from);
+        if (asker !== (t.secret.asker ?? null)) tell(t, outcome);
+      }
+      if (startNext(t)) return;
+    }
     // After a stop or a failure the queue waits for the next message.
     t.thread.status = outcome === 'failed' ? 'failed' : 'idle';
     t.thread.statusReason = outcome === 'failed' ? reason : null;
@@ -339,7 +380,7 @@ export function createThreads(deps: Deps) {
     // Not at an end: its next message waits for a person to continue the tree.
     if (outcome === 'completed' && t.thread.queued > 0 && !t.thread.archived)
       return;
-    deps.onStopped?.(structuredClone(t.thread), outcome, stoppedBy);
+    tell(t, outcome);
   };
 
   // --- events from the agent
@@ -711,7 +752,7 @@ export function createThreads(deps: Deps) {
 
   const remove = async (id: string) => {
     const t = get(id);
-    if (t.busy) deps.onStopped?.(structuredClone(t.thread), 'interrupted');
+    if (t.busy) tell(t, 'interrupted');
     live.delete(id);
     alone.delete(id);
     if (t.stopTimer) clearTimeout(t.stopTimer);
@@ -788,8 +829,7 @@ export function createThreads(deps: Deps) {
     },
     /** Tells parents about threads the last restart interrupted. */
     reportInterrupted: () => {
-      for (const t of interrupted.splice(0))
-        deps.onStopped?.(structuredClone(t.thread), 'failed');
+      for (const t of interrupted.splice(0)) tell(t, 'failed');
     },
     list: () => [...live.values()].map((t) => structuredClone(t.thread)),
     get: (id: string) => structuredClone(get(id).thread),

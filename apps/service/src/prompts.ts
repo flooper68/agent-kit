@@ -5,7 +5,8 @@ import type { ItemContent } from '@agent-kit/protocol';
 export const INSTRUCTIONS = `Agent Kit runs you as a thread. You can start other threads, which are separate agents with their own conversation, and exchange messages with them.
 
 - A thread you start knows nothing about your conversation. Put everything it needs into the message.
-- When a thread you started stops working, you get a message with its last reply, every time. So after starting or messaging threads, end your turn if you have nothing else to do. Do not wait, sleep or read a thread in a loop.
+- When a thread you started or wrote to stops working, you get a message with its last reply, every time. So after starting or messaging threads, end your turn if you have nothing else to do. Do not wait, sleep or read a thread in a loop.
+- Some threads are named agents. When a person mentions an agent by name, that is who they mean: write to it with thread_send.
 - Do not thank a thread or confirm that you got its report. Every message makes it work again. Write only when you need something from it.
 - If threads change files at the same time, give each its own folder, for example a Git worktree.`;
 
@@ -23,10 +24,10 @@ const OUTCOME = {
   failed: 'failed',
 };
 
-/** The message as the agent gets it. `parent` is the reference of the thread that started it. */
+/** The message as the agent gets it. `hears`: the sender gets the final reply by itself. */
 export function toPrompt(
   { from, text }: Extract<ItemContent, { kind: 'user' }>,
-  parent: string | null
+  hears: boolean
 ) {
   switch (from.kind) {
     case 'person':
@@ -34,7 +35,7 @@ export function toPrompt(
     case 'thread':
       return [
         `[Agent Kit] Message from thread "${from.title}" (${from.ref}). ${
-          from.ref === parent
+          hears
             ? 'It gets your final reply by itself, so do not send it one.'
             : 'It does not see your reply. To answer, use thread_send.'
         }`,
