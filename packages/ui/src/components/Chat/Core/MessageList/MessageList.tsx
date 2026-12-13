@@ -6,6 +6,11 @@ export interface MessageListProps {
   children: React.ReactNode;
   /** Callback when scroll position changes (at bottom vs scrolled up) */
   onScrollPositionChange?: (isAtBottom: boolean) => void;
+  /**
+   * Keep the newest content in view until the person scrolls up. A number
+   * does the same, and a new number starts following again.
+   */
+  follow?: boolean | number;
   /** Whether the scroll-to-bottom button should be shown (controlled from parent) */
   showScrollButton?: boolean;
 }
@@ -14,9 +19,14 @@ export interface MessageListProps {
 const SCROLL_BUTTON_THRESHOLD = 100;
 
 export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(
-  ({ children, onScrollPositionChange, showScrollButton = false }, ref) => {
+  (
+    { children, onScrollPositionChange, follow, showScrollButton = false },
+    ref
+  ) => {
     const scrollContainerRef = useRef<HTMLDivElement>(null); // The outer div that scrolls
     const contentRef = useRef<HTMLDivElement>(null);
+    const following = useRef(true);
+    const lastTop = useRef(0);
 
     // Forward ref to the content div (used by useAgentSession for spacer logic)
     const setContentRef = (node: HTMLDivElement | null) => {
@@ -37,6 +47,22 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(
       ]?.scrollIntoView({ behavior: 'smooth' });
     }, []);
 
+    // Follow content that grows, until the person scrolls up
+    useEffect(() => {
+      const container = scrollContainerRef.current;
+      const content = contentRef.current;
+      if (follow === undefined || follow === false) return;
+      if (!container || !content) return;
+      following.current = true;
+      container.scrollTop = container.scrollHeight;
+      const observer = new ResizeObserver(() => {
+        if (following.current) container.scrollTop = container.scrollHeight;
+      });
+      observer.observe(content);
+      observer.observe(container);
+      return () => observer.disconnect();
+    }, [follow]);
+
     // Check if user is at the bottom of the scroll container
     const checkScrollPosition = useCallback(() => {
       const container = scrollContainerRef.current;
@@ -45,6 +71,11 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(
       const { scrollTop, scrollHeight, clientHeight } = container;
       const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
       const atBottom = distanceFromBottom <= SCROLL_BUTTON_THRESHOLD;
+
+      // Growing content also moves away from the bottom; only a move up is the person's.
+      if (distanceFromBottom <= 2) following.current = true;
+      else if (scrollTop < lastTop.current) following.current = false;
+      lastTop.current = scrollTop;
 
       onScrollPositionChange?.(atBottom);
     }, [onScrollPositionChange]);

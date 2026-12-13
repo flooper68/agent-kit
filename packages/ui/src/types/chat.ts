@@ -54,6 +54,8 @@ export interface ToolInvocationPart extends BaseMessagePart {
   approvalDenialReason?: string;
   approvedByUserId?: string;
   approvedAt?: string; // ISO string
+  /** Set when this call runs a helper agent: it is then shown as a card */
+  helper?: { name: string; latestAction?: string };
 }
 
 // Tool result part

@@ -11,9 +11,10 @@ import {
 const log = (line: string) =>
   console.log(`${new Date().toISOString()} ${line}`);
 
-const adapters = [...realAdapters];
-if (process.env.AGENT_KIT_FAKE)
-  adapters.push(createFakeAdapter({ stepMs: 40 }));
+// A scripted agent in place of the real ones, for tests and for working on the app.
+const adapters = process.env.AGENT_KIT_FAKE
+  ? [createFakeAdapter({ stepMs: 40 })]
+  : realAdapters;
 
 const service = await startService({
   home: serviceHome(),

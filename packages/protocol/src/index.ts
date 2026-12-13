@@ -38,6 +38,7 @@ export interface Thread {
   usage: ContextUse | null;
   limit: Limit | null;
   createdAt: number;
+  /** The last activity. Renaming, pinning or reading a thread does not count. */
   updatedAt: number;
   seq: number;
 }

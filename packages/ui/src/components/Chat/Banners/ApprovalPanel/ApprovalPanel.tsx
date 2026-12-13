@@ -2,12 +2,19 @@ import { forwardRef } from 'react';
 import { cn } from '../../../../lib/utils';
 import { Button } from '../../../Button';
 import { Tooltip } from '../../../Tooltip';
+import { formatToolName } from '../../ToolDisplay/tool-display-utils';
 
 export interface ApprovalPanelProps {
   /** Title/message displayed in the panel */
   title?: string;
   /** Full command details to display in a scrollable box */
   commandDetails?: string;
+  /** Name of the tool that asks */
+  tool?: string;
+  /** What the tool was called with, shown in full */
+  input?: Record<string, unknown>;
+  /** Why the agent asks */
+  reason?: string;
   /** Callback when approve button is clicked */
   onApprove: () => void;
   /** Callback when deny button is clicked */
@@ -45,6 +52,9 @@ export const ApprovalPanel = forwardRef<HTMLDivElement, ApprovalPanelProps>(
     {
       title = "Here's my plan:",
       commandDetails,
+      tool,
+      input,
+      reason,
       onApprove,
       onDeny,
       approveLabel = 'Approve',
@@ -88,6 +98,22 @@ export const ApprovalPanel = forwardRef<HTMLDivElement, ApprovalPanelProps>(
             </Button>
           </div>
         </div>
+        {reason && <p className="text-muted-foreground">{reason}</p>}
+        {tool && (
+          <div className="max-h-64 overflow-y-auto rounded bg-muted/50 px-2 py-1.5 space-y-1.5 text-xs">
+            <div className="font-medium">{formatToolName(tool)}</div>
+            {Object.entries(input ?? {}).map(([key, value]) => (
+              <div key={key}>
+                <div className="text-muted-foreground">{key}</div>
+                <pre className="whitespace-pre-wrap break-words font-mono">
+                  {typeof value === 'string'
+                    ? value
+                    : JSON.stringify(value, null, 2)}
+                </pre>
+              </div>
+            ))}
+          </div>
+        )}
         {commandDetails && (
           <Tooltip
             content={

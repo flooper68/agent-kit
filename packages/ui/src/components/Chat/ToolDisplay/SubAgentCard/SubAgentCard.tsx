@@ -269,7 +269,7 @@ const SubAgentCardInner = memo(
           <div className="flex items-center justify-between gap-2 mb-2">
             <div className="flex items-center gap-2 text-sm font-medium">
               <AgentIcon />
-              <span>spawn_agent: {agentName}</span>
+              <span>{agentName}</span>
             </div>
             <span className={cn(statusBadgeVariants({ status }))}>
               <StatusIcon status={status} />

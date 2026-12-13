@@ -1,0 +1,19 @@
+@import '@agent-kit/ui/styles.css';
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+/* The window has no title bar of its own; these strips move it. */
+.drag {
+  -webkit-app-region: drag;
+}
+.drag button,
+.drag a,
+.drag input,
+.drag [role='button'] {
+  -webkit-app-region: no-drag;
+}
