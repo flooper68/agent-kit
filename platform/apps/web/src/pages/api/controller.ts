@@ -5,6 +5,7 @@ import {
   gatewayCall,
   authorize,
   dispatch,
+  dispatchQueuedReview,
   InputError,
 } from '@agent-kit/features';
 
@@ -36,6 +37,8 @@ export const POST: APIRoute = async ({ request }) => {
             JSON.parse(env.CONNECTOR_CONFIG ?? '{}')
           )
         : await dispatch(env.DB, id, data);
+    if (data.action === 'complete' && data.review)
+      await dispatchQueuedReview(env).catch(() => null);
     return Response.json(result);
   } catch (e) {
     if (e instanceof InputError || e instanceof SyntaxError)

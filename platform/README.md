@@ -4,6 +4,8 @@ Production runs at [agent-kit.flooper.me](https://agent-kit.flooper.me). The sit
 
 ## After signing in
 
+[Implement with review](../docs/guides/mac-cloud-review.md) connects a trusted Mac Codex worktree to fresh Cloudflare Claude review threads. Existing browser and controller clients must refresh before using the workflow.
+
 Use the [management CLI](cli/README.md) with `bun run ak login` or create an expiring Agent Kit API key in [Connections](https://agent-kit.flooper.me/connections). Follow the [deployment sequence](../docs/processes/release.md) through migration 0022.
 
 New conversations open in [Chat](compute/README.md#start-with-chat). Ask the agent to create and test a cloud environment, check its receipt and choose **Start thread**. The first chat has no repository. The next thread uses the tested commit. Choose a provider for each thread. Cloud messages run on send.

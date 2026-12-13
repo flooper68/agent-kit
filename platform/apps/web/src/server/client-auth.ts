@@ -30,7 +30,7 @@ export async function oauthClient(token: string) {
     )
       return null;
     const valid = await env.DB.prepare(
-      `SELECT c.id AS consent,c.owner_runs,s.user_id FROM session s JOIN oauth_consent c ON s.user_id=c.user_id JOIN oauth_client a ON a.client_id=c.client_id
+      `SELECT c.id AS consent,c.owner_runs,c.workflow_runs,s.user_id FROM session s JOIN oauth_consent c ON s.user_id=c.user_id JOIN oauth_client a ON a.client_id=c.client_id
     WHERE s.id=? AND s.user_id=? AND s.expires_at>? AND c.client_id=? AND c.created_at<? AND coalesce(a.disabled,0)=0`
     )
       .bind(
@@ -40,7 +40,12 @@ export async function oauthClient(token: string) {
         payload.azp,
         (payload.iat + 1) * 1000
       )
-      .first<{ consent: string; owner_runs: number; user_id: string }>();
+      .first<{
+        consent: string;
+        owner_runs: number;
+        workflow_runs: number;
+        user_id: string;
+      }>();
     if (!valid) return null;
 
     return {
@@ -49,6 +54,10 @@ export async function oauthClient(token: string) {
         consent: valid.consent,
         sessionId: payload.ak_session,
         expiresAt: payload.exp! * 1000,
+        allowWorkflows: Number(
+          valid.workflow_runs > 0 &&
+            valid.workflow_runs < (payload.iat + 1) * 1000
+        ),
         allowRuns: Number(
           valid.owner_runs > 0 && valid.owner_runs < (payload.iat + 1) * 1000
         ),

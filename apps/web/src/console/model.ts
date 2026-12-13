@@ -1,5 +1,32 @@
 import { useEffect, useState } from 'react';
+export type ReviewFlow = {
+  parent: string;
+  phase:
+    | 'implement'
+    | 'queued'
+    | 'review'
+    | 'verify'
+    | 'approved'
+    | 'blocked'
+    | 'cancelled';
+  round: number;
+  limit: number;
+  reviewEnvironment: string;
+  reviewAccount: string;
+  head: string | null;
+  pr: string | null;
+  reason: string | null;
+  rounds: {
+    child: string;
+    round: number;
+    head: string;
+    checks: string;
+    verdict: 'approved' | 'changes_requested' | null;
+    findings: string | null;
+  }[];
+};
 export type Thread = {
+  workflow?: ReviewFlow;
   id: string;
   parent_id: string | null;
   title: string;
@@ -81,6 +108,12 @@ export type Inbox = {
     name: string;
     revision: number;
     profile: string;
+    mac?: {
+      controller: string;
+      repository: string;
+      model: string;
+      effort: string;
+    };
     target: string;
     review: {
       setup?: string;
@@ -116,18 +149,29 @@ export type PaneSpec = {
 };
 export type Layout = { panes: PaneSpec[]; active: number; stack: boolean };
 export const keyFor = (p: PaneSpec) => p.id || p.draft || p.cloud || 'new';
+export const workflowLabels = {
+  implement: 'Implementing',
+  queued: 'Review queued',
+  review: 'In review',
+  verify: 'Verifying',
+  approved: 'Approved',
+  blocked: 'Needs attention',
+  cancelled: 'Cancelled',
+};
 export const status = (t: Thread) =>
-  t.state === 'archived'
-    ? 'Archived'
-    : t.running
-      ? 'Running'
-      : t.state === 'sleeping'
-        ? 'Sleeping'
-        : t.pending
-          ? ['Chat', 'Cloud sandbox'].includes(t.target)
-            ? 'Needs attention'
-            : 'Queued'
-          : 'Open';
+  t.workflow?.parent === t.id && t.state !== 'archived'
+    ? workflowLabels[t.workflow.phase]
+    : t.state === 'archived'
+      ? 'Archived'
+      : t.running
+        ? 'Running'
+        : t.state === 'sleeping'
+          ? 'Sleeping'
+          : t.pending
+            ? ['Chat', 'Cloud sandbox'].includes(t.target)
+              ? 'Needs attention'
+              : 'Queued'
+            : 'Open';
 export const supports = (d: Device, h: string) =>
   h === 'Manual' ||
   d.features.includes(h) ||
@@ -184,6 +228,11 @@ export async function post(data: Record<string, string>) {
 }
 export function useInbox(layout: Layout, enabled: boolean) {
   const [inbox, setInbox] = useState<Inbox>();
+  const observing = inbox?.threads.some(
+    (t) =>
+      t.workflow &&
+      ['implement', 'queued', 'review', 'verify'].includes(t.workflow.phase)
+  );
   const [problem, setProblem] = useState(false);
   const [rev, bump] = useState(0);
   const query = new URLSearchParams({
@@ -195,7 +244,7 @@ export function useInbox(layout: Layout, enabled: boolean) {
     let pending = false;
     const controller = new AbortController();
     const read = async () => {
-      if (pending || document.hidden) return;
+      if (pending || (document.hidden && !observing)) return;
       pending = true;
       try {
         const r = await fetch('/api/chat?' + query, {
@@ -226,6 +275,6 @@ export function useInbox(layout: Layout, enabled: boolean) {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', read);
     };
-  }, [query, rev, enabled]);
+  }, [query, rev, enabled, observing]);
   return { inbox, problem, refresh: () => bump((n) => n + 1) };
 }

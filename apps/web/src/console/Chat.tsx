@@ -1,3 +1,4 @@
+import { Implementation, ReviewProgress } from './ReviewFlow';
 import { go } from './navigation';
 import { Choice } from './Choice';
 import {
@@ -751,7 +752,13 @@ export function Pane(props: Props) {
       ) : (
         <>
           {t && log && <Messages thread={t} {...{ log, inbox, act, choose }} />}
-          {readonly ? (
+          {t?.workflow && !readonly ? (
+            <ReviewProgress
+              t={t}
+              choose={choose}
+              stop={() => void act('cancel-workflow')}
+            />
+          ) : readonly ? (
             <div className="readonly-note">
               <button onClick={() => act('active')}>
                 Reopen archived thread
@@ -815,6 +822,7 @@ function Composer({
   const storage =
     'ak.composer.' + keyFor(spec) + (spec.revision ? '.' + spec.revision : '');
   const [body, edit] = useState(() => sessionStorage.getItem(storage) || '');
+  const [implementation, showImplementation] = useState(false);
   const [advanced, more] = useState(!!spec.advanced || !!spec.revision);
   const [handoff, showHandoff] = useState(false);
   const areaRef = useRef<HTMLFormElement>(null);
@@ -1611,6 +1619,16 @@ function Composer({
     </div>
   );
   if (t) return editor;
+  if (implementation)
+    return (
+      <Implementation
+        inbox={inbox}
+        close={() => showImplementation(false)}
+        send={send}
+        sending={sending}
+        initial={body}
+      />
+    );
   if (blocked && !showChoices)
     return (
       <div className="ak-start">
@@ -1775,6 +1793,16 @@ function Composer({
                 ? 'Start a thread'
                 : 'What should we work on?'}
           </h1>
+          {!parent && (
+            <button
+              type="button"
+              className="setup-suggestion flow-open"
+              onClick={() => showImplementation(true)}
+            >
+              <GitBranch size={16} />
+              Implement with review
+            </button>
+          )}
           {chat && !body && !parent && (
             <button
               className="setup-suggestion"

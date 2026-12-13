@@ -23,6 +23,10 @@ interface Env {
   CHAT_TOOLS: Fetcher;
 }
 type Setup = ReviewConfig & {
+  checkpoint?: string;
+  reviewBase?: string;
+  thread?: string;
+  message?: string;
   providerIdentity?: { id: string; version: number };
   environment: string;
   chat?: boolean;
@@ -107,6 +111,65 @@ export class EnvironmentNetwork extends WorkerEntrypoint<
 
 export class RunGuest extends DurableObject<Env> {
   private ready?: Setup;
+  private active?: string;
+  private saved?: string;
+  private patch?: string;
+  private workspace?: Record<string, string | number | string[]>;
+  private async begin(message: string, checkpoint?: string) {
+    const c = this.ctx.container!;
+    if (this.active && this.active !== message) throw Error('Busy');
+    this.active = message;
+    this.stopped = false;
+    if (await this.ctx.storage.get('closed:' + message))
+      throw Error('Cancelled');
+    if (c.running && (!checkpoint || this.saved !== checkpoint))
+      await c.destroy();
+    this.saved = undefined;
+    this.workspace = undefined;
+    if (!checkpoint) return;
+    const record = await this.ctx.storage.get<{
+      snapshot: ContainerSnapshot;
+      workspace?: Record<string, string | number | string[]>;
+    }>('snapshot:' + checkpoint);
+    if (!record) throw Error('No matching checkpoint');
+    this.workspace = record.workspace;
+    if (!c.running)
+      c.start({
+        containerSnapshot: record.snapshot,
+        enableInternet: false,
+        instance: 'standard-1',
+      });
+    await c.setInactivityTimeout(600000);
+  }
+  private async finish(
+    message: string,
+    result: Record<string, string | number | string[]>
+  ) {
+    if (result.failure || this.stopped || this.active !== message)
+      return result;
+    const c = this.ctx.container!;
+    try {
+      const snapshot = await c.snapshotContainer();
+      if (this.stopped || this.active !== message) throw Error();
+      await this.ctx.storage.put('snapshot:' + message, {
+        snapshot,
+        workspace: this.workspace,
+      });
+      await c.setInactivityTimeout(180000);
+      this.saved = message;
+      return { ...result, checkpoint: message };
+    } catch {
+      return { ...result, failure: 'session' };
+    }
+  }
+  async cleanup(message: string, cancel = false) {
+    if (cancel) await this.ctx.storage.put('closed:' + message, true);
+    if (this.active !== message) return;
+    if (cancel || this.saved !== message) await this.stop();
+    this.active = undefined;
+    this.ready = undefined;
+    this.patch = undefined;
+  }
   private stopped = false;
   private async run(
     phase: 'prepare' | 'review' | 'chat',
@@ -133,16 +196,20 @@ export class RunGuest extends DurableObject<Env> {
       }
     );
     const output = await task.output();
-    if (output.exitCode || output.stdout.byteLength > 65536)
+    if (
+      output.exitCode ||
+      output.stdout.byteLength > (phase === 'prepare' ? 1000000 : 65536)
+    )
       throw Error('Guest failed');
     return JSON.parse(new TextDecoder().decode(output.stdout));
   }
   images() {
     return Object.keys(this.ctx.container!.images);
   }
-  async chat(message: string, prompt: string) {
+  async chat(message: string, prompt: string, thread?: string) {
     const c = this.ctx.container!;
-    const { credentials, environment, ...question } = JSON.parse(prompt);
+    const { credentials, environment, checkpoint, ...question } =
+      JSON.parse(prompt);
     if (
       environment !== 'chat' ||
       credentials?.claude?.environment !== null ||
@@ -150,14 +217,10 @@ export class RunGuest extends DurableObject<Env> {
     )
       throw Error('Chat scope mismatch');
     const token = await readBinding(this.env, 'claude', credentials?.claude);
-    if (
-      !token ||
-      !validProviderValue(token) ||
-      c.running ||
-      !this.env.CHAT_TOOLS
-    )
+    if (!token || !validProviderValue(token) || !this.env.CHAT_TOOLS)
       throw Error('Chat unavailable');
     try {
+      await this.begin(message, checkpoint);
       await c.interceptOutboundHttps(
         'api.anthropic.com',
         this.ctx.exports.ClaudeNetwork
@@ -167,28 +230,37 @@ export class RunGuest extends DurableObject<Env> {
         this.ctx.exports.EnvironmentNetwork({ props: { message } })
       );
       // A stop can race the asynchronous interceptor registration.
-      if ((await this.ctx.storage.get('closed')) || this.stopped)
+      if ((await this.ctx.storage.get('closed:' + message)) || this.stopped)
         throw Error('Chat closed');
-      c.start({
-        image: c.images.runner,
-        instance: 'standard-1',
-        enableInternet: false,
-      });
+      if (!c.running)
+        c.start({
+          image: c.images.runner,
+          instance: 'standard-1',
+          enableInternet: false,
+        });
       await c.setInactivityTimeout(600000);
-      return await this.run(
+      const result = await this.run(
         'chat',
-        { ...chatDefaults, prompt: question },
+        { ...chatDefaults, prompt: question, thread, checkpoint },
         token,
         isApiBinding(credentials.claude.user, credentials.claude.slot)
       );
+      return thread ? await this.finish(message, result) : result;
     } finally {
-      await this.stop();
+      await this.cleanup(message);
     }
   }
   async prepare(config: Setup) {
     const c = this.ctx.container!;
-    if (c.running || !validReview(config)) throw Error('Unavailable');
+    if (!validReview(config) || !config.message) throw Error('Unavailable');
     try {
+      await this.begin(config.message, config.checkpoint);
+      if (config.checkpoint) {
+        if (!this.workspace || this.workspace.sha !== config.ref)
+          throw Error('Commit mismatch');
+        this.ready = config;
+        return this.workspace;
+      }
       const network = this.ctx.exports.ReviewNetwork({
         props: {
           repository: config.repository,
@@ -255,22 +327,34 @@ export class RunGuest extends DurableObject<Env> {
         image,
         packages: config.packages,
         setup: config.setup,
+        reviewBase: config.reviewBase,
       });
+      this.patch = typeof versions.patch === 'string' ? versions.patch : '';
+      delete versions.patch;
+      if (config.reviewBase && !this.patch) return { failure: 'diff' };
+      if (config.reviewBase) versions.reviewBase = config.reviewBase;
       if (versions.failure) {
         await this.stop();
         return versions;
       }
       this.ready = config;
+      this.workspace = versions;
       return versions;
     } catch {
       await this.stop();
       throw Error('Checkout failed');
     }
   }
-  async review(body: string) {
+  async review(body: string, message: string) {
     const setup = this.ready;
     this.ready = undefined;
-    if (!setup || !this.ctx.container?.running) throw Error('No checkout');
+    if (
+      !setup ||
+      setup.message !== message ||
+      this.active !== message ||
+      !this.ctx.container?.running
+    )
+      throw Error('No checkout');
     try {
       const { credentials, environment, ...question } = JSON.parse(body);
       if (
@@ -290,20 +374,26 @@ export class RunGuest extends DurableObject<Env> {
         this.ctx.exports.ClaudeNetwork
       );
       await this.ctx.container.setInactivityTimeout(600000);
-      return await this.run(
+      const result = await this.run(
         'review',
-        { prompt: question, model: setup.model, effort: setup.effort },
+        {
+          prompt: question,
+          model: setup.model,
+          effort: setup.effort,
+          thread: setup.thread,
+          checkpoint: setup.checkpoint,
+          reviewBase: setup.reviewBase,
+          patch: this.patch,
+        },
         token,
         isApiBinding(credentials.claude.user, credentials.claude.slot)
       );
+      return setup.thread && !setup.reviewBase
+        ? await this.finish(message, result)
+        : result;
     } finally {
-      await this.stop();
+      await this.cleanup(message);
     }
-  }
-  async cancel() {
-    this.stopped = true;
-    await this.ctx.storage.put('closed', true);
-    await this.stop();
   }
   async stop() {
     this.stopped = true;
@@ -362,22 +452,30 @@ export default {
         path
       );
     if (route) {
-      const guest = env.GUEST.get(env.GUEST.idFromName('review-' + route[2]));
+      const thread =
+        new URL(request.url).searchParams.get('thread') || undefined;
+      if (thread && !/^[a-f0-9-]{36}$/.test(thread))
+        return new Response(null, { status: 400 });
+      const guest = env.GUEST.get(
+        env.GUEST.idFromName(thread ? 'thread-' + thread : 'review-' + route[2])
+      );
       try {
         if (route[1] === 'cleanup') {
-          await guest.stop();
+          await guest.cleanup(route[2]);
           return new Response(null, { status: 204 });
         }
         if (route[1] === 'stop') {
-          await guest.cancel();
+          await guest.cleanup(route[2], true);
           return new Response(null, { status: 204 });
         }
         if (route[1] === 'chat')
           return Response.json(
-            await guest.chat(route[2], await request.text())
+            await guest.chat(route[2], await request.text(), thread)
           );
         if (route[1] === 'review')
-          return Response.json(await guest.review(await request.text()));
+          return Response.json(
+            await guest.review(await request.text(), route[2])
+          );
         const config = await request.json<Setup>();
         const scope = config.environment;
         if (
@@ -413,13 +511,18 @@ export default {
         if (route[1] === 'ready')
           return Response.json({
             configured: true,
+            continuity: 1,
             chat: !!env.CHAT_TOOLS,
             scoped: true,
           });
         if (!validReview(config)) return new Response(null, { status: 400 });
         if (!(await guest.images()).includes(config.image || 'runner'))
           return Response.json({ failure: 'image' });
-        const workspace = await guest.prepare(config);
+        const workspace = await guest.prepare({
+          ...config,
+          thread,
+          message: route[2],
+        });
         if (workspace.failure)
           return Response.json({ failure: workspace.failure });
         if (route[1] === 'test') await guest.stop();

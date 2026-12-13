@@ -4,6 +4,7 @@ import {
   tick,
   processCheck,
   processReview,
+  dispatchQueuedReview,
   failCheck,
   type JobEnvelope,
 } from '@agent-kit/features';
@@ -28,6 +29,7 @@ export default {
       try {
         if (message.body.kind === 'cloud.review') {
           await processReview(env, message.body.id);
+          await dispatchQueuedReview(env).catch(() => null);
           message.ack();
           continue;
         }
@@ -62,6 +64,7 @@ export default {
     const now = _controller.scheduledTime;
     await expireStale(env.DB, now);
     await tick(env.DB, now);
+    await dispatchQueuedReview(env);
     if (new Date(now).getUTCMinutes() !== 0) return;
     await env.DB.batch([
       env.DB.prepare('DELETE FROM verification WHERE expires_at < ?').bind(now),
