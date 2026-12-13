@@ -1,4 +1,4 @@
-import { nativeTurn } from './session.mjs';
+import { nativeTurn, turnReceipt } from './session.mjs';
 import { createInterface } from 'node:readline/promises';
 import {
   localProvider,
@@ -176,13 +176,7 @@ if (action === 'provider') {
       ...result,
       body: result.body.slice(0, 8000),
     });
-    console.log(
-      JSON.stringify({
-        id: message,
-        state: receipt.state,
-        tokens: result.input + result.output,
-      })
-    );
+    console.log(JSON.stringify(turnReceipt(message, receipt.state, result)));
   }
 } else
   throw new Error(

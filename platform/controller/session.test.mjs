@@ -1,6 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeEvent, nativeArgs } from './session.mjs';
+import { decodeEvent, nativeArgs, turnReceipt } from './session.mjs';
+test('JSON receipt includes token breakdown and preserves the total', () => {
+  const receipt = JSON.parse(
+    JSON.stringify(
+      turnReceipt('message', 'completed', { input: 14, output: 2, cached: 4 })
+    )
+  );
+  assert.deepEqual(receipt, {
+    id: 'message',
+    state: 'completed',
+    tokens: 16,
+    input: 14,
+    output: 2,
+    cached: 4,
+  });
+});
 test('Claude preview excludes reasoning and tracks cache usage', () => {
   const r = { body: '' };
   decodeEvent(

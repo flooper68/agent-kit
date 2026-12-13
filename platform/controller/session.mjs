@@ -11,6 +11,17 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
+export function turnReceipt(id, state, result) {
+  return {
+    id,
+    state,
+    tokens: result.input + result.output,
+    input: result.input,
+    output: result.output,
+    cached: result.cached,
+  };
+}
+
 export function decodeEvent(harness, event, result) {
   if (harness === 'Pi') {
     if (event.type === 'session') result.session = event.id;
