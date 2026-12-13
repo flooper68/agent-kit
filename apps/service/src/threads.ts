@@ -28,7 +28,7 @@ const FLUSH_MS = 2_000;
 const STOP_MS = 10_000;
 const MAX_OUTPUT = 100_000;
 const QUEUE_ORDER = 1e9;
-export const RESTARTED = 'The service restarted during this turn.';
+export const RESTARTED = 'The service restarted while this was running.';
 
 export interface Deps {
   db: Db;
@@ -359,6 +359,7 @@ export function createThreads(deps: Deps) {
     if (outcome === 'failed')
       addItem(t, { kind: 'error', text: reason }, 'done');
     t.busy = false;
+    t.secret.background = t.session?.hasBackgroundWork() ?? false;
     t.lastActive = Date.now();
     reportWorking();
     if (outcome === 'completed') {
@@ -381,6 +382,16 @@ export function createThreads(deps: Deps) {
     if (outcome === 'completed' && t.thread.queued > 0 && !t.thread.archived)
       return;
     tell(t, outcome);
+  };
+
+  /** For work that ended with nobody there to end the turn. */
+  const fail = (t: Live, reason: string) => {
+    addItem(t, { kind: 'error', text: reason }, 'done');
+    t.secret.background = false;
+    t.thread.status = 'failed';
+    t.thread.statusReason = reason;
+    t.thread.unread = !t.thread.parent;
+    save(t);
   };
 
   // --- events from the agent
@@ -519,6 +530,10 @@ export function createThreads(deps: Deps) {
         return;
       case 'closed':
         closeSession(t);
+        if (!t.busy && t.secret.background) {
+          fail(t, 'The agent’s process ended while it ran something.');
+          return tell(t, 'failed');
+        }
         return endTurn(
           t,
           t.stoppedBy ? 'interrupted' : 'failed',
@@ -793,19 +808,17 @@ export function createThreads(deps: Deps) {
   const recover = () => {
     for (const t of live.values()) {
       const { thread } = t;
-      if (thread.status !== 'working' && thread.status !== 'needs_you')
-        continue;
+      const inTurn =
+        thread.status === 'working' ||
+        (thread.status === 'needs_you' && !thread.paused);
+      if (!inTurn && !t.secret.background) continue;
       for (const item of db.itemsIn(thread.id, 'open')) {
         const isText =
           item.content.kind === 'text' || item.content.kind === 'reasoning';
         item.state = isText ? 'done' : 'cancelled';
         saveItem(item);
       }
-      addItem(t, { kind: 'error', text: RESTARTED }, 'done');
-      thread.status = 'failed';
-      thread.statusReason = RESTARTED;
-      thread.unread = !thread.parent;
-      save(t);
+      fail(t, RESTARTED);
       interrupted.push(t);
     }
   };

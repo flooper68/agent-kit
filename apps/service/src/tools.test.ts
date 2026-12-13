@@ -157,15 +157,16 @@ it('stops a thread with everything it started', async () => {
 
 it('tells the parent about children a restart interrupted', async () => {
   const me = await idle();
-  for (const title of ['A', 'B'])
-    await tool(me.id, 'thread_start', { title, message: 'wait 60000' });
+  await tool(me.id, 'thread_start', { title: 'A', message: 'wait 60000' });
+  await tool(me.id, 'thread_start', { title: 'B', message: 'background' });
   await settle();
   await service.close();
   await boot();
   await settle();
   expect(await reports(me.id)).toEqual([
-    'A failed: The service restarted during this turn.',
-    'B failed: The service restarted during this turn.',
+    expect.stringMatching(/^B completed/),
+    'A failed: The service restarted while this was running.',
+    'B failed: The service restarted while this was running.',
   ]);
 });
 
