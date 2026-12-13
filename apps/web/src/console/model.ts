@@ -15,6 +15,7 @@ export type Thread = {
   spent: number;
   budget: number;
   checkout_sha: string | null;
+  account: string | null;
   environment_id: string | null;
   controller: string | null;
 };
@@ -65,6 +66,12 @@ export type Transcript = {
 };
 export type Inbox = {
   owner: string;
+  credentials: {
+    provider: 'claude' | 'github';
+    alias: string;
+    expires_at: number;
+    status: string;
+  }[];
   threads: Thread[];
   devices: Device[];
   logs: Record<string, Transcript>;
@@ -83,6 +90,7 @@ export type Inbox = {
       model: string;
       effort: string;
       privateRepo: boolean;
+      githubProfile?: string;
     } | null;
     revoked: number | null;
   }[];

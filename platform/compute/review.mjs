@@ -76,6 +76,7 @@ function review() {
   const chat = process.argv[2] === 'chat';
   const chatTools = [
     'list_environments',
+    'list_credentials',
     'create_environment',
     'test_environment',
   ].map((name) => 'mcp__agentkit__' + name);

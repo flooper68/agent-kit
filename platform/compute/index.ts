@@ -1,3 +1,8 @@
+import { inventory, readBinding } from './credentials';
+import type {
+  References,
+  SecretRef,
+} from '../packages/features/src/credential-ref';
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import {
   chatDefaults,
@@ -13,27 +18,17 @@ declare global {
   }
 }
 interface Env {
-  CLAUDE_CODE_OAUTH_TOKEN?: string;
-  [key: `CLAUDE_CODE_OAUTH_TOKEN_${string}`]: string | undefined;
-  GITHUB_READ_TOKEN?: string;
-
   GUEST: DurableObjectNamespace<RunGuest>;
   CHAT_TOOLS: Fetcher;
 }
-type Setup = ReviewConfig & { profile: string };
-function credential(env: Env, profile: string) {
-  if (!/^[a-z][a-z0-9_]{0,30}$/.test(profile)) return;
-  return profile === 'default'
-    ? env.CLAUDE_CODE_OAUTH_TOKEN
-    : env[`CLAUDE_CODE_OAUTH_TOKEN_${profile.toUpperCase()}`];
-}
+type Setup = ReviewConfig & { credentials: References };
 
 // Only Git's read protocol for the selected repository can receive GitHub auth.
 export class ReviewNetwork extends WorkerEntrypoint<
   Env,
-  { repository: string; privateRepo: boolean }
+  { repository: string; privateRepo: boolean; github: SecretRef | null }
 > {
-  fetch(request: Request) {
+  async fetch(request: Request) {
     const url = new URL(request.url);
 
     const root = '/' + this.ctx.props.repository + '.git/';
@@ -50,11 +45,15 @@ export class ReviewNetwork extends WorkerEntrypoint<
     )
       return new Response(null, { status: 403 });
     const headers = new Headers(request.headers);
-    if (this.ctx.props.privateRepo && this.env.GITHUB_READ_TOKEN)
-      headers.set(
-        'Authorization',
-        'Basic ' + btoa('x-access-token:' + this.env.GITHUB_READ_TOKEN)
+    if (this.ctx.props.privateRepo) {
+      const token = await readBinding(
+        this.env,
+        'github',
+        this.ctx.props.github
       );
+      if (!token) return new Response(null, { status: 403 });
+      headers.set('Authorization', 'Basic ' + btoa('x-access-token:' + token));
+    }
     return fetch(request, { headers, redirect: 'manual' });
   }
 }
@@ -131,7 +130,8 @@ export class RunGuest extends DurableObject<Env> {
   }
   async chat(message: string, prompt: string) {
     const c = this.ctx.container!;
-    const token = credential(this.env, chatDefaults.profile);
+    const { credentials, ...question } = JSON.parse(prompt);
+    const token = await readBinding(this.env, 'claude', credentials?.claude);
     if (!token || c.running || !this.env.CHAT_TOOLS)
       throw Error('Chat unavailable');
     try {
@@ -154,7 +154,7 @@ export class RunGuest extends DurableObject<Env> {
       await c.setInactivityTimeout(600000);
       return await this.run(
         'chat',
-        { ...chatDefaults, prompt: JSON.parse(prompt) },
+        { ...chatDefaults, prompt: question },
         token
       );
     } finally {
@@ -169,6 +169,7 @@ export class RunGuest extends DurableObject<Env> {
         props: {
           repository: config.repository,
           privateRepo: config.privateRepo,
+          github: config.credentials?.github ?? null,
         },
       });
       await c.interceptOutboundHttps('github.com', network);
@@ -247,7 +248,18 @@ export class RunGuest extends DurableObject<Env> {
     this.ready = undefined;
     if (!setup || !this.ctx.container?.running) throw Error('No checkout');
     try {
-      const token = credential(this.env, setup.profile);
+      const { credentials, ...question } = JSON.parse(body);
+      if (
+        !credentials?.claude ||
+        credentials.claude.id !== setup.credentials.claude?.id ||
+        credentials.claude.version !== setup.credentials.claude?.version
+      )
+        throw Error('Credential changed');
+      const token = await readBinding(
+        this.env,
+        'claude',
+        setup.credentials.claude
+      );
       if (!token) throw Error('No profile');
       await this.ctx.container.interceptOutboundHttps(
         'api.anthropic.com',
@@ -256,7 +268,7 @@ export class RunGuest extends DurableObject<Env> {
       await this.ctx.container.setInactivityTimeout(600000);
       return await this.run(
         'review',
-        { prompt: JSON.parse(body), model: setup.model, effort: setup.effort },
+        { prompt: question, model: setup.model, effort: setup.effort },
         token
       );
     } finally {
@@ -308,12 +320,16 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (request.method !== 'POST') return new Response(null, { status: 405 });
+    if (path === '/credentials') {
+      const { user } = await request.json<{ user: string }>();
+      if (!user || typeof user !== 'string' || user.length > 128)
+        return new Response(null, { status: 400 });
+      return Response.json({ bindings: inventory(env, user) });
+    }
     if (path === '/images') {
       const guest = env.GUEST.get(env.GUEST.idFromName('image-catalogue'));
       return Response.json({
         images: await guest.images(),
-        githubRead: !!env.GITHUB_READ_TOKEN,
-        defaultSubscription: !!env.CLAUDE_CODE_OAUTH_TOKEN,
       });
     }
     const route =
@@ -338,13 +354,24 @@ export default {
         if (route[1] === 'review')
           return Response.json(await guest.review(await request.text()));
         const config = await request.json<Setup>();
-        const configured = !!credential(env, config.profile);
+        const configured = !!(await readBinding(
+          env,
+          'claude',
+          config.credentials?.claude
+        ));
         if (!configured && route[1] !== 'test')
           return Response.json({ failure: 'profile' });
-        if (config.privateRepo && !env.GITHUB_READ_TOKEN)
+        if (
+          config.privateRepo &&
+          !(await readBinding(env, 'github', config.credentials?.github))
+        )
           return Response.json({ failure: 'github' });
         if (route[1] === 'ready')
-          return Response.json({ configured, chat: !!env.CHAT_TOOLS });
+          return Response.json({
+            configured,
+            chat: !!env.CHAT_TOOLS,
+            scoped: true,
+          });
         if (!validReview(config)) return new Response(null, { status: 400 });
         if (!(await guest.images()).includes(config.image || 'runner'))
           return Response.json({ failure: 'image' });

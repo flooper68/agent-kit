@@ -44,6 +44,7 @@ for (const page of [
   'roles',
   'limits',
   'connections',
+  'credentials',
   'environments',
 ]) {
   const response = await check('/' + page, 302);
