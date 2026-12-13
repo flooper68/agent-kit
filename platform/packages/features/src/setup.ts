@@ -5,10 +5,16 @@ import type { ReviewConfig } from './review-config';
 
 export type SetupCaller =
   | { message: string; controller: string }
-  | { apiKeyId: string; user: string; allowRuns?: number }
+  | {
+      apiKeyId: string;
+      user: string;
+      allowWorkflows?: number;
+      allowRuns?: number;
+    }
   | {
       consent: string;
       user: string;
+      allowWorkflows?: number;
       allowRuns?: number;
       sessionId: string;
       expiresAt: number;

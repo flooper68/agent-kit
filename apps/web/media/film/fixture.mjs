@@ -1,6 +1,7 @@
 // Standalone local Worker for filming. Never bound by a deployment config.
 export default {
   async fetch(request, env) {
+    const saved = new URL(request.url).pathname.split('/')[2];
     const action = new URL(request.url).pathname.split('/')[1];
     if (action === 'stop' || action === 'cleanup')
       return new Response(null, { status: 204 });
@@ -18,7 +19,12 @@ export default {
         ],
       });
     if (action === 'ready')
-      return Response.json({ configured: true, chat: true, scoped: true });
+      return Response.json({
+        configured: true,
+        chat: true,
+        scoped: true,
+        continuity: 1,
+      });
     if (action === 'images')
       return Response.json({
         images: ['runner'],
@@ -58,6 +64,7 @@ export default {
       }
       return Response.json({
         body,
+        checkpoint: saved,
         input: 300,
         output: 60,
         cached: 0,
@@ -65,11 +72,21 @@ export default {
       });
     }
     if (action === 'review') {
-      const { previous } = await request.json();
+      const { checkpoint, question } = await request.json();
+      const head = question?.match(/to ([0-9a-f]{40})\./)?.[1];
       return Response.json({
-        body: previous.length
-          ? '**Simulated follow-up**\n\nThe thread keeps its original commit. Start a new thread to review a newer revision.'
-          : '**Simulated review · Thread cancellation**\n\nA late answer must never appear after **Stop**. In `controller.ts`, completion checks the stop request before saving a reply.\n\n**Regression test**\n\nRequest a stop, then deliver a late completion. Verify that no reply is published and the mission stays on its current step.',
+        checkpoint: saved,
+        body: head
+          ? JSON.stringify({
+              head,
+              verdict: head.startsWith('1') ? 'changes_requested' : 'approved',
+              findings: head.startsWith('1')
+                ? 'Cover empty input.'
+                : 'Checks pass.',
+            })
+          : checkpoint
+            ? '**Simulated follow-up**\n\nThe thread keeps its original commit. Start a new thread to review a newer revision.'
+            : '**Simulated review · Thread cancellation**\n\nA late answer must never appear after **Stop**. In `controller.ts`, completion checks the stop request before saving a reply.\n\n**Regression test**\n\nRequest a stop, then deliver a late completion. Verify that no reply is published and the mission stays on its current step.',
         input: 1850,
         output: 135,
         cached: 540,
@@ -93,7 +110,10 @@ export default {
         bun: '1.3.14',
         ffmpeg: '5.1.9',
         setup: config.setup ? 'passed' : undefined,
-        sha: '0403841ec0348a4790d75326ff9ca0b6deef1b05',
+        reviewBase: config.reviewBase,
+        sha: config.reviewBase
+          ? config.ref
+          : '0403841ec0348a4790d75326ff9ca0b6deef1b05',
         node: 'v24.24.0',
         pnpm: '10.32.1',
         git: 'git version 2.39.5',

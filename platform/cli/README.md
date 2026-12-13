@@ -44,6 +44,10 @@ ak threads read '{"thread":"THREAD_UUID"}'
 
 Replace the example IDs with the returned IDs. Sending starts the model turn automatically. Omit `environment` to start plain Chat. Messages from the CLI keep their client identity and cannot acquire owner-only Chat tools.
 
+## Implementation workflows
+
+Use [the workflow guide](../../docs/guides/mac-cloud-review.md) for trusted workspace registration and the `ak workflows` commands. New OAuth consent discloses local execution. The `workflows` permission explicitly permits API-key launches including model spend, checks and draft PR creation.
+
 ## Command reference
 
 | Command                                                          | Action                                                               |

@@ -1,34 +1,44 @@
 import { nativeTurn } from './session.mjs';
 import { createInterface } from 'node:readline/promises';
-import { readFileSync } from 'node:fs';
-import { join, isAbsolute } from 'node:path';
+import {
+  localProvider,
+  registerLocal,
+  localWorkspace,
+  runImplementation,
+} from './workspace.mjs';
 import { call, dir, origin, test, publicKey, device } from './device.mjs';
 const [action, message] = process.argv.slice(2);
-function profileFor(job) {
-  if (!job.profile || job.profile === 'default') return {};
-  const profiles = JSON.parse(readFileSync(join(dir, 'profiles.json'), 'utf8'));
-  const selected = Object.hasOwn(profiles, job.profile)
-    ? profiles[job.profile]
-    : null;
-  const path =
-    job.harness === 'Claude Code'
-      ? selected?.claudeConfigDir
-      : selected?.codexHome;
-  if (!path || !isAbsolute(path))
-    throw new Error('Named sign-in is unavailable. No fallback.');
-  return selected;
-}
-if (action === 'watch') {
+const list = () => call({ action: 'list', workflowVersion: 1 });
+if (action === 'provider') {
+  localProvider(dir, message, process.argv[4], process.argv[5]);
+} else if (action === 'workspace') {
+  console.log(
+    JSON.stringify(await registerLocal(dir, call, process.argv.slice(3)))
+  );
+} else if (action === 'watch') {
+  const only = process.argv.includes('--workflows-only');
+  const match = process.argv.indexOf('--thread');
+  const target = match >= 0 ? process.argv[match + 1] : null;
+  if (match >= 0 && !target) throw Error('Provide a thread ID');
   if (!process.stdin.isTTY) throw new Error('Foreground terminal required');
   const { spawnSync } = await import('node:child_process');
   const { fileURLToPath } = await import('node:url');
   const displayed = new Set();
   console.log(
-    'Watching assigned work. Ctrl+C to stop. No turn starts without a local confirmation.'
+    'Watching assigned work. Trusted review workflows start automatically. Ctrl+C to stop.'
   );
   while (true) {
-    const { jobs } = await call({ action: 'list' });
+    const { jobs } = await list();
     for (const job of jobs) {
+      if ((only && !job.workflow) || (target && target !== job.thread_id))
+        continue;
+      if (job.workflow) {
+        try {
+          localWorkspace(dir, job);
+        } catch {
+          continue;
+        }
+      }
       if (displayed.has(job.id)) continue;
       displayed.add(job.id);
       if (!/^[a-f0-9-]{32,36}$/i.test(job.id)) continue;
@@ -52,7 +62,7 @@ if (action === 'watch') {
     JSON.stringify({ device, publicKey, approval: origin + '/machines' })
   );
 } else if (action === 'list' || action === 'run') {
-  const { jobs } = await call({ action: 'list' });
+  const { jobs } = await list();
   if (action === 'list') {
     console.log(
       JSON.stringify(
@@ -69,7 +79,14 @@ if (action === 'watch') {
   } else {
     const candidate = jobs.find((j) => j.id === message);
     if (!candidate) throw new Error('Message unavailable');
-    console.error(JSON.stringify(candidate, null, 2));
+    if (!candidate.workflow) console.error(JSON.stringify(candidate, null, 2));
+    else
+      console.error(
+        'Assigned workflow',
+        candidate.thread_id,
+        candidate.workflow.phase,
+        candidate.workflow.round
+      );
     if (candidate.chat_tools)
       console.error(
         'This Chat turn can create cloud environments and run up to three isolated setup tests, using Cloudflare compute.'
@@ -88,7 +105,8 @@ if (action === 'watch') {
       );
     }
     const testAck = test && manual && process.argv[4] === '--approve-local-ack';
-    if (!testAck) {
+    if (candidate.workflow) localWorkspace(dir, candidate);
+    if (!testAck && !candidate.workflow) {
       if (!process.stdin.isTTY)
         throw new Error('A foreground terminal is required');
       const prompt = createInterface({
@@ -104,10 +122,16 @@ if (action === 'watch') {
       if (accepted !== (manual ? 'ACK' : 'RUN'))
         throw new Error('Cancelled before claiming');
     }
-    const { job } = await call({ action: 'claim', message });
+    const { job } = await call({
+      action: 'claim',
+      message,
+      workflowVersion: 1,
+      environment: candidate.workflow?.environment,
+    });
     let result;
     try {
       if (
+        JSON.stringify(job.workflow) !== JSON.stringify(candidate.workflow) ||
         job.body !== candidate.body ||
         job.harness !== candidate.harness ||
         job.profile !== candidate.profile ||
@@ -119,29 +143,31 @@ if (action === 'watch') {
         job.thread_id !== candidate.thread_id
       )
         throw new Error('Job changed');
-      result = manual
-        ? {
-            body: 'Acknowledged by the paired controller.',
-            input: 0,
-            output: 0,
-            cached: 0,
-          }
-        : await nativeTurn({
-            dir,
-            job,
-            profile: profileFor(job),
-            progress: async (sequence, body) => {
-              const receipt = await call({
-                action: 'progress',
-                message,
-                sequence,
-                body,
-              });
-              return receipt.state === 'claimed' && !receipt.stop;
-            },
-          });
+      const progress = async (sequence, body) => {
+        const receipt = await call({
+          action: 'progress',
+          message,
+          sequence,
+          body,
+        });
+        return receipt.state === 'claimed' && !receipt.stop;
+      };
+      result = job.workflow
+        ? await runImplementation(dir, job, progress)
+        : manual
+          ? {
+              body: 'Acknowledged by the paired controller.',
+              input: 0,
+              output: 0,
+              cached: 0,
+            }
+          : await nativeTurn({
+              dir,
+              job,
+              progress,
+            });
     } catch (error) {
-      await call({ action: 'fail', message });
+      await call({ action: 'fail', message, reason: error.reason });
       throw error;
     }
     const receipt = await call({
@@ -158,4 +184,7 @@ if (action === 'watch') {
       })
     );
   }
-} else throw new Error('Expected init, list or run <message-id>');
+} else
+  throw new Error(
+    'Expected init, probe, workspace, provider, list, watch or run <message-id>'
+  );
