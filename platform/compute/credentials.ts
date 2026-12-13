@@ -1,5 +1,6 @@
 import {
   allowedBinding,
+  isApiBinding,
   type Provider,
   type SecretRef,
 } from '../packages/features/src/credential-ref';
@@ -20,6 +21,29 @@ export function validProviderValue(value: string) {
     !/^(?:CLAUDE_CODE_OAUTH_TOKEN=|ANTHROPIC_API_KEY=)/i.test(value) &&
     value.length > 0
   );
+}
+
+// Terminal copies can wrap one long subscription value across display lines.
+// Only join a single, complete token-shaped value. Do not search surrounding
+// prose, parse shell commands, or transform GitHub credentials or API keys.
+export function subscriptionValue(raw: string) {
+  const value = raw.trim();
+  if (validProviderValue(value)) return value;
+  // Some terminal paste modes replace a soft line break with horizontal spacing.
+  const pieces = value.split(/[ \t]*\r?\n[ \t]*|[ \t]+/);
+  if (
+    pieces.length !== 2 ||
+    !pieces[0]?.startsWith('sk-ant-oat') ||
+    pieces.some((part) => !part || !/^[-A-Za-z0-9_]+$/.test(part))
+  )
+    return value;
+  const joined = pieces.join('');
+  if (
+    !/^sk-ant-oat[0-9]+-[A-Za-z0-9_-]+$/.test(joined) ||
+    joined.indexOf('sk-ant-', 1) !== -1
+  )
+    return value;
+  return joined;
 }
 
 export async function readBinding(
@@ -43,7 +67,11 @@ export async function readBinding(
         ? binding
         : await (binding as SecretsStoreSecret).get();
     if (typeof value === 'string' && value.trim() && ref.expires > Date.now())
-      return provider === 'claude' ? value.trim() : value;
+      return provider === 'github'
+        ? value
+        : isApiBinding(ref.user, ref.slot)
+          ? value.trim()
+          : subscriptionValue(value);
   } catch {
     // A missing or deleted secret must never select another account.
   }
