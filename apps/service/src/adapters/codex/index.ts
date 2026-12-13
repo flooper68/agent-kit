@@ -269,6 +269,7 @@ async function open(
             tool: 'Bash',
             input: { command: plainCommand(p.command ?? '') },
             reason: p.reason ?? undefined,
+            callId: p.itemId,
           },
           decision
         );
@@ -283,6 +284,7 @@ async function open(
             tool: 'Edit',
             input: changes.get(p.itemId) ?? {},
             reason: p.reason ?? undefined,
+            callId: p.itemId,
           },
           decision
         );

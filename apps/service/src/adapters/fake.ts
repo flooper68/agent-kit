@@ -95,6 +95,7 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
                 title: 'Run a command',
                 tool: 'Bash',
                 input,
+                callId,
               });
               if (!live()) return;
               if (reply.kind === 'approval' && !reply.approved)

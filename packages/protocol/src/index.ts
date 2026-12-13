@@ -1,7 +1,7 @@
 // Types shared by the service and the app. Nothing here runs except two constants.
 
 /** The service and the app compare this number when they connect. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** WebSocket subprotocol. The token travels as a second one, `token.<token>`. */
 export const WS_PROTOCOL = 'agent-kit';
@@ -37,6 +37,8 @@ export interface Thread {
   queued: number;
   /** Set on the top thread when too many turns ran in its tree without a person. */
   paused: boolean;
+  /** When the running turn began. */
+  startedAt: number | null;
   usage: ContextUse | null;
   limit: Limit | null;
   createdAt: number;
@@ -110,9 +112,18 @@ export type ItemContent =
       tool: string;
       input: Record<string, unknown>;
       reason?: string;
+      /** The tool call that waits for the answer. */
+      callId?: string;
       answer?: RequestAnswer;
     }
   | { kind: 'question'; questions: Question[]; answer?: RequestAnswer }
+  /** One per turn, where it begins. Open while it runs. */
+  | {
+      kind: 'turn';
+      model: string | null;
+      endedAt?: number;
+      outcome?: Outcome;
+    }
   | { kind: 'notice'; text: string }
   | { kind: 'error'; text: string };
 
