@@ -461,6 +461,11 @@ export async function agentSetup(
         : null
     )
     .catch(() => null);
+  if (ready?.failure === 'credential_format')
+    return next(
+      'invalid_format',
+      'The Cloudflare binding must contain only the raw credential on one line. Remove quotes, line breaks and variable names.'
+    );
   if (
     !ready?.configured ||
     !ready.scoped ||

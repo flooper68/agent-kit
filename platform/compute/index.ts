@@ -1,5 +1,5 @@
 import { isApiBinding } from '../packages/features/src/credential-ref';
-import { inventory, readBinding } from './credentials';
+import { inventory, readBinding, validProviderValue } from './credentials';
 import type {
   References,
   SecretRef,
@@ -150,7 +150,12 @@ export class RunGuest extends DurableObject<Env> {
     )
       throw Error('Chat scope mismatch');
     const token = await readBinding(this.env, 'claude', credentials?.claude);
-    if (!token || c.running || !this.env.CHAT_TOOLS)
+    if (
+      !token ||
+      !validProviderValue(token) ||
+      c.running ||
+      !this.env.CHAT_TOOLS
+    )
       throw Error('Chat unavailable');
     try {
       await c.interceptOutboundHttps(
@@ -279,7 +284,7 @@ export class RunGuest extends DurableObject<Env> {
       )
         throw Error('Credential changed');
       const token = await readBinding(this.env, 'claude', credentials.claude);
-      if (!token) throw Error('No profile');
+      if (!token || !validProviderValue(token)) throw Error('No profile');
       await this.ctx.container.interceptOutboundHttps(
         'api.anthropic.com',
         this.ctx.exports.ClaudeNetwork
@@ -390,13 +395,16 @@ export default {
           (!config.privateRepo && config.credentials?.github)
         )
           return new Response(null, { status: 403 });
-        const configured = !!(await readBinding(
-          env,
-          'claude',
-          config.credentials?.claude
-        ));
-        if (!configured && route[1] === 'ready')
-          return Response.json({ failure: 'profile' });
+        if (route[1] === 'ready') {
+          const value = await readBinding(
+            env,
+            'claude',
+            config.credentials?.claude
+          );
+          if (!value) return Response.json({ failure: 'profile' });
+          if (!validProviderValue(value))
+            return Response.json({ failure: 'credential_format' });
+        }
         if (
           config.privateRepo &&
           !(await readBinding(env, 'github', config.credentials?.github))
@@ -404,7 +412,7 @@ export default {
           return Response.json({ failure: 'github' });
         if (route[1] === 'ready')
           return Response.json({
-            configured,
+            configured: true,
             chat: !!env.CHAT_TOOLS,
             scoped: true,
           });
