@@ -7,8 +7,13 @@
     "apps/*"
   ],
   "scripts": {
+    "film:serve": "node apps/web/media/film/simulator.mjs",
+    "film:rehearse": "playwright test -c apps/web/media/film/playwright.config.ts",
+    "film:record": "E2E_RECORD=1 bun run film:rehearse",
+    "film:render": "node --import ./apps/web/media/film/resolve-typescript.mjs apps/web/media/film/render-film.ts",
+    "film:test": "tsc -p apps/web/media/film && bun run --cwd apps/web vitest run --config media/film/vitest.config.ts",
     "check:docs": "node platform/scripts/check-docs.mjs",
-    "verify": "bun run check:docs && node --test platform/scripts/release.test.mjs platform/controller/session.test.mjs && bun run --cwd platform test && bun run --cwd platform typecheck && bun run typecheck:web",
+    "verify": "bun run check:docs && bun run film:test && node --test platform/scripts/release.test.mjs platform/controller/session.test.mjs && bun run --cwd platform test && bun run --cwd platform typecheck && bun run typecheck:web",
     "check": "bun run lint && bun run format:check && bun run typecheck && bun run build",
     "dev": "bun run --filter '@agent-kit/server' --filter '@agent-kit/web' dev",
     "dev:server": "bun run --cwd apps/server dev",

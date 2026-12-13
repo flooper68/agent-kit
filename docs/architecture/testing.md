@@ -15,6 +15,6 @@ Run commands from the repository root with Node 24 and Bun 1.3. Install both loc
 
 Run `bun run --cwd packages/sessions test` for offline session storage tests. The Haiku integration test is skipped by default. Only for a separately approved live run, set `AK_APPROVE_LIVE_HAIKU=1` for that single command.
 
-Run `bun run verify` for the shared offline checks before integration. It includes docs, release tests, controller tests, platform tests and both platform and React typechecks. The build, browser, remote and subscription checks are separate. Report failures and skipped coverage explicitly.
+Run `bun run verify` for the shared offline checks before integration. It includes docs, film type and timeline checks, release tests, controller tests, platform tests and both platform and React typechecks. The build, browser, remote and subscription checks are separate. Report failures and skipped coverage explicitly.
 
 Use synthetic data and local bindings for tests. Keep screenshots, logs and recordings in ignored scratch space. Label evidence as simulated, real local, hosted or live provider and state exactly which parts ran. A successful dry run establishes packaging only.
