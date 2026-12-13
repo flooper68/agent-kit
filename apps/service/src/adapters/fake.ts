@@ -1,0 +1,261 @@
+import type { AgentInfo, RequestAnswer } from '@agent-kit/protocol';
+import type { AgentAdapter, AgentEvent, SessionConfig } from './types.ts';
+
+// A scripted agent for tests and for looking at the app without a model. Each
+// line of a message is one step; a line it does not know is repeated back.
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const fakeInfo: AgentInfo = {
+  kind: 'fake',
+  name: 'Fake',
+  installed: true,
+  signedIn: true,
+  version: '1.0.0',
+  plan: null,
+  problem: null,
+  models: [
+    { id: 'small', name: 'Small', efforts: ['low', 'high'] },
+    { id: 'large', name: 'Large', efforts: [] },
+  ],
+  permissions: ['ask', 'edits', 'auto', 'full'],
+  commands: [
+    { name: 'compact', description: 'Shorten the conversation' },
+    { name: 'clear', description: 'Start the conversation again' },
+    { name: 'greet', description: 'Say hello', argumentHint: '[name]' },
+  ],
+};
+
+export function createFakeAdapter(options: { stepMs?: number } = {}) {
+  const stepMs = options.stepMs ?? 0;
+  const opened: SessionConfig[] = [];
+  let count = 0;
+
+  const adapter: AgentAdapter & { opened: SessionConfig[] } = {
+    kind: 'fake',
+    opened,
+    probe: async () => fakeInfo,
+    async open(config, emit) {
+      opened.push(config);
+      if (config.model === 'broken')
+        throw new Error('The fake agent could not start.');
+      let turn = 0;
+      let closed = false;
+      const steered: string[] = [];
+      const waiting = new Map<string, (answer: RequestAnswer) => void>();
+      const id = (kind: string) => `${kind}-${++count}`;
+      if (!config.sessionId) emit({ type: 'session', sessionId: id('fake') });
+      emit({ type: 'commands', commands: fakeInfo.commands });
+
+      const say = async (text: string, live: () => boolean) => {
+        const textId = id('text');
+        for (const word of text.split(/(?<= )/)) {
+          if (!live()) return;
+          emit({ type: 'text_delta', id: textId, text: word });
+          await sleep(stepMs);
+        }
+        if (live()) emit({ type: 'text_ended', id: textId, kind: 'text' });
+      };
+      const ask = (
+        content: Extract<AgentEvent, { type: 'request' }>['content']
+      ) =>
+        new Promise<RequestAnswer>((resolve) => {
+          const requestId = id('request');
+          waiting.set(requestId, resolve);
+          emit({ type: 'request', requestId, content });
+        });
+
+      const step = async (line: string, live: () => boolean) => {
+        const [word, ...rest] = line.split(' ');
+        const text = rest.join(' ');
+        switch (word) {
+          case 'wait':
+            return sleep(Number(text));
+          case 'think': {
+            const textId = id('reasoning');
+            emit({ type: 'reasoning_delta', id: textId, text });
+            await sleep(stepMs);
+            return emit({
+              type: 'text_ended',
+              id: textId,
+              kind: 'reasoning',
+            });
+          }
+          case 'run': {
+            const callId = id('call');
+            const input = { command: text };
+            emit({ type: 'tool_started', callId, name: 'Bash', input });
+            if (config.permission === 'ask') {
+              const reply = await ask({
+                kind: 'approval',
+                title: 'Run a command',
+                tool: 'Bash',
+                input,
+              });
+              if (!live()) return;
+              if (reply.kind === 'approval' && !reply.approved)
+                return emit({
+                  type: 'tool_ended',
+                  callId,
+                  isError: true,
+                  output: 'Declined.',
+                });
+            }
+            await sleep(stepMs);
+            return emit({
+              type: 'tool_ended',
+              callId,
+              isError: false,
+              output: `ran ${text}`,
+            });
+          }
+          case 'ask': {
+            const reply = await ask({
+              kind: 'question',
+              questions: [
+                {
+                  question: text,
+                  header: 'Choice',
+                  options: [
+                    { label: 'Tea', description: 'Hot' },
+                    { label: 'Water', description: 'Cold' },
+                  ],
+                  multiSelect: false,
+                },
+              ],
+            });
+            if (live() && reply.kind === 'question')
+              await say(
+                `You chose ${Object.values(reply.answers).join()}.`,
+                live
+              );
+            return;
+          }
+          case 'helper': {
+            const callId = id('call');
+            const inner = id('call');
+            emit({
+              type: 'tool_started',
+              callId,
+              name: 'Agent',
+              input: { description: text },
+            });
+            emit({
+              type: 'tool_started',
+              callId: inner,
+              name: 'Read',
+              input: { file_path: 'notes.md' },
+              parentCall: callId,
+            });
+            await sleep(stepMs);
+            emit({ type: 'tool_ended', callId: inner, isError: false });
+            emit({
+              type: 'text_ended',
+              id: id('text'),
+              kind: 'text',
+              text: 'Helper result.',
+              parentCall: callId,
+            });
+            return emit({
+              type: 'tool_ended',
+              callId,
+              isError: false,
+              output: 'Helper result.',
+            });
+          }
+          case 'call': {
+            const [name, ...json] = rest;
+            const response = await fetch(config.tools!.url, {
+              method: 'POST',
+              headers: {
+                authorization: `Bearer ${config.tools!.token}`,
+                'content-type': 'application/json',
+                accept: 'application/json, text/event-stream',
+              },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'tools/call',
+                params: { name, arguments: JSON.parse(json.join(' ')) },
+              }),
+            });
+            return say(await response.text(), live);
+          }
+          case 'limit':
+            emit({
+              type: 'limit',
+              limit: {
+                text: 'You have used up your limit.',
+                resetsAt: Date.now() + 3_600_000,
+              },
+            });
+            throw new Error('You have used up your limit.');
+          case 'fail':
+            throw new Error(text || 'The fake agent failed.');
+          case 'crash':
+            closed = true;
+            return emit({ type: 'closed', error: 'The fake agent crashed.' });
+          case '/compact':
+            emit({ type: 'notice', text: 'Conversation compacted' });
+            return emit({
+              type: 'usage',
+              usage: { used: 2_000, total: 100_000 },
+            });
+          case '/clear':
+            emit({ type: 'session', sessionId: id('fake') });
+            return emit({ type: 'notice', text: 'Conversation cleared' });
+          default:
+            return say(line, live);
+        }
+      };
+
+      return {
+        async send(input, how) {
+          if (how === 'steer') {
+            steered.push(input.text);
+            return;
+          }
+          const mine = ++turn;
+          const live = () => !closed && turn === mine;
+          void (async () => {
+            try {
+              if (input.images.length)
+                await say(`I see ${input.images.length} image(s).`, live);
+              for (const line of input.text.split('\n')) {
+                if (!live()) return;
+                await step(line, live);
+                for (const text of steered.splice(0))
+                  await say(`Steered: ${text}`, live);
+              }
+              if (!live()) return;
+              emit({ type: 'usage', usage: { used: 40_000, total: 100_000 } });
+              emit({ type: 'turn_ended', outcome: 'completed' });
+            } catch (error) {
+              if (live())
+                emit({
+                  type: 'turn_ended',
+                  outcome: 'failed',
+                  error: (error as Error).message,
+                });
+            }
+          })();
+        },
+        async interrupt() {
+          turn++;
+          waiting.clear();
+          emit({ type: 'turn_ended', outcome: 'interrupted' });
+        },
+        async answer(requestId, reply) {
+          waiting.get(requestId)?.(reply);
+          waiting.delete(requestId);
+        },
+        update: async () => {},
+        hasBackgroundWork: () => false,
+        async close() {
+          closed = true;
+        },
+      };
+    },
+  };
+  return adapter;
+}

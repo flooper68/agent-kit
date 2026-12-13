@@ -1,0 +1,750 @@
+import { randomInt } from 'node:crypto';
+import { mkdirSync, rmdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type {
+  Attachment,
+  Command,
+  Item,
+  ItemContent,
+  RequestAnswer,
+  Sender,
+  SendMessage,
+  ServerEvent,
+  StartThread,
+  Thread,
+  ThreadChange,
+} from '@agent-kit/protocol';
+import type {
+  AgentAdapter,
+  AgentEvent,
+  AgentSession,
+  SessionConfig,
+} from './adapters/types.ts';
+import type { Db, ThreadSecret } from './db.ts';
+
+const FLUSH_MS = 2_000;
+const STOP_MS = 10_000;
+const MAX_OUTPUT = 100_000;
+const QUEUE_ORDER = 1e9;
+export const RESTARTED = 'The service restarted during this turn.';
+
+/** An error whose text may be shown to the person or agent that caused it. */
+export class UserError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export type Outcome = 'completed' | 'interrupted' | 'failed';
+
+export interface Deps {
+  db: Db;
+  home: string;
+  adapters: AgentAdapter[];
+  publish: (event: ServerEvent) => void;
+  /** The one event: a turn ended and nothing is queued. */
+  onStopped?: (thread: Thread, outcome: Outcome, stoppedBy?: Sender) => void;
+  onWorking?: (count: number) => void;
+  /** Gives a session its access to the agent tools, and takes it away again. */
+  grantTools?: (threadId: string) => SessionConfig['tools'];
+  revokeTools?: (threadId: string) => void;
+  idleMs?: number;
+}
+
+interface Live {
+  thread: Thread;
+  secret: ThreadSecret;
+  turn: number;
+  order: number;
+  busy: boolean;
+  stoppedBy: Sender | null;
+  session: AgentSession | null;
+  /** Model, effort or permission changed since the session was opened. */
+  stale: boolean;
+  lastActive: number;
+  stopTimer: NodeJS.Timeout | null;
+  texts: Map<string, { item: Item; timer: NodeJS.Timeout | null }>;
+  tools: Map<string, Item>;
+  /** Open request items by id, with the agent's own request id. */
+  requests: Map<string, { item: Item; requestId: string }>;
+}
+
+const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+export const newId = (prefix: string, length = 8) =>
+  `${prefix}_${Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')}`;
+
+export const titleFrom = (text: string) => {
+  const line = text
+    .split('\n')
+    .map((l) => l.trim())
+    .find(Boolean);
+  if (!line) return 'New thread';
+  if (line.length <= 60) return line;
+  return `${line.slice(0, 60).replace(/\s+\S*$/, '')}…`;
+};
+
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+export type Threads = ReturnType<typeof createThreads>;
+
+export function createThreads(deps: Deps) {
+  const { db, publish } = deps;
+  const adapters = new Map(deps.adapters.map((a) => [a.kind, a]));
+  const live = new Map<string, Live>();
+
+  // --- storing and publishing
+
+  const save = (t: Live) => {
+    t.thread.updatedAt = Date.now();
+    db.saveThread(t.thread, t.secret);
+    publish({
+      type: 'thread',
+      seq: t.thread.seq,
+      thread: structuredClone(t.thread),
+    });
+  };
+  const saveItem = (item: Item) => {
+    db.saveItem(item);
+    publish({ type: 'item', seq: item.seq, item: structuredClone(item) });
+  };
+  const addItem = (t: Live, content: ItemContent, state: Item['state']) => {
+    const item: Item = {
+      id: newId('i', 12),
+      threadId: t.thread.id,
+      order: ++t.order,
+      turn: t.turn,
+      state,
+      content,
+      createdAt: Date.now(),
+      seq: 0,
+    };
+    saveItem(item);
+    return item;
+  };
+
+  const get = (id: string) => {
+    const t = live.get(id);
+    if (!t) throw new UserError(`There is no thread ${id}.`, 404);
+    return t;
+  };
+  const reportWorking = () =>
+    deps.onWorking?.([...live.values()].filter((t) => t.busy).length);
+
+  const register = (thread: Thread, secret: ThreadSecret) => {
+    const at = db.position(thread.id);
+    const t: Live = {
+      thread,
+      secret,
+      turn: at.turn,
+      order: at.order,
+      busy: false,
+      stoppedBy: null,
+      session: null,
+      stale: false,
+      lastActive: Date.now(),
+      stopTimer: null,
+      texts: new Map(),
+      tools: new Map(),
+      requests: new Map(),
+    };
+    live.set(thread.id, t);
+    return t;
+  };
+
+  // --- the agent session
+
+  const closeSession = (t: Live) => {
+    const session = t.session;
+    t.session = null;
+    t.stale = false;
+    deps.revokeTools?.(t.thread.id);
+    session?.close().catch(() => {});
+  };
+
+  const openSession = async (t: Live) => {
+    if (t.session && t.stale && !t.session.hasBackgroundWork()) closeSession(t);
+    if (t.session) return t.session;
+    const adapter = adapters.get(t.thread.agent);
+    if (!adapter)
+      throw new Error(`${t.thread.agent} is not available on this machine.`);
+    const { model, effort, permission, folder, instructions, id } = t.thread;
+    t.stale = false;
+    // Events from a session that was replaced are ignored.
+    let session: AgentSession | null = null;
+    let closed = false;
+    session = await adapter.open(
+      {
+        threadId: id,
+        folder,
+        model,
+        effort,
+        permission,
+        instructions,
+        sessionId: t.secret.sessionId,
+        tools: deps.grantTools?.(id) ?? null,
+      },
+      (event) => {
+        if (session && t.session !== session) return;
+        if (event.type === 'closed' && !session) {
+          closed = true;
+          return;
+        }
+        onEvent(t, event);
+      }
+    );
+    if (closed) throw new Error('The agent stopped before it was ready.');
+    if (!live.has(id)) {
+      await session.close().catch(() => {});
+      throw new Error('The thread was deleted.');
+    }
+    // A later turn opened its own session while this one was still starting.
+    if (t.session) {
+      await session.close().catch(() => {});
+      return t.session;
+    }
+    t.session = session;
+    return session;
+  };
+
+  // --- turns
+
+  const updateStatus = (t: Live) => {
+    const asking = [...t.requests.values()][0]?.item.content;
+    t.thread.status = asking ? 'needs_you' : 'working';
+    t.thread.statusReason = !asking
+      ? null
+      : asking.kind === 'approval'
+        ? asking.title
+        : 'Has a question for you';
+    save(t);
+  };
+
+  const beginTurn = (t: Live) => {
+    t.busy = true;
+    t.stoppedBy = null;
+    t.turn++;
+    t.thread.status = 'working';
+    t.thread.statusReason = null;
+    t.thread.limit = null;
+    reportWorking();
+  };
+
+  /** Rule 2: the next queued message starts the next turn. */
+  const startNext = (t: Live) => {
+    if (t.busy || t.thread.archived) return;
+    const [item] = db.itemsIn(t.thread.id, 'queued');
+    if (!item || item.content.kind !== 'user') return;
+    beginTurn(t);
+    item.turn = t.turn;
+    item.order = ++t.order;
+    item.state = 'done';
+    t.thread.queued--;
+    saveItem(item);
+    save(t);
+    const { text, attachments } = item.content;
+    void run(t, text, attachments);
+  };
+
+  const run = async (t: Live, text: string, attachments: Attachment[]) => {
+    const turn = t.turn;
+    try {
+      const session = await openSession(t);
+      // Stopped while the agent was starting.
+      if (!t.busy || t.turn !== turn) return;
+      if (t.stoppedBy) return endTurn(t, 'interrupted');
+      await session.send(
+        {
+          text,
+          images: attachments.map((a) => ({
+            path: filePath(a.id),
+            mimeType: a.mimeType,
+          })),
+        },
+        'turn'
+      );
+    } catch (error) {
+      if (t.busy && t.turn === turn) endTurn(t, 'failed', message(error));
+    }
+  };
+
+  const endTurn = (t: Live, outcome: Outcome, error?: string) => {
+    if (!t.busy) return;
+    if (t.stopTimer) clearTimeout(t.stopTimer);
+    t.stopTimer = null;
+    for (const id of [...t.texts.keys()]) endText(t, id);
+    for (const item of t.tools.values()) {
+      item.state = 'cancelled';
+      saveItem(item);
+    }
+    t.tools.clear();
+    for (const id of [...t.requests.keys()]) cancelRequest(t, id);
+    const stoppedBy = t.stoppedBy ?? undefined;
+    const reason = error || 'The agent stopped without saying why.';
+    if (outcome === 'failed')
+      addItem(t, { kind: 'error', text: reason }, 'done');
+    t.busy = false;
+    t.lastActive = Date.now();
+    reportWorking();
+    if (outcome === 'completed' && t.thread.queued > 0 && !t.thread.archived)
+      return startNext(t);
+    // After a stop or a failure the queue waits for the next message.
+    t.thread.status = outcome === 'failed' ? 'failed' : 'idle';
+    t.thread.statusReason = outcome === 'failed' ? reason : null;
+    if (!t.thread.parent && stoppedBy?.kind !== 'person')
+      t.thread.unread = true;
+    save(t);
+    deps.onStopped?.(structuredClone(t.thread), outcome, stoppedBy);
+  };
+
+  // --- events from the agent
+
+  const textItem = (
+    t: Live,
+    id: string,
+    kind: 'text' | 'reasoning',
+    parentCall?: string
+  ) => {
+    let entry = t.texts.get(id);
+    if (!entry) {
+      const content: ItemContent = { kind, text: '' };
+      if (parentCall) Object.assign(content, { parentCall });
+      entry = { item: addItem(t, content, 'open'), timer: null };
+      t.texts.set(id, entry);
+    }
+    return entry;
+  };
+  const textOf = (item: Item) =>
+    item.content as Extract<ItemContent, { kind: 'text' | 'reasoning' }>;
+
+  const flushText = (entry: { item: Item; timer: NodeJS.Timeout | null }) => {
+    if (!entry.timer) return;
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    saveItem(entry.item);
+  };
+  const endText = (t: Live, id: string, text?: string) => {
+    const entry = t.texts.get(id);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    t.texts.delete(id);
+    if (text !== undefined) textOf(entry.item).text = text;
+    entry.item.state = 'done';
+    saveItem(entry.item);
+  };
+
+  const cancelRequest = (t: Live, itemId: string) => {
+    const open = t.requests.get(itemId);
+    if (!open) return;
+    t.requests.delete(itemId);
+    open.item.state = 'cancelled';
+    saveItem(open.item);
+  };
+
+  const onEvent = (t: Live, event: AgentEvent) => {
+    t.lastActive = Date.now();
+    switch (event.type) {
+      case 'session':
+        t.secret.sessionId = event.sessionId;
+        return save(t);
+      case 'turn_started':
+        if (t.busy) return;
+        beginTurn(t);
+        return save(t);
+      case 'turn_ended':
+        return endTurn(
+          t,
+          t.stoppedBy ? 'interrupted' : event.outcome,
+          event.error
+        );
+      case 'text_delta':
+      case 'reasoning_delta': {
+        const kind = event.type === 'text_delta' ? 'text' : 'reasoning';
+        const entry = textItem(t, event.id, kind, event.parentCall);
+        const content = textOf(entry.item);
+        publish({
+          type: 'delta',
+          threadId: t.thread.id,
+          itemId: entry.item.id,
+          at: content.text.length,
+          text: event.text,
+        });
+        content.text += event.text;
+        entry.timer ??= setTimeout(() => flushText(entry), FLUSH_MS);
+        return;
+      }
+      case 'text_ended':
+        if (!t.texts.has(event.id) && !event.text) return;
+        textItem(t, event.id, event.kind, event.parentCall);
+        return endText(t, event.id, event.text);
+      case 'tool_started': {
+        const content: Extract<ItemContent, { kind: 'tool' }> = {
+          kind: 'tool',
+          callId: event.callId,
+          name: event.name,
+          input: event.input,
+        };
+        if (event.parentCall) content.parentCall = event.parentCall;
+        t.tools.set(event.callId, addItem(t, content, 'open'));
+        return;
+      }
+      case 'tool_updated':
+      case 'tool_ended': {
+        const item = t.tools.get(event.callId);
+        if (item?.content.kind !== 'tool') return;
+        if (event.output !== undefined)
+          item.content.output =
+            event.output.length > MAX_OUTPUT
+              ? `${event.output.slice(0, MAX_OUTPUT)}\n… shortened`
+              : event.output;
+        if (event.type === 'tool_updated') {
+          if (event.input) item.content.input = event.input;
+        } else {
+          item.content.isError = event.isError;
+          item.state = 'done';
+          t.tools.delete(event.callId);
+        }
+        return saveItem(item);
+      }
+      case 'request': {
+        const item = addItem(t, event.content, 'open');
+        t.requests.set(item.id, { item, requestId: event.requestId });
+        return updateStatus(t);
+      }
+      case 'request_resolved': {
+        for (const [id, open] of t.requests)
+          if (open.requestId === event.requestId) {
+            cancelRequest(t, id);
+            if (t.busy) updateStatus(t);
+          }
+        return;
+      }
+      case 'usage':
+        t.thread.usage = event.usage;
+        return save(t);
+      case 'limit':
+        t.thread.limit = event.limit;
+        return save(t);
+      case 'commands':
+        t.secret.commands = event.commands;
+        return save(t);
+      case 'notice':
+        addItem(t, { kind: 'notice', text: event.text }, 'done');
+        return;
+      case 'closed':
+        closeSession(t);
+        return endTurn(
+          t,
+          t.stoppedBy ? 'interrupted' : 'failed',
+          event.error ?? 'The agent’s process ended.'
+        );
+    }
+  };
+
+  // --- what people and agents can do
+
+  const filePath = (id: string) => join(deps.home, 'attachments', id);
+  const attachments = (ids: string[] = []) =>
+    ids.map((id): Attachment => {
+      const row = db.one('SELECT * FROM files WHERE id = ?', id);
+      if (!row) throw new UserError(`There is no uploaded file ${id}.`, 404);
+      return {
+        id,
+        name: row.name as string,
+        mimeType: row.mime_type as string,
+        size: row.size as number,
+      };
+    });
+
+  /** Rule 1: a message to an idle thread starts a turn, otherwise it waits. */
+  const send = async (
+    id: string,
+    input: SendMessage,
+    from: Sender
+  ): Promise<'started' | 'steered' | 'queued'> => {
+    const t = get(id);
+    const text = input.text.trim();
+    if (!text && !input.attachments?.length)
+      throw new UserError('The message is empty.');
+    const content: Extract<ItemContent, { kind: 'user' }> = {
+      kind: 'user',
+      from,
+      text,
+      attachments: attachments(input.attachments),
+    };
+    const session = t.session;
+    if (
+      input.how === 'steer' &&
+      from.kind === 'person' &&
+      t.busy &&
+      session &&
+      !t.stoppedBy
+    ) {
+      await session.send(
+        {
+          text,
+          images: content.attachments.map((a) => ({
+            path: filePath(a.id),
+            mimeType: a.mimeType,
+          })),
+        },
+        'steer'
+      );
+      addItem(t, { ...content, steered: true }, 'done');
+      return 'steered';
+    }
+    const queued = db.itemsIn(id, 'queued');
+    const item: Item = {
+      id: newId('i', 12),
+      threadId: id,
+      order: (queued.at(-1)?.order ?? QUEUE_ORDER) + 1,
+      turn: t.turn,
+      state: 'queued',
+      content,
+      createdAt: Date.now(),
+      seq: 0,
+    };
+    t.thread.queued++;
+    if (t.busy || t.thread.archived) {
+      saveItem(item);
+      // Rule 6: an archived thread is never woken.
+      if (t.thread.archived) t.thread.unread = true;
+      save(t);
+      return 'queued';
+    }
+    db.saveItem(item);
+    startNext(t);
+    return 'started';
+  };
+
+  const start = async (
+    input: StartThread,
+    from: Sender = { kind: 'person' },
+    parent: string | null = null
+  ): Promise<Thread> => {
+    if (!adapters.has(input.agent))
+      throw new UserError(`${input.agent} is not available on this machine.`);
+    const id = newId('t');
+    const name = checkName(input.name ?? null);
+    const folder = input.folder || join(deps.home, 'folders', id);
+    if (!input.folder) mkdirSync(folder, { recursive: true });
+    else if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
+      throw new UserError(`There is no folder ${folder} on this machine.`);
+    const now = Date.now();
+    const t = register(
+      {
+        id,
+        parent,
+        title: input.title || name || titleFrom(input.message?.text ?? ''),
+        name,
+        instructions: input.instructions || null,
+        agent: input.agent,
+        model: input.model ?? null,
+        effort: input.effort ?? null,
+        permission: input.permission ?? 'ask',
+        folder,
+        ownFolder: !input.folder,
+        status: 'idle',
+        statusReason: null,
+        pinned: Boolean(name),
+        archived: false,
+        unread: false,
+        queued: 0,
+        usage: null,
+        limit: null,
+        createdAt: now,
+        updatedAt: now,
+        seq: 0,
+      },
+      { sessionId: null, commands: null }
+    );
+    save(t);
+    if (input.message) await send(id, input.message, from);
+    return structuredClone(t.thread);
+  };
+
+  const checkName = (name: string | null, except?: string) => {
+    const clean = name?.trim() || null;
+    if (!clean) return null;
+    if (/[/@\n]/.test(clean))
+      throw new UserError('A name cannot contain "/" or "@".');
+    for (const { thread } of live.values())
+      if (
+        thread.id !== except &&
+        thread.name?.toLowerCase() === clean.toLowerCase()
+      )
+        throw new UserError(`There is already a thread named ${thread.name}.`);
+    return clean;
+  };
+
+  const stop = async (id: string, by: Sender) => {
+    const t = get(id);
+    if (!t.busy || t.stoppedBy) return false;
+    t.stoppedBy = by;
+    // An agent that does not react is closed. Its conversation is kept.
+    t.stopTimer = setTimeout(() => {
+      closeSession(t);
+      endTurn(t, 'interrupted');
+    }, STOP_MS);
+    await t.session?.interrupt();
+    return true;
+  };
+
+  const answer = async (id: string, itemId: string, reply: RequestAnswer) => {
+    const t = get(id);
+    const open = t.requests.get(itemId);
+    const content = open?.item.content;
+    if (!open || (content?.kind !== 'approval' && content?.kind !== 'question'))
+      throw new UserError('This request was already answered.', 409);
+    if (reply?.kind !== content.kind)
+      throw new UserError(`This request needs an answer to a ${content.kind}.`);
+    t.requests.delete(itemId);
+    content.answer = reply;
+    open.item.state = 'done';
+    saveItem(open.item);
+    updateStatus(t);
+    await t.session?.answer(open.requestId, reply);
+  };
+
+  const change = async (id: string, input: ThreadChange) => {
+    const t = get(id);
+    const { thread } = t;
+    const wasArchived = thread.archived;
+    if (input.name !== undefined) thread.name = checkName(input.name, id);
+    if (input.title?.trim()) thread.title = input.title.trim();
+    for (const key of ['pinned', 'archived', 'unread'] as const)
+      if (typeof input[key] === 'boolean') thread[key] = input[key];
+    const next = { ...thread, ...pick(input) };
+    const agentChanged =
+      next.model !== thread.model ||
+      next.effort !== thread.effort ||
+      next.permission !== thread.permission ||
+      next.instructions !== thread.instructions;
+    Object.assign(thread, pick(input));
+    if (thread.archived && !wasArchived) {
+      thread.pinned = false;
+      if (t.busy) await stop(id, { kind: 'person' });
+      else closeSession(t);
+    }
+    save(t);
+    if (agentChanged && t.session) {
+      t.stale = true;
+      if (t.busy)
+        await t.session.update({
+          model: input.model,
+          permission: input.permission,
+        });
+    }
+    return structuredClone(thread);
+  };
+
+  const remove = async (id: string) => {
+    const t = get(id);
+    live.delete(id);
+    if (t.stopTimer) clearTimeout(t.stopTimer);
+    for (const { timer } of t.texts.values()) if (timer) clearTimeout(timer);
+    closeSession(t);
+    reportWorking();
+    publish({ type: 'thread_deleted', seq: db.deleteThread(id), id });
+    // Removes the thread's own folder only when nothing was left in it.
+    if (t.thread.ownFolder)
+      try {
+        rmdirSync(t.thread.folder);
+      } catch {
+        // Not empty: the files stay.
+      }
+  };
+
+  // Rule 4: an agent session with nothing to do is closed.
+  const idleMs = deps.idleMs ?? 15 * 60_000;
+  const sweep = setInterval(
+    () => {
+      for (const t of live.values())
+        if (
+          t.session &&
+          !t.busy &&
+          Date.now() - t.lastActive > idleMs &&
+          !t.session.hasBackgroundWork()
+        )
+          closeSession(t);
+    },
+    Math.min(idleMs, 60_000)
+  );
+  sweep.unref();
+
+  for (const { thread, secret } of db.loadThreads()) register(thread, secret);
+
+  // Rule 5: nothing is re-run after a restart.
+  const interrupted: Live[] = [];
+  const recover = () => {
+    for (const t of live.values()) {
+      const { thread } = t;
+      if (thread.status !== 'working' && thread.status !== 'needs_you')
+        continue;
+      for (const item of db.itemsIn(thread.id, 'open')) {
+        const isText =
+          item.content.kind === 'text' || item.content.kind === 'reasoning';
+        item.state = isText ? 'done' : 'cancelled';
+        saveItem(item);
+      }
+      addItem(t, { kind: 'error', text: RESTARTED }, 'done');
+      thread.status = 'failed';
+      thread.statusReason = RESTARTED;
+      thread.unread = !thread.parent;
+      save(t);
+      interrupted.push(t);
+    }
+  };
+
+  return {
+    /** Call once, before anyone can connect. */
+    recover,
+    start,
+    send,
+    stop,
+    answer,
+    change,
+    remove,
+    /** Tells parents about threads the last restart interrupted. */
+    reportInterrupted: () => {
+      for (const t of interrupted.splice(0))
+        deps.onStopped?.(structuredClone(t.thread), 'failed');
+    },
+    list: () => [...live.values()].map((t) => structuredClone(t.thread)),
+    get: (id: string) => structuredClone(get(id).thread),
+    find: (id: string) => structuredClone(live.get(id)?.thread ?? null),
+    commands: (id: string) => get(id).secret.commands as Command[] | null,
+    items: (id: string, after = 0) => {
+      const t = get(id);
+      for (const entry of t.texts.values()) flushText(entry);
+      return db.items(id, after);
+    },
+    /** Stores text that is still streaming, so that a new client misses nothing. */
+    flush: () => {
+      for (const t of live.values())
+        for (const entry of t.texts.values()) flushText(entry);
+    },
+    close: async () => {
+      clearInterval(sweep);
+      for (const t of live.values()) {
+        if (t.stopTimer) clearTimeout(t.stopTimer);
+        for (const entry of t.texts.values()) flushText(entry);
+        const session = t.session;
+        t.session = null;
+        await session?.close().catch(() => {});
+      }
+    },
+  };
+}
+
+const pick = (input: ThreadChange) => {
+  const out: ThreadChange = {};
+  if (input.model !== undefined) out.model = input.model;
+  if (input.effort !== undefined) out.effort = input.effort;
+  if (input.permission !== undefined) out.permission = input.permission;
+  if (input.instructions !== undefined)
+    out.instructions = input.instructions || null;
+  return out;
+};
