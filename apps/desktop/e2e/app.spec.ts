@@ -17,88 +17,116 @@ const say = async (text: string, key = 'Enter') => {
   await message().fill(text);
   await message().press(key);
 };
+const title = () => page.getByRole('heading', { level: 1 });
 const start = async (text: string) => {
   await page.getByRole('button', { name: 'New thread' }).click();
   await say(text);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    text.split('\n')[0]!
-  );
+  await expect(title()).toHaveText(text.split('\n')[0]!);
 };
-const row = (title: string) =>
-  page.getByRole('navigation').getByRole('listitem').filter({ hasText: title });
-const menu = async (title: string, item: string) => {
-  await row(title).hover();
-  await row(title).getByLabel(`Actions for ${title}`).click();
+const list = () => page.getByRole('navigation');
+const row = (name: string) => list().locator('.row').filter({ hasText: name });
+const menu = async (name: string, item: string) => {
+  await row(name).click({ button: 'right' });
   await page.getByRole('menuitem', { name: item }).click();
 };
+const log = () => page.getByRole('log');
+const threads = async () =>
+  (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
 
 test('starts a thread and shows what the agent does', async () => {
+  await expect(title()).toHaveText('Start your first thread');
   await start(
     'Look around\nthink about it\n| a | b |\n|---|---|\nhelper Read the notes'
   );
+  await expect(log().getByText(/^Worked for/)).toBeVisible();
+  await log()
+    .getByRole('button', { name: /Thought for/ })
+    .click();
+  await expect(log().getByText('about it', { exact: true })).toBeVisible();
+  await log()
+    .getByRole('button', { name: /Read the notes/ })
+    .click();
+  await expect(title()).toHaveText('Read the notes');
+  await expect(log().getByText('Helper result.')).toBeVisible();
   await expect(
-    page.getByRole('paragraph').filter({ hasText: /^Look around$/ })
+    page.getByRole('button', { name: 'Read notes.md' })
   ).toBeVisible();
-  await expect(page.getByText('Reasoning')).toBeVisible();
-  await page.getByText('Reasoning').click();
-  await expect(page.getByText('about it', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Open Full View' }).click();
-  const helper = page.getByRole('dialog');
-  await expect(helper.getByText('Helper result.')).toBeVisible();
-  await expect(helper.getByText(/Read: notes.md/)).toBeVisible();
+  await page.getByRole('button', { name: 'Back to the thread' }).click();
+  await expect(title()).toHaveText('Look around');
+  await expect(page.getByRole('button', { name: 'Copy reply' })).toBeVisible();
 });
 
 test('asks for approval, with the tool and its input', async () => {
-  await page.getByLabel('Permission').click();
-  await page.getByRole('option', { name: 'Ask first' }).click();
   await start('run make build\nrun make clean');
-  const panel = page.getByRole('region', { name: 'Approval panel' });
-  await expect(panel).toContainText('make build');
-  await expect(row('run make build').getByLabel('Needs you')).toBeVisible();
-  await panel.getByRole('button', { name: 'Approve' }).click();
-  await expect(panel).toContainText('make clean');
-  await panel.getByRole('button', { name: 'Decline' }).click();
-  await expect(panel).toBeHidden();
-  await expect(page.getByText('Approved: Run a command')).toBeVisible();
-  await expect(page.getByText('Declined: Run a command')).toBeVisible();
-  await page.getByRole('button', { name: /Bash: make build/ }).click();
-  await expect(page.getByRole('dialog')).toContainText('ran make build');
+  const card = page.getByRole('region', { name: 'Run a command?' });
+  await expect(card).toContainText('make build');
+  await expect(row('run make build')).toContainText('Needs you');
+  await expect(log()).toContainText('Waiting for you');
+  await card.getByRole('button', { name: 'Approve' }).click();
+  await expect(card).toContainText('make clean');
+  await card.getByRole('button', { name: 'Decline' }).click();
+  await expect(card).toBeHidden();
+  await expect(log().getByText('Declined')).toBeVisible();
+  await log()
+    .getByRole('button', { name: /Ran make build Approved/ })
+    .click();
+  await expect(log()).toContainText('ran make build');
 });
 
-test('answers a question', async () => {
-  await start('ask What to drink?\nask And then?');
-  await page.getByRole('button', { name: /Tea/ }).click();
+test('lists what needs you and opens it', async () => {
+  await start('run make build');
+  await start('ask What to drink?');
+  await list().getByRole('button', { name: 'Needs you 2' }).click();
+  const waiting = page.getByRole('main').getByRole('button');
+  await expect(waiting.first()).toContainText('Run a command? make build');
+  await waiting.nth(1).click();
+  await page.getByRole('radio', { name: /Tea/ }).click();
   await page.getByRole('button', { name: 'Answer' }).click();
   await expect(page.getByText('You chose Tea.')).toBeVisible();
-  await page.getByPlaceholder('Or write your own answer').fill('Coffee');
-  await page.getByRole('button', { name: 'Answer' }).click();
+  await expect(
+    list().getByRole('button', { name: 'Needs you 1' })
+  ).toBeVisible();
+});
+
+test('takes an answer in your own words', async () => {
+  await start('ask What to drink?');
+  await expect(page.getByRole('button', { name: 'Answer' })).toBeDisabled();
+  await page.getByLabel('Your own answer').fill('Coffee');
+  await page.getByLabel('Your own answer').press('Enter');
   await expect(page.getByText('You chose Coffee.')).toBeVisible();
 });
 
 test('queues, steers and stops', async () => {
   await start('wait 3000\nfirst done');
+  await expect(log().getByText(/^Working for/)).toBeVisible();
   await say('second message');
-  await expect(page.getByText('Queued: second message')).toBeVisible();
+  await expect(page.getByLabel('Queued messages')).toContainText(
+    'second message'
+  );
   await say('look left', 'Meta+Enter');
-  await expect(page.getByText('steered')).toBeVisible();
+  await expect(log().getByText('Steered', { exact: true })).toBeVisible();
   await expect(page.getByText('Steered: look left')).toBeVisible();
   await expect(page.getByText('second message')).toHaveCount(2);
   await say('wait 60000');
   await page.getByRole('button', { name: 'Stop' }).click();
-  await expect(page.getByLabel('Send')).toBeVisible();
+  await expect(log().getByText(/^Stopped after/)).toBeVisible();
+  await expect(log().getByText('You stopped this turn')).toBeVisible();
   await say('back again');
   await expect(page.getByText('back again')).toHaveCount(2);
 });
 
 test('keeps drafts and choices, lists commands', async () => {
   await page.getByLabel('Model').click();
-  await page.getByRole('option', { name: 'Large' }).click();
+  await page.getByRole('menuitem', { name: 'Large' }).click();
+  await page.getByLabel('Permission').click();
+  await page.getByRole('menuitem', { name: /Edit files/ }).click();
   await start('hello');
   await message().fill('half a thou');
   await page.getByRole('button', { name: 'New thread' }).click();
   await expect(message()).toHaveValue('');
   await expect(page.getByLabel('Model')).toHaveText('Large');
-  await row('hello').getByRole('button').first().click();
+  await expect(page.getByLabel('Permission')).toHaveText('Edit files');
+  await row('hello').click();
   await expect(message()).toHaveValue('half a thou');
   await message().fill('/gr');
   await expect(page.getByRole('option', { name: '/greet' })).toBeVisible();
@@ -127,14 +155,12 @@ test('renames, pins, archives and deletes', async () => {
   await start('two');
   await menu('one', 'Rename');
   await page.getByLabel('Title').fill('uno');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByLabel('Title').press('Enter');
   await menu('uno', 'Pin');
-  await expect(
-    page.getByRole('navigation').getByRole('listitem').first()
-  ).toContainText('uno');
+  await expect(list().locator('.row').first()).toContainText('uno');
   await menu('two', 'Archive');
   await expect(row('two')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show archived (1)' }).click();
+  await page.getByRole('button', { name: 'Archived' }).click();
   await expect(row('two')).toBeVisible();
   await menu('uno', 'Delete');
   await page
@@ -144,42 +170,111 @@ test('renames, pins, archives and deletes', async () => {
   await expect(row('uno')).toHaveCount(0);
 });
 
+test('shows threads that threads started, and their reports', async () => {
+  const call = (name: string, input: object) =>
+    `call ${name} ${JSON.stringify(input)}`;
+  await start(
+    `Plan it\n${call('thread_start', { title: 'Build it', message: 'wait 2500\nBuilt.' })}`
+  );
+  const child = list().locator('.kids .row');
+  await expect(child).toContainText('Build it');
+  await expect(log()).toContainText('Build it finished', { timeout: 15_000 });
+  await child.click();
+  await expect(log()).toContainText(/From\s*Plan it/);
+  await page.getByRole('button', { name: 'Back to Plan it' }).click();
+  await expect(title()).toHaveText('Plan it');
+  await say(
+    `${call('thread_start', { title: 'Endless', message: 'wait 60000' })}\nwait 60000`
+  );
+  await expect(row('Endless')).toBeVisible();
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Actions for Plan it' })
+    .click();
+  await page.getByRole('menuitem', { name: /Stop with all/ }).click();
+  await expect
+    .poll(async () => (await threads()).map((t) => t.status))
+    .toEqual(['idle', 'idle', 'idle']);
+});
+
+test('creates a named agent, edits it and mentions it', async () => {
+  await page.getByRole('button', { name: 'New agent' }).click();
+  await page.getByLabel('Name').fill('Review/er');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('alert')).toContainText('cannot contain');
+  await page.getByLabel('Name').fill('Reviewer');
+  await page.getByLabel('Instructions').fill('Be kind');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(title()).toHaveText('Reviewer');
+  await menu('Reviewer', 'Edit name');
+  await expect(page.getByLabel('Instructions')).toHaveValue('Be kind');
+  await page.getByLabel('Name').fill('Critic');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(title()).toHaveText('Critic');
+  await start('hello');
+  await message().pressSequentially('ask @cri');
+  await expect(page.getByRole('option', { name: /Critic/ })).toBeVisible();
+  await message().press('Enter');
+  await expect(message()).toHaveValue('ask @Critic ');
+  await message().press('Enter');
+  await log().getByRole('button', { name: '@Critic' }).first().click();
+  await expect(title()).toHaveText('Critic');
+});
+
+test('pauses threads that run on alone, until you continue', async () => {
+  await list().getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('main')).toContainText('Signed in');
+  await page.getByLabel('Turns').fill('1');
+  await page.getByLabel('Turns').press('Enter');
+  const other = JSON.stringify({ title: 'Worker', message: 'done' });
+  await start(`Boss\ncall thread_start ${other}`);
+  await expect(
+    page.getByText('These threads ran 1 turns without you.')
+  ).toBeVisible();
+  await expect(row('Boss')).toContainText('Needs you');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(log()).toContainText('Worker finished');
+});
+
 test('goes on after the service restarts and after the app closes', async () => {
   await start('wait 60000');
   await h.stopService();
-  await expect(page.getByText('The service is not running.')).toBeVisible();
+  await expect(
+    page.getByText('The service on this Mac is not running.')
+  ).toBeVisible();
+  await message().fill('kept');
+  await expect(page.getByLabel('Send')).toHaveCount(0);
+  await expect(page.getByLabel('Stop', { exact: true })).toBeDisabled();
   await h.startService();
   await expect(
     page.getByText('The service restarted while this was running.')
   ).toBeVisible({ timeout: 20_000 });
-  await expect(row('wait 60000').getByLabel('Failed')).toBeVisible();
+  await expect(row('wait 60000')).toContainText('Failed');
+  await expect(message()).toHaveValue('kept');
   await say('wait 2000\nfinished meanwhile');
   await h.closeApp();
   await new Promise((resolve) => setTimeout(resolve, 2_500));
-  const { threads } = await h.call<{ threads: Thread[] }>('GET', 'threads');
-  expect(threads[0]).toMatchObject({ status: 'idle', unread: true });
+  expect((await threads())[0]).toMatchObject({ status: 'idle', unread: true });
   ({ page } = await h.openApp());
   await expect(page.getByText('finished meanwhile').last()).toBeVisible();
 });
 
 test('follows new output until you scroll up', async () => {
   await start(Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n'));
-  const list = page.locator('section .overflow-y-auto').first();
   const distance = () =>
-    list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    log().evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
   await expect(page.getByText('line 59').last()).toBeVisible({
     timeout: 20_000,
   });
   await expect.poll(distance).toBeLessThan(5);
-  await list.hover();
+  await log().hover();
   await page.mouse.wheel(0, -600);
   await expect.poll(distance).toBeGreaterThan(300);
-  await message().fill('more');
   const before = await distance();
-  await h.call(
-    'POST',
-    `threads/${(await h.call<{ threads: Thread[] }>('GET', 'threads')).threads[0]!.id}/messages`,
-    { text: 'from elsewhere' }
-  );
+  await h.call('POST', `threads/${(await threads())[0]!.id}/messages`, {
+    text: 'from elsewhere',
+  });
   await expect.poll(distance).toBeGreaterThan(before);
+  await page.getByRole('button', { name: 'Latest' }).click();
+  await expect.poll(distance).toBeLessThan(5);
 });

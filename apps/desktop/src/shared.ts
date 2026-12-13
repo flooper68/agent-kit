@@ -17,6 +17,7 @@ export interface ThreadSummary {
 
 export type MenuCommand =
   | 'new-thread'
+  | 'settings'
   | 'stop'
   | 'next-thread'
   | 'previous-thread'
@@ -24,6 +25,8 @@ export type MenuCommand =
 
 export interface DesktopApi {
   platform: string;
+  /** The region of this computer, such as `en-CZ`. */
+  locale: string;
   /** The services this app knows. The token of the local one is read again each time. */
   connections(): Promise<Connection[]>;
   /** Installs the background service on this computer and starts it. */
