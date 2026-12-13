@@ -71,6 +71,10 @@ if (action === 'watch') {
     const candidate = jobs.find((j) => j.id === message);
     if (!candidate) throw new Error('Message unavailable');
     console.error(JSON.stringify(candidate, null, 2));
+    if (candidate.chat_tools)
+      console.error(
+        'This Chat turn can create cloud environments and run up to three isolated setup tests, using Cloudflare compute.'
+      );
     const manual = candidate.harness === 'Manual';
     const localCase = candidate.harness === 'Local fixture';
     if (
@@ -116,6 +120,7 @@ if (action === 'watch') {
         job.profile !== candidate.profile ||
         job.revision !== candidate.revision ||
         job.instructions !== candidate.instructions ||
+        job.chat_tools !== candidate.chat_tools ||
         job.connectors !== candidate.connectors ||
         job.id !== message ||
         job.thread_id !== candidate.thread_id

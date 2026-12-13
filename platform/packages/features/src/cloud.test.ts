@@ -88,7 +88,7 @@ test('cloud checkout is separate from owner authorization and duplicate queue de
     'ready',
     'prepare',
     'review',
-    'stop',
+    'cleanup',
   ]);
   expect(calls[2]?.data).toEqual({
     repository: 'flooper68/agent-kit',

@@ -1,9 +1,58 @@
 // Standalone local Worker for filming. Never bound by a deployment config.
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const action = new URL(request.url).pathname.split('/')[1];
-    if (action === 'stop') return new Response(null, { status: 204 });
-    if (action === 'ready') return Response.json({ configured: true });
+    if (action === 'stop' || action === 'cleanup')
+      return new Response(null, { status: 204 });
+    if (action === 'ready')
+      return Response.json({ configured: true, chat: true });
+    if (action === 'images')
+      return Response.json({
+        images: ['runner'],
+        githubRead: false,
+        defaultSubscription: true,
+      });
+    if (action === 'chat') {
+      const { question } = await request.json();
+      let body =
+        'Simulated Chat. Ask me to set up a Cloudflare environment for flooper68/agent-kit.';
+      if (
+        /set up/i.test(question) &&
+        question.includes('flooper68/agent-kit')
+      ) {
+        const message = new URL(request.url).pathname.split('/')[2];
+        const call = async (data) => {
+          const response = await env.CHAT_TOOLS.fetch(
+            'https://internal/' + message,
+            { method: 'POST', body: JSON.stringify(data) }
+          );
+          if (!response.ok) throw Error('Chat bridge unavailable');
+          return response.json();
+        };
+        const { tools } = await call({ method: 'tools/list' });
+        if (!tools.some((t) => t.name === 'create_environment'))
+          throw Error('No setup tool');
+        const result = await call({
+          method: 'tools/call',
+          name: 'create_environment',
+          arguments: {
+            name: 'Agent Kit workspace',
+            repository: 'flooper68/agent-kit',
+            setup: 'test -f package.json && ffmpeg -version',
+          },
+        });
+        body = result.isError
+          ? result.content[0].text
+          : 'Simulated Chat · The workspace is ready. Start a thread from the verified revision.';
+      }
+      return Response.json({
+        body,
+        input: 300,
+        output: 60,
+        cached: 0,
+        model: 'claude-opus-5-5',
+      });
+    }
     if (action === 'review') {
       const { previous } = await request.json();
       return Response.json({
@@ -18,8 +67,21 @@ export default {
     }
     if (!['test', 'prepare'].includes(action))
       return new Response(null, { status: 404 });
+    const config = await request.json();
+    if (config.privateRepo) return Response.json({ failure: 'github' });
+    if (config.image && config.image !== 'runner')
+      return Response.json({ failure: 'image' });
+    if (
+      config.setup &&
+      config.setup !== 'test -f package.json && ffmpeg -version'
+    )
+      return Response.json({ failure: 'setup' });
     return Response.json({
       workspace: {
+        image: 'runner',
+        bun: '1.3.14',
+        ffmpeg: '5.1.9',
+        setup: config.setup ? 'passed' : undefined,
         sha: '0403841ec0348a4790d75326ff9ca0b6deef1b05',
         node: 'v24.24.0',
         pnpm: '10.32.1',

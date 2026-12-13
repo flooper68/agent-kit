@@ -8,6 +8,10 @@ Use Node 24 and run the following commands at the Agent Kit repository root.
 4. Run `node platform/controller/ak.mjs list`. To inspect one request in the foreground, run `node platform/controller/ak.mjs run MESSAGE_ID`. Review the displayed job. Enter ACK for a manual receipt or RUN for one model turn or fixture. Any other answer cancels before claim. No scheduler can supply this terminal approval. A queued message wakes a sleeping logical thread. The process runs only when invoked.
 5. Refresh the thread, Cases or [Activity](https://agent-kit.flooper.me/activity). A successful response records the message ID, device, timing and reported usage. The terminal prints a receipt. No automatic provider fallback is configured. Failed calls are not automatically repeated. If delivery fails after execution, reconcile the local receipt before requesting another run. Revoking the device disables outstanding assignments.
 
+## Chat tools
+
+In a new Chat, select a paired Mac or SSH controller and Claude Code or Codex. Keep the Chat role with no environment revision. The foreground prompt identifies turns with [environment tools](../compute/README.md#environment-tools). RUN permits the displayed turn and up to three isolated cloud setup tests. The controller signs each MCP request with its existing device identity. A cloud review still needs its own hosted subscription profile and approval.
+
 ## Native conversations and approvals
 
 - Run `node platform/controller/ak.mjs probe` to refresh the device's reported capabilities. Run `node platform/controller/ak.mjs watch` to wait for work in a foreground terminal. Each job is presented once per watcher process, and requires ACK or RUN locally. Ctrl+C ends the watcher. Use the single-message command above to inspect a skipped job.

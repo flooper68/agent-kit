@@ -27,6 +27,7 @@ export type Message = {
 };
 export type Activity = { id: number; cause: string; event: string; at: number };
 export const roles = [
+  'Chat',
   'Product manager',
   'Developer',
   'Reviewer',
@@ -43,6 +44,7 @@ export const harnesses = [
   'Pi',
 ];
 export const targets = [
+  'Chat',
   'Owner inbox',
   'Mac controller',
   'Cloud sandbox',
@@ -137,9 +139,23 @@ export async function createThread(
     target = pinned ? 'Mac controller' : option(form, 'target', targets);
   if (
     !harnesses.includes(harness) ||
-    !['Mac controller', 'Owner inbox', 'SSH host', 'Cloud sandbox'].includes(
-      target
-    ) ||
+    (target === 'Chat' &&
+      (launch?.device ||
+        form.get('environment') ||
+        harness !== 'Claude Code' ||
+        role !== 'Chat')) ||
+    (!revision &&
+      role === 'Chat' &&
+      (form.get('environment') ||
+        !['Claude Code', 'Codex'].includes(harness) ||
+        !['Chat', 'Mac controller', 'SSH host'].includes(target))) ||
+    ![
+      'Chat',
+      'Mac controller',
+      'Owner inbox',
+      'SSH host',
+      'Cloud sandbox',
+    ].includes(target) ||
     (target === 'Cloud sandbox' &&
       (harness !== 'Claude Code' ||
         !!launch?.device ||
@@ -242,7 +258,11 @@ export async function createThread(
     throw new InputError('Check the parent, depth and budget.');
   return id;
 }
-export async function actOnThread(db: D1Database, form: FormData) {
+export async function actOnThread(
+  db: D1Database,
+  form: FormData,
+  actor: 'Owner' | 'MCP client' = 'Owner'
+) {
   const action = field(form, 'action');
   if (action === 'create') return createThread(db, form);
   const id = field(form, 'thread');
@@ -274,12 +294,13 @@ export async function actOnThread(db: D1Database, form: FormData) {
     const result = await db
       .prepare(
         `INSERT INTO messages(id,thread_id,sender_id,actor,body,created_at)
-    SELECT ?,id,?,'Owner',?,? FROM threads WHERE id=? AND harness!='Local fixture' AND state!='archived' AND EXISTS(SELECT 1 FROM threads WHERE id=? AND state!='archived')
+    SELECT ?,id,?,?,?,? FROM threads WHERE id=? AND harness!='Local fixture' AND state!='archived' AND EXISTS(SELECT 1 FROM threads WHERE id=? AND state!='archived')
     ON CONFLICT(id) DO NOTHING`
       )
       .bind(
         requestId,
         action === 'forward' ? id : null,
+        actor,
         body,
         Date.now(),
         dest,
@@ -289,8 +310,10 @@ export async function actOnThread(db: D1Database, form: FormData) {
     if (
       !result.meta.changes &&
       !(await db
-        .prepare('SELECT 1 FROM messages WHERE id=? AND thread_id=? AND body=?')
-        .bind(requestId, dest, body)
+        .prepare(
+          'SELECT 1 FROM messages WHERE id=? AND thread_id=? AND body=? AND actor=?'
+        )
+        .bind(requestId, dest, body, actor)
         .first())
     )
       throw new InputError('This destination is unavailable.');

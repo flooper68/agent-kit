@@ -2,6 +2,9 @@
 export const models = ['claude-opus-5-5', 'claude-sonnet-5'];
 export const efforts = ['low', 'medium', 'high'];
 export type ReviewConfig = {
+  packages?: string[];
+  image?: string;
+  setup?: string;
   repository: string;
   privateRepo: boolean;
   ref: string;
@@ -11,6 +14,21 @@ export type ReviewConfig = {
 export function validReview(c: ReviewConfig) {
   return (
     c &&
+    (c.packages === undefined ||
+      (Array.isArray(c.packages) &&
+        c.packages.length <= 12 &&
+        c.packages.every(
+          (name) =>
+            typeof name === 'string' &&
+            /^[a-z0-9][a-z0-9+.-]{0,62}[a-z0-9]$/.test(name)
+        ))) &&
+    (c.image === undefined ||
+      (typeof c.image === 'string' &&
+        /^[a-z][a-z0-9_-]{0,62}$/.test(c.image))) &&
+    (c.setup === undefined ||
+      (typeof c.setup === 'string' &&
+        c.setup.length <= 4000 &&
+        !c.setup.includes('\0'))) &&
     typeof c.privateRepo === 'boolean' &&
     typeof c.repository === 'string' &&
     typeof c.ref === 'string' &&
@@ -33,3 +51,9 @@ export function validReview(c: ReviewConfig) {
     efforts.includes(c.effort)
   );
 }
+
+export const chatDefaults = {
+  model: 'claude-opus-5-5',
+  effort: 'medium',
+  profile: 'default',
+};

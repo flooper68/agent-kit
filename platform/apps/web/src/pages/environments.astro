@@ -48,7 +48,12 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
     <label style="display:block"><input type="checkbox" name="privateRepo" checked={review?.privateRepo} style="display:inline;width:auto;margin-right:8px"/>Use private GitHub access</label>
     <label>Model<select aria-label="Model" name="model">{models.map(m=><option value={m} selected={m===(review?.model??models[0])}>{m==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5'}</option>)}</select></label>
     <label>Effort<select aria-label="Effort" name="effort">{efforts.map(e=><option selected={e===(review?.effort??'medium')}>{e}</option>)}</select></label>
-    <p class="notice">Node.js 24 · pnpm 10 · Git · Claude Code. Read-only review of committed files. No install scripts. The first checkout pins the commit for this thread.</p>
+    <label>Runtime image<input name="image" value={review?.image||'runner'} maxlength="63" required/></label>
+    <p>The runner image includes Node.js 24, pnpm, Bun, Git, FFmpeg and Claude Code. Use the name of a deployed Docker image.</p>
+    <label>Extra Debian packages<input name="packages" maxlength="768" value={review?.packages?.join(' ')} placeholder="jq imagemagick"/></label>
+    <p>Optional. Up to 12 package names, installed from Debian before checkout.</p>
+    <label>Workspace setup (optional Bash)<textarea name="setup" rows="5" maxlength="4000" placeholder="test -f package.json&#10;ffmpeg -version">{review?.setup||''}</textarea></label>
+    <p class="notice">Runs after each checkout as a separate user with restricted network access. No secrets. Keep tracked files unchanged. Claude reviews the prepared files with read-only tools.</p>
   </fieldset>
   <fieldset id="host-settings" hidden={cloud} disabled={cloud} style="padding:0;border:0;min-width:0">
   <p>Use a local sign-in alias on trusted hosts or <code>gateway</code> for isolated jobs. Never enter keys here.</p>
@@ -75,7 +80,9 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
     <p>{e.ingress} · {e.isolation} · {timeAgo(e.created)}</p>
     {config?<>
       <p>{config.repository} · {config.ref} · {config.privateRepo?'Private access':'Anonymous checkout'}</p>
-      <p>Claude Code · {config.model} · {config.effort} · Node.js 24 · pnpm 10</p>
+      <p>Claude Code · {config.model} · {config.effort} · {config.image||'runner'}</p>
+      {config.packages?.length&&<p>Extra packages · {config.packages.join(', ')}</p>}
+      {config.setup&&<details><summary>Workspace setup</summary><pre class="log">{config.setup}</pre></details>}
       {!e.revoked&&<div class="row compact">
         <form method="post"><input type="hidden" name="id" value={e.id}/><button class="quiet" name="action" value="test">Test checkout</button></form>
         <a class="btn" href={'/app?cloud='+e.id}>Start review thread →</a>
@@ -84,6 +91,7 @@ const review:ReviewConfig|undefined=base?.review?JSON.parse(base.review):undefin
       {testing===e.id&&report&&<div role="status" class="notice wrap">
         <p>Checked out <code>{report.workspace.sha}</code></p>
         <p>Node {report.workspace.node} · pnpm {report.workspace.pnpm} · {report.workspace.git} · {report.workspace.claude}</p>
+        <p>{report.workspace.image} {report.workspace.bun&&'· Bun '+report.workspace.bun} {report.workspace.ffmpeg&&'· FFmpeg '+report.workspace.ffmpeg} {report.workspace.setup&&'· Setup passed'}</p>
         <p>{report.configured?'Subscription secret present. Access is verified on the first approved turn.':'Subscription secret missing. Open Copy as revision for setup instructions.'}</p>
       </div>}
     </>:<p>Connectors · {JSON.parse(e.connectors).join(', ')||'None'}</p>}

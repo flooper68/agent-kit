@@ -7,6 +7,7 @@ const { chromium } = require('playwright'),
   p.setDefaultTimeout(9000);
   assert.match(process.argv[2] ?? '', /^\d{4,5}$/);
   const url = 'http://127.0.0.1:' + process.argv[2];
+  const film = process.argv[3] === '--film';
   try {
     await p.goto(url + '/app');
     assert.equal(new URL(p.url()).pathname, '/sign-in');
@@ -14,7 +15,9 @@ const { chromium } = require('playwright'),
     await p.getByLabel('Email address').fill('owner@example.test');
     await p.getByRole('button', { name: /Email me a code/ }).click();
     await p.getByLabel('Sign-in code').waitFor();
-    const folder = 'platform/apps/web/dist/server/.wrangler/tmp/email';
+    const folder = film
+      ? fs.readFileSync('apps/web/tmp/film-mail-' + process.argv[2], 'utf8')
+      : 'platform/apps/web/dist/server/.wrangler/tmp/email';
     const mail = fs
       .readdirSync(folder, { recursive: true })
       .filter((x) => x.endsWith('.txt'))
@@ -23,8 +26,64 @@ const { chromium } = require('playwright'),
     const value = fs.readFileSync(mail, 'utf8').match(/\b\d{8}\b/)[0];
     await p.getByLabel('Sign-in code').fill(value);
     await p.getByRole('button', { name: /Open console/ }).click();
+    await p.waitForURL(url + '/app');
     console.log('Local owner verified', new URL(p.url()).pathname);
 
+    if (film) {
+      const button = (name) => p.getByRole('button', { name, exact: true });
+      const message = p.getByLabel('Message', { exact: true });
+      assert.equal(
+        await p.getByLabel('Machine', { exact: true }).inputValue(),
+        'chat'
+      );
+      await p.screenshot({ path: 'tmp/chat-default.png' });
+      await button('Set up a cloud environment').click();
+      await button('Send message').click();
+      await button('Approve one chat turn').waitFor();
+      assert.equal(await p.locator('.setup-receipt').count(), 0);
+      await button('Approve one chat turn').click();
+      await p
+        .locator('.setup-receipt')
+        .getByText('Setup script passed')
+        .waitFor({ timeout: 18000 });
+      await p.getByText(/Simulated Chat · The workspace/).waitFor();
+      await p.reload();
+      const start = p.locator('.setup-receipt a');
+      await start.waitFor();
+      await p.screenshot({ path: 'tmp/chat-verified.png' });
+      await p.setViewportSize({ width: 390, height: 844 });
+      await p.emulateMedia({ colorScheme: 'dark' });
+      await p.locator('html.dark').waitFor({ state: 'attached' });
+      await p.screenshot({ path: 'tmp/chat-mobile.png' });
+      assert.ok(
+        await p
+          .locator('.setup-receipt')
+          .evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      );
+      await p.setViewportSize({ width: 1366, height: 850 });
+      await p.emulateMedia({ colorScheme: 'light' });
+      await start.click();
+      await message.waitFor();
+      assert.equal(
+        await p.getByLabel('Machine', { exact: true }).inputValue(),
+        'cloud'
+      );
+      assert.equal(
+        await p.getByLabel('Review environment').inputValue(),
+        new URL(p.url()).searchParams.get('cloud')
+      );
+      await message.fill('Review cancellation.');
+      await button('Send message').click();
+      await button('Approve one review').waitFor();
+      assert.equal(await p.locator('.incoming').count(), 0);
+      await button('Approve one review').click();
+      await p
+        .getByText(/Simulated review · Thread cancellation/)
+        .waitFor({ timeout: 18000 });
+      console.log(
+        'Chat → tested environment → separate approved review passed'
+      );
+    }
     {
       await p.goto(url + '/limits');
       await p.getByLabel('Daily token target', { exact: false }).fill('120000');
@@ -253,6 +312,73 @@ const { chromium } = require('playwright'),
       assert.equal(tools.status(), 200);
       assert.ok((await tools.text()).includes('result'));
       await p.goto(url + '/connections');
+      if (film) {
+        assert.ok(!(await list.text()).includes('create_environment'));
+        const grant = p.locator('form').filter({ hasText: label }).first();
+        await p
+          .getByRole('button', { name: 'Back to app', exact: true })
+          .waitFor();
+        await grant.getByText('Allow environment access').click();
+        await p.getByRole('button', { name: 'Confirm', exact: true }).click();
+        await grant.getByText('Remove environment access').waitFor();
+        const available = await (await rpc('tools/list', {})).text();
+        for (const name of [
+          'create_environment',
+          'test_environment',
+          'list_environments',
+          'start_environment_thread',
+        ])
+          assert.ok(available.includes(name), name);
+        const call = async (name, args) => {
+          const response = await rpc('tools/call', { name, arguments: args });
+          const raw = await response.text();
+          const json = JSON.parse(
+            raw.startsWith('{') ? raw : raw.split('data:').at(-1).trim()
+          );
+          if (!json.result || json.result.isError)
+            throw Error('MCP request failed: ' + name);
+          return JSON.parse(json.result.content[0].text);
+        };
+        const listed = await call('list_environments', {});
+        assert.ok(listed.runtime.images.includes('runner'));
+        const created = await call('create_environment', {
+          name: 'MCP setup',
+          repository: 'flooper68/agent-kit',
+        });
+        assert.equal(created.workspace.sha.length, 40);
+        const tested = await call('test_environment', {
+          environment: created.id,
+        });
+        assert.equal(tested.workspace.sha, created.workspace.sha);
+        const opened = await call('start_environment_thread', {
+          environment: created.id,
+          title: 'MCP review',
+        });
+        assert.ok(opened.url.includes(opened.id));
+        const plain = await call('start_environment_thread', {
+          title: 'Plain Chat',
+        });
+        await grant.getByText('Remove environment access').click();
+        await grant.getByText('Allow environment access').waitFor();
+        assert.ok(
+          !(await (await rpc('tools/list', {})).text()).includes(
+            'create_environment'
+          )
+        );
+        await call('send_message', {
+          thread: plain.id,
+          message: 'A message from MCP',
+          request: crypto.randomUUID(),
+        });
+        const external = await call('read_thread', { thread: plain.id });
+        assert.equal(external.messages[0].actor, 'MCP client');
+        console.log(
+          'Environment grant, create, test, thread and removal passed'
+        );
+      }
+      await p
+        .getByRole('button', { name: 'Back to app', exact: true })
+        .waitFor();
       await p
         .locator('form')
         .filter({ hasText: label })
@@ -271,6 +397,10 @@ const { chromium } = require('playwright'),
     await p.getByRole('button', { name: 'Log out', exact: true }).click();
     await p.getByLabel('Email address').waitFor();
     console.log('Done');
+  } catch (e) {
+    if (film && new URL(p.url()).pathname !== '/sign-in')
+      await p.screenshot({ path: 'tmp/chat-failure.png' });
+    throw e;
   } finally {
     await browser.close();
   }

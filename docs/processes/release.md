@@ -26,7 +26,7 @@ When authorized, capture reviewed paths in scoped commits, then verify the propo
 
 ## Roll out and verify
 
-Proceed only within the approved release. From `platform/`, use the [compute guide](../../platform/compute/README.md) for precise setup and migration commands. Apply additive D1 migrations first, then deploy compute with `bun run deploy:compute` if changed. Check required binding names and deploy web with `bun run deploy`. The web command rebuilds both site entries and checks the same SHA again before upload. The package scripts enforce the local Git checks. Direct Wrangler and dashboard operations sit outside this guard.
+Proceed only within the approved release. From `platform/`, use the [compute guide](../../platform/compute/README.md) for precise setup and migration commands. Apply additive D1 migrations first. For the Chat upgrade deploy web with `bun run deploy` so the named ChatTools entrypoint exists, then bind it from compute with `bun run deploy:compute`. Check required binding names and deployment order against the compute guide. The web command rebuilds both site entries and checks the same SHA again before upload. The package scripts enforce the local Git checks. Direct Wrangler and dashboard operations sit outside this guard.
 
 Run `bun run smoke` from `platform/` for public verification. Follow the authenticated checks in the platform guide when available. Model turns require separate approval. On failure pause further rollout, record the affected version and follow [rollback guidance](../../platform/README.md#rollback) within authorization.
 

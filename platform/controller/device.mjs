@@ -62,7 +62,7 @@ async function call(data) {
       'x-signature': signature,
     },
     body: raw,
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(data.action === 'environment' ? 240000 : 15000),
   });
   if (!res.ok)
     throw new Error(

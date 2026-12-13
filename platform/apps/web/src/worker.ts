@@ -72,3 +72,28 @@ export default {
     ]);
   },
 } satisfies ExportedHandler<AppEnv, JobEnvelope>;
+
+// Named service binding only. This class has no public Astro route.
+import { WorkerEntrypoint } from 'cloudflare:workers';
+import { agentEnvironmentRequest } from './server/environment-tools';
+
+export class ChatTools extends WorkerEntrypoint<AppEnv> {
+  async fetch(request: Request) {
+    const id = new URL(request.url).pathname.slice(1);
+    if (request.method !== 'POST' || !/^[a-f0-9-]{36}$/.test(id))
+      return new Response(null, { status: 403 });
+    try {
+      const data = await request.text();
+      if (data.length > 16000) return new Response(null, { status: 413 });
+      return Response.json(
+        await agentEnvironmentRequest(
+          this.env,
+          { controller: 'cloud-review', message: id },
+          JSON.parse(data)
+        )
+      );
+    } catch {
+      return new Response(null, { status: 403 });
+    }
+  }
+}

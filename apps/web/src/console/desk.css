@@ -1208,3 +1208,46 @@ article:hover .copy,
 .review-approval button:disabled {
   opacity: 0.55;
 }
+
+.ak-shell .setup-suggestion {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.ak-shell .setup-suggestion:hover {
+  color: var(--ink);
+  background: var(--soft);
+}
+.setup-receipt {
+  margin-top: 14px;
+  width: 100%;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.setup-receipt strong,
+.setup-receipt a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ak-shell .setup-receipt a {
+  margin-top: 5px;
+  width: fit-content;
+  color: var(--ink);
+  font-weight: 600;
+}
+.ak-shell .setup-receipt a:hover {
+  text-decoration: underline;
+}
+.review-approval pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 150px;
+  overflow: auto;
+}

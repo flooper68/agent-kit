@@ -1,9 +1,14 @@
 import { InputError, eventStmt } from './threads';
 import type { Platform } from './runs';
-import { validReview, type ReviewConfig } from './review-config';
+import { chatDefaults, validReview, type ReviewConfig } from './review-config';
 
 type Cloud = Pick<Platform, 'DB' | 'APP_QUEUE'> & { COMPUTE?: Fetcher };
-type Workspace = {
+export type Workspace = {
+  packages?: string[];
+  bun?: string;
+  ffmpeg?: string;
+  image?: string;
+  setup?: 'passed';
   sha: string;
   node: string;
   pnpm: string;
@@ -20,7 +25,12 @@ type Receipt = {
 };
 type Source = { review: string; profile: string; checkout_sha?: string | null };
 const failures: Record<string, string> = {
-  profile: 'Claude subscription is missing on the compute Worker.',
+  profile:
+    'Claude subscription is missing on compute. Configure the profile in Environments or use Chat on a paired machine.',
+  packages:
+    'Failed to install Debian packages. Check names and bookworm availability.',
+  setup: 'Workspace setup failed. Check the script and installed tools.',
+  image: 'That image is unavailable on private compute.',
   github: 'GitHub read access is missing on the compute Worker.',
   authentication: 'Claude sign-in failed. Check the subscription profile.',
   limit: 'Claude reported a usage limit.',
@@ -40,7 +50,7 @@ function compute(
     headers: { 'content-type': 'application/json' },
   });
 }
-async function checkout(
+export async function checkout(
   env: Pick<Cloud, 'COMPUTE'>,
   id: string,
   source: Source,
@@ -65,8 +75,14 @@ async function checkout(
   if (failure) throw new InputError(failures[failure] || 'Checkout failed.');
   if (
     !workspace ||
+    (config.setup && workspace.setup !== 'passed') ||
+    (config.packages?.length &&
+      JSON.stringify(config.packages) !== JSON.stringify(workspace.packages)) ||
+    (config.image && workspace.image !== config.image) ||
+    typeof configured !== 'boolean' ||
     !/^[a-f0-9]{40}$/.test(workspace.sha) ||
-    (source.checkout_sha && source.checkout_sha !== workspace.sha) ||
+    (/^[a-f0-9]{40}$/i.test(config.ref) &&
+      config.ref.toLowerCase() !== workspace.sha) ||
     ![workspace.node, workspace.pnpm, workspace.git, workspace.claude].every(
       (v) => typeof v === 'string' && v.length && v.length < 100
     )
@@ -117,25 +133,33 @@ export async function approveReview(env: Cloud, thread: string, id: string) {
   // Check bindings without starting a guest or consuming the message.
   const source = await db
     .prepare(
-      `SELECT e.profile,e.review FROM threads t JOIN environments e ON e.id=t.environment_id
-    JOIN messages m ON m.thread_id=t.id WHERE t.id=? AND m.id=? AND t.target='Cloud sandbox'
-    AND e.review IS NOT NULL AND e.revoked IS NULL AND m.received_at IS NULL
+      `SELECT t.target,e.profile,e.review FROM threads t LEFT JOIN environments e ON e.id=t.environment_id
+    JOIN messages m ON m.thread_id=t.id WHERE t.id=? AND m.id=? AND (t.target='Chat' OR (t.target='Cloud sandbox' AND e.review IS NOT NULL)) AND e.revoked IS NULL AND m.received_at IS NULL
     AND NOT EXISTS(SELECT 1 FROM turns WHERE message=m.id)`
     )
     .bind(thread, id)
-    .first<Source>();
+    .first<Source & { target: string }>();
   if (!source)
     throw new InputError('Review message or environment unavailable.');
   try {
     const response = await compute(env, 'ready', id, {
-      profile: source.profile,
-      privateRepo: JSON.parse(source.review).privateRepo,
+      ...(source.target === 'Chat'
+        ? { profile: chatDefaults.profile, chat: true }
+        : {
+            profile: source.profile,
+            privateRepo: JSON.parse(source.review).privateRepo,
+          }),
     });
     if (!response.ok) throw Error();
     const status = await response.json<{
       configured?: boolean;
+      chat?: boolean;
       failure?: string;
     }>();
+    if (source.target === 'Chat' && status.configured && !status.chat)
+      throw new InputError(
+        'The Chat service is unavailable. Check the compute deployment.'
+      );
     if (!status.configured)
       throw new InputError(
         (failures[status.failure || 'profile'] || 'Compute is unavailable.') +
@@ -151,10 +175,11 @@ export async function approveReview(env: Cloud, thread: string, id: string) {
     .prepare(
       `INSERT OR IGNORE INTO turns(message,controller,started,state,partial)
     SELECT m.id,'cloud-review',?,'claimed','Waiting for Cloudflare…' FROM messages m
-    JOIN threads t ON t.id=m.thread_id JOIN environments e ON e.id=t.environment_id
+    JOIN threads t ON t.id=m.thread_id LEFT JOIN environments e ON e.id=t.environment_id
     WHERE m.id=? AND t.id=? AND m.received_at IS NULL AND m.reply_to IS NULL
-      AND t.target='Cloud sandbox' AND t.harness='Claude Code' AND t.state='active'
-      AND e.target=t.target AND e.review IS NOT NULL AND e.revoked IS NULL`
+      AND t.harness='Claude Code' AND t.state='active'
+      AND ((t.target='Chat' AND t.role='Chat' AND t.environment_id IS NULL) OR
+           (t.target='Cloud sandbox' AND e.target=t.target AND e.review IS NOT NULL AND e.revoked IS NULL))`
     )
     .bind(Date.now(), id, thread)
     .run();
@@ -191,7 +216,7 @@ export async function processReview(env: Cloud, id: string) {
   // A redelivery can never re-enter checkout or repeat a model call.
   const claim = await db
     .prepare(
-      `UPDATE turns SET sequence=1,heartbeat=?,partial='Preparing a fresh Git checkout…'
+      `UPDATE turns SET sequence=1,heartbeat=?,partial='Starting an isolated workspace…'
     WHERE message=? AND controller='cloud-review' AND state='claimed' AND sequence=0 AND stop_requested IS NULL`
     )
     .bind(Date.now(), id)
@@ -201,14 +226,15 @@ export async function processReview(env: Cloud, id: string) {
   try {
     const source = await db
       .prepare(
-        `SELECT m.thread_id,m.body,e.profile,e.review,t.checkout_sha FROM messages m
-      JOIN threads t ON t.id=m.thread_id JOIN environments e ON e.id=t.environment_id
+        `SELECT m.thread_id,m.body,t.target,e.profile,e.review,t.checkout_sha FROM messages m
+      JOIN threads t ON t.id=m.thread_id LEFT JOIN environments e ON e.id=t.environment_id
       WHERE m.id=? AND e.revoked IS NULL AND t.state='active'`
       )
       .bind(id)
-      .first<Source & { thread_id: string; body: string }>();
+      .first<Source & { thread_id: string; body: string; target: string }>();
     if (!source) throw new InputError('Environment unavailable.');
-    const { workspace } = await checkout(env, id, source);
+    const chat = source.target === 'Chat';
+    const workspace = chat ? null : (await checkout(env, id, source)).workspace;
     const history = await db
       .prepare(
         `SELECT m.body AS question,r.body AS answer FROM messages m JOIN messages r ON r.reply_to=m.id
@@ -216,35 +242,45 @@ export async function processReview(env: Cloud, id: string) {
       )
       .bind(source.thread_id)
       .all();
-    const [active] = await db.batch([
-      db
+    if (!workspace) {
+      const active = await db
         .prepare(
-          `UPDATE turns SET sequence=2,workspace=?,heartbeat=?,partial=?
+          "UPDATE turns SET sequence=2,heartbeat=?,partial='Chatting with Claude…' WHERE message=? AND state='claimed' AND stop_requested IS NULL"
+        )
+        .bind(Date.now(), id)
+        .run();
+      if (!active.meta.changes) throw new InputError('Stopped.');
+    } else {
+      const [active] = await db.batch([
+        db
+          .prepare(
+            `UPDATE turns SET sequence=2,workspace=?,heartbeat=?,partial=?
         WHERE message=? AND state='claimed' AND stop_requested IS NULL AND EXISTS(
           SELECT 1 FROM threads t JOIN environments e ON e.id=t.environment_id WHERE t.id=? AND e.revoked IS NULL AND t.state='active'
           AND (t.checkout_sha IS NULL OR t.checkout_sha=?))`
-        )
-        .bind(
-          JSON.stringify(workspace),
-          Date.now(),
-          'Reviewing ' + workspace.sha.slice(0, 12) + ' with Claude Code…',
-          id,
-          source.thread_id,
-          workspace.sha
-        ),
-      db
-        .prepare(
-          `UPDATE threads SET checkout_sha=? WHERE id=? AND checkout_sha IS NULL
+          )
+          .bind(
+            JSON.stringify(workspace),
+            Date.now(),
+            'Reviewing ' + workspace.sha.slice(0, 12) + ' with Claude Code…',
+            id,
+            source.thread_id,
+            workspace.sha
+          ),
+        db
+          .prepare(
+            `UPDATE threads SET checkout_sha=? WHERE id=? AND checkout_sha IS NULL
         AND EXISTS(SELECT 1 FROM turns WHERE message=? AND sequence=2 AND state='claimed')`
-        )
-        .bind(workspace.sha, source.thread_id, id),
-    ]);
-    if (!active!.meta.changes)
-      throw new InputError('Stopped or environment revoked.');
-    await eventStmt(db, source.thread_id, id, 'cloud.checkout').run();
+          )
+          .bind(workspace.sha, source.thread_id, id),
+      ]);
+      if (!active!.meta.changes)
+        throw new InputError('Stopped or environment revoked.');
+      await eventStmt(db, source.thread_id, id, 'cloud.checkout').run();
+    }
     reason =
-      'Claude Code did not return a valid review. Check subscription access and compute availability.';
-    const response = await compute(env, 'review', id, {
+      'Claude Code did not return a valid response. Check subscription access and compute availability.';
+    const response = await compute(env, chat ? 'chat' : 'review', id, {
       previous: history.results.reverse(),
       question: source.body,
     });
@@ -258,7 +294,9 @@ export async function processReview(env: Cloud, id: string) {
       /^[a-zA-Z0-9._:-]{1,100}$/.test(receipt.model)
         ? receipt.model
         : null;
-    const requested = (JSON.parse(source.review) as ReviewConfig).model;
+    const requested = chat
+      ? chatDefaults.model
+      : (JSON.parse(source.review) as ReviewConfig).model;
     const matches =
       model === requested ||
       (model?.startsWith(requested + '-') &&
@@ -323,6 +361,6 @@ export async function processReview(env: Cloud, id: string) {
   } catch (e) {
     await fail(db, id, e instanceof InputError ? e.message : reason);
   } finally {
-    await compute(env, 'stop', id).catch(() => null);
+    await compute(env, 'cleanup', id).catch(() => null);
   }
 }

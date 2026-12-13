@@ -1,0 +1,162 @@
+import { checkout } from './cloud';
+import { environmentInsert, validateCloud } from './environments';
+import { InputError } from './threads';
+import type { ReviewConfig } from './review-config';
+
+export type SetupCaller =
+  | { message: string; controller: string }
+  | { consent: string };
+export type SetupEnv = { DB: D1Database; COMPUTE?: Fetcher; APP_URL: string };
+export type Definition = ReviewConfig & { name: string; profile: string };
+
+// Recheck the grant after the asynchronous guest test, inside the publication batch.
+function access(caller: SetupCaller) {
+  if ('consent' in caller)
+    return {
+      sql: 'EXISTS(SELECT 1 FROM environment_grants WHERE consent=?)',
+      args: [caller.consent],
+    };
+  return {
+    sql: `EXISTS(SELECT 1 FROM turns u JOIN messages m ON m.id=u.message
+    JOIN threads t ON t.id=m.thread_id JOIN controllers c ON c.id=u.controller
+    WHERE u.message=? AND u.controller=? AND u.state='claimed' AND u.stop_requested IS NULL
+    AND t.state='active' AND t.role='Chat' AND t.role_id IS NULL AND t.environment_id IS NULL
+    AND m.actor='Owner' AND m.sender_id IS NULL
+    AND ((t.target='Chat' AND u.controller='cloud-review' AND u.sequence=2)
+    OR (t.target IN ('Mac controller','SSH host') AND c.revoked IS NULL AND EXISTS(
+      SELECT 1 FROM assignments a WHERE a.thread=t.id AND a.controller=u.controller))))`,
+    args: [caller.message, caller.controller],
+  };
+}
+
+export async function assertSetupAccess(env: SetupEnv, caller: SetupCaller) {
+  const grant = access(caller);
+  if (
+    !(await env.DB.prepare('SELECT 1 WHERE ' + grant.sql)
+      .bind(...grant.args)
+      .first())
+  )
+    throw new InputError(
+      'Environment tools require an approved, active Chat turn or explicit client access.'
+    );
+}
+
+export async function prepareEnvironment(
+  env: SetupEnv,
+  caller: SetupCaller,
+  definition: Definition,
+  existing?: string
+) {
+  const { name, profile, ...config } = definition;
+  if (!name.trim() || name.length > 60)
+    throw new InputError('Choose an environment name.');
+  validateCloud(profile, config);
+  const grant = access(caller);
+  const message = 'message' in caller ? caller.message : null;
+  const consent = 'consent' in caller ? caller.consent : null;
+  const db = env.DB;
+  const run = crypto.randomUUID();
+  const now = Date.now();
+  const started = await db
+    .prepare(
+      `INSERT INTO environment_runs(id,message,consent,name,created)
+    SELECT ?,?,?,?,? WHERE ${grant.sql}
+    AND (SELECT count(*) FROM environment_runs WHERE message=? OR (consent=? AND created>?))<3`
+    )
+    .bind(
+      run,
+      message,
+      consent,
+      name,
+      now,
+      ...grant.args,
+      message,
+      consent,
+      now - 60000
+    )
+    .run();
+  if (!started.meta.changes)
+    throw new InputError(
+      'Inactive authorization or setup limit reached (three tests per chat turn or client minute).'
+    );
+  try {
+    const verified = await checkout(
+      env,
+      run,
+      { profile, review: JSON.stringify(config) },
+      true
+    );
+    const id = existing || crypto.randomUUID();
+    const commit = verified.workspace.sha;
+    const pinned = !existing || config.ref.toLowerCase() === commit;
+    const finish = db
+      .prepare(
+        `UPDATE environment_runs SET finished=?, receipt=? WHERE id=? AND ${grant.sql}
+     AND (? IS NULL OR EXISTS (SELECT 1 FROM environments WHERE id=? AND revoked IS NULL))`
+      )
+      .bind(
+        Date.now(),
+        JSON.stringify(verified),
+        run,
+        ...grant.args,
+        existing ?? null,
+        existing ?? null
+      );
+    const [saved] = await db.batch([
+      finish,
+      ...(!existing
+        ? [
+            environmentInsert(
+              db,
+              {
+                target: 'Cloud sandbox',
+                profile,
+                name,
+                selected: [],
+                review: JSON.stringify({ ...config, ref: commit }),
+              },
+              id,
+              run
+            ),
+          ]
+        : []),
+      db
+        .prepare(
+          'UPDATE environment_runs SET environment=? WHERE id=? AND receipt IS NOT NULL'
+        )
+        .bind(id, run),
+    ]);
+    if (!saved!.meta.changes)
+      throw new InputError('Stopped or revoked before completion.');
+    const revision = await db
+      .prepare('SELECT revision FROM environments WHERE id=?')
+      .bind(id)
+      .first<{ revision: number }>();
+    return {
+      id,
+      name,
+      revision: revision?.revision,
+      ...verified,
+      status: verified.configured
+        ? 'Checkout verified. Subscription presence only, model access untested.'
+        : 'Checkout verified. Subscription secret missing on compute.',
+      ...(pinned
+        ? { start: env.APP_URL + '/app?cloud=' + id }
+        : {
+            note: 'This revision follows a moving ref. Use create_environment with the verified SHA for a pinned thread.',
+          }),
+    };
+  } catch (error) {
+    const failure =
+      error instanceof InputError
+        ? error.message
+        : 'Cloud setup failed. Check compute availability.';
+    await db
+      .prepare(
+        'UPDATE environment_runs SET failure=?,finished=? WHERE id=? AND receipt IS NULL'
+      )
+      .bind(failure, Date.now(), run)
+      .run();
+    throw new InputError(failure);
+  }
+}
