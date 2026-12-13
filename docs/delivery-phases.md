@@ -2,23 +2,23 @@
 
 The release target is the production Agent Kit Worker. Keep the public films illustrative. Show fixture results separately from live evidence. Recheck readiness, login redirects, private routes and the existing owner after every release. Each migration is additive so an older Worker can continue to serve its routes.
 
-| Release | Slice | Exit test |
-| --- | --- | --- |
-| 1 | Starter, one owner, private R2 receipts and queue | Owner sign-in, anonymous denial and pipeline check |
-| 2 | Global threads, children, direct messages, sleep, archive, message deduplication and traceable delivery | A message to a sleeping child survives refresh and is delivered once, with its lineage intact |
-| 3 | Local controller and harnesses | Enroll and revoke a single machine. Locally approve a bounded job and post its receipt. Check native Claude and Codex against synthetic input |
-| 4 | Triggers, scoped environments and attribution | Reconcile webhook and poll events, inspect a retried request and surface a missing observation |
-| 5 | Development and support | One branch per ticket, review and wake, case deduplication, verification and an unsent reply |
-| 6 | Marketing and incident response | Render, checkpoint, cut and verify a local film. Recover a dropped alert and hold a production action for approval |
-| 7 | Dashboard and sessions | Native resume, partial responses, controller heartbeat and cancellation |
-| 8 | Environments | Revision pinning, local profile aliases, permission checks and restricted gateway operations |
-| 9 | Machines | Signed laptop capability probe, local network-disabled Linux image check and deployment of the private compute service |
-| 10 | Roles | Version a manager and child, reject an invalid grant and approve a child independently |
-| 11 | OAuth and MCP | Discovery, native client registration, consent, PKCE exchange, tool call and disconnect |
-| 12 | Engineering missions | Manager plan, worker response, requested changes, second review and owner acceptance |
-| 13 | Business missions | Support, incident and marketing handoffs, authenticated artifact download and anonymous refusal |
-| 14 | Accounting | Ancestor usage, daily and concurrency limits, duplicate settlement, stale claim fencing and policy history |
-| 14.1 | Controller options | Foreground watch, optional native event parsing, SSH-host capability and regression suite |
+| Release | Slice                                                                                                   | Exit test                                                                                                                                     |
+| ------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1       | Starter, one owner, private R2 receipts and queue                                                       | Owner sign-in, anonymous denial and pipeline check                                                                                            |
+| 2       | Global threads, children, direct messages, sleep, archive, message deduplication and traceable delivery | A message to a sleeping child survives refresh and is delivered once, with its lineage intact                                                 |
+| 3       | Local controller and harnesses                                                                          | Enroll and revoke a single machine. Locally approve a bounded job and post its receipt. Check native Claude and Codex against synthetic input |
+| 4       | Triggers, scoped environments and attribution                                                           | Reconcile webhook and poll events, inspect a retried request and surface a missing observation                                                |
+| 5       | Development and support                                                                                 | One branch per ticket, review and wake, case deduplication, verification and an unsent reply                                                  |
+| 6       | Marketing and incident response                                                                         | Render, checkpoint, cut and verify a local film. Recover a dropped alert and hold a production action for approval                            |
+| 7       | Dashboard and sessions                                                                                  | Native resume, partial responses, controller heartbeat and cancellation                                                                       |
+| 8       | Environments                                                                                            | Revision pinning, local profile aliases, permission checks and restricted gateway operations                                                  |
+| 9       | Machines                                                                                                | Signed laptop capability probe, local network-disabled Linux image check and deployment of the private compute service                        |
+| 10      | Roles                                                                                                   | Version a manager and child, reject an invalid grant and approve a child independently                                                        |
+| 11      | OAuth and MCP                                                                                           | Discovery, native client registration, consent, PKCE exchange, tool call and disconnect                                                       |
+| 12      | Engineering missions                                                                                    | Manager plan, worker response, requested changes, second review and owner acceptance                                                          |
+| 13      | Business missions                                                                                       | Support, incident and marketing handoffs, authenticated artifact download and anonymous refusal                                               |
+| 14      | Accounting                                                                                              | Ancestor usage, daily and concurrency limits, duplicate settlement, stale claim fencing and policy history                                    |
+| 14.1    | Controller options                                                                                      | Foreground watch, optional native event parsing, SSH-host capability and regression suite                                                     |
 
 ## Test boundary
 

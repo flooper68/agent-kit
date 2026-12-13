@@ -107,30 +107,32 @@ const ChatCard = ({
               {chat.agentName}
             </span>
           )}
-          {onDelete && <DropdownMenu>
-            <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                className="p-1 hover:bg-muted rounded transition-colors"
-                onClick={(e: React.MouseEvent) => e.stopPropagation()}
-                aria-label="More options"
-              >
-                <MoreHorizontal className="h-4 w-4 text-muted-foreground" />
-              </button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              <DropdownMenu.Item
-                variant="destructive"
-                onClick={(e: React.MouseEvent) => {
-                  e.stopPropagation();
-                  onDelete?.();
-                }}
-              >
-                <Trash2 className="h-4 w-4" />
-                Delete
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu>}
+          {onDelete && (
+            <DropdownMenu>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  className="p-1 hover:bg-muted rounded transition-colors"
+                  onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                  aria-label="More options"
+                >
+                  <MoreHorizontal className="h-4 w-4 text-muted-foreground" />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end">
+                <DropdownMenu.Item
+                  variant="destructive"
+                  onClick={(e: React.MouseEvent) => {
+                    e.stopPropagation();
+                    onDelete?.();
+                  }}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu>
+          )}
         </div>
       </div>
     </div>

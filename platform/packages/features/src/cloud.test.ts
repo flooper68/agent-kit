@@ -48,7 +48,7 @@ async function setup() {
     device: '',
     message: { key, body: 'Review this.' },
   });
-  const calls: { phase: string; data: any }[] = [];
+  const calls: { phase: string; data: Record<string, unknown> }[] = [];
   const jobs: unknown[] = [];
   const env = {
     DB: db,
@@ -56,7 +56,7 @@ async function setup() {
       async send(job: unknown) {
         jobs.push(job);
       },
-    } as unknown as Queue<any>,
+    } as unknown as Queue<import('./runs').JobEnvelope>,
     COMPUTE: {
       async fetch(url: string, init: RequestInit) {
         const phase = new URL(url).pathname.split('/')[1]!;

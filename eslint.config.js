@@ -9,6 +9,22 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    files: ['**/*.{cjs,mjs}'],
+    languageOptions: { globals: globals.node },
+  },
+  {
+    files: ['platform/scripts/*.cjs'],
+    languageOptions: { globals: { ...globals.browser, ...globals.node } },
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
+  {
+    // Bindings and loopback exports augment Cloudflare's ambient interfaces.
+    files: ['platform/apps/web/src/server/env.ts', 'platform/compute/index.ts'],
+    rules: {
+      '@typescript-eslint/no-namespace': ['error', { allowDeclarations: true }],
+    },
+  },
+  {
     files: ['**/*.{ts,tsx}'],
     languageOptions: {
       ecmaVersion: 2022,
@@ -46,6 +62,10 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      '**/.wrangler/**',
+      '**/.astro/**',
+      '**/tmp/**',
+      'platform/apps/web/public/**',
       '**/node_modules/**',
       '**/storybook-static/**',
       '**/migrations/**',
