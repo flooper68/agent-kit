@@ -404,7 +404,8 @@ function SettingsPage({ name }: { name?: string }) {
       <h2>Workspace</h2>
       <a href="/machines" className="pref-row">
         <span>
-          Connections<small>Manage machines, SSH hosts and MCP clients.</small>
+          Connections
+          <small>Manage machines, SSH, API keys and MCP clients.</small>
         </span>
         <ChevronRight />
       </a>

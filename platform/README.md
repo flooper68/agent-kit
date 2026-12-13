@@ -4,6 +4,8 @@ Production runs at [agent-kit.flooper.me](https://agent-kit.flooper.me). The sit
 
 ## After signing in
 
+Use the [management CLI](cli/README.md) with `bun run ak login` or create an expiring Agent Kit API key in [Connections](https://agent-kit.flooper.me/connections). Apply migration `0020_cli_keys.sql` before deploying web.
+
 New conversations open in [Chat](compute/README.md#start-with-chat). Ask the agent to create and test a cloud environment, check its receipt and choose **Start thread**. The first chat has no repository. The next thread uses the tested commit. Both model turns require their own approval.
 
 [Start a thread](https://agent-kit.flooper.me/app) by typing a task. Choose the machine above the composer and the harness beside Send. **+** opens optional settings for the role, title, environment and token target. Sending creates the thread and queues its first message. Manual delivery to the owner inbox works without a machine. Controller turns need approval on the device. For [Cloudflare code reviews](compute/README.md), choose **Cloudflare** above the composer and approve individual messages inside the thread.

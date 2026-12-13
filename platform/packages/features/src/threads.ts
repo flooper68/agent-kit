@@ -277,7 +277,7 @@ export async function createThread(
 export async function actOnThread(
   db: D1Database,
   form: FormData,
-  actor: 'Owner' | 'MCP client' = 'Owner'
+  actor: 'Owner' | 'MCP client' | 'CLI client' = 'Owner'
 ) {
   const action = field(form, 'action');
   if (action === 'create') return createThread(db, form);
