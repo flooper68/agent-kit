@@ -30,9 +30,13 @@ export class Harness {
       AGENT_KIT_PORT: this.env.AGENT_KIT_PORT ?? String(await freePort()),
       AGENT_KIT_FAKE: '1',
     };
-    const service = spawn('node', [join(root, '../service/src/main.ts')], {
-      env: this.env,
-    });
+    const service = spawn(
+      'node',
+      [join(root, '../service/src/cli.ts'), 'run'],
+      {
+        env: this.env,
+      }
+    );
     this.service = service;
     await new Promise<void>((resolve, reject) => {
       service.stdout.on(

@@ -4,8 +4,8 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "node --watch src/main.ts",
-    "build": "bun build src/main.ts --target=node --outfile=dist/agent-kit.js",
+    "dev": "node --watch src/cli.ts run",
+    "build": "bun build src/cli.ts --target=node --outfile=dist/agent-kit.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run"

@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { accessSync, constants, readdirSync } from 'node:fs';
+import { accessSync, constants, readdirSync, readFileSync } from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -7,14 +7,25 @@ export const DEFAULT_PORT = 4780;
 
 export const serviceHome = () =>
   process.env.AGENT_KIT_HOME || join(homedir(), '.agent-kit');
+export const logFile = () => join(serviceHome(), 'service.log');
 export const servicePort = () =>
   Number(process.env.AGENT_KIT_PORT) || DEFAULT_PORT;
 
-export const machineName = () =>
-  process.env.AGENT_KIT_MACHINE ||
-  hostname()
+export const nameFile = () => join(serviceHome(), 'machine-name');
+
+/** How this machine is called in thread addresses: `work-laptop/t_ab12cd`. */
+export const machineName = () => {
+  if (process.env.AGENT_KIT_MACHINE) return process.env.AGENT_KIT_MACHINE;
+  try {
+    const name = readFileSync(nameFile(), 'utf8').trim();
+    if (name) return name;
+  } catch {
+    // No name was chosen.
+  }
+  return hostname()
     .replace(/\.(local|lan|home)$/, '')
     .toLowerCase();
+};
 
 /** Keeps the computer awake while a thread works. The helper ends with the service. */
 export function createKeepAwake(log: (line: string) => void) {
