@@ -19,6 +19,10 @@ body {
 svg {
   flex: none;
 }
+code,
+pre {
+  font-variant-ligatures: none;
+}
 code {
   font-size: 12px;
 }
@@ -262,7 +266,7 @@ input:focus-visible,
     @apply border-primary bg-primary text-primary-foreground;
   }
   .queue {
-    @apply mx-3 -mb-2 max-h-[100px] overflow-y-auto border border-b-0 py-1;
+    @apply mx-3 -mb-2 max-h-[108px] overflow-y-auto border border-b-0 pb-3 pt-1;
     border-radius: 14px 14px 0 0;
     background: hsl(var(--muted) / 0.6);
   }
@@ -334,6 +338,21 @@ input:focus-visible,
     font-size: 15px;
     line-height: 22px;
   }
+  .md > h1:first-child,
+  .md > h2:first-child,
+  .md > h3:first-child {
+    margin-top: 6px;
+  }
+  .md ul,
+  .md ol {
+    padding-left: 18px;
+  }
+  .md li {
+    padding-left: 0;
+  }
+  .md li::marker {
+    color: hsl(var(--foreground));
+  }
   .md li {
     margin: 4px 0;
   }
@@ -360,6 +379,10 @@ input:focus-visible,
     padding: 8px 12px 8px 0;
     border-bottom: 1px solid hsl(var(--border));
     vertical-align: top;
+    color: hsl(var(--foreground));
+  }
+  .md td > code {
+    line-height: 16px;
   }
   .md[data-live] > :last-child::after {
     content: '';

@@ -21,43 +21,45 @@ function Waiting({ entry, now }: { entry: Entry; now: number }) {
   return (
     <button
       type="button"
-      className="flex w-full items-start gap-3 border-t px-3.5 py-3 text-left first:border-t-0 hover:bg-muted/50"
+      className="group block w-full px-3.5 text-left hover:bg-muted/50"
       onClick={() => open(entry.key)}
     >
-      <CircleHelp
-        size={16}
-        strokeWidth={1.75}
-        className="mt-px text-warning-text"
-      />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate font-medium">{thread.title}</span>
-        <span className="truncate">
-          {isKind(request, 'approval') ? (
-            <>
-              {requestTitle(request.content, thread.folder)}{' '}
-              {detail?.title === 'Input' && (
-                <code>{firstLine(detail.text)}</code>
-              )}
-            </>
-          ) : isKind(request, 'question') ? (
-            request.content.questions[0]?.question
-          ) : (
-            thread.statusReason
-          )}
+      <span className="flex items-start gap-3 border-t py-3 group-first:border-t-0">
+        <CircleHelp
+          size={16}
+          strokeWidth={1.75}
+          className="mt-px text-warning-text"
+        />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate font-medium">{thread.title}</span>
+          <span className="truncate">
+            {isKind(request, 'approval') ? (
+              <>
+                {requestTitle(request.content, thread.folder)}{' '}
+                {detail?.title === 'Input' && (
+                  <code>{firstLine(detail.text)}</code>
+                )}
+              </>
+            ) : isKind(request, 'question') ? (
+              request.content.questions[0]?.question
+            ) : (
+              thread.statusReason
+            )}
+          </span>
+          <span className="truncate text-xs text-muted-foreground">
+            {[
+              threadFolder(thread),
+              agentName(thread.agent),
+              client.name,
+              parent && `started by ${parent.thread.title}`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
         </span>
-        <span className="truncate text-xs text-muted-foreground">
-          {[
-            threadFolder(thread),
-            agentName(thread.agent),
-            client.name,
-            parent && `started by ${parent.thread.title}`,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+        <span className="shrink-0 pt-px text-xs text-muted-foreground">
+          {ago(thread.updatedAt, now)}
         </span>
-      </span>
-      <span className="shrink-0 pt-px text-xs text-muted-foreground">
-        {ago(thread.updatedAt, now)}
       </span>
     </button>
   );

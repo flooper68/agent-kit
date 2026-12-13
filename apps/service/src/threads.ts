@@ -28,7 +28,7 @@ const FLUSH_MS = 2_000;
 const STOP_MS = 10_000;
 const MAX_OUTPUT = 100_000;
 const QUEUE_ORDER = 1e9;
-export const RESTARTED = 'The service restarted while this was running.';
+export const RESTARTED = 'The service restarted during this turn.';
 
 export interface Deps {
   db: Db;

@@ -5,7 +5,7 @@ import type {
   PermissionLevel,
 } from '@agent-kit/protocol';
 import { DropdownMenu } from '@agent-kit/ui';
-import { FilePen, Hand, Route, ShieldOff } from 'lucide-react';
+import { FilePenLine, Hand, Route, ShieldOff } from 'lucide-react';
 import { Button, MenuItem, Pick } from './ui.tsx';
 import { capital, modelName, PERMISSIONS } from './words.ts';
 
@@ -24,7 +24,7 @@ interface PickerProps {
   side?: 'top' | 'bottom';
 }
 
-const ICONS = { ask: Hand, edits: FilePen, auto: Route, full: ShieldOff };
+const ICONS = { ask: Hand, edits: FilePenLine, auto: Route, full: ShieldOff };
 const ALL: PermissionLevel[] = ['ask', 'edits', 'auto', 'full'];
 
 export function PermissionPicker({

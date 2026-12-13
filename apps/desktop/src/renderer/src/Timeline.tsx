@@ -23,7 +23,7 @@ import { Log } from './Log.tsx';
 import { withMentions } from './mentions.tsx';
 import { isKind, toRows, type Row } from './messages.ts';
 import { describeTool, toolDetails, toolName } from './tools.ts';
-import { CopyButton, Spin } from './ui.tsx';
+import { CopyButton, Spin, WithCode } from './ui.tsx';
 import {
   agentName,
   clock,
@@ -88,7 +88,12 @@ function ToolLine({
   const stopped = state === 'cancelled';
   const failed = Boolean(content.isError) && !declined;
   const details = open && [
-    ...toolDetails(toolName(content.name), content.input, folder),
+    ...toolDetails(
+      toolName(content.name),
+      content.input,
+      folder,
+      state === 'done' && !failed && !declined
+    ),
     ...(content.output && !declined
       ? [{ title: 'Output', text: content.output }]
       : []),
@@ -184,8 +189,13 @@ function Thinking({ row: { item, endedAt } }: { row: RowOf<'thinking'> }) {
         <Fold open={open} />
       </button>
       {open && (
-        <div className="mb-1 ml-[22px] mt-0.5 whitespace-pre-wrap text-[13px] leading-5 text-muted-foreground">
-          {item.content.text.trim()}
+        <div className="mb-1 ml-[22px] mt-0.5 flex flex-col gap-2 whitespace-pre-wrap text-[13px] leading-5 text-muted-foreground">
+          {item.content.text
+            .trim()
+            .split(/\n{2,}/)
+            .map((paragraph, i) => (
+              <p key={i}>{paragraph}</p>
+            ))}
         </div>
       )}
     </div>
@@ -441,7 +451,7 @@ const Problem = ({ text }: { text: string }) => (
     />
     <div className="flex min-w-0 flex-col gap-0.5">
       <p className="whitespace-pre-wrap break-words font-medium text-destructive-text">
-        {text}
+        <WithCode text={text.replace(/\.$/, '')} />
       </p>
       <p>
         The work up to here is kept. Your next message continues the

@@ -3,6 +3,7 @@ import type { Client } from './client.ts';
 import { useAttempt } from './hooks.ts';
 import { agentState, MachineIcon } from './places.tsx';
 import { ConnectionBanner } from './Service.tsx';
+import { WithCode } from './ui.tsx';
 import { agentName, dayAndTime } from './words.ts';
 
 const STATES = {
@@ -31,7 +32,7 @@ function MachineRow({ client }: { client: Client }) {
   return (
     <li className="border-t px-3.5 py-3 first:border-t-0">
       <div className="flex items-center gap-2.5">
-        <MachineIcon client={client} />
+        <MachineIcon client={client} size={16} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate font-medium">{name}</span>
           {about && (
@@ -44,12 +45,12 @@ function MachineRow({ client }: { client: Client }) {
         </span>
       </div>
       {state === 'online' ? (
-        <dl className="pl-6 pt-1.5">
+        <dl className="pl-[26px] pt-1.5">
           {machine?.agents.map((agent) => (
             <div key={agent.kind} className="flex gap-2 py-1">
               <dt className="w-[92px] shrink-0">{agentName(agent.kind)}</dt>
               <dd className="min-w-0 flex-1 text-muted-foreground">
-                {agentState(agent)}
+                <WithCode text={agentState(agent)} />
               </dd>
             </div>
           ))}

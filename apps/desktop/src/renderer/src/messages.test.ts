@@ -82,7 +82,7 @@ describe('toRows', () => {
 
   it('says when the model changed, but not for the first turn', () => {
     expect(kinds([user('x'), turn('small'), user('y'), turn('large')])).toEqual(
-      ['user', 'turn', 'user', 'model', 'turn']
+      ['user', 'turn', 'model', 'user', 'turn']
     );
   });
 

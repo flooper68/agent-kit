@@ -208,12 +208,14 @@ function Row({
         <ThreadMenu
           entry={entry}
           selected={selected}
+          align="start"
           open={menu}
           onOpenChange={setMenu}
           onRename={() => setRenaming(true)}
           className={cn(
             'relative z-[1] hidden h-[18px] w-[22px] rounded-[5px] group-focus-within:flex group-hover:flex',
-            menu && 'flex'
+            menu && 'flex',
+            renaming && '!hidden'
           )}
         />
       </div>

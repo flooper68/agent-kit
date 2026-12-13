@@ -54,7 +54,7 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
   let reply: Of<'text'> | null = null;
   const endTurn = () => {
     const at = turn?.content.endedAt;
-    if (at && reply && turn)
+    if (at && reply && turn?.content.outcome === 'completed')
       rows.push({
         key: `${turn.id}-end`,
         kind: 'end',
@@ -73,7 +73,8 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
     if (isKind(item, 'turn')) {
       endTurn();
       if (turn && turn.content.model !== item.content.model)
-        rows.push({
+        // Above the message that started the turn.
+        rows.splice(rows.at(-1)?.kind === 'user' ? -1 : rows.length, 0, {
           key: `${key}-model`,
           kind: 'model',
           model: item.content.model,

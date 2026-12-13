@@ -84,7 +84,10 @@ export function createClaudeMapper() {
 
       case 'conversation_reset':
         adopt(raw.new_conversation_id);
-        out.push({ type: 'notice', text: 'Conversation cleared' });
+        out.push({
+          type: 'notice',
+          text: 'Conversation cleared. The agent starts without the messages above.',
+        });
         break;
 
       case 'system':
