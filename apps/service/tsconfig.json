@@ -6,5 +6,5 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "package.json"]
+  "include": ["src", "scripts", "package.json"]
 }

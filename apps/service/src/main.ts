@@ -1,5 +1,5 @@
 import { createFakeAdapter } from './adapters/fake.ts';
-import type { AgentAdapter } from './adapters/types.ts';
+import { realAdapters } from './adapters/index.ts';
 import { startService } from './service.ts';
 import {
   createKeepAwake,
@@ -11,7 +11,7 @@ import {
 const log = (line: string) =>
   console.log(`${new Date().toISOString()} ${line}`);
 
-const adapters: AgentAdapter[] = [];
+const adapters = [...realAdapters];
 if (process.env.AGENT_KIT_FAKE)
   adapters.push(createFakeAdapter({ stepMs: 40 }));
 
