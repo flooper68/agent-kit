@@ -1,3 +1,4 @@
+import { isApiBinding } from '../packages/features/src/credential-ref';
 import { inventory, readBinding } from './credentials';
 import type {
   References,
@@ -21,7 +22,12 @@ interface Env {
   GUEST: DurableObjectNamespace<RunGuest>;
   CHAT_TOOLS: Fetcher;
 }
-type Setup = ReviewConfig & { credentials: References };
+type Setup = ReviewConfig & {
+  providerIdentity?: { id: string; version: number };
+  environment: string;
+  chat?: boolean;
+  credentials: References;
+};
 
 // Only Git's read protocol for the selected repository can receive GitHub auth.
 export class ReviewNetwork extends WorkerEntrypoint<
@@ -105,7 +111,8 @@ export class RunGuest extends DurableObject<Env> {
   private async run(
     phase: 'prepare' | 'review' | 'chat',
     data: unknown,
-    token?: string
+    token?: string,
+    apiKey = false
   ): Promise<Record<string, string | number | string[]>> {
     const task = await this.ctx.container!.exec(
       ['node', '/workspace/review.mjs', phase],
@@ -113,7 +120,12 @@ export class RunGuest extends DurableObject<Env> {
         user: phase === 'prepare' ? 'setup' : 'node',
         env: {
           CLOUDFLARE_CA: '/etc/cloudflare/certs/cloudflare-containers-ca.crt',
-          ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}),
+          ...(token
+            ? {
+                [apiKey ? 'ANTHROPIC_API_KEY' : 'CLAUDE_CODE_OAUTH_TOKEN']:
+                  token,
+              }
+            : {}),
         },
         stdin: new Response(JSON.stringify(data)).body!,
         stderr: 'ignore',
@@ -130,7 +142,13 @@ export class RunGuest extends DurableObject<Env> {
   }
   async chat(message: string, prompt: string) {
     const c = this.ctx.container!;
-    const { credentials, ...question } = JSON.parse(prompt);
+    const { credentials, environment, ...question } = JSON.parse(prompt);
+    if (
+      environment !== 'chat' ||
+      credentials?.claude?.environment !== null ||
+      credentials.github
+    )
+      throw Error('Chat scope mismatch');
     const token = await readBinding(this.env, 'claude', credentials?.claude);
     if (!token || c.running || !this.env.CHAT_TOOLS)
       throw Error('Chat unavailable');
@@ -155,7 +173,8 @@ export class RunGuest extends DurableObject<Env> {
       return await this.run(
         'chat',
         { ...chatDefaults, prompt: question },
-        token
+        token,
+        isApiBinding(credentials.claude.user, credentials.claude.slot)
       );
     } finally {
       await this.stop();
@@ -248,18 +267,18 @@ export class RunGuest extends DurableObject<Env> {
     this.ready = undefined;
     if (!setup || !this.ctx.container?.running) throw Error('No checkout');
     try {
-      const { credentials, ...question } = JSON.parse(body);
+      const { credentials, environment, ...question } = JSON.parse(body);
       if (
+        !setup.providerIdentity ||
+        setup.environment !== environment ||
+        credentials?.claude?.environment !== null ||
+        !!credentials.github ||
         !credentials?.claude ||
-        credentials.claude.id !== setup.credentials.claude?.id ||
-        credentials.claude.version !== setup.credentials.claude?.version
+        credentials.claude.id !== setup.providerIdentity.id ||
+        credentials.claude.version !== setup.providerIdentity.version
       )
         throw Error('Credential changed');
-      const token = await readBinding(
-        this.env,
-        'claude',
-        setup.credentials.claude
-      );
+      const token = await readBinding(this.env, 'claude', credentials.claude);
       if (!token) throw Error('No profile');
       await this.ctx.container.interceptOutboundHttps(
         'api.anthropic.com',
@@ -269,7 +288,8 @@ export class RunGuest extends DurableObject<Env> {
       return await this.run(
         'review',
         { prompt: question, model: setup.model, effort: setup.effort },
-        token
+        token,
+        isApiBinding(credentials.claude.user, credentials.claude.slot)
       );
     } finally {
       await this.stop();
@@ -354,12 +374,28 @@ export default {
         if (route[1] === 'review')
           return Response.json(await guest.review(await request.text()));
         const config = await request.json<Setup>();
+        const scope = config.environment;
+        if (
+          !scope ||
+          (scope === 'chat'
+            ? route[1] !== 'ready' ||
+              config.chat !== true ||
+              !!config.credentials?.github
+            : !/^[a-f0-9-]{36}$/.test(scope) || config.chat) ||
+          (config.credentials?.github &&
+            config.credentials.github.environment !== scope) ||
+          (config.credentials?.claude &&
+            (route[1] !== 'ready' ||
+              config.credentials.claude.environment !== null)) ||
+          (!config.privateRepo && config.credentials?.github)
+        )
+          return new Response(null, { status: 403 });
         const configured = !!(await readBinding(
           env,
           'claude',
           config.credentials?.claude
         ));
-        if (!configured && route[1] !== 'test')
+        if (!configured && route[1] === 'ready')
           return Response.json({ failure: 'profile' });
         if (
           config.privateRepo &&
@@ -379,7 +415,7 @@ export default {
         if (workspace.failure)
           return Response.json({ failure: workspace.failure });
         if (route[1] === 'test') await guest.stop();
-        return Response.json({ workspace, configured });
+        return Response.json({ workspace });
       } catch {
         return new Response(null, { status: 502 });
       }

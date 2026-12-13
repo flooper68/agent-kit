@@ -1,7 +1,7 @@
 import { issueKey, keyCaller, revokeKey } from './cli-keys';
 import { test, expect } from 'bun:test';
 import { testDb } from './test-db';
-import { approveReview, processReview } from './cloud';
+import { startCloudTurn, processReview } from './cloud';
 import { assertSetupAccess, prepareEnvironment } from './setup';
 import { actOnThread, createThread, InputError } from './threads';
 import { dispatch } from './controller';
@@ -41,7 +41,7 @@ const verified = {
 async function setup(mac = false) {
   const { db, raw } = await testDb();
   raw.exec(
-    "INSERT INTO user(id,name,email,email_verified) VALUES('owner','Test','owner@example.test',1);INSERT INTO user_credentials VALUES('c','owner','claude','default','AK_OWNER_CLAUDE_BLUE',4102444800000,1,1)"
+    "INSERT INTO user(id,name,email,email_verified) VALUES('owner','Test','owner@example.test',1);INSERT INTO user_credentials VALUES('c','owner','claude','default','AK_OWNER_CLAUDE_BLUE',4102444800000,1,1,NULL)"
   );
   const data = new FormData();
   for (const [key, value] of Object.entries({
@@ -86,7 +86,7 @@ async function setup(mac = false) {
 test('repo-free cloud Chat gets setup access only while its approved turn is running', async () => {
   const { env, thread, key, actor, calls, jobs, raw, db, data } = await setup();
   await expect(assertSetupAccess(env, actor)).rejects.toThrow(InputError);
-  await approveReview(env, thread, key);
+  await startCloudTurn(env, thread, key);
   expect(jobs).toHaveLength(1);
   await expect(assertSetupAccess(env, actor)).rejects.toThrow(InputError);
   const fetch = env.COMPUTE.fetch;
@@ -205,7 +205,15 @@ test('approved MCP messages do not receive owner-only tools on either host', asy
       });
       expect(result).toMatchObject({ job: { chat_tools: 0 } });
     } else {
-      await approveReview(env, thread, id);
+      await expect(startCloudTurn(env, thread, id)).rejects.toThrow();
+      const api = await issueKey(db, 'owner', 'client', 1, ['threads', 'runs']);
+      await startCloudTurn(
+        env,
+        thread,
+        id,
+        'owner',
+        (await keyCaller(db, api))!
+      );
       raw.prepare('UPDATE turns SET sequence=2 WHERE message=?').run(id);
     }
     await expect(assertSetupAccess(env, sender)).rejects.toThrow(InputError);

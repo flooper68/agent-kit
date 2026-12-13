@@ -31,5 +31,39 @@ export const ALL: APIRoute = async ({ request, url }) => {
     return new Response(null, { status: 429 });
   const instance = auth(env);
   await instance.$context;
-  return instance.handler(request);
+  if (endpoint !== 'oauth2/consent') return instance.handler(request);
+  // Only consent from the page that discloses automatic runs upgrades a client.
+  const decision = await request
+    .clone()
+    .json<{ accept?: boolean; ownerAccess?: boolean; oauth_query?: string }>()
+    .catch(() => null);
+  const response = await instance.handler(request);
+  if (
+    response.ok &&
+    decision?.accept === true &&
+    decision.ownerAccess === true &&
+    typeof decision.oauth_query === 'string'
+  ) {
+    const client = new URLSearchParams(decision.oauth_query).get('client_id');
+    const result = await response
+      .clone()
+      .json<{ url?: string }>()
+      .catch(() => null);
+    if (
+      client &&
+      result?.url &&
+      new URL(result.url, env.APP_URL).searchParams.has('code')
+    ) {
+      const session = await instance.api.getSession({
+        headers: request.headers,
+      });
+      if (session)
+        await env.DB.prepare(
+          'UPDATE oauth_consent SET owner_runs=? WHERE user_id=? AND client_id=?'
+        )
+          .bind(Date.now(), session.user.id, client)
+          .run();
+    }
+  }
+  return response;
 };

@@ -49,6 +49,7 @@ export type Transcript = {
     id: string;
     body: string;
     actor: string;
+    cloud_error?: string | null;
     created_at: number;
     received_at: number | null;
     sender_id: string | null;
@@ -67,6 +68,7 @@ export type Transcript = {
 export type Inbox = {
   owner: string;
   credentials: {
+    environment: string | null;
     provider: 'claude' | 'github';
     alias: string;
     expires_at: number;
@@ -127,7 +129,7 @@ export const status = (t: Thread) =>
           ? 'At limit'
           : t.pending
             ? ['Chat', 'Cloud sandbox'].includes(t.target)
-              ? 'Needs approval'
+              ? 'Needs attention'
               : 'Queued'
             : 'Open';
 export const supports = (d: Device, h: string) =>

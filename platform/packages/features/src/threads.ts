@@ -215,6 +215,16 @@ export async function createThread(
       !/^[a-z][a-z0-9_]{0,30}$/.test(account))
   )
     throw new InputError('Choose a valid cloud account alias.');
+  if (
+    account &&
+    !(await db
+      .prepare(
+        "SELECT 1 FROM user_credentials WHERE user_id=? AND provider='claude' AND environment IS NULL AND alias=? AND expires_at>?"
+      )
+      .bind(launch?.user ?? OWNER_ID, account, Date.now())
+      .first())
+  )
+    throw new InputError('Choose a linked Claude provider account.');
   const first = launch?.message;
   const insert = db
     .prepare(
@@ -277,7 +287,8 @@ export async function createThread(
 export async function actOnThread(
   db: D1Database,
   form: FormData,
-  actor: 'Owner' | 'MCP client' | 'CLI client' = 'Owner'
+  actor: 'Owner' | 'MCP client' | 'CLI client' = 'Owner',
+  onSend?: (id: string, request: string) => Promise<void>
 ) {
   const action = field(form, 'action');
   if (action === 'create') return createThread(db, form);
@@ -323,16 +334,20 @@ export async function actOnThread(
         id
       )
       .run();
-    if (
-      !result.meta.changes &&
-      !(await db
+    if (!result.meta.changes) {
+      const existing = await db
         .prepare(
-          'SELECT 1 FROM messages WHERE id=? AND thread_id=? AND body=? AND actor=?'
+          `SELECT m.cloud_error,t.failure FROM messages m LEFT JOIN turns t ON t.message=m.id
+        WHERE m.id=? AND m.thread_id=? AND m.body=? AND m.actor=?`
         )
         .bind(requestId, dest, body, actor)
-        .first())
-    )
-      throw new InputError('This destination is unavailable.');
+        .first<{ cloud_error: string | null; failure: string | null }>();
+      if (!existing) throw new InputError('This destination is unavailable.');
+      if (actor !== 'Owner' && (existing.cloud_error || existing.failure))
+        throw new InputError(existing.cloud_error || existing.failure!);
+    }
+    if (result.meta.changes && action === 'send')
+      await onSend?.(dest, requestId);
     return dest;
   }
   if (action === 'ack') {
