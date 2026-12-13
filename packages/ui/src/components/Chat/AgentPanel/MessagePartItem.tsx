@@ -62,6 +62,9 @@ function extractErrorMessage(result: unknown): string {
   return 'An error occurred';
 }
 
+const resultText = (result: unknown) =>
+  typeof result === 'string' ? result : JSON.stringify(result);
+
 /**
  * Map tool invocation state to SubAgentCard status
  */
@@ -85,69 +88,7 @@ function mapToolStateToSubAgentStatus(
 }
 
 /**
- * Custom comparison function for MessagePartItem
- * Compares primitive values to determine if re-render is needed
- */
-function areMessagePartsEqual(
-  prev: MessagePartItemProps,
-  next: MessagePartItemProps
-): boolean {
-  // Different part IDs means different parts
-  // Skip for reasoning - content comparison determines equality (ID can change during streaming)
-  if (prev.part.id !== next.part.id && prev.part.type !== 'reasoning') {
-    return false;
-  }
-  // Different types means different parts
-  if (prev.part.type !== next.part.type) return false;
-
-  // Check callback references
-  if (prev.onOpenSubAgentDialog !== next.onOpenSubAgentDialog) return false;
-  if (prev.renderSubAgentCard !== next.renderSubAgentCard) return false;
-  // Check agents reference (used for name lookup)
-  if (prev.agents !== next.agents) return false;
-
-  // Type-specific content comparisons
-  switch (prev.part.type) {
-    case 'text':
-      return (
-        (prev.part as TextPart).content === (next.part as TextPart).content
-      );
-    case 'reasoning': {
-      const prevReasoning = prev.part as ReasoningPart;
-      const nextReasoning = next.part as ReasoningPart;
-      return (
-        prevReasoning.content === nextReasoning.content &&
-        prevReasoning.isCollapsed === nextReasoning.isCollapsed &&
-        prevReasoning.durationSeconds === nextReasoning.durationSeconds
-      );
-    }
-    case 'tool_invocation': {
-      const prevTool = prev.part as ToolInvocationPart;
-      const nextTool = next.part as ToolInvocationPart;
-      // Also check if message changed (for tool result lookup)
-      return (
-        prevTool.state === nextTool.state &&
-        prevTool.toolCallId === nextTool.toolCallId &&
-        prev.message.id === next.message.id &&
-        prev.message.parts.length === next.message.parts.length
-      );
-    }
-    case 'image': {
-      const prevImage = prev.part as ImagePart;
-      const nextImage = next.part as ImagePart;
-      return prevImage.url === nextImage.url && prevImage.alt === nextImage.alt;
-    }
-    case 'tool_result':
-      // Tool results are rendered as part of tool_invocation, skip
-      return true;
-    default:
-      return true;
-  }
-}
-
-/**
  * Memoized component for rendering individual message parts
- * Uses custom comparison to prevent unnecessary re-renders
  */
 export const MessagePartItem = memo(function MessagePartItem({
   part,
@@ -170,7 +111,7 @@ export const MessagePartItem = memo(function MessagePartItem({
       return (
         <ReasoningDisplay
           content={reasoningPart.content}
-          expanded={!reasoningPart.isCollapsed}
+          defaultExpanded={reasoningPart.isCollapsed === false}
           durationSeconds={reasoningPart.durationSeconds}
         />
       );
@@ -178,6 +119,24 @@ export const MessagePartItem = memo(function MessagePartItem({
     case 'tool_invocation': {
       const toolPart = part as ToolInvocationPart;
       const result = findToolResult(message, toolPart.toolCallId);
+
+      // A tool call that runs a helper agent, whatever the tool is called
+      if (toolPart.helper) {
+        const { toolCallId, helper } = toolPart;
+        const output = result && resultText(result.result);
+        return (
+          <SubAgentCard
+            agentName={helper.name}
+            status={mapToolStateToSubAgentStatus(toolPart.state, result)}
+            summary={output?.slice(0, 300)}
+            latestAction={helper.latestAction}
+            errorMessage={result?.isError ? output : undefined}
+            onOpenFullView={
+              onOpenSubAgentDialog && (() => onOpenSubAgentDialog(toolCallId))
+            }
+          />
+        );
+      }
 
       // Special handling for spawnAgent tool (both server-side 'spawnAgent' and MCP 'mcp__agent-kit-server__spawnAgent')
       if (
@@ -277,6 +236,6 @@ export const MessagePartItem = memo(function MessagePartItem({
     default:
       return null;
   }
-}, areMessagePartsEqual);
+});
 
 MessagePartItem.displayName = 'MessagePartItem';

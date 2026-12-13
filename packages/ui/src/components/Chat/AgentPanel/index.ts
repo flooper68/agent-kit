@@ -1,4 +1,5 @@
 export { AgentPanel } from './AgentPanel';
+export { MessageItem, MessageListItem } from './MessageItem';
 export { CompactAgentCard } from './CompactAgentCard';
 export { CompactMessageView } from './CompactMessageView';
 export type {

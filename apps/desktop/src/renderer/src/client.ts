@@ -1,0 +1,298 @@
+import {
+  PROTOCOL_VERSION,
+  WS_PROTOCOL,
+  type Attachment,
+  type Item,
+  type Machine,
+  type ServerEvent,
+  type StartThread,
+  type Thread,
+} from '@agent-kit/protocol';
+import type { Connection } from '../../shared.ts';
+
+/** Something React can watch: it changes, and says so at most 30 times a second. */
+export class Signal {
+  version = 0;
+  private listeners = new Set<() => void>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  bump() {
+    this.timer ??= setTimeout(() => {
+      this.timer = null;
+      this.version++;
+      for (const listener of [...this.listeners]) listener();
+    }, 33);
+  }
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  read = () => this.version;
+}
+
+export interface Timeline {
+  items: Map<string, Item>;
+  loaded: boolean;
+  changed: Signal;
+}
+
+export type ClientState =
+  | 'connecting'
+  | 'online'
+  | 'offline'
+  /** The service does not know this app's token. */
+  | 'refused'
+  /** The service and the app speak different versions. */
+  | 'mismatch';
+
+/** Everything the app knows about one machine, kept current by its WebSocket. */
+export class Client {
+  state: ClientState = 'connecting';
+  machine: Machine | null = null;
+  problem: string | null = null;
+  readonly threads = new Map<string, Thread>();
+  /** The thread list, the machine and the connection. */
+  readonly changed = new Signal();
+  /** Called for every change of a thread, also one missed while disconnected. */
+  onStatus: (thread: Thread, before: Thread | undefined) => void = () => {};
+
+  private timelines = new Map<string, Timeline>();
+  private images = new Map<string, Promise<string>>();
+  private seq = 0;
+  private socket: WebSocket | null = null;
+  private retry: ReturnType<typeof setTimeout> | null = null;
+  private wait = 500;
+  private closed = false;
+
+  constructor(
+    public connection: Connection,
+    /** Reads the connection again, in case the service was installed anew. */
+    private renew: () => Promise<Connection | undefined>
+  ) {
+    void this.connect();
+  }
+
+  // --- requests
+
+  private async fetch(path: string, init: RequestInit = {}) {
+    const response = await fetch(`${this.connection.url}/api/v1/${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${this.connection.token}`,
+        ...init.headers,
+      },
+    }).catch(() => {
+      throw new Error('The service does not answer.');
+    });
+    if (response.ok) return response;
+    const body = (await response.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+    throw Object.assign(
+      new Error(body?.error ?? `The service answered ${response.status}.`),
+      { status: response.status }
+    );
+  }
+
+  async call<T>(method: string, path: string, body?: object): Promise<T> {
+    const response = await this.fetch(path, {
+      method,
+      ...(body && {
+        body: JSON.stringify(body),
+        headers: { 'content-type': 'application/json' },
+      }),
+    });
+    return (await response.json()) as T;
+  }
+
+  start = async (body: StartThread) => {
+    const thread = await this.call<Thread>('POST', 'threads', body);
+    this.putThread(thread);
+    return thread;
+  };
+
+  async upload(image: Blob, name: string) {
+    const response = await this.fetch('files', {
+      method: 'POST',
+      body: image,
+      headers: {
+        'content-type': image.type,
+        'x-file-name': encodeURIComponent(name),
+      },
+    });
+    return (await response.json()) as Attachment;
+  }
+
+  /** An address the page can show. Kept, because images do not change. */
+  image(id: string) {
+    let url = this.images.get(id);
+    if (!url) {
+      url = this.fetch(`files/${id}`)
+        .then((response) => response.blob())
+        .then((blob) => URL.createObjectURL(blob));
+      url.catch(() => this.images.delete(id));
+      this.images.set(id, url);
+    }
+    return url;
+  }
+
+  // --- what the app shows
+
+  timeline(threadId: string): Timeline {
+    let timeline = this.timelines.get(threadId);
+    if (!timeline) {
+      timeline = { items: new Map(), loaded: false, changed: new Signal() };
+      this.timelines.set(threadId, timeline);
+      void this.loadItems(threadId, timeline);
+    }
+    return timeline;
+  }
+
+  private async loadItems(threadId: string, timeline: Timeline) {
+    try {
+      const { items } = await this.call<{ items: Item[] }>(
+        'GET',
+        `threads/${threadId}/items`
+      );
+      for (const item of items) this.putItem(timeline, item);
+      timeline.loaded = true;
+      timeline.changed.bump();
+    } catch {
+      // Loaded again after the next connection.
+    }
+  }
+
+  private putItem(timeline: Timeline, item: Item) {
+    const known = timeline.items.get(item.id);
+    if (known && known.seq > item.seq) return;
+    timeline.items.set(item.id, item);
+    timeline.changed.bump();
+  }
+
+  private putThread(thread: Thread) {
+    const before = this.threads.get(thread.id);
+    if (before && before.seq >= thread.seq) return;
+    this.threads.set(thread.id, thread);
+    this.onStatus(thread, before);
+    this.changed.bump();
+  }
+
+  // --- the connection
+
+  private async connect() {
+    this.retry = null;
+    try {
+      this.connection = (await this.renew()) ?? this.connection;
+      if (!this.seq) {
+        const list = await this.call<{ seq: number; threads: Thread[] }>(
+          'GET',
+          'threads'
+        );
+        this.threads.clear();
+        for (const thread of list.threads) this.threads.set(thread.id, thread);
+        this.seq = list.seq;
+        for (const [id, timeline] of this.timelines)
+          void this.loadItems(id, timeline);
+      }
+    } catch (error) {
+      const refused = (error as { status?: number }).status === 401;
+      return this.lost(refused ? 'refused' : 'offline', String(error));
+    }
+    if (this.closed) return;
+    const socket = new WebSocket(
+      `${this.connection.url.replace(/^http/, 'ws')}/api/v1/events?after=${this.seq}`,
+      [WS_PROTOCOL, `token.${this.connection.token}`]
+    );
+    this.socket = socket;
+    socket.onmessage = ({ data }) =>
+      this.receive(JSON.parse(data as string) as ServerEvent, socket);
+    socket.onclose = () => {
+      if (this.socket === socket)
+        this.lost(this.state === 'mismatch' ? 'mismatch' : 'offline');
+    };
+  }
+
+  private lost(state: ClientState, problem?: string) {
+    if (this.closed) return;
+    this.socket = null;
+    this.state = state;
+    if (state !== 'mismatch') this.problem = problem ?? null;
+    this.changed.bump();
+    this.retry ??= setTimeout(() => void this.connect(), this.wait);
+    this.wait = Math.min(this.wait * 2, 10_000);
+  }
+
+  /** Try now instead of after the wait. */
+  reconnect() {
+    if (!this.retry) return;
+    clearTimeout(this.retry);
+    this.wait = 500;
+    void this.connect();
+  }
+
+  private receive(event: ServerEvent, socket: WebSocket) {
+    switch (event.type) {
+      case 'hello': {
+        if (event.protocol !== PROTOCOL_VERSION) {
+          this.state = 'mismatch';
+          this.problem =
+            event.protocol < PROTOCOL_VERSION
+              ? `Update the service on ${event.machine}: it is older than this app.`
+              : `Update this app: it is older than the service on ${event.machine}.`;
+          return socket.close();
+        }
+        if (event.seq < this.seq) {
+          // Another database than last time: begin again.
+          this.seq = 0;
+          this.timelines.clear();
+          return socket.close();
+        }
+        for (const [id, timeline] of this.timelines)
+          if (!timeline.loaded) void this.loadItems(id, timeline);
+        this.state = 'online';
+        this.problem = null;
+        this.wait = 500;
+        this.changed.bump();
+        return;
+      }
+      case 'machine':
+        this.machine = event.machine;
+        return this.changed.bump();
+      case 'thread':
+        this.seq = Math.max(this.seq, event.seq);
+        return this.putThread(event.thread);
+      case 'thread_deleted':
+        this.seq = Math.max(this.seq, event.seq);
+        this.threads.delete(event.id);
+        this.timelines.delete(event.id);
+        return this.changed.bump();
+      case 'item': {
+        this.seq = Math.max(this.seq, event.seq);
+        const timeline = this.timelines.get(event.item.threadId);
+        if (timeline) this.putItem(timeline, event.item);
+        return;
+      }
+      case 'delta': {
+        const timeline = this.timelines.get(event.threadId);
+        const item = timeline?.items.get(event.itemId);
+        if (!timeline || !item || !('text' in item.content)) return;
+        const { text } = item.content;
+        // A piece that is already included, or one after a gap, is left to the stored item.
+        if (event.at > text.length) return;
+        const added = event.text.slice(text.length - event.at);
+        if (!added) return;
+        timeline.items.set(item.id, {
+          ...item,
+          content: { ...item.content, text: text + added },
+        });
+        timeline.changed.bump();
+      }
+    }
+  }
+
+  close() {
+    this.closed = true;
+    if (this.retry) clearTimeout(this.retry);
+    this.socket?.close();
+  }
+}

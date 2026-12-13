@@ -1,0 +1,22 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { DesktopApi } from '../shared.ts';
+
+const listen = (channel: string, handle: (value: never) => void) => {
+  const listener = (_: IpcRendererEvent, value: unknown) =>
+    handle(value as never);
+  ipcRenderer.on(channel, listener);
+  return () => void ipcRenderer.off(channel, listener);
+};
+
+const api: DesktopApi = {
+  platform: process.platform,
+  connections: () => ipcRenderer.invoke('connections'),
+  installService: () => ipcRenderer.invoke('install-service'),
+  pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  showThreads: (threads) => ipcRenderer.send('show-threads', threads),
+  notify: (notice) => ipcRenderer.send('notify', notice),
+  onCommand: (handle) => listen('command', handle),
+  onOpenThread: (handle) => listen('open-thread', handle),
+};
+
+contextBridge.exposeInMainWorld('desktop', api);

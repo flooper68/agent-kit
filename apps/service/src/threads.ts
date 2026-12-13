@@ -97,8 +97,8 @@ export function createThreads(deps: Deps) {
 
   // --- storing and publishing
 
-  const save = (t: Live) => {
-    t.thread.updatedAt = Date.now();
+  const save = (t: Live, active = true) => {
+    if (active) t.thread.updatedAt = Date.now();
     db.saveThread(t.thread, t.secret);
     publish({
       type: 'thread',
@@ -628,7 +628,7 @@ export function createThreads(deps: Deps) {
       if (t.busy) await stop(id, { kind: 'person' });
       else closeSession(t);
     }
-    save(t);
+    save(t, false);
     if (agentChanged && t.session) {
       t.stale = true;
       if (t.busy)

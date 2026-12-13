@@ -1,0 +1,227 @@
+import { join } from 'node:path';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  shell,
+  Tray,
+  type MenuItemConstructorOptions,
+} from 'electron';
+import type { MenuCommand, ThreadSummary } from '../shared.ts';
+import trayIcon from '../../resources/trayTemplate.png?inline';
+import trayIcon2x from '../../resources/trayTemplate@2x.png?inline';
+import { installService, localConnection } from './service.ts';
+
+// Tests and trials beside the installed app use their own folder.
+if (process.env.AGENT_KIT_APP_DATA)
+  app.setPath('userData', process.env.AGENT_KIT_APP_DATA);
+
+let window: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let threads: ThreadSummary[] = [];
+let quitting = false;
+
+function createWindow() {
+  const created = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 640,
+    minHeight: 400,
+    show: false,
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 17 },
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      sandbox: true,
+      // A hidden window still notices when a thread needs you.
+      backgroundThrottling: false,
+    },
+  });
+  created.once('ready-to-show', () => created.show());
+  created.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    created.hide();
+  });
+  created.on('closed', () => (window = null));
+
+  // Links open in the browser. The window itself never leaves the app.
+  const openOutside = (url: string) => {
+    if (/^(https?|mailto):/.test(url)) void shell.openExternal(url);
+  };
+  created.webContents.setWindowOpenHandler(({ url }) => {
+    openOutside(url);
+    return { action: 'deny' };
+  });
+  created.webContents.on('will-navigate', (event) => {
+    event.preventDefault();
+    openOutside(event.url);
+  });
+
+  const address = process.env.ELECTRON_RENDERER_URL;
+  if (address && !app.isPackaged) void created.loadURL(address);
+  else
+    void created.loadFile(join(import.meta.dirname, '../renderer/index.html'));
+  return created;
+}
+
+function show() {
+  window ??= createWindow();
+  window.show();
+  window.focus();
+}
+
+const openThread = (key: string) => {
+  show();
+  window?.webContents.send('open-thread', key);
+};
+
+const command = (name: MenuCommand) => () => {
+  show();
+  window?.webContents.send('command', name);
+};
+
+const STATES = {
+  needs_you: 'Needs you',
+  failed: 'Failed',
+  working: 'Working',
+  unread: 'Finished',
+} as const;
+
+function drawStatus() {
+  const count = (state: ThreadSummary['state']) =>
+    threads.filter((t) => t.state === state).length;
+  const needsYou = count('needs_you');
+  const working = count('working');
+  app.setBadgeCount(needsYou);
+  tray?.setTitle(
+    [working && `${working}`, needsYou && `${needsYou}?`]
+      .filter(Boolean)
+      .join(' ')
+  );
+  tray?.setToolTip(`${working} working, ${needsYou} need you`);
+  const states = Object.keys(STATES) as (keyof typeof STATES)[];
+  tray?.setContextMenu(
+    Menu.buildFromTemplate([
+      ...states.flatMap((state): MenuItemConstructorOptions[] => {
+        const found = threads.filter((t) => t.state === state);
+        if (!found.length) return [];
+        return [
+          { label: STATES[state], enabled: false },
+          ...found.slice(0, 10).map(({ key, title }) => ({
+            label: title,
+            click: () => openThread(key),
+          })),
+          { type: 'separator' },
+        ];
+      }),
+      { label: 'New Thread', click: command('new-thread') },
+      { label: 'Open Agent Kit', click: show },
+      { type: 'separator' },
+      { label: 'Quit Agent Kit', click: () => app.quit() },
+    ])
+  );
+}
+
+const menu: MenuItemConstructorOptions[] = [
+  { role: 'appMenu' },
+  {
+    label: 'Thread',
+    submenu: [
+      {
+        label: 'New Thread',
+        accelerator: 'CmdOrCtrl+N',
+        click: command('new-thread'),
+      },
+      { label: 'Stop', accelerator: 'CmdOrCtrl+.', click: command('stop') },
+      { type: 'separator' },
+      {
+        label: 'Next Thread',
+        accelerator: 'CmdOrCtrl+Alt+Down',
+        click: command('next-thread'),
+      },
+      {
+        label: 'Previous Thread',
+        accelerator: 'CmdOrCtrl+Alt+Up',
+        click: command('previous-thread'),
+      },
+      { type: 'separator' },
+      { role: 'close' },
+    ],
+  },
+  { role: 'editMenu' },
+  {
+    label: 'View',
+    submenu: [
+      {
+        label: 'Toggle Sidebar',
+        accelerator: 'CmdOrCtrl+B',
+        click: command('toggle-sidebar'),
+      },
+      { type: 'separator' },
+      { role: 'resetZoom' },
+      { role: 'zoomIn' },
+      { role: 'zoomOut' },
+      { type: 'separator' },
+      { role: 'reload' },
+      { role: 'toggleDevTools' },
+      { role: 'togglefullscreen' },
+    ],
+  },
+  { role: 'windowMenu' },
+];
+
+// A notification that nobody holds is collected, and then a click on it is lost.
+const notices = new Set<Notification>();
+
+function notify({
+  key,
+  title,
+  body,
+}: Record<'key' | 'title' | 'body', string>) {
+  const notice = new Notification({ title, body });
+  notices.add(notice);
+  notice.on('click', () => openThread(key));
+  notice.on('close', () => notices.delete(notice));
+  notice.show();
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', show);
+  app.on('activate', show);
+  app.on('before-quit', () => (quitting = true));
+  // Closing the window leaves the app in the menu bar.
+  app.on('window-all-closed', () => {});
+
+  ipcMain.handle('connections', async () => {
+    const local = await localConnection();
+    return local ? [local] : [];
+  });
+  ipcMain.handle('install-service', installService);
+  ipcMain.handle('pick-folder', async () => {
+    const { filePaths } = await dialog.showOpenDialog(window!, {
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return filePaths[0] ?? null;
+  });
+  ipcMain.on('show-threads', (_, next: ThreadSummary[]) => {
+    threads = next;
+    drawStatus();
+  });
+  ipcMain.on('notify', (_, notice) => notify(notice));
+
+  void app.whenReady().then(() => {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+    const icon = nativeImage.createFromDataURL(trayIcon);
+    icon.addRepresentation({ scaleFactor: 2, dataURL: trayIcon2x });
+    icon.setTemplateImage(true);
+    tray = new Tray(icon);
+    drawStatus();
+    window = createWindow();
+  });
+}
