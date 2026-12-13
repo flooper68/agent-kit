@@ -3,3 +3,9 @@ node_modules
 storybook-static
 bun.lockb
 *.log
+
+.wrangler
+.astro
+tmp
+platform/apps/web/public
+.claude/settings.local.json

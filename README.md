@@ -1,6 +1,15 @@
-# Agent Kit Monorepo
+# Agent Kit
 
-A Bun monorepo containing a React UI library, Fastify server, and Vite React application.
+Agent Kit is a single-owner workspace for threads, delegated tasks and approved model turns. The Cloudflare application lives in [platform/](platform/README.md). The web build also uses the React console and shared UI in this root workspace.
+
+- [Documentation index](docs/README.md) for setup, architecture and verification
+- [Working with agents](docs/README.md#working-with-agents) for project context, Brain handoffs and review
+- [Development process](docs/processes/development.md) for changes and releases
+- [Changelog](CHANGELOG.md) for changes awaiting release
+
+## Legacy workspace
+
+The instructions below cover the original Fastify, Clerk and Vite application. Use the platform guide above to develop or deploy the owner console.
 
 ## Structure
 

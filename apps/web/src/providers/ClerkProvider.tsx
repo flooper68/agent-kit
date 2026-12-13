@@ -3,16 +3,15 @@ import { useNavigate } from 'react-router-dom';
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
-if (!publishableKey) {
-  throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY environment variable');
-}
-
 interface ClerkProviderProps {
   children: React.ReactNode;
 }
 
 export function ClerkProvider({ children }: ClerkProviderProps) {
   const navigate = useNavigate();
+  if (!publishableKey) {
+    throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY environment variable');
+  }
 
   return (
     <ClerkReactProvider
