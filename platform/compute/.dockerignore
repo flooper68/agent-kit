@@ -2,3 +2,4 @@
 !verify.mjs
 !review.mjs
 !environment-bridge.mjs
+!provider-failure.mjs

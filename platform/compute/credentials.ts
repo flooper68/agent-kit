@@ -13,6 +13,15 @@ export function inventory(env: object, user: string) {
   );
 }
 
+// Reject obvious paste errors before starting a guest. Readiness is not a provider login.
+export function validProviderValue(value: string) {
+  return (
+    !/[\s"'\x60]/.test(value) &&
+    !/^(?:CLAUDE_CODE_OAUTH_TOKEN=|ANTHROPIC_API_KEY=)/i.test(value) &&
+    value.length > 0
+  );
+}
+
 export async function readBinding(
   env: object,
   provider: Provider,
@@ -34,7 +43,7 @@ export async function readBinding(
         ? binding
         : await (binding as SecretsStoreSecret).get();
     if (typeof value === 'string' && value.trim() && ref.expires > Date.now())
-      return value;
+      return provider === 'claude' ? value.trim() : value;
   } catch {
     // A missing or deleted secret must never select another account.
   }

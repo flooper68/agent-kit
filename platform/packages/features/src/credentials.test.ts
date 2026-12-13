@@ -9,7 +9,11 @@ import {
   slots,
 } from './credentials';
 import { bindingPrefix } from './credential-ref';
-import { inventory, readBinding } from '../../../compute/credentials';
+import {
+  inventory,
+  readBinding,
+  validProviderValue,
+} from '../../../compute/credentials';
 
 const expiry = '2099-01-02T03:04:00Z';
 async function fixture() {
@@ -274,5 +278,30 @@ test('setup differentiates missing, unlinked, expired and usable provider accoun
   );
   raw.exec('UPDATE user_credentials SET expires_at=1');
   expect((await agentSetup(env, 'owner', 'chat')).state).toBe('expired');
+  raw.close();
+});
+
+test('provider readiness catches pasted assignments and wrapped values before launch', async () => {
+  const { env, raw, change } = await fixture();
+  expect(validProviderValue('synthetic-value')).toBe(true);
+  for (const value of [
+    '',
+    'fake\nvalue',
+    '"example"',
+    'CLAUDE_CODE_OAUTH_TOKEN=fixture',
+    'ANTHROPIC_API_KEY=fixture',
+    'example value',
+  ])
+    expect(validProviderValue(value)).toBe(false);
+  await change(link);
+  const fetch = env.COMPUTE.fetch;
+  env.COMPUTE.fetch = async (url, init) =>
+    String(url).includes('/ready/')
+      ? Response.json({ failure: 'credential_format' })
+      : fetch(url, init);
+  expect(await agentSetup(env, 'owner', 'chat')).toMatchObject({
+    configured: false,
+    state: 'invalid_format',
+  });
   raw.close();
 });
