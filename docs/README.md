@@ -63,7 +63,13 @@ Playwright against a service with the scripted agent.
 
 ## Packaging
 
-The app is not packaged yet.
+```sh
+bun run --cwd apps/desktop package
+ditto "apps/desktop/dist/mac-arm64/Agent Kit.app" "/Applications/Agent Kit.app"
+```
+
+Quit the app before you replace it. It contains the service and can install it.
+It is signed for this Mac only, because there is no Apple developer identity.
 
 ## Landing page
 
