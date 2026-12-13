@@ -70,6 +70,11 @@ const focused=Astro.url.searchParams.get('device');
             <button class="quiet" name="action" value="revoke" data-confirm="Disconnect this device and remove its assignments?">Revoke</button>
           </form>
           <p><code>node platform/controller/ak.mjs watch</code></p>
+          <details><summary>Register a trusted implementation workspace</summary>
+          <p>Run locally in the repository. Registration permits Codex to edit a dedicated worktree, run your chosen checks and push draft pull requests while watching. Choose a trusted repository only.</p>
+          <pre class="log">node platform/controller/ak.mjs provider login default codex
+node platform/controller/ak.mjs workspace "Agent Kit" . default medium - bun run check:docs
+node platform/controller/ak.mjs watch --workflows-only</pre></details>
           <small>Stay in this terminal to approve each job. Leaving it stops polling.</small>
         </>}
 

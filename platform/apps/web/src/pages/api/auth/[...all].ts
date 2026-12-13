@@ -35,7 +35,12 @@ export const ALL: APIRoute = async ({ request, url }) => {
   // Only consent from the page that discloses automatic runs upgrades a client.
   const decision = await request
     .clone()
-    .json<{ accept?: boolean; ownerAccess?: boolean; oauth_query?: string }>()
+    .json<{
+      accept?: boolean;
+      ownerAccess?: boolean;
+      workflows?: boolean;
+      oauth_query?: string;
+    }>()
     .catch(() => null);
   const response = await instance.handler(request);
   if (
@@ -59,9 +64,14 @@ export const ALL: APIRoute = async ({ request, url }) => {
       });
       if (session)
         await env.DB.prepare(
-          'UPDATE oauth_consent SET owner_runs=? WHERE user_id=? AND client_id=?'
+          'UPDATE oauth_consent SET owner_runs=?,workflow_runs=? WHERE user_id=? AND client_id=?'
         )
-          .bind(Date.now(), session.user.id, client)
+          .bind(
+            Date.now(),
+            decision.workflows === true ? Date.now() : 0,
+            session.user.id,
+            client
+          )
           .run();
     }
   }

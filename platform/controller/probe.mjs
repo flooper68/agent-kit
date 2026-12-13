@@ -1,13 +1,27 @@
+import { profileFor } from './session.mjs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { arch, platform } from 'node:os';
 
 function available(name, args) {
   const { HOME, PATH, TMPDIR, USER, LOGNAME, SHELL, LANG } = process.env;
+  const profile = profileFor(join(homedir(), '.agent-kit'));
   const p = spawnSync(name, args, {
     encoding: 'utf8',
     timeout: 8000,
-    env: { HOME, PATH, TMPDIR, USER, LOGNAME, SHELL, LANG },
+    env: {
+      HOME,
+      PATH,
+      TMPDIR,
+      USER,
+      LOGNAME,
+      SHELL,
+      LANG,
+      CODEX_HOME: profile.codexHome,
+      CLAUDE_CONFIG_DIR: profile.claudeConfigDir,
+    },
   });
   return p.status === 0;
 }

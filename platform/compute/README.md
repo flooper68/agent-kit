@@ -1,6 +1,6 @@
 # Chat and GitHub reviews on Cloudflare
 
-This private Worker runs repository-free Chat, checkout tests and read-only reviews in separate disposable containers. It also retains the offline machine check. The web Worker is the only service caller. Sending a cloud message as the owner, a freshly authorized OAuth client or an API key with threads and runs permissions starts Claude automatically. Device controllers retain foreground approval.
+This private Worker runs repository-free Chat, checkout tests and read-only reviews with isolated per-thread containers and disposable checkout tests. It also retains the offline machine check. The web Worker is the only service caller. Sending a cloud message as the owner, a freshly authorized OAuth client or an API key with threads and runs permissions starts Claude automatically. Device controllers retain foreground approval.
 
 ## Prepare a release
 
@@ -136,7 +136,7 @@ Setup costs compute. Each Chat turn permits three tests, or three per minute for
 - The [Dockerfile](Dockerfile) provides Node 24, pnpm, Bun, FFmpeg, Git, ripgrep and Claude Code. Put additional trusted base images under the [Wrangler image map](wrangler.jsonc) and deploy them with the same shim, users and executable contract. MCP selects an installed image name. It cannot deploy an arbitrary Dockerfile.
 - Optional extra package names (up to 12) are passed as arguments to apt before checkout, using the image's Debian bookworm repositories. Package versions follow that repository at each run. Bake versions into a trusted image for reproducible toolchains.
 - Optional Bash runs after checkout as the unprivileged `setup` user. It must exit successfully within 90 seconds, leave tracked files unchanged and preserve HEAD. No arbitrary package registries, interactive input, credentials or background services are provided. The script text is stored in the environment. Never include secret values. Output is discarded and the receipt reports success or failure.
-- Each review recreates the workspace. The setup step and the subsequent Claude process run under separate users. Keep the approved image and setup code within the owner's trust boundary. The owner can inspect setup before sending a message.
+- Each independent review child gets a fresh workspace for its commit. Normal threads reuse a workspace. The setup step and the subsequent Claude process run under separate users. Keep the approved image and setup code within the owner's trust boundary. The owner can inspect setup before sending a message.
 
 ## Run one review
 
@@ -144,7 +144,13 @@ Setup costs compute. Each Chat turn permits three tests, or three per minute for
 2. Expand the revision and select **Test checkout**. Verify the commit, Node, pnpm, Git and Claude Code versions. This uses Cloudflare compute and makes no model request. It cannot verify plan entitlements. Only pushed files can be reviewed. Use a full SHA to review exactly the tested commit even if the branch advances.
 3. Choose **Start review thread**, or select **Cloudflare** and the revision in the new thread composer. Send a question such as “Review the codebase for correctness regressions. Rank findings by impact and cite file paths and line numbers.”
 4. Sending shares source context with Claude and consumes Cloudflare compute and the chosen subscription or Anthropic API billing. Review the reply and **Activity** receipt. Stop requests guest termination and fences late replies. If compute cannot confirm, retry Stop. The turn keeps its slot until confirmed, finished or expired. Usage already incurred may still count.
-5. The first successful thread checkout pins its commit. Each turn starts fresh with the last four completed exchanges from that thread. Choose another account by starting a new thread on the same revision. Changing the ref, model or effort requires a new revision.
+5. The first successful thread checkout pins its commit. The next message resumes Claude’s native session. An older thread uses its last four completed exchanges once to migrate to a new native session. Choose another account by starting a new thread on the same revision. Changing the ref, model or effort requires a new revision.
+
+## Thread persistence
+
+New Chat and ordinary review turns use the thread UUID as their native Claude session ID. The worker snapshots a successful turn’s filesystem before publishing its reply. D1 advances the checkpoint pointer only on settlement. A matching warm container can resume immediately. After three idle minutes it may stop. The next turn restores the committed checkpoint, including native history and checked-out files. Controller workspaces and one-shot review children use separate execution paths.
+
+[Cloudflare container snapshots](https://developers.cloudflare.com/containers/guides/snapshots/) contain the full filesystem, including private checkout content and native transcripts. Cloudflare documents a 30-day retention period refreshed on restore and image compatibility constraints. Treat snapshots as private data. If a snapshot expires or cannot be restored, start a new thread. Setup commands must never write secrets to disk. A stopped or failed turn cannot replace the last successful checkpoint.
 
 ## Execution limits
 

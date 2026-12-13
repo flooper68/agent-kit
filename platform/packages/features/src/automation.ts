@@ -46,7 +46,7 @@ export async function applyRule(db: D1Database, form: FormData) {
       throw new InputError('Invalid source or frequency.');
     const result = await db
       .prepare(
-        `INSERT INTO rules(id,title,thread,source,cadence,instruction,created) SELECT ?,?,id,?,?,?,? FROM threads WHERE id=? AND state!='archived' AND harness!='Local fixture'`
+        `INSERT INTO rules(id,title,thread,source,cadence,instruction,created) SELECT ?,?,id,?,?,?,? FROM threads WHERE id=? AND state!='archived' AND harness!='Local fixture' AND NOT EXISTS(SELECT 1 FROM review_flows WHERE parent=threads.id) AND NOT EXISTS(SELECT 1 FROM review_rounds WHERE child=threads.id)`
       )
       .bind(
         crypto.randomUUID(),

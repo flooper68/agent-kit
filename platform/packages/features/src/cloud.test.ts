@@ -71,8 +71,8 @@ async function setup() {
         });
         return Response.json(
           phase === 'review'
-            ? receipt
-            : { workspace, configured: true, scoped: true }
+            ? { ...receipt, checkpoint: new URL(url).pathname.split('/').pop() }
+            : { workspace, configured: true, scoped: true, continuity: 1 }
         );
       },
     } as unknown as Fetcher,
@@ -120,9 +120,9 @@ test('cloud checkout is separate from owner authorization and duplicate queue de
   await startCloudTurn(env, thread, next);
   await processReview(env, next);
   expect(calls[6]?.data.ref).toBe(sha);
-  expect(calls[7]?.data.previous).toEqual([
-    { question: 'Review this.', answer: receipt.body },
-  ]);
+  expect(calls[7]?.data.previous).toBeUndefined();
+  expect(calls[7]?.data.checkpoint).toBe(key);
+  expect(calls[7]?.data.question).toBe('What next?');
   raw.close();
 });
 test('invalid repository, ref, profile, harness and device are rejected', async () => {
@@ -425,5 +425,27 @@ test('a failed client send returns the same error on duplicate delivery', async 
       )
     ).rejects.toThrow('Reconnect');
   expect(jobs).toHaveLength(0);
+  raw.close();
+});
+
+test('a legacy compute service cannot start or silently lose a native session', async () => {
+  const { env, thread, key, raw, jobs } = await setup();
+  const original = env.COMPUTE.fetch;
+  env.COMPUTE.fetch = async () =>
+    Response.json({ configured: true, scoped: true });
+  await expect(startCloudTurn(env, thread, key)).rejects.toThrow('Upgrade');
+  expect(jobs).toHaveLength(0);
+  env.COMPUTE.fetch = async (url, init) =>
+    String(url).includes('/review/')
+      ? Response.json(receipt)
+      : original(url, init);
+  await startCloudTurn(env, thread, key);
+  await processReview(env, key);
+  expect(raw.query('SELECT state FROM turns').get()).toEqual({
+    state: 'failed',
+  });
+  expect(raw.query('SELECT cloud_checkpoint FROM threads').get()).toEqual({
+    cloud_checkpoint: null,
+  });
   raw.close();
 });

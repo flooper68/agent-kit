@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Mac implementation and Cloudflare review
+
+- Start a [bounded implementation workflow](docs/guides/mac-cloud-review.md) from the console, CLI or MCP. Each round creates an independent cloud review of the pushed commit and wakes the Mac for fixes or final verification. Apply migration 0023 and sign in to a dedicated local profile.
+- Resume ordinary Claude sessions with per-thread Cloudflare workspace checkpoints.
+
 ### Changed
 
 - Simplify the landing page and Overview. The console uses TanStack Router, compact screens and shared selects. Thread drafts and split layouts survive navigation.
