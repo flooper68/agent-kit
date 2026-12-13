@@ -1,0 +1,112 @@
+import type {
+  AgentInfo,
+  AgentKind,
+  Command,
+  ContextUse,
+  Limit,
+  PermissionLevel,
+  Question,
+  RequestAnswer,
+} from '@agent-kit/protocol';
+
+export interface UserInput {
+  text: string;
+  images: { path: string; mimeType: string }[];
+}
+
+export interface SessionConfig {
+  threadId: string;
+  folder: string;
+  model: string | null;
+  effort: string | null;
+  permission: PermissionLevel;
+  instructions: string | null;
+  /** The agent's own id for this conversation, to continue it. */
+  sessionId: string | null;
+  /** The agent tools, reachable with a token that belongs to this session only. */
+  tools: { url: string; token: string } | null;
+}
+
+/** One stream of events, the same for every agent. */
+export type AgentEvent =
+  | { type: 'session'; sessionId: string | null }
+  /** Only for a turn the agent starts by itself, such as after background work. */
+  | { type: 'turn_started' }
+  | {
+      type: 'turn_ended';
+      outcome: 'completed' | 'interrupted' | 'failed';
+      error?: string;
+    }
+  | { type: 'text_delta'; id: string; text: string; parentCall?: string }
+  | { type: 'reasoning_delta'; id: string; text: string; parentCall?: string }
+  /** The complete text of a block. Creates it when nothing was streamed. */
+  | {
+      type: 'text_ended';
+      id: string;
+      kind: 'text' | 'reasoning';
+      text?: string;
+      parentCall?: string;
+    }
+  | {
+      type: 'tool_started';
+      callId: string;
+      name: string;
+      input: Record<string, unknown>;
+      parentCall?: string;
+    }
+  | {
+      type: 'tool_updated';
+      callId: string;
+      input?: Record<string, unknown>;
+      output?: string;
+    }
+  | {
+      type: 'tool_ended';
+      callId: string;
+      output?: string;
+      isError: boolean;
+    }
+  | {
+      type: 'request';
+      requestId: string;
+      content:
+        | {
+            kind: 'approval';
+            title: string;
+            tool: string;
+            input: Record<string, unknown>;
+            reason?: string;
+          }
+        | { kind: 'question'; questions: Question[] };
+    }
+  /** The agent withdrew a request or answered it elsewhere. */
+  | { type: 'request_resolved'; requestId: string }
+  | { type: 'usage'; usage: ContextUse }
+  | { type: 'limit'; limit: Limit | null }
+  | { type: 'commands'; commands: Command[] }
+  | { type: 'notice'; text: string }
+  /** The agent's process is gone. The next message opens a new session. */
+  | { type: 'closed'; error?: string };
+
+export interface AgentSession {
+  send(input: UserInput, how: 'turn' | 'steer'): Promise<void>;
+  interrupt(): Promise<void>;
+  answer(requestId: string, answer: RequestAnswer): Promise<void>;
+  /** Applies at once what the agent can change in a running session. */
+  update(change: {
+    model?: string | null;
+    permission?: PermissionLevel;
+  }): Promise<void>;
+  /** True while the agent has work running outside a turn. */
+  hasBackgroundWork(): boolean;
+  close(): Promise<void>;
+}
+
+export interface AgentAdapter {
+  kind: AgentKind;
+  probe(): Promise<AgentInfo>;
+  open(
+    config: SessionConfig,
+    emit: (event: AgentEvent) => void
+  ): Promise<AgentSession>;
+}

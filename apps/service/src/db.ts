@@ -1,0 +1,188 @@
+import { DatabaseSync } from 'node:sqlite';
+import type { Item, ItemContent, Thread } from '@agent-kit/protocol';
+
+/** What the service knows about a thread and the app does not need. */
+export interface ThreadSecret {
+  sessionId: string | null;
+  commands: unknown[] | null;
+}
+
+const MIGRATIONS = [
+  `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+   CREATE TABLE threads (
+     id TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT NOT NULL, secret TEXT NOT NULL
+   ) STRICT;
+   CREATE INDEX threads_seq ON threads (seq);
+   CREATE TABLE deleted_threads (id TEXT PRIMARY KEY, seq INTEGER NOT NULL) STRICT;
+   CREATE TABLE items (
+     id TEXT PRIMARY KEY,
+     thread_id TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+     ord INTEGER NOT NULL, turn INTEGER NOT NULL, state TEXT NOT NULL,
+     kind TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL,
+     seq INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX items_thread ON items (thread_id, ord);
+   CREATE INDEX items_seq ON items (seq);
+   CREATE TABLE files (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, mime_type TEXT NOT NULL, size INTEGER NOT NULL
+   ) STRICT;
+   CREATE TABLE devices (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+     token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_seen INTEGER
+   ) STRICT;`,
+];
+
+type Row = Record<string, string | number | null>;
+
+export type Db = ReturnType<typeof openDb>;
+
+export function openDb(path: string) {
+  const sql = new DatabaseSync(path);
+  sql.exec(
+    'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;'
+  );
+  const version = Number(
+    (sql.prepare('PRAGMA user_version').get() as Row).user_version
+  );
+  if (version > MIGRATIONS.length)
+    throw new Error(
+      'This data was written by a newer Agent Kit. Update the service on this machine.'
+    );
+  for (let i = version; i < MIGRATIONS.length; i++)
+    sql.exec(`BEGIN; ${MIGRATIONS[i]} PRAGMA user_version = ${i + 1}; COMMIT;`);
+
+  const one = (query: string, ...args: (string | number | null)[]) =>
+    sql.prepare(query).get(...args) as Row | undefined;
+  const all = (query: string, ...args: (string | number | null)[]) =>
+    sql.prepare(query).all(...args) as Row[];
+  const run = (query: string, ...args: (string | number | null)[]) =>
+    Number(sql.prepare(query).run(...args).changes);
+
+  let seq = Number(
+    one(
+      `SELECT max(coalesce((SELECT max(seq) FROM threads), 0),
+                  coalesce((SELECT max(seq) FROM items), 0),
+                  coalesce((SELECT max(seq) FROM deleted_threads), 0)) AS seq`
+    )!.seq
+  );
+
+  const toItem = (row: Row): Item => ({
+    id: row.id as string,
+    threadId: row.thread_id as string,
+    order: row.ord as number,
+    turn: row.turn as number,
+    state: row.state as Item['state'],
+    content: JSON.parse(row.content as string) as ItemContent,
+    createdAt: row.created_at as number,
+    seq: row.seq as number,
+  });
+  const toThread = (row: Row): Thread => JSON.parse(row.data as string);
+
+  return {
+    one,
+    all,
+    run,
+    /** The number of the latest stored change on this machine. */
+    seq: () => seq,
+    close: () => sql.close(),
+
+    getMeta: (key: string) =>
+      (one('SELECT value FROM meta WHERE key = ?', key)?.value ?? null) as
+        | string
+        | null,
+    setMeta: (key: string, value: string) =>
+      run(
+        'INSERT INTO meta VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+        key,
+        value
+      ),
+
+    saveThread(thread: Thread, secret: ThreadSecret) {
+      thread.seq = ++seq;
+      run(
+        `INSERT INTO threads VALUES (?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, data = excluded.data, secret = excluded.secret`,
+        thread.id,
+        thread.seq,
+        JSON.stringify(thread),
+        JSON.stringify(secret)
+      );
+    },
+    loadThreads: () =>
+      all('SELECT * FROM threads').map((row) => ({
+        thread: toThread(row),
+        secret: JSON.parse(row.secret as string) as ThreadSecret,
+      })),
+    deleteThread(id: string) {
+      run('DELETE FROM threads WHERE id = ?', id);
+      run('INSERT INTO deleted_threads VALUES (?, ?)', id, ++seq);
+      return seq;
+    },
+
+    saveItem(item: Item) {
+      item.seq = ++seq;
+      run(
+        `INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET ord = excluded.ord, turn = excluded.turn,
+           state = excluded.state, content = excluded.content, seq = excluded.seq`,
+        item.id,
+        item.threadId,
+        item.order,
+        item.turn,
+        item.state,
+        item.content.kind,
+        JSON.stringify(item.content),
+        item.createdAt,
+        item.seq
+      );
+    },
+    items: (threadId: string, after = 0) =>
+      all(
+        'SELECT * FROM items WHERE thread_id = ? AND seq > ? ORDER BY ord',
+        threadId,
+        after
+      ).map(toItem),
+    itemsIn: (threadId: string, ...states: Item['state'][]) =>
+      all(
+        `SELECT * FROM items WHERE thread_id = ? AND state IN (${states.map(() => '?').join()}) ORDER BY ord`,
+        threadId,
+        ...states
+      ).map(toItem),
+    item: (id: string) => {
+      const row = one('SELECT * FROM items WHERE id = ?', id);
+      return row ? toItem(row) : null;
+    },
+    lastItem: (threadId: string, kind: ItemContent['kind'], turn?: number) => {
+      const row = one(
+        `SELECT * FROM items WHERE thread_id = ? AND kind = ? AND turn >= ?
+         AND json_extract(content, '$.parentCall') IS NULL ORDER BY ord DESC LIMIT 1`,
+        threadId,
+        kind,
+        turn ?? 0
+      );
+      return row ? toItem(row) : null;
+    },
+    position: (threadId: string) => {
+      const row = one(
+        'SELECT max(ord) AS ord, max(turn) AS turn FROM items WHERE thread_id = ?',
+        threadId
+      )!;
+      return { order: Number(row.ord ?? 0), turn: Number(row.turn ?? 0) };
+    },
+
+    /** Everything stored after change number `after`, oldest first. */
+    changesAfter: (after: number) => ({
+      threads: all(
+        'SELECT * FROM threads WHERE seq > ? ORDER BY seq',
+        after
+      ).map(toThread),
+      items: all('SELECT * FROM items WHERE seq > ? ORDER BY seq', after).map(
+        toItem
+      ),
+      deleted: all(
+        'SELECT * FROM deleted_threads WHERE seq > ? ORDER BY seq',
+        after
+      ).map((row) => ({ id: row.id as string, seq: row.seq as number })),
+    }),
+  };
+}

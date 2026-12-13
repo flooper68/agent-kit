@@ -1,2 +1,229 @@
-// The service and the app compare this number when they connect.
+// Types shared by the service and the app. Nothing here runs except two constants.
+
+/** The service and the app compare this number when they connect. */
 export const PROTOCOL_VERSION = 1;
+
+/** WebSocket subprotocol. The token travels as a second one, `token.<token>`. */
+export const WS_PROTOCOL = 'agent-kit';
+
+export type AgentKind = 'claude' | 'codex' | 'antigravity' | 'fake';
+
+/** From asking about everything to never asking. */
+export type PermissionLevel = 'ask' | 'edits' | 'auto' | 'full';
+
+export type ThreadStatus = 'working' | 'needs_you' | 'idle' | 'failed';
+
+export interface Thread {
+  id: string;
+  /** `id` on the same machine, `machine/id` on another, null when a person started it. */
+  parent: string | null;
+  title: string;
+  /** Set on named agents only. */
+  name: string | null;
+  instructions: string | null;
+  agent: AgentKind;
+  model: string | null;
+  effort: string | null;
+  permission: PermissionLevel;
+  folder: string;
+  /** The service made the folder because none was chosen. */
+  ownFolder: boolean;
+  status: ThreadStatus;
+  /** Why the thread failed or is waiting, in words a person can read. */
+  statusReason: string | null;
+  pinned: boolean;
+  archived: boolean;
+  unread: boolean;
+  queued: number;
+  usage: ContextUse | null;
+  limit: Limit | null;
+  createdAt: number;
+  updatedAt: number;
+  seq: number;
+}
+
+export interface ContextUse {
+  used: number;
+  total: number;
+}
+
+export interface Limit {
+  text: string;
+  /** Milliseconds since 1970, when the agent reports it. */
+  resetsAt: number | null;
+}
+
+/** Who wrote a message. */
+export type Sender =
+  | { kind: 'person' }
+  | { kind: 'thread'; ref: string; title: string }
+  | { kind: 'service' };
+
+export interface Attachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+}
+
+export interface Question {
+  question: string;
+  header: string;
+  options: { label: string; description?: string }[];
+  multiSelect: boolean;
+}
+
+export type RequestAnswer =
+  | { kind: 'approval'; approved: boolean; message?: string }
+  | { kind: 'question'; answers: Record<string, string> };
+
+export type ItemContent =
+  | {
+      kind: 'user';
+      from: Sender;
+      text: string;
+      attachments: Attachment[];
+      steered?: boolean;
+    }
+  | { kind: 'text'; text: string; parentCall?: string }
+  | { kind: 'reasoning'; text: string; parentCall?: string }
+  | {
+      kind: 'tool';
+      callId: string;
+      name: string;
+      input: Record<string, unknown>;
+      output?: string;
+      isError?: boolean;
+      /** The tool call of the helper agent that made this one. */
+      parentCall?: string;
+    }
+  | {
+      kind: 'approval';
+      title: string;
+      tool: string;
+      input: Record<string, unknown>;
+      reason?: string;
+      answer?: RequestAnswer;
+    }
+  | { kind: 'question'; questions: Question[]; answer?: RequestAnswer }
+  | { kind: 'notice'; text: string }
+  | { kind: 'error'; text: string };
+
+/**
+ * `queued`: a message waiting for its turn. `open`: still streaming, running or
+ * unanswered. `done`: final.
+ */
+export type ItemState = 'queued' | 'open' | 'done' | 'cancelled';
+
+export interface Item {
+  id: string;
+  threadId: string;
+  /** Position in the thread. A queued message gets its final one when it is delivered. */
+  order: number;
+  turn: number;
+  state: ItemState;
+  content: ItemContent;
+  createdAt: number;
+  seq: number;
+}
+
+export interface Model {
+  id: string;
+  name: string;
+  description?: string;
+  efforts: string[];
+}
+
+export interface Command {
+  name: string;
+  description: string;
+  argumentHint?: string;
+}
+
+export interface AgentInfo {
+  kind: AgentKind;
+  name: string;
+  installed: boolean;
+  signedIn: boolean;
+  version: string | null;
+  /** The kind of subscription, never the account. */
+  plan: string | null;
+  /** Why the agent cannot be used, and what to do about it. */
+  problem: string | null;
+  models: Model[];
+  permissions: PermissionLevel[];
+  commands: Command[];
+}
+
+export interface Machine {
+  name: string;
+  protocol: number;
+  version: string;
+  agents: AgentInfo[];
+  folders: string[];
+}
+
+// HTTP bodies, all under /api/v1.
+
+export interface ThreadList {
+  seq: number;
+  threads: Thread[];
+}
+
+export interface ItemList {
+  seq: number;
+  items: Item[];
+}
+
+export interface StartThread {
+  agent: AgentKind;
+  message?: SendMessage;
+  model?: string | null;
+  effort?: string | null;
+  permission?: PermissionLevel;
+  folder?: string | null;
+  title?: string;
+  name?: string | null;
+  instructions?: string | null;
+}
+
+export interface SendMessage {
+  text: string;
+  attachments?: string[];
+  how?: 'queue' | 'steer';
+}
+
+export type ThreadChange = Partial<
+  Pick<
+    Thread,
+    | 'title'
+    | 'name'
+    | 'instructions'
+    | 'pinned'
+    | 'archived'
+    | 'unread'
+    | 'model'
+    | 'effort'
+    | 'permission'
+  >
+>;
+
+export interface ApiError {
+  error: string;
+}
+
+/** What the WebSocket sends. `after=N` replays stored changes after number N first. */
+export type ServerEvent =
+  | { type: 'hello'; protocol: number; machine: string; seq: number }
+  | { type: 'thread'; seq: number; thread: Thread }
+  | { type: 'thread_deleted'; seq: number; id: string }
+  | { type: 'item'; seq: number; item: Item }
+  | { type: 'machine'; machine: Machine }
+  /** Streaming text. `at` is the length of the item's text before this piece. */
+  | {
+      type: 'delta';
+      threadId: string;
+      itemId: string;
+      at: number;
+      text: string;
+    };
