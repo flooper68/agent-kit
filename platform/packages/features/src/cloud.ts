@@ -97,6 +97,16 @@ const failures: Record<string, string> = {
   setup: 'Workspace setup failed. Check the script and installed tools.',
   image: 'That image is unavailable on private compute.',
   github: 'GitHub read access is missing on the compute Worker.',
+  oauth_unavailable:
+    'Claude declined subscription authentication for this request. Check whether your plan and organization permit Claude Code OAuth.',
+  credential_format:
+    'Invalid Claude credential format. Store only the raw, single-line value in Cloudflare.',
+  credential_rejected:
+    'Claude rejected the credential. Verify the provider and rotate the credential in Settings → Providers.',
+  access_denied:
+    'Claude denied access. Check provider permissions, plan and organization policy.',
+  login_required:
+    'Claude Code did not recognize an active sign-in. Check the provider authentication method.',
   authentication:
     'Claude sign-in failed. Check the selected Claude credential.',
   limit: 'Claude reported a usage limit.',
