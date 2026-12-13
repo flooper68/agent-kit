@@ -90,7 +90,7 @@ export async function startService(options: ServiceOptions) {
     onWorking: options.onWorking,
     idleMs: options.idleMs,
     maxTurnsAlone: () => settings().maxTurnsAlone,
-    onStopped: (thread, outcome, by) => tools.report(thread, outcome, by),
+    onStopped: (thread, outcome, to) => tools.report(thread, outcome, to),
     grantTools: (id) => ({
       url: `http://127.0.0.1:${port}/mcp`,
       token: auth.grantSession(id),

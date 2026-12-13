@@ -205,27 +205,59 @@ it('warns about two threads at work in one folder', async () => {
   );
 });
 
-it('reaches named agents by name, and they answer by themselves', async () => {
-  const me = await idle({ title: 'Asker' });
+it('reaches named agents by name, and whoever asked gets the answer', async () => {
+  const me = await idle();
   await tool(me.id, 'thread_start', {
     name: 'Reviewer',
     instructions: 'Be strict.',
   });
   const reviewer = (await list()).find((t) => t.name === 'Reviewer')!;
-  expect(reviewer).toMatchObject({ parent: null, pinned: true, queued: 0 });
+  expect(reviewer).toMatchObject({ parent: me.id, pinned: true, queued: 0 });
   expect(
     await tool(me.id, 'thread_start', { name: 'reviewer', message: 'x' })
   ).toContain('already a thread named Reviewer');
-  const answer = `call thread_send {"thread":"test/${me.id}","message":"Looks good."}`;
-  await tool(me.id, 'thread_send', { thread: '@reviewer', message: answer });
+
+  const other = await idle();
+  await tool(other.id, 'thread_send', {
+    thread: '@reviewer',
+    message: 'wait 40\nLooks good.',
+  });
+  // Waits in the queue, for someone else.
+  await tool(me.id, 'thread_send', { thread: 'Reviewer', message: 'Mine.' });
   await quiet();
   expect(fake.opened.at(-1)!.instructions).toBe('Be strict.');
-  const last = (await items(me.id)).findLast((i) => i.content.kind === 'user')!;
-  expect(last.content).toMatchObject({
-    from: { kind: 'thread', title: 'Reviewer' },
-    text: 'Looks good.',
+  expect(await reports(other.id)).toEqual([
+    expect.stringMatching(/^Reviewer completed: .*Looks good\.$/s),
+  ]);
+  expect(await reports(me.id)).toEqual([
+    expect.stringMatching(/^Reviewer completed: .*Mine\.$/s),
+  ]);
+});
+
+it('tells whoever asked again when the helpers are done', async () => {
+  const me = await idle();
+  const agent = await idle({ name: 'Lead' });
+  await tool(me.id, 'thread_send', {
+    thread: 'Lead',
+    message: 'call thread_start {"message":"wait 60"}',
   });
-  expect(await reports(me.id)).toEqual([]);
+  await quiet();
+  expect((await childrenOf(agent.id)).length).toBe(1);
+  expect(await reports(me.id)).toHaveLength(2);
+});
+
+it('lets two threads that write to each other come to an end', async () => {
+  const me = await idle();
+  await tool(me.id, 'thread_start', { title: 'Child', message: 'hi' });
+  await quiet();
+  const [child] = await childrenOf(me.id);
+  const other = await idle();
+  await tool(child!.id, 'thread_send', { thread: me.id, message: 'fyi' });
+  await tool(me.id, 'thread_send', { thread: other.id, message: 'hi' });
+  await tool(other.id, 'thread_send', { thread: me.id, message: 'hi' });
+  await quiet();
+  expect((await list()).every((t) => !t.paused && !t.queued)).toBe(true);
+  expect((await items(me.id)).length).toBeLessThan(40);
 });
 
 it('reads and lists threads', async () => {

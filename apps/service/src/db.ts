@@ -5,6 +5,8 @@ import type { Item, ItemContent, Thread } from '@agent-kit/protocol';
 export interface ThreadSecret {
   sessionId: string | null;
   commands: unknown[] | null;
+  /** The thread that gets the final reply in place of the parent: it asked last. */
+  asker?: string | null;
 }
 
 const MIGRATIONS = [
