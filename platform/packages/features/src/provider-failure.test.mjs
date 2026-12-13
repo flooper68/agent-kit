@@ -16,5 +16,13 @@ test('Claude errors are classified without returning upstream strings', () => {
       failure
     );
   }
+  expect(
+    providerFailure({
+      subtype: 'error_during_execution',
+      errors: ['401 authentication_error', 'sensitive fixture'],
+    })
+  ).toBe('credential_rejected');
+  expect(providerFailure({ api_error_status: 403 })).toBe('access_denied');
+  expect(providerFailure({ errors: [null, {}] })).toBe('runner');
   expect(providerFailure({ subtype: 'error_max_turns' })).toBe('turns');
 });
