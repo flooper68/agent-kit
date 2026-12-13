@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import { Database, type SQLQueryBindings } from 'bun:sqlite';
 export async function testDb() {
   const raw = new Database(':memory:');
   raw.exec('PRAGMA foreign_keys=ON');
@@ -8,10 +8,10 @@ export async function testDb() {
     .sort()) {
     raw.exec(await Bun.file(import.meta.dir + '/../migrations/' + name).text());
   }
-  function prepare(sql: string, params: any[] = []) {
+  function prepare(sql: string, params: SQLQueryBindings[] = []) {
     const statement = raw.prepare(sql);
     return {
-      bind: (...args: any[]) => prepare(sql, args),
+      bind: (...args: SQLQueryBindings[]) => prepare(sql, args),
       run: () => ({ meta: statement.run(...params) }),
       first: () => statement.get(...params),
       all: () => ({ results: statement.all(...params) }),
@@ -19,7 +19,9 @@ export async function testDb() {
   }
   const db = {
     prepare,
-    batch: raw.transaction((q: any[]) => q.map((item) => item.run())),
+    batch: raw.transaction((q: ReturnType<typeof prepare>[]) =>
+      q.map((item) => item.run())
+    ),
   } as unknown as D1Database;
   return { db, raw };
 }

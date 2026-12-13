@@ -8,7 +8,7 @@ function page(fixed) {
   return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Configuration export</title><style>
  body{background:#f4f6fb;color:#142140;font:18px system-ui;margin:0;padding:7vw}section{background:white;border:1px solid #d5daeb;border-radius:20px;padding:32px;max-width:660px;margin:auto}button{background:#164fda;color:white;border:0;border-radius:10px;padding:14px 22px;font:inherit}output{display:block;color:#12654d;margin:24px 0}label{display:block;margin-bottom:32px}
  </style><section><small>AK / STUDIO</small><h1>Export configuration</h1><label><input type="checkbox"/> Custom finish</label><button>Export</button><output></output></section>
- <script>document.querySelector('button').onclick=()=>{document.querySelector('output').textContent=document.querySelector('input').checked&&${!fixed}?'Export failed':'Export ready'}<\/script>`;
+ <script>document.querySelector('button').onclick=()=>{document.querySelector('output').textContent=document.querySelector('input').checked&&${!fixed}?'Export failed':'Export ready'}</script>`;
 }
 
 export async function develop(dir, record, support = false) {

@@ -331,10 +331,9 @@
 }
 .preferences #workspace .registry .record-row {
   padding: 16px 0;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(
-      0,
-      1fr
-    ) auto 16px;
+  grid-template-columns:
+    minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr)
+    auto 16px;
 }
 .preferences #workspace .record-row .case-icon {
   width: 24px;
