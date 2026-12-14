@@ -32,6 +32,10 @@ export const PERMISSIONS: Record<
   full: { label: 'Full access', about: 'Never asks. It can run any command.' },
 };
 
+const LEVELS = Object.keys(PERMISSIONS);
+export const less = (a: PermissionLevel, b: PermissionLevel) =>
+  LEVELS.indexOf(a) < LEVELS.indexOf(b);
+
 export const folderName = (path: string) =>
   path.split('/').filter(Boolean).at(-1) ?? path;
 
