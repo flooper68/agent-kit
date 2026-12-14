@@ -52,8 +52,7 @@ export function ConnectionBanner({ client }: { client: Client }) {
         {local ? (
           <>
             The service on this Mac is older than the app. Update it to
-            continue. Threads that are working will be marked as failed and can
-            be continued.
+            continue. That is possible while no thread works.
           </>
         ) : (
           <>

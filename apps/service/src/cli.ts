@@ -4,8 +4,16 @@ import { parseArgs } from 'node:util';
 import type { Device, Machine, PairingCode } from '@agent-kit/protocol';
 import { control } from './control.ts';
 import { bridge, threadCommand, type ThreadOptions } from './outside.ts';
-import { install, start, stop, uninstall } from './install.ts';
-import { installRemote, updateAll } from './remote.ts';
+import {
+  Busy,
+  checkIdle,
+  install,
+  start,
+  stop,
+  uninstall,
+  waitUntilRunning,
+} from './install.ts';
+import { BUSY, installRemote, updateAll } from './remote.ts';
 import { runService } from './run.ts';
 import { logFile, servicePort } from './system.ts';
 import { publishProblem } from './tailscale.ts';
@@ -39,25 +47,20 @@ const USAGE = `Agent Kit
                                     Install or update the service, start it at
                                     every login and call this machine by that name
   agent-kit service uninstall       Remove it. Threads stay.
-  agent-kit service start | stop | restart
+  agent-kit service start | stop
+  agent-kit service restart [--force]
+  agent-kit service check           Whether threads work here, and which
   agent-kit install <ssh name> [name] [--force]
                                     Install the service on another machine
-  agent-kit update --all [--force]  Give all of those this version
+  agent-kit update --all [--skip-offline] [--force]
+                                    Give all of those this version, or none while
+                                    something runs on one of them
   agent-kit run                     Run the service in this terminal`;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const checkName = (name?: string) => {
   if (name && !NAME.test(name))
     throw new Error('A name has small letters, digits and dashes only.');
-};
-
-const waitUntilRunning = async () => {
-  for (let i = 0; i < 120; i++) {
-    const found = await control<Machine>('GET', 'machine').catch(() => null);
-    if (found?.agents.length) return;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error(`The service does not answer. Its log: ${logFile()}`);
 };
 
 const status = async () => {
@@ -128,7 +131,7 @@ const commands: [
   run: (
     args: string[],
     force: boolean,
-    options: ThreadOptions
+    options: ThreadOptions & { 'skip-offline'?: boolean }
   ) => Promise<void>,
 ][] = [
   ['run', 0, 0, runService],
@@ -218,10 +221,20 @@ const commands: [
   ],
   ['service stop', 0, 0, stop],
   [
-    'service restart',
+    'service check',
     0,
     0,
     async () => {
+      await checkIdle();
+      console.log('Nothing works here.');
+    },
+  ],
+  [
+    'service restart',
+    0,
+    0,
+    async (_, force) => {
+      if (!force) await checkIdle();
       await stop();
       await start();
       await waitUntilRunning();
@@ -236,7 +249,12 @@ const commands: [
       await installRemote(host!, name, force);
     },
   ],
-  ['update', 0, 0, (_, force) => updateAll(force)],
+  [
+    'update',
+    0,
+    0,
+    (_, force, o) => updateAll({ force, skipOffline: !!o['skip-offline'] }),
+  ],
 ];
 
 const main = async () => {
@@ -245,6 +263,7 @@ const main = async () => {
     options: {
       all: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
+      'skip-offline': { type: 'boolean' },
       wait: { type: 'boolean' },
       agent: { type: 'string' },
       model: { type: 'string' },
@@ -281,5 +300,5 @@ const main = async () => {
 
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
+  process.exit(error instanceof Busy ? BUSY : 1);
 });
