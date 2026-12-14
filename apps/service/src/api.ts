@@ -28,6 +28,7 @@ import {
 import type { Auth } from './auth.ts';
 import type { Db } from './db.ts';
 import { newId, UserError } from './common.ts';
+import { listFolders, makeFolder } from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
 import type { Threads } from './threads.ts';
 import type { OutsideCall, PeerCall, Tools } from './tools.ts';
@@ -114,6 +115,10 @@ export function createApi(deps: ApiDeps) {
           : deps.machine();
       case 'PATCH machine':
         return deps.changeSettings(await readJson<Partial<Settings>>(req));
+      case 'GET folders':
+        return listFolders(url.searchParams.get('path'));
+      case 'POST folders':
+        return makeFolder((await readJson<{ path?: unknown }>(req)).path);
       case 'GET threads':
         return { threads: threads.list(), seq: db.seq() };
       case 'POST threads':

@@ -10,7 +10,8 @@ import {
 import { Composer } from './Composer.tsx';
 import { useAttempt, useSignal } from './hooks.ts';
 import { inOrder, isKind } from './messages.ts';
-import { ContextRing, ModelPicker, PermissionPicker } from './Pickers.tsx';
+import { ModelPicker } from './ModelPicker.tsx';
+import { ContextRing, PermissionPicker } from './Pickers.tsx';
 import { Request } from './Request.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
@@ -349,7 +350,7 @@ export function ThreadView({
                       }
                     />
                   )}
-                  <ModelPicker {...picker} />
+                  <ModelPicker {...picker} agents={agent ? [agent] : []} />
                 </>
               }
             />

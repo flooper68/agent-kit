@@ -11,6 +11,7 @@ import type {
   Thread,
 } from '@agent-kit/protocol';
 import { message, UserError } from './common.ts';
+import { fromHome } from './folders.ts';
 import {
   Unreachable,
   type PeerInfo,
@@ -309,7 +310,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
           (input.folder ?? '') || me.folder
             ? resolve(
                 me.folder ?? homedir(),
-                (input.folder || me.folder!).replace(/^~(?=\/|$)/, homedir())
+                fromHome(input.folder || me.folder!)
               )
             : null;
         if (
