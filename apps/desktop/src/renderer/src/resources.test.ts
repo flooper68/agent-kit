@@ -4,6 +4,7 @@ import {
   lineOf,
   memoryText,
   mostRoom,
+  partsOf,
   percentText,
   withAnswer,
   type Known,
@@ -69,4 +70,49 @@ it('names the machine with most room', () => {
   expect(mostRoom([big], at)).toBeNull();
   expect(mostRoom([big, { id: 'new', known: undefined }], at)).toBe('big');
   expect(mostRoom([small, big], at + 16_000)).toBeNull();
+});
+
+it('divides a machine into parts that add up', () => {
+  const open = (id: string, agent: 'claude' | 'codex', works: boolean) => ({
+    id,
+    agent,
+    works,
+  });
+  const machine = {
+    ...report(50, 10, 16),
+    threads: {
+      a: { processor: 20, memory: 3 * GB },
+      b: { processor: 1, memory: 1 * GB },
+    },
+    codex: { processor: 9, memory: 2 * GB },
+  };
+  const claude = [open('a', 'claude', true), open('b', 'claude', false)];
+  const codex = [open('c', 'codex', true), open('d', 'codex', false)];
+
+  const shared = partsOf(machine, [...claude, ...codex])!;
+  expect(shared.codex).toMatchObject({ count: 2, works: true });
+  expect(shared.numbersOf({ id: 'c', agent: 'codex' })).toBeUndefined();
+  // The idle Codex thread has no line of its own.
+  expect(shared.idle).toEqual(['b']);
+  expect(shared.others).toEqual({ processor: 20, memory: 4 * GB });
+
+  const resting = partsOf(machine, [open('c', 'codex', false), codex[1]!])!;
+  expect(resting.codex!.works).toBe(false);
+  expect(resting.quiet).toEqual(machine.codex);
+
+  const alone = partsOf(machine, [...claude, codex[0]!])!;
+  expect(alone.codex).toBeNull();
+  expect(alone.numbersOf({ id: 'c', agent: 'codex' })).toEqual(machine.codex);
+  expect(alone.others).toEqual(shared.others);
+});
+
+it('never shows less than nothing, and no number that is not known', () => {
+  const open = [{ id: 'a', agent: 'claude' as const, works: true }];
+  const big = { a: { memory: 20 * GB } };
+  const parts = partsOf({ ...report(5, 10, 16), threads: big }, open)!;
+  expect(parts.others).toEqual({ processor: 5, memory: 0 });
+  expect(parts.numbersOf(open[0]!)!.processor).toBeUndefined();
+  expect(partsOf({ idle: [], threads: {} }, open)!.others).toEqual({});
+  // A service that knows only the machine.
+  expect(partsOf(report(5, 10, 16), open)).toBeNull();
 });

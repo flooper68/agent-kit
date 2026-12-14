@@ -38,7 +38,7 @@ it('measures again for the next question, sooner after the first', async () => {
   const answers: Measured[] = [{}, { processor: 5 }, { processor: 6 }];
   const ask = createResources({
     measure: async () => answers.shift()!,
-    idle: () => [],
+    programs: () => [],
   });
   const after = async (ms: number) => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -53,9 +53,9 @@ it('measures again for the next question, sooner after the first', async () => {
 
 it('measures this machine', async () => {
   const measure = createMeter();
-  expect((await measure()).processor).toBeUndefined();
+  expect((await measure([])).processor).toBeUndefined();
   await new Promise((r) => setTimeout(r, 200));
-  const { processor, memory, disk } = await measure();
+  const { processor, memory, disk } = await measure([]);
   expect(processor).toBeGreaterThanOrEqual(0);
   expect(processor).toBeLessThanOrEqual(100);
   expect(memory!.used).toBeGreaterThan(0);

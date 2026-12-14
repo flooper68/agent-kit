@@ -146,6 +146,13 @@ export function Overview({
               );
             })}
           </div>
+          {asked.some((c) => known[c.connection.id]?.report?.threads) && (
+            <p className="mt-4 text-xs text-muted-foreground">
+              A thread counts with the programs that it started, such as a dev
+              server or a test run. One that left its thread is in “Other
+              programs”.
+            </p>
+          )}
         </div>
       </Dialog.Content>
     </Dialog>
