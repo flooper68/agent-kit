@@ -799,6 +799,12 @@ export function createThreads(deps: Deps) {
       };
     });
 
+  const checkMessage = (input: SendMessage) => {
+    if (!input.text.trim() && !input.attachments?.length)
+      throw new UserError('The message is empty.');
+    attachments(input.attachments);
+  };
+
   /** Rule 1: a message to an idle thread starts a turn, otherwise it waits. */
   const send = async (
     id: string,
@@ -807,8 +813,9 @@ export function createThreads(deps: Deps) {
   ): Promise<'started' | 'steered' | 'queued'> => {
     const t = get(id);
     const text = input.text.trim();
-    if (!text && !input.attachments?.length)
-      throw new UserError('The message is empty.');
+    if (input.id && db.one('SELECT id FROM delivered WHERE id = ?', input.id))
+      return t.busy ? 'queued' : 'started';
+    checkMessage(input);
     const content: Extract<ItemContent, { kind: 'user' }> = {
       kind: 'user',
       from,
@@ -824,6 +831,7 @@ export function createThreads(deps: Deps) {
       !(input.how === 'steer' && t.busy)
     )
       throw new UserError(offText(t.thread.agent), 409);
+    if (input.id) db.isNew(input.id);
     if (from.kind === 'person') personIsHere(t);
     if (from.kind === 'report' && !from.background) awaits(id, from.ref, false);
     const session = t.session;
@@ -882,12 +890,17 @@ export function createThreads(deps: Deps) {
     from: Sender = { kind: 'person' },
     parent: string | null = null
   ): Promise<Thread> => {
+    const before =
+      input.id && [...live.values()].find((t) => t.secret.call === input.id);
+    if (before) return structuredClone(before.thread);
     if (!adapters.has(input.agent))
       throw new UserError(
         `${input.agent} is not available on ${deps.machine}.`
       );
     if (providers.isOff(input.agent))
       throw new UserError(offText(input.agent), 409);
+    // Before there is a thread: without its message it would be an empty one.
+    if (input.message) checkMessage(input.message);
     const id = newId('t');
     const folder = input.folder
       ? resolve(input.folder)
@@ -923,7 +936,7 @@ export function createThreads(deps: Deps) {
         updatedAt: now,
         seq: 0,
       },
-      { sessionId: null, commands: null }
+      { sessionId: null, commands: null, call: input.id }
     );
     save(t);
     const others = workingIn(folder, [id, parent]).map((o) => `“${o.title}”`);
