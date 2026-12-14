@@ -68,6 +68,8 @@ export interface DesktopApi {
   /** What the menu bar and the Dock show. */
   showThreads(threads: ThreadSummary[]): void;
   notify(notice: { key: string; title: string; body: string }): void;
+  /** Where a file or a folder is that a person dropped or pasted. */
+  pathOf(file: File): string;
   onCommand(handle: (command: MenuCommand) => void): () => void;
   onOpenThread(handle: (key: string) => void): () => void;
   /** How the window stands: told at the start and with every change. */

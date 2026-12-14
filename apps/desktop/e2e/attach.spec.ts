@@ -4,6 +4,8 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Thread } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
@@ -142,21 +144,82 @@ test('says that an older service takes only images', async () => {
   await expect(chips()).toHaveCount(0);
 });
 
-test('takes dropped files', async () => {
-  // A page cannot make a drop of a folder.
-  const drop = async (type: string) => {
-    const transfer = await page.evaluateHandle(() => {
-      const transfer = new DataTransfer();
-      transfer.items.add(new File(['One line.'], 'notes.txt'));
-      return transfer;
+/** As a person does it, with what is on the disk. */
+const drop = async (
+  paths: string[],
+  look: () => Promise<void> = () => Promise.resolve()
+) => {
+  const { x, y, width, height } = (await message().boundingBox())!;
+  const session = await page.context().newCDPSession(page);
+  for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
+    if (type === 'drop') await look();
+    await session.send('Input.dispatchDragEvent', {
+      type,
+      x: x + width / 2,
+      y: y + height / 2,
+      data: { items: [], files: paths, dragOperationsMask: 1 },
     });
-    await message().dispatchEvent(type, { dataTransfer: transfer });
-  };
-  await drop('dragover');
-  await expect(page.getByText('Drop files here')).toBeVisible();
-  await drop('drop');
+  }
+};
+const place = (...parts: string[]) => {
+  const path = join(h.folder, ...parts);
+  mkdirSync(path, { recursive: true });
+  return path;
+};
+
+test('takes dropped files, and writes the path of a folder', async () => {
+  const data = place('data', '2026');
+  const spaced = place('my data');
+  const notes = join(h.folder, 'notes.txt');
+  writeFileSync(notes, 'One line.\n');
+  await message().fill('Compare with');
+  await message().press('Home');
+  await drop([notes, data, spaced], async () => {
+    await expect(page.getByText('Drop files here')).toBeVisible();
+  });
   await expect(page.getByText('Drop files here')).toHaveCount(0);
   await expect(chips()).toHaveText(['notes.txt1 KB']);
+  await expect(message()).toHaveValue(`${data} \`${spaced}\` Compare with`);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('writes the path of a folder that was chosen', async () => {
+  const folder = place('work', 'parser');
+  const other = place('work', 'other');
+  await h.call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'full',
+    folder,
+    message: { text: 'Fix it' },
+  });
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /^Fix it/ })
+    .first()
+    .click();
+  await message().fill('Compare  please');
+  for (let i = 0; i < ' please'.length; i++)
+    await page.keyboard.press('ArrowLeft');
+  await button('Attach').focus();
+  await page.keyboard.press('Enter');
+  const items = page.getByRole('menuitem');
+  await expect(items).toHaveText(['Files…', 'Folder…']);
+  await page.keyboard.press('Escape');
+  await expect(items).toHaveCount(0);
+  await expect(message()).toBeFocused();
+
+  await button('Attach').click();
+  await items.filter({ hasText: 'Folder…' }).click();
+  const dialog = page.getByRole('dialog');
+  // It begins beside the folder of the thread.
+  await expect(dialog.getByText('other', { exact: true })).toBeVisible();
+  await page.keyboard.type('other/');
+  await expect(dialog.getByText('There are no folders')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(message()).toBeFocused();
+  await page.keyboard.type('now');
+  await expect(message()).toHaveValue(`Compare ${other} now please`);
 });
 
 test('keeps the files of a message that waits', async () => {
