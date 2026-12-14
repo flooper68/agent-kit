@@ -246,24 +246,27 @@ export const Option = ({
   </button>
 );
 
-/** Shows one of a few views. */
-export const Switch = <T extends string>({
+/** One of a few things beside each other. The arrow keys move between them. */
+export const Segments = ({
   label,
   options,
   value,
+  className = 'segments',
   onChange,
 }: {
   label: string;
-  options: Record<T, string>;
-  value: T;
-  onChange: (value: T) => void;
+  /** `name` says more than `text` shows. */
+  options: { key: string; text: ReactNode; name?: string }[];
+  value: string;
+  className?: string;
+  onChange: (key: string) => void;
 }) => {
-  const keys = Object.keys(options) as T[];
+  const keys = options.map(({ key }) => key);
   return (
     <div
       role="radiogroup"
       aria-label={label}
-      className="segments"
+      className={className}
       onKeyDown={(e) => {
         const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
         const next = by && keys[keys.indexOf(value) + by];
@@ -272,21 +275,39 @@ export const Switch = <T extends string>({
         (e.currentTarget.children[keys.indexOf(next)] as HTMLElement).focus();
       }}
     >
-      {keys.map((key) => (
+      {options.map(({ key, text, name }) => (
         <button
           key={key}
           type="button"
           role="radio"
           aria-checked={key === value}
+          aria-label={name}
+          title={name}
           tabIndex={key === value ? 0 : -1}
           onClick={() => onChange(key)}
         >
-          {options[key]}
+          {text}
         </button>
       ))}
     </div>
   );
 };
+
+/** On or off. */
+export const Toggle = ({
+  on,
+  label,
+  ...props
+}: Omit<ButtonProps, 'children'> & { on: boolean; label?: string }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={on}
+    aria-label={label}
+    className="switch"
+    {...props}
+  />
+);
 
 export function Field({
   label,

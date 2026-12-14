@@ -6,8 +6,10 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import type { AgentKind } from '@agent-kit/protocol';
 import { Dialog, DropdownMenu } from '@agent-kit/ui';
 import {
+  Blocks,
   Ellipsis,
   Gauge,
   Link2,
@@ -31,8 +33,16 @@ import {
 } from './Machines.tsx';
 import { MachineIcon } from './places.tsx';
 import { ProviderRows } from './ProviderMark.tsx';
+import { clientOf, Providers, type Place } from './Providers.tsx';
 import { ConnectionBanner } from './Service.tsx';
-import { Button, IconButton, MenuItem, Switch, WithCode } from './ui.tsx';
+import {
+  Button,
+  IconButton,
+  MenuItem,
+  Segments,
+  Toggle,
+  WithCode,
+} from './ui.tsx';
 import {
   agentName,
   capital,
@@ -48,12 +58,14 @@ function MachineRow({
   clients,
   links,
   onConnect,
+  onProvider,
   onChanged,
 }: {
   client: Client;
   clients: Client[];
   links: Link[];
   onConnect: () => void;
+  onProvider: (kind: AgentKind) => void;
   onChanged: () => Promise<void>;
 }) {
   const [removing, setRemoving] = useState(false);
@@ -148,7 +160,7 @@ function MachineRow({
         />
       )}
       <div className="pl-[26px] pt-1.5">
-        <ProviderRows client={client} />
+        <ProviderRows client={client} onOpen={onProvider} />
       </div>
       {state !== 'online' && (local || state !== 'offline') && !outdated && (
         <div className="pt-2.5">
@@ -195,7 +207,9 @@ function Limits({ clients }: { clients: Client[] }) {
                   <div className="usage">
                     {!windows.length && (
                       <span className="col-span-4 text-muted-foreground">
-                        It does not say how much is used.
+                        {client.machine?.providers?.[kind]?.usage === false
+                          ? 'Turned off in Providers.'
+                          : 'It does not say how much is used.'}
                       </span>
                     )}
                     {windows.map(({ name, percent, resetsAt }) => (
@@ -327,13 +341,10 @@ function AfterLimit({ clients }: { clients: Client[] }) {
           your subscription while nobody is there.
         </span>
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={on}
+      <Toggle
+        on={on}
         aria-labelledby="after-limit"
         disabled={!online.length}
-        className="switch"
         onClick={() => void change()}
       />
     </div>
@@ -342,13 +353,16 @@ function AfterLimit({ clients }: { clients: Client[] }) {
 
 const SECTIONS = {
   machines: { title: 'Machines', icon: Monitor },
+  providers: { title: 'Providers', icon: Blocks },
   limits: { title: 'Limits', icon: Gauge },
   alone: { title: 'Working alone', icon: Moon },
 };
 type Section = keyof typeof SECTIONS;
 
-const VIEWS = { map: 'Map', list: 'List' };
-type View = keyof typeof VIEWS;
+const VIEWS = [
+  { key: 'map', text: 'Map' },
+  { key: 'list', text: 'List' },
+];
 
 /** A panel over the window. What is behind it goes on. */
 export function Settings({
@@ -371,11 +385,20 @@ export function Settings({
   const typed = useRef(false);
   const onTyped = useCallback((is: boolean) => void (typed.current = is), []);
   const back = () => setPage(null);
+  const [place, setPlace] = useState<Place>({ machine: null, kind: null });
+  const openProvider = (client: Client, kind: AgentKind) => {
+    setPage(null);
+    setPlace({ machine: client.connection.id, kind });
+    setSection('providers');
+  };
   const links = useLinks(clients);
   const narrow = useNarrow();
-  const [stored, setView] = useStored<View | null>('machines-view', null);
-  const view: View =
-    stored && stored in VIEWS ? stored : clients.length > 1 ? 'map' : 'list';
+  const [stored, setView] = useStored<string | null>('machines-view', null);
+  const view = VIEWS.some((v) => v.key === stored)
+    ? stored!
+    : clients.length > 1
+      ? 'map'
+      : 'list';
   const map = section === 'machines' && !page && view === 'map' && !narrow;
   const escape = useRef<(() => boolean) | null>(null);
 
@@ -392,15 +415,39 @@ export function Settings({
 
   const away = clients.filter((c) => c.state !== 'online').map((c) => c.name);
   const { title } = SECTIONS[section];
-  const pageTitle =
-    page && (page === 'add' ? 'Add a machine' : `${page.name} works with`);
+  /** The pages this one is inside of, and the way back to each. */
+  const parents: [title: string, open: () => void][] = [];
+  let pageTitle: string | null = null;
+  if (section === 'machines' && page) {
+    parents.push([title, back]);
+    pageTitle = page === 'add' ? 'Add a machine' : `${page.name} works with`;
+  }
+  if (section === 'providers' && place.kind) {
+    parents.push([title, () => setPlace({ ...place, kind: null })]);
+    pageTitle = agentName(place.kind);
+    // Models are there only while the machine answers.
+    if (place.models && clientOf(clients, place)?.state === 'online') {
+      parents.push([pageTitle, () => setPlace({ ...place, models: false })]);
+      pageTitle = 'Models';
+    }
+  }
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content
         className="panel h-[min(640px,100vh-96px)] w-[min(880px,100vw-64px)] max-w-none bg-background p-0 max-[759px]:h-[min(640px,100vh-64px)] max-[759px]:w-[calc(100vw-32px)]"
         // What was typed is not lost by a click beside the panel.
-        onPointerDownOutside={(e) => typed.current && e.preventDefault()}
-        onEscapeKeyDown={(e) => escape.current?.() && e.preventDefault()}
+        onPointerDownOutside={(e) => {
+          if (typed.current || document.querySelector('[data-typed]'))
+            e.preventDefault();
+        }}
+        // Escape first takes back what is typed, and closes what is open inside.
+        onEscapeKeyDown={(e) => {
+          if (
+            document.activeElement?.hasAttribute('data-typed') ||
+            escape.current?.()
+          )
+            e.preventDefault();
+        }}
       >
         <Dialog.Title className="panel-title">Settings</Dialog.Title>
         <nav className="panel-nav" aria-label="Settings">
@@ -415,6 +462,7 @@ export function Settings({
                 onClick={() => {
                   setSection(key);
                   back();
+                  setPlace({ ...place, kind: null });
                 }}
               >
                 <Icon
@@ -430,14 +478,18 @@ export function Settings({
         <div className="panel-head">
           {pageTitle ? (
             <h2 className="flex min-w-0 flex-1 items-center gap-1.5">
-              <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground"
-                onClick={back}
-              >
-                {title}
-              </button>
-              <span className="text-muted-foreground">/</span>
+              {parents.map(([title, open]) => (
+                <Fragment key={title}>
+                  <button
+                    type="button"
+                    className="shrink-0 text-muted-foreground hover:text-foreground"
+                    onClick={open}
+                  >
+                    {title}
+                  </button>
+                  <span className="text-muted-foreground">/</span>
+                </Fragment>
+              ))}
               <span className="truncate font-medium">{pageTitle}</span>
             </h2>
           ) : (
@@ -447,7 +499,7 @@ export function Settings({
             </h2>
           )}
           {section === 'machines' && !page && !narrow && (
-            <Switch
+            <Segments
               label="View"
               options={VIEWS}
               value={view}
@@ -479,6 +531,7 @@ export function Settings({
               escape={escape}
               onAdd={() => setPage('add')}
               onChanged={onChanged}
+              onProvider={openProvider}
               onLeave={onClose}
             />
           ) : section === 'machines' ? (
@@ -490,10 +543,18 @@ export function Settings({
                   clients={clients}
                   links={links.links}
                   onConnect={() => setPage(client)}
+                  onProvider={(kind) => openProvider(client, kind)}
                   onChanged={onChanged}
                 />
               ))}
             </ul>
+          ) : section === 'providers' ? (
+            <Providers
+              clients={clients}
+              place={place}
+              onPlace={setPlace}
+              onLeave={onClose}
+            />
           ) : section === 'limits' ? (
             <Limits clients={clients} />
           ) : (

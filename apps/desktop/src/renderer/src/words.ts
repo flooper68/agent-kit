@@ -86,6 +86,15 @@ export function brief(ms: number) {
 export const ago = (time: number, now: number) =>
   now - time < 60_000 ? 'now' : brief(now - time);
 
+/** `Checked 3 minutes ago` */
+export function checkedText(time: number | null | undefined, now: number) {
+  if (!time) return 'Not checked yet';
+  const minutes = Math.floor((now - time) / 60_000);
+  if (minutes < 1) return 'Checked just now';
+  if (minutes < 60) return `Checked ${count(minutes, 'minute')} ago`;
+  return `Checked ${dayAndTime(time, now)}`;
+}
+
 /** The app is in English, but times are written the way of the person's region. */
 const locale = () => globalThis.window?.desktop.locale;
 export const clock = (time: number) =>
