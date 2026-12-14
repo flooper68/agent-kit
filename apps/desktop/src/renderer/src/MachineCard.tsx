@@ -1,5 +1,4 @@
 import { useRef, useState, type ReactNode } from 'react';
-import type { Resources } from '@agent-kit/protocol';
 import { DropdownMenu } from '@agent-kit/ui';
 import {
   ChevronDown,
@@ -13,7 +12,9 @@ import {
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
+import { Meters } from './Meters.tsx';
 import { MachineIcon } from './places.tsx';
+import type { Known } from './resources.ts';
 import { STATES } from './Sidebar.tsx';
 import { useStop } from './ThreadMenu.tsx';
 import { Button, IconButton, MenuItem, Spin } from './ui.tsx';
@@ -205,8 +206,9 @@ function awayText({ state, lastSeen }: Client, now: number) {
 export function MachineCard({
   client,
   entries,
-  resources,
+  known,
   old,
+  room,
   now,
   onOpen,
   onNew,
@@ -214,9 +216,11 @@ export function MachineCard({
 }: {
   client: Client;
   entries: Entry[];
-  resources: Resources | undefined;
+  known: Known | undefined;
   /** Its service does not know what runs there. */
   old: boolean;
+  /** It has more memory left than the others. */
+  room: boolean;
   now: number;
   onOpen: (key: string) => void;
   onNew: () => void;
@@ -242,6 +246,14 @@ export function MachineCard({
       <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
         {about}
       </span>
+      {room && (
+        <span
+          title="Most free memory, and nothing is short"
+          className="ov-pill"
+        >
+          Most room
+        </span>
+      )}
       {online && (
         <IconButton
           icon={SquarePen}
@@ -266,7 +278,9 @@ export function MachineCard({
       </section>
     );
 
-  const idle = (resources?.idle ?? [])
+  const report = known?.report;
+  const { battery, inWindows } = report ?? {};
+  const idle = (report?.idle ?? [])
     .flatMap((id) => entries.find((e) => e.thread.id === id) ?? [])
     .filter((e) => e.thread.startedAt === null);
   const next = entries
@@ -281,7 +295,14 @@ export function MachineCard({
         old ? (
           <span className="text-warning-text">Update needed</span>
         ) : (
-          client.local && 'This Mac'
+          [
+            client.local && 'This Mac',
+            inWindows && 'Linux in Windows',
+            battery &&
+              `Battery ${battery.charging ? 'charging, ' : ''}${Math.round(battery.percent)}%`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
         )
       )}
       {old && (
@@ -297,6 +318,7 @@ export function MachineCard({
           It needs a newer version of this app.
         </p>
       )}
+      {!old && online && <Meters known={known} now={now} />}
       {work.length > 0 ? (
         <>
           <div className="ov-row" data-head>
@@ -352,6 +374,11 @@ export function MachineCard({
               {next.thread.title}
             </span>
           </button>
+        )}
+        {inWindows && (
+          <p className="px-2 pt-1 text-xs text-muted-foreground">
+            Numbers of the Linux part, not of the whole PC
+          </p>
         )}
       </div>
     </section>

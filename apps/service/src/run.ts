@@ -1,8 +1,10 @@
 import { statSync, truncateSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createFakeAdapter } from './adapters/fake.ts';
 import { realAdapters } from './adapters/index.ts';
 import type { AgentAdapter } from './adapters/types.ts';
+import type { Measured } from './resources/index.ts';
 import { startService } from './service.ts';
 import { PRICE_LIST } from './usage/prices.ts';
 import { readInProcess } from './usage/process.ts';
@@ -35,6 +37,12 @@ const fakes = (which: string): AgentAdapter[] =>
       ).map(([kind, name]) => createFakeAdapter({ stepMs: 40, kind, name }))
     : [createFakeAdapter({ stepMs: 40 })];
 
+/** The numbers of the machine as a test wrote them down, or none. */
+const invented = async () => {
+  const path = join(serviceHome(), 'resources.json');
+  return JSON.parse(await readFile(path, 'utf8').catch(() => '{}')) as Measured;
+};
+
 /** Runs the service in this process until it is told to stop. */
 export async function runService() {
   try {
@@ -54,6 +62,7 @@ export async function runService() {
     log,
     readHistory: readInProcess,
     priceList: process.env.AGENT_KIT_FAKE ? undefined : PRICE_LIST,
+    measure: process.env.AGENT_KIT_FAKE ? invented : undefined,
     // The scripted agents have a history of their own, or none.
     homeOf: process.env.AGENT_KIT_FAKE
       ? (kind) => join(serviceHome(), 'history', kind)

@@ -11,6 +11,7 @@ import {
   type Page,
 } from '@playwright/test';
 import type { PairingCode } from '@agent-kit/protocol';
+import type { Measured } from '../../service/src/resources/index.ts';
 import {
   antigravityFile,
   type Invented,
@@ -54,6 +55,13 @@ export class Harness {
       join(this.folder, 'home', 'history', folder, `${id}.db`),
       answers
     ).close();
+  }
+
+  /** What the service says about the machine. */
+  measured(numbers: Measured) {
+    const path = join(this.folder, 'home', 'resources.json');
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(numbers));
   }
 
   /** The list of prices, as the service keeps it. */

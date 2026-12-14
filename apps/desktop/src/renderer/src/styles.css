@@ -749,6 +749,37 @@ input:focus-visible,
     @apply mx-2 mb-[5px] block h-px bg-border;
     content: '';
   }
+  .ov-pill {
+    @apply shrink-0 whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-xs;
+  }
+  .ov-meters {
+    @apply grid gap-5 px-2 pb-3 pt-2;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ov-meters[data-silent] {
+    opacity: 0.5;
+  }
+  .ov-meters dt {
+    @apply flex items-center justify-between gap-1.5 text-xs text-muted-foreground;
+  }
+  .ov-meters dd {
+    @apply whitespace-nowrap font-medium leading-5 tabular-nums;
+  }
+  .ov-bar {
+    @apply mt-[5px] flex h-1.5 gap-px overflow-hidden rounded-full bg-border;
+  }
+  .ov-bar i {
+    @apply h-full flex-none last:rounded-r-full;
+    background: hsl(var(--muted-foreground) / 0.75);
+  }
+  .ov-line {
+    @apply overflow-visible;
+    fill: none;
+    stroke: hsl(var(--muted-foreground));
+    stroke-width: 1.25;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
   .ov-ask {
     @apply mx-1 my-0.5 flex min-h-11 items-center gap-2 rounded-lg bg-muted py-1.5 pl-2.5 pr-1.5;
   }

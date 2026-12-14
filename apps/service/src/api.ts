@@ -52,7 +52,7 @@ export interface ApiDeps {
   changeSettings: (change: Partial<Settings>) => Machine;
   providers: Providers;
   usage: Usage;
-  resources: () => Resources;
+  resources: () => Promise<Resources>;
   tools: Tools;
   peers: Peers;
   peerInfo: () => PeerInfo;
