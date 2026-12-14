@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process';
 import { constants, setPriority } from 'node:os';
+import { renewPrices } from './prices.ts';
 import { scan, type Job, type Progress } from './scan.ts';
 import type { ReadHistory } from './index.ts';
 
@@ -55,6 +56,7 @@ export async function readHistory() {
   const send = (message: FromReader) => process.send?.(message);
   const last = new Map<string, number>();
   try {
+    const prices = job.prices && renewPrices(job.prices.path, job.prices.url);
     await scan(job, (progress) => {
       // A few times a second is enough for a person.
       const { kind, done, total } = progress;
@@ -62,6 +64,7 @@ export async function readHistory() {
       last.set(kind, Date.now());
       send({ progress });
     });
+    await prices;
   } catch (error) {
     // No text of the error: it could name a folder.
     send({ failed: (error as NodeJS.ErrnoException).code ?? 'an error' });

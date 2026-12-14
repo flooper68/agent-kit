@@ -4,6 +4,7 @@ import { createFakeAdapter } from './adapters/fake.ts';
 import { realAdapters } from './adapters/index.ts';
 import type { AgentAdapter } from './adapters/types.ts';
 import { startService } from './service.ts';
+import { PRICE_LIST } from './usage/prices.ts';
 import { readInProcess } from './usage/process.ts';
 import { findAddress } from './tailscale.ts';
 import {
@@ -52,6 +53,7 @@ export async function runService() {
     findAddress,
     log,
     readHistory: readInProcess,
+    priceList: process.env.AGENT_KIT_FAKE ? undefined : PRICE_LIST,
     // The scripted agents have a history of their own, or none.
     homeOf: process.env.AGENT_KIT_FAKE
       ? (kind) => join(serviceHome(), 'history', kind)
