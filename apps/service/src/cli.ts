@@ -28,10 +28,10 @@ const USAGE = `Agent Kit
   agent-kit thread start <message> [--wait] [--agent <kind>] [--model <id>]
                          [--effort <level>] [--permission <level>]
                          [--folder <path>] [--machine <name>] [--title <text>]
-                         [--name <name>]
   agent-kit thread send <thread> <message> [--wait]
   agent-kit thread read <thread> [--messages <count>] [--wait]
   agent-kit thread stop <thread>
+  agent-kit thread settle <thread>  Take a finished one out of the list
   agent-kit mcp                     The same for programs that speak MCP, such as
                                     \`claude mcp add agent-kit -- agent-kit mcp\`
 
@@ -274,7 +274,6 @@ const main = async () => {
       folder: { type: 'string' },
       machine: { type: 'string' },
       title: { type: 'string' },
-      name: { type: 'string' },
       messages: { type: 'string' },
     },
   });
