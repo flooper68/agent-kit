@@ -594,6 +594,38 @@ test('goes on after the service restarts and after the app closes', async () => 
   await expect(page.getByText('finished meanwhile').last()).toBeVisible();
 });
 
+test('says what a restart did, and what the agent was told about it', async () => {
+  // Someone who works for nobody is told about itself, and a parent about more.
+  await start('Alone\nwait 60000');
+  const child = (title: string) =>
+    `call thread_start ${JSON.stringify({ title, message: 'wait 60000' })}`;
+  await start(`Boss\n${child('Parser')}\n${child('Links')}`);
+  await expect
+    .poll(async () =>
+      (await threads()).map((t) => `${t.title} ${t.status}`).sort()
+    )
+    .toEqual(['Alone working', 'Boss idle', 'Links working', 'Parser working']);
+  await h.stopService();
+  await h.startService();
+  const card = log().locator('.card').filter({ hasText: 'After a restart' });
+  const told = card.getByRole('button', { name: 'What the agent was told' });
+  await expect(card).toContainText(
+    'The restart interrupted threads that this one had started. The agent decides which go on.',
+    { timeout: 20_000 }
+  );
+  await expect(told).toHaveAttribute('aria-expanded', 'false');
+  await expect(card).not.toContainText('thread_send');
+  await told.click();
+  await expect(told).toHaveAttribute('aria-expanded', 'true');
+  await expect(card).toContainText('thread_send');
+
+  await row('Alone').click();
+  await expect(card).toContainText(
+    'The restart interrupted this thread. The agent checks first what is done, and then goes on.'
+  );
+  await expect(card).not.toContainText('interrupted you');
+});
+
 test('follows new output until you scroll up', async () => {
   await start(Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n'));
   const distance = () =>

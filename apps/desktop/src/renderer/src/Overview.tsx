@@ -87,7 +87,8 @@ export function Overview({
       : memory
         ? `Memory is short on ${memory}${disk && `, disk on ${disk}`}`
         : disk && `Disk is short on ${disk}`;
-  const needs = waitingForYou(all).length;
+  const waiting = new Set(waitingForYou(all).map((e) => e.key));
+  const needs = waiting.size;
   const active = work.filter((e) => e.thread.status !== 'needs_you');
   const machines = new Set(active.map((e) => e.client)).size;
   return (
@@ -156,6 +157,7 @@ export function Overview({
                   key={id}
                   client={client}
                   entries={all.filter((e) => e.client === client)}
+                  waiting={waiting}
                   known={known[id]}
                   old={known[id]?.old || tooOld(client)}
                   room={id === room}
