@@ -18,6 +18,7 @@ import { UserError } from '../common.ts';
 import { agentEnv, findProgram, notFound } from '../system.ts';
 import { createClaudeMapper, toCommands, toWindows } from './claude-map.ts';
 import { runAccount, signInWithLink } from './login.ts';
+import { startGuarded } from './guard.ts';
 import { createRecorder } from './record.ts';
 import type {
   AgentAdapter,
@@ -138,7 +139,23 @@ const envOf = (setup: Setup) => ({
 });
 
 /** How the owner wants Claude Code to start, for a thread and for a look at it. */
-const launch = (setup: Setup): Options => ({
+const launch = (
+  setup: Setup,
+  on: { pid?: (pid?: number) => void; error?: (text: string) => void } = {}
+): Options => ({
+  // Claude goes on with its turn when its input ends. After a crash of the
+  // service nobody would see it, and the thread may be continued meanwhile.
+  spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+    const { child, kill } = startGuarded({ path: command, args, cwd, env });
+    child.stderr!.setEncoding('utf8').on('data', (text) => on.error?.(text));
+    signal.addEventListener('abort', kill);
+    on.pid?.(child.pid);
+    return Object.assign(child, {
+      stdin: child.stdin!,
+      stdout: child.stdout!,
+      kill: () => (kill(), true),
+    });
+  },
   env: {
     ...agentEnv(),
     // Without it Claude has no tools for a plan. The owner can take it back.
@@ -154,6 +171,9 @@ const launch = (setup: Setup): Options => ({
       }
     : {}),
 });
+
+/** What the program wrote last can arrive after its end. */
+const lastWords = () => new Promise((resolve) => setTimeout(resolve, 100));
 
 async function probe(setup: Setup): Promise<AgentInfo> {
   const path = findProgram('claude', setup.path);
@@ -285,8 +305,12 @@ async function open(
       });
     });
 
+  let pid: number | undefined;
   const options: Options = {
-    ...launch(setup),
+    ...launch(setup, {
+      pid: (id) => (pid = id),
+      error: (text) => (errors = `${errors}${text}`.slice(-2_000)),
+    }),
     cwd: config.folder,
     pathToClaudeCodeExecutable: path,
     settingSources: ['user', 'project', 'local'],
@@ -305,18 +329,12 @@ async function open(
     includePartialMessages: true,
     forwardSubagentText: true,
     canUseTool,
-    stderr: (text) => {
-      errors = `${errors}${text}`.slice(-2_000);
-    },
     ...(config.model ? { model: config.model } : {}),
     ...(config.effort ? { effort: config.effort as Options['effort'] } : {}),
     ...(config.sessionId
       ? { resume: config.sessionId }
       : { sessionId: randomUUID() }),
   };
-  // Not in the description of the SDK. Without it only the numbers are missing.
-  let pid: number | undefined;
-  Object.assign(options, { onProcessSpawned: (id: number) => (pid = id) });
   const session = query({ prompt: input.stream(), options });
 
   const usage = async () => {
@@ -354,7 +372,12 @@ async function open(
       }
       if (!closed) emit({ type: 'closed', error: errors.trim() || undefined });
     } catch (error) {
-      if (!closed) emit({ type: 'closed', error: (error as Error).message });
+      await lastWords();
+      if (!closed)
+        emit({
+          type: 'closed',
+          error: errors.trim() || (error as Error).message,
+        });
     }
   };
 
@@ -391,6 +414,7 @@ async function open(
         });
     }
   } catch (error) {
+    await lastWords();
     await close();
     if (
       config.sessionId &&
