@@ -311,3 +311,6 @@ export const shortDay = (at: number) =>
 /** `Wed 2 Dec` */
 export const longDay = (at: number) =>
   `${word(at, { weekday: 'short' })} ${shortDay(at)}`;
+/** `14 December` */
+export const longDate = (at: number) =>
+  `${new Date(at).getDate()} ${word(at, { month: 'long' })}`;

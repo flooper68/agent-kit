@@ -61,7 +61,7 @@ export function Usage({
   onSettings: (section: 'machines' | 'providers' | 'alone') => void;
   onClose: () => void;
 }) {
-  const [stored, setView] = useStored('usage-view', 'limits');
+  const [stored, setView] = useStored('usage-view', 'cost');
   const [forced, setForced] = useState(start);
   const view = forced ?? stored;
   const now = useNow(true, 30_000);

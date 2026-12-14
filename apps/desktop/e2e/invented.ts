@@ -5,6 +5,28 @@ import type { Harness } from './harness.ts';
 const random = (seed: number) => () =>
   (seed = (seed * 1_664_525 + 1_013_904_223) % 2 ** 32) / 2 ** 32;
 
+/** Dollars for a million: input, from the cache, written to it, output. */
+const price = (
+  input: number,
+  cached: number,
+  written: number,
+  output: number
+) => ({
+  input_cost_per_token: input / 1e6,
+  cache_read_input_token_cost: cached / 1e6,
+  cache_creation_input_token_cost: written / 1e6,
+  cache_creation_input_token_cost_above_1hr: (written * 1.6) / 1e6,
+  output_cost_per_token: output / 1e6,
+  fast: 2,
+});
+export const PRICES = {
+  'anthropic/claude-opus-5-5': price(10, 1, 12, 50),
+  'anthropic/claude-sonnet-5-5': price(3, 0.3, 4, 15),
+  'anthropic/claude-haiku-5-5': price(1, 0.1, 1.2, 5),
+  'openai/gpt-6.3-astra': price(6, 0.6, 0, 30),
+  'openai/gpt-6.1-sol': price(2, 0.2, 0, 10),
+};
+
 /** One answer of Claude, with `size` times some usual numbers. */
 export const claudeAnswer = (
   id: string,

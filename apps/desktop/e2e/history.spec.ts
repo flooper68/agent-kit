@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addMachine, Harness } from './harness.ts';
-import { claudeAnswer, codexAnswer, codexThread } from './invented.ts';
+import { PRICES, claudeAnswer, codexAnswer, codexThread } from './invented.ts';
 
 // Tokens on the Usage page, from invented files.
 
@@ -36,6 +36,10 @@ test.beforeAll(async () => {
     'sessions/a.jsonl',
     codexThread('a', codexAnswer('e-1', daysAgo(1), { size: 4 }))
   );
+  const prices: Partial<typeof PRICES> = { ...PRICES };
+  delete prices['openai/gpt-6.1-sol'];
+  own.prices(prices);
+  other.prices(prices);
   await Promise.all([own.startService(), other.startService()]);
   ({ page } = await own.openApp());
 });
@@ -59,8 +63,21 @@ const close = () =>
     await expect(usage()).toBeHidden({ timeout: 500 });
   }).toPass();
 
-test('counts every answer once, for the chosen time', async () => {
+test('estimates the cost with the list of prices', async () => {
   await open();
+  await expect(radio('Cost')).toBeChecked();
+  // 0.03 + 1 + 0.768 + 0.45 for one, 0.018 + 0.6 + 0.512 + 0.27 for the other.
+  await expect(usage()).toContainText(/Past 30 days\$3\.65/);
+  await expect(usage()).toContainText('Estimate at API prices, not your bill');
+  await expect(usage()).toContainText('Prices from a public list of');
+  await expect(usage().getByRole('row')).toHaveText([
+    /Model.*Cost/,
+    /Opus 5\.5.*62%.*\$2\.25/,
+    /Sonnet 5\.5.*38%.*\$1\.40/,
+  ]);
+});
+
+test('counts every answer once, for the chosen time', async () => {
   await radio('Tokens').click();
   // 1,052,000 and twice as much.
   await total('3.2M');
@@ -119,6 +136,10 @@ test('adds the machines, and keeps the numbers of one that is away', async () =>
   ).toContainText('Cache writeNot known');
   await codex.click();
   await total('8.3M');
+  await radio('Cost').click();
+  await expect(usage()).toContainText('Not complete: 1 model has no price');
+  await expect(codex).toContainText('GPT-6.1-Sol has no price');
+  await radio('Tokens').click();
   await usage()
     .getByRole('button', { name: /^Machines:/ })
     .click();

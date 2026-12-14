@@ -38,6 +38,8 @@ export interface ServiceOptions {
   cacheMs?: number;
   /** Reads what the programs wrote down about their use. Not there: nobody does. */
   readHistory?: ReadHistory;
+  /** The address of the public list of prices. */
+  priceList?: string;
   /** The folder of a program, when it is not the usual one. Only for tests. */
   homeOf?: (kind: AgentKind) => string;
 }
@@ -236,6 +238,7 @@ export async function startService(options: ServiceOptions) {
     setup: (kind) => providers.setup(kind),
     homeOf: options.homeOf,
     read: options.readHistory,
+    priceList: options.priceList,
     log,
   });
   const api = createApi({
