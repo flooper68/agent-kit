@@ -1,12 +1,11 @@
 import { chmodSync, createReadStream, rmSync } from 'node:fs';
-import { stat, writeFile } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import {
   createServer,
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   ALIVE_MS,
@@ -40,8 +39,9 @@ import {
   readStart,
   readStop,
 } from './check.ts';
-import { newId, UserError } from './common.ts';
+import { UserError } from './common.ts';
 import type { Events } from './events.ts';
+import type { Files } from './files.ts';
 import { listFolders, makeFolder } from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
 import type { Programs } from './programs.ts';
@@ -52,7 +52,6 @@ import type { Threads } from './threads.ts';
 import type { OutsideCall, PeerCall, Tools } from './tools.ts';
 
 const MAX_JSON = 2_000_000;
-const MAX_FILE = 25_000_000;
 /** An app that lost its connection for this long is gone. */
 const GONE_MS = 10_000;
 
@@ -60,6 +59,7 @@ export interface ApiDeps {
   db: Db;
   auth: Auth;
   home: string;
+  files: Files;
   threads: Threads;
   machine: () => Machine;
   /** An agent with all its models, also those that the owner hides. */
@@ -139,7 +139,7 @@ export const sendJson = (
 };
 
 export function createApi(deps: ApiDeps) {
-  const { threads, auth, db, peers } = deps;
+  const { files, threads, auth, db, peers } = deps;
   const clients = new Map<WebSocket, string>();
 
   const publish = (event: ServerEvent) => {
@@ -328,7 +328,7 @@ export function createApi(deps: ApiDeps) {
         await peers.remove(id!);
         return {};
       case 'POST files':
-        return upload(req);
+        return files.store(req);
       case 'GET files/:id':
         return download(res, id!);
       default:
@@ -379,37 +379,14 @@ export function createApi(deps: ApiDeps) {
     return { token, machine: deps.machine().name };
   };
 
-  const upload = async (req: IncomingMessage) => {
-    const body = await readBody(req, MAX_FILE);
-    if (!body.length) throw new UserError('The file is empty.');
-    const file = {
-      id: newId('f', 16),
-      name: decodeURIComponent(String(req.headers['x-file-name'] ?? 'file')),
-      mimeType: req.headers['content-type'] ?? 'application/octet-stream',
-      size: body.length,
-    };
-    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.mimeType))
-      throw new UserError('Only PNG, JPEG, GIF and WebP images can be sent.');
-    await writeFile(join(deps.home, 'attachments', file.id), body, {
-      mode: 0o600,
-    });
-    db.run(
-      'INSERT INTO files VALUES (?, ?, ?, ?)',
-      file.id,
-      file.name,
-      file.mimeType,
-      file.size
-    );
-    return file;
-  };
-
   const download = async (res: ServerResponse, id: string) => {
-    const row = db.one('SELECT * FROM files WHERE id = ?', id);
-    if (!row) throw new UserError('There is no such file.', 404);
-    const path = join(deps.home, 'attachments', row.id as string);
+    const file = files.find(id);
+    if (!file) throw new UserError('There is no such file.', 404);
+    const path = files.pathOf(file);
     res.writeHead(200, {
-      'content-type': row.mime_type as string,
+      'content-type': file.mimeType,
       'content-length': (await stat(path)).size,
+      'x-content-type-options': 'nosniff',
     });
     createReadStream(path).pipe(res);
   };

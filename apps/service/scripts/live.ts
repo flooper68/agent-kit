@@ -17,6 +17,7 @@ const { values, positionals } = parseArgs({
     permission: { type: 'string', default: 'ask' },
     model: { type: 'string' },
     folder: { type: 'string' },
+    attachments: { type: 'string' },
     steer: { type: 'string' },
     stop: { type: 'boolean', default: false },
     after: { type: 'string', default: '3000' },
@@ -62,6 +63,7 @@ const session = await adapter.open(
     instructions: null,
     sessionId: null,
     tools: null,
+    attachments: values.attachments,
   },
   setup,
   (event) => {

@@ -10,9 +10,10 @@ import {
 import type { AgentAdapter, Setup } from './adapters/types.ts';
 import { createApi } from './api.ts';
 import { createAuth } from './auth.ts';
-import { nameMachine, UserError } from './common.ts';
+import { message, nameMachine, UserError } from './common.ts';
 import { openDb } from './db.ts';
 import { createEvents } from './events.ts';
+import { attachmentsFolder, createFiles } from './files.ts';
 import { createPeers } from './peers.ts';
 import { createPrograms, type Source } from './programs.ts';
 import { createProviders } from './providers.ts';
@@ -74,13 +75,18 @@ export async function startService(options: ServiceOptions) {
   const log = (line: string) => options.log?.(hide(line));
   mkdirSync(home, { recursive: true, mode: 0o700 });
   chmodSync(home, 0o700);
-  for (const folder of ['attachments', 'folders'])
-    mkdirSync(join(home, folder), { recursive: true });
+  for (const folder of [attachmentsFolder(home), join(home, 'folders')])
+    mkdirSync(folder, { recursive: true });
 
   const db = openDb(databaseFile(home));
   const auth = createAuth(db, (id) => api.disconnect(id));
   // Up to protocol 2 the app read its token here.
   rmSync(join(home, 'device-token'), { force: true });
+
+  const files = createFiles(db, home, machineName, log);
+  void files
+    .clean()
+    .catch((error) => log(`cleaning failed: ${message(error)}`));
 
   const events = createEvents(db, log);
   const { event } = events;
@@ -242,6 +248,7 @@ export async function startService(options: ServiceOptions) {
   const threads = createThreads({
     db,
     home,
+    files,
     machine: machineName,
     refOf,
     adapters,
@@ -324,6 +331,7 @@ export async function startService(options: ServiceOptions) {
     db,
     auth,
     home,
+    files,
     threads,
     machine,
     agent: (kind) => {
