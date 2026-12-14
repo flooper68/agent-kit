@@ -377,8 +377,10 @@ export function Composer({
               suggestions.list[suggestions.chosen]?.key.toLowerCase() === typed;
             if (plain && !whole && suggestions.onKey(e.key))
               return e.preventDefault();
-            if (e.key === 'Escape' && suggested.length)
+            if (e.key === 'Escape' && suggested.length) {
+              e.preventDefault();
               return setClosedAt(text);
+            }
             if (e.key === 'Backspace' && plain && removeMention())
               return e.preventDefault();
             if (e.key !== 'Enter' || e.shiftKey) return;

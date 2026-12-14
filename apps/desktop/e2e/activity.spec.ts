@@ -1,0 +1,265 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  expect,
+  test,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
+import type { PairingCode, Thread } from '@agent-kit/protocol';
+import { Harness } from './harness.ts';
+
+// The panel beside a thread: where it lives, the threads around it, its
+// helpers and its scheduled messages.
+
+let h: Harness;
+let app: ElectronApplication;
+let page: Page;
+
+test.beforeEach(async () => {
+  h = new Harness('studio-mac');
+  await h.startService();
+  ({ app, page } = await h.openApp());
+});
+test.afterEach(() => h.close());
+
+const panel = () => page.getByRole('complementary', { name: 'Activity' });
+const section = (name: string) => panel().getByRole('region', { name });
+const toggle = () => page.getByRole('button', { name: /activity \(⌥⌘B\)/ });
+const title = () => page.getByRole('heading', { level: 1 });
+const message = () => page.getByLabel('Message', { exact: true });
+const resize = (width: number, height = 800) =>
+  app.evaluate(
+    ({ BrowserWindow }, size) =>
+      BrowserWindow.getAllWindows()[0]!.setContentSize(size[0]!, size[1]!),
+    [width, height]
+  );
+const start = (body: object, on = h) =>
+  on.call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'full',
+    message: { text: 'hi' },
+    ...body,
+  });
+const open = async (name: string) => {
+  await page.locator('nav .row').filter({ hasText: name }).first().click();
+  await expect(title()).toHaveText(name);
+};
+
+test('is a column with room, a card without, and is remembered', async () => {
+  mkdirSync(join(h.folder, 'parser'));
+  await start({ title: 'Fix it', folder: join(h.folder, 'parser') });
+  await resize(1200);
+  await open('Fix it');
+  await expect(panel()).toBeHidden();
+  await expect(page.locator('header').first()).toContainText('Fake');
+  const place = await toggle().boundingBox();
+
+  // By the menu bar, whose keys are ⌥⌘B.
+  await h.menu('Toggle Activity');
+  await expect(panel()).toHaveAttribute('data-shape', 'column');
+  await expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+  expect(await toggle().boundingBox()).toEqual(place);
+  await expect(page.locator('header').first()).not.toContainText('Fake');
+  await expect(section('Environment')).toContainText('studio-macThis Mac');
+  await expect(section('Environment')).toContainText('parser · ');
+  await expect(section('Environment')).toContainText('Fake');
+  await expect(panel().getByRole('region')).toHaveCount(1);
+  expect((await panel().boundingBox())!.width).toBe(300);
+
+  // Without the room it goes, and comes back with it.
+  await resize(1100);
+  await expect(panel()).toBeHidden();
+  await toggle().click();
+  await expect(panel()).toHaveAttribute('data-shape', 'card');
+  await expect(page.locator('header').first()).toContainText('Fake');
+  await page.keyboard.press('Escape');
+  await expect(panel()).toBeHidden();
+  await toggle().click();
+  await page.getByRole('log').click({ position: { x: 20, y: 200 } });
+  await expect(panel()).toBeHidden();
+  // Closed from inside, the focus goes back to the button.
+  await toggle().click();
+  await panel().getByRole('button', { name: 'Copy path' }).focus();
+  await page.keyboard.press('Escape');
+  await expect(toggle()).toBeFocused();
+  await resize(1200);
+  await expect(panel()).toHaveAttribute('data-shape', 'column');
+
+  await h.closeApp();
+  ({ app, page } = await h.openApp());
+  await resize(1200);
+  await expect(panel()).toBeVisible();
+  await page.getByRole('button', { name: 'New thread' }).click();
+  await expect(panel()).toBeHidden();
+  await expect(toggle()).toBeHidden();
+});
+
+test('stays above the composer, and menus close before the card', async () => {
+  await start({ title: 'Small' });
+  await resize(820, 480);
+  await open('Small');
+  for (let i = 0; i < 9; i++)
+    await h.call('POST', `threads/${(await threads())[0]!.id}/schedules`, {
+      text: `Look ${i}`,
+      when: { kind: 'every', minutes: 60 + i },
+    });
+  await toggle().click();
+  await section('Scheduled')
+    .getByRole('button', { name: 'Show 4 more' })
+    .click();
+  const card = (await panel().boundingBox())!;
+  const composer = (await message().boundingBox())!;
+  expect(card.y + card.height).toBeLessThanOrEqual(composer.y);
+  await page
+    .getByRole('main')
+    .getByLabel(/^Actions for/)
+    .click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(panel()).toBeVisible();
+});
+
+const threads = async (on = h) =>
+  (await on.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+
+test('shows the threads around this one, also on another machine', async () => {
+  const linux = new Harness('linux-box');
+  await linux.startService();
+  try {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Add a machine' }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await settings.getByLabel('Address').fill(linux.address);
+    await settings
+      .getByLabel('One-time code')
+      .fill((await linux.call<PairingCode>('POST', 'pairing')).code);
+    await settings.getByRole('button', { name: 'Add', exact: true }).click();
+    await settings.getByRole('button', { name: 'Connect' }).click();
+    await settings.getByRole('button', { name: 'Close' }).click();
+
+    const child = (of: object) => `call thread_start ${JSON.stringify(of)}`;
+    const far = { machine: 'linux-box', title: 'Far', message: 'wait 60000' };
+    const asks = { title: 'Asks', message: 'ask Which one?' };
+    const boss = {
+      title: 'Middle',
+      message: `${child({ title: 'Deep', message: 'ask What now?' })}\nwait 60000`,
+    };
+    await start({
+      title: 'Boss',
+      message: {
+        text: [child(far), child(boss), child(asks), 'wait 60000'].join('\n'),
+      },
+    });
+    await resize(1200);
+    await open('Boss');
+    await toggle().click();
+    const rows = section('Threads').getByRole('listitem');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText('Asks');
+    await expect(rows.nth(0)).toContainText('Needs you');
+    const middle = rows.filter({ hasText: 'Middle' });
+    await expect(middle).toContainText('One of its threads needs you');
+    const there = rows.filter({ hasText: 'Far' });
+    await expect(there).toContainText('linux-box');
+    await expect(there).toContainText('Working');
+
+    linux.sleep();
+    await expect(there).toContainText('Offline', { timeout: 20_000 });
+    // It still opens, and says where it stands.
+    await there.getByRole('button').click();
+    await expect(title()).toHaveText('Far');
+    await expect(section('Environment')).toContainText('linux-boxLast seen');
+    await expect(rows).toHaveText([/BossStarted this thread · studio-mac/]);
+    linux.wake();
+    await expect(section('Environment')).toContainText('Online', {
+      timeout: 30_000,
+    });
+    await rows.first().getByRole('button').click();
+    await expect(title()).toHaveText('Boss');
+
+    // A parent that the app cannot open.
+    await open('Far');
+    const { id } = (await threads()).find((t) => t.title === 'Boss')!;
+    await h.call('DELETE', `threads/${id}`);
+    await expect(section('Threads')).toContainText(
+      'BossStarted this thread · not in this app'
+    );
+    await expect(rows.getByRole('button')).toHaveCount(0);
+  } finally {
+    linux.wake();
+    await linux.close();
+  }
+});
+
+test('shows helpers while they run and after, and opens them', async () => {
+  await start({
+    title: 'Boss',
+    message: { text: 'helper 3000 Look around\nhelper Count' },
+  });
+  await resize(1200);
+  await open('Boss');
+  await toggle().click();
+  const rows = section('Helpers').getByRole('listitem');
+  await expect(rows.first()).toContainText('Working');
+  await expect(rows).toHaveText([/Look aroundFinished/, /CountFinished/], {
+    timeout: 10_000,
+  });
+  await rows.first().getByRole('button').click();
+  await expect(title()).toHaveText('3000 Look around');
+  await expect(page.getByRole('log')).toContainText('Helper result.');
+  await expect(rows.first().getByRole('button')).toHaveAttribute(
+    'aria-current',
+    'true'
+  );
+  await page.getByRole('button', { name: 'Back to the thread' }).click();
+  // A turn without helpers has none to show.
+  await message().fill('thanks');
+  await message().press('Enter');
+  await expect(section('Helpers')).toBeHidden();
+});
+
+test('adds, changes and removes scheduled messages', async () => {
+  const { id } = await start({ title: 'Boss' });
+  const schedules = async () =>
+    (await h.call<Thread>('GET', `threads/${id}`)).schedules;
+  await h.call('POST', `threads/${id}/schedules`, {
+    text: 'Look at it',
+    when: { kind: 'every', minutes: 120 },
+  });
+  await resize(1200);
+  await open('Boss');
+  await toggle().click();
+  const rows = section('Scheduled').getByRole('listitem');
+  await rows.filter({ hasText: 'Look at it' }).getByRole('button').click();
+  const form = page.getByRole('dialog', { name: 'Change scheduled message' });
+  await expect(form.getByLabel('Number')).toHaveValue('2');
+  await form.getByLabel('Message').fill('Look again');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toBeHidden();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Look again');
+  expect(await schedules()).toMatchObject([
+    { text: 'Look again', when: { kind: 'every', minutes: 120 } },
+  ]);
+
+  await section('Scheduled')
+    .getByRole('button', { name: 'Schedule a message' })
+    .click();
+  const add = page.getByRole('dialog', { name: 'Scheduled messages' });
+  await add.getByLabel('New message').fill('One more');
+  await add.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await add.getByRole('button', { name: 'Close' }).first().click();
+  await expect(rows).toHaveCount(2);
+
+  await rows.filter({ hasText: 'Look again' }).getByRole('button').click();
+  await form.getByRole('button', { name: 'Remove' }).click();
+  await expect(rows).toHaveText([/One more/]);
+
+  await h.stopService();
+  await expect(
+    section('Scheduled').getByRole('button', { name: 'Schedule a message' })
+  ).toBeDisabled();
+  await expect(rows.getByRole('button')).toHaveCount(0);
+});

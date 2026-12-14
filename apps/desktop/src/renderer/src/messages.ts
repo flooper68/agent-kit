@@ -35,6 +35,23 @@ const parentOf = ({ content }: Item) =>
 export const inOrder = (items: Iterable<Item>) =>
   [...items].sort((a, b) => a.order - b.order);
 
+const isHelper = (item: Of<'tool'>, parents: Set<string | undefined>) =>
+  ['Agent', 'Task'].includes(toolName(item.content.name)) ||
+  parents.has(item.content.callId);
+
+/** The helper agents of the latest turn, those that still work first. */
+export function lastHelpers(all: Iterable<Item>) {
+  const items = inOrder(all).filter((i) => i.state !== 'queued');
+  const turn = items.findLast((i) => isKind(i, 'turn'));
+  if (!turn) return [];
+  const parents = new Set(items.map(parentOf));
+  return items
+    .slice(items.indexOf(turn))
+    .filter((i): i is Of<'tool'> => isKind(i, 'tool'))
+    .filter((i) => !parentOf(i) && isHelper(i, parents))
+    .sort((a, b) => Number(b.state === 'open') - Number(a.state === 'open'));
+}
+
 /** With `within`, only what the helper agent behind that tool call did. */
 export function toRows(all: Iterable<Item>, within?: string): Row[] {
   const items = inOrder(all);

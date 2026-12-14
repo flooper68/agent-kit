@@ -41,7 +41,13 @@ const needsYou = ({ client, thread }: Entry) =>
   client.state === 'online' && thread.status === 'needs_you';
 
 /** The state, or else the time: one thing at the end of a row. */
-function When({ thread, now }: { thread: Entry['thread']; now: number }) {
+export function When({
+  thread,
+  now,
+}: {
+  thread: Entry['thread'];
+  now: number;
+}) {
   const { status, startedAt, updatedAt } = thread;
   const content = {
     working: (
@@ -113,7 +119,7 @@ function Mark({ below }: { below: Entry[] }) {
 
 /** A short gap in the connection is not worth a word. */
 const PATIENCE_MS = 2000;
-const STATES = {
+export const STATES = {
   connecting: 'Connecting…',
   offline: 'Offline',
   refused: 'Not accepted',

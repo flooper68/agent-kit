@@ -58,7 +58,7 @@ export function Log({
   };
 
   return (
-    <div className="relative min-h-0 flex-1">
+    <div className="relative col-start-1 row-start-2 min-h-0 flex-1">
       <div
         ref={box}
         role="log"
