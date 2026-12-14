@@ -123,8 +123,8 @@ function Away({ client }: { client: Client }) {
         {local ? (
           <>
             <span className="text-muted-foreground">
-              This version has no provider settings. Threads that are working
-              will be marked as failed and can be continued.
+              This version has no provider settings. It can be updated while no
+              thread works.
             </span>
             <Button
               small

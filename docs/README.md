@@ -33,7 +33,8 @@ This copies the program and Node to `~/.agent-kit/bin`, starts it now and at
 every login (`launchd` on macOS, a `systemd` user unit on Linux), links the
 `agent-kit` command into `~/.local/bin`, and publishes the port inside your
 Tailscale network with `tailscale serve`. Run it again to update: it refuses
-while a thread works, unless you add `--force`. Then:
+while a thread works or runs something in the background, and names it, unless you
+add `--force`. `agent-kit service restart` does the same. Then:
 
 | Command                                      | Does                               |
 | -------------------------------------------- | ---------------------------------- |
@@ -107,9 +108,12 @@ ten minutes. `agent-kit devices` lists who was let in, and
 later in the machine's menu. Without the app, run `agent-kit pair` on one machine
 and `agent-kit peers add <machine> <code>` on the other.
 
-**Update.** `agent-kit update --all` gives this machine's version to every machine
-that was installed from here and reports each result. A machine with a working
-thread is left alone unless you add `--force`.
+**Update.** `agent-kit update --all` gives this version to every machine that was
+installed from here, and to this one when you run it from a new build
+(`node apps/service/dist/agent-kit.js update --all`). It asks all machines first.
+When something runs on one of them, it names the threads and updates none, so that
+all keep the same version. A machine that does not answer is named too:
+`--skip-offline` updates the others. `--force` interrupts what runs.
 
 **The app on another Mac.** Copy `Agent Kit.app` there with `scp -r` or `ditto`.
 
