@@ -134,20 +134,29 @@ export type AgentEvent =
   /** The agent's process is gone. The next message opens a new session. */
   | { type: 'closed'; error?: string };
 
+/** The parts that are new. */
+export type SessionChange = Partial<
+  Pick<SessionConfig, 'model' | 'effort' | 'permission'>
+>;
+
+/** Work that goes on after the turn that started it. */
+export interface Task {
+  id: string;
+  /** The command, or what a helper does. */
+  title: string;
+}
+
 export interface AgentSession {
   send(input: UserInput, how: 'turn' | 'steer'): Promise<void>;
   interrupt(): Promise<void>;
   answer(requestId: string, answer: RequestAnswer): Promise<void>;
   /**
-   * Applies at once what the agent can change in a running session. Says whether
-   * a new permission counts now, and not only from the next session.
+   * Changes the open session. False when the agent cannot do it there: then
+   * nothing was changed, and it counts from the next session.
    */
-  update(change: {
-    model?: string | null;
-    permission?: PermissionLevel;
-  }): Promise<boolean>;
-  /** True while the agent has work running outside a turn. */
-  hasBackgroundWork(): boolean;
+  update(change: SessionChange): Promise<boolean>;
+  /** What the agent runs outside a turn. */
+  background(): Task[];
   /** The number of its process, if the agent says it. */
   pid?(): number | undefined;
   close(): Promise<void>;

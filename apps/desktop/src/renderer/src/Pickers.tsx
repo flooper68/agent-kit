@@ -17,6 +17,8 @@ export interface PickerProps {
   disabled?: boolean;
   /** Menus open down on the new-thread screen and up in a thread. */
   side?: 'top' | 'bottom';
+  /** A turn runs, which may finish with what it began with. */
+  working?: boolean;
 }
 
 const ICONS = { ask: Hand, edits: FilePenLine, auto: Route, full: ShieldOff };
@@ -28,6 +30,7 @@ export function PermissionPicker({
   onChange,
   disabled,
   side = 'top',
+  working,
 }: PickerProps) {
   const Icon = ICONS[value.permission];
   return (
@@ -54,6 +57,11 @@ export function PermissionPicker({
             {PERMISSIONS[level].label}
           </MenuItem>
         ))}
+        {working && (
+          <p className="mt-1 border-t px-2 pb-1 pt-2 text-xs text-muted-foreground">
+            More permission may count only from the next turn.
+          </p>
+        )}
       </DropdownMenu.Content>
     </DropdownMenu>
   );

@@ -314,6 +314,10 @@ export async function startService(options: ServiceOptions) {
     home,
     threads,
     machine,
+    agent: (kind) => {
+      const info = found.get(kind);
+      return info && providers.withOwn(info);
+    },
     refreshMachine,
     changeSettings,
     providers,

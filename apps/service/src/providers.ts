@@ -441,24 +441,50 @@ export function createProviders(deps: Deps) {
         waits,
       };
     },
+    /** With the models that the owner added, and those that they hide. */
+    withOwn(info: AgentInfo): AgentInfo {
+      const own = (all.get(info.kind) ?? DEFAULTS).ownModels
+        .filter((id) => !info.models.some((m) => m.id === id))
+        .map((id) => ({ id, name: id, efforts: [] }));
+      return { ...info, models: [...info.models, ...own] };
+    },
     /** The agent as everybody else sees it: with the owner's choice of models. */
     seen(info: AgentInfo): AgentInfo {
       const settings = all.get(info.kind) ?? DEFAULTS;
-      const { hiddenModels, ownModels, usage, enabled } = settings;
-      const models = info.models.filter((m) => !hiddenModels.includes(m.id));
+      const { hiddenModels, usage, enabled } = settings;
+      const { models } = this.withOwn(info);
       return {
         ...info,
         windows: usage ? info.windows : [],
-        models: [
-          ...models,
-          ...ownModels
-            .filter((id) => !info.models.some((m) => m.id === id))
-            .map((id) => ({ id, name: id, efforts: [] })),
-        ],
+        models: models.filter((m) => !hiddenModels.includes(m.id)),
         ...(enabled ? {} : { off: true, problem: this.offText(info.name) }),
       };
     },
 
+    /**
+     * How much of a text that is still being written can be shown: its end may
+     * be the beginning of a secret.
+     */
+    sure(text: string) {
+      let end = text.length;
+      for (const secret of hidden)
+        for (let n = Math.min(secret.length - 1, text.length); n > 0; n--)
+          if (text.endsWith(secret.slice(0, n))) {
+            end = Math.min(end, text.length - n);
+            break;
+          }
+      // Not in the middle of a whole one, or `hide` would not find it.
+      for (let moved = true; moved; ) {
+        moved = false;
+        for (const secret of hidden) {
+          const at = text.indexOf(secret, Math.max(0, end - secret.length + 1));
+          if (at === -1 || at >= end) continue;
+          end = at;
+          moved = true;
+        }
+      }
+      return end;
+    },
     /** The same text or data without any value of a secret. */
     hide<T>(value: T): T {
       if (!hidden.size) return value;

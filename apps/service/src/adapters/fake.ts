@@ -13,6 +13,8 @@ import type {
   Setup,
   SignInEvents,
   SignInRun,
+  SessionChange,
+  Task,
 } from './types.ts';
 
 // A scripted agent for tests and for looking at the app without a model. Each
@@ -126,6 +128,8 @@ export function createFakeAdapter(
 
   const adapter: AgentAdapter & {
     opened: typeof opened;
+    /** What open sessions were given. */
+    changes: SessionChange[];
     /** It does not react to a stop. */
     deaf?: boolean;
     /** Cannot change the permission of a running session. */
@@ -133,6 +137,7 @@ export function createFakeAdapter(
   } = {
     kind,
     opened,
+    changes: [],
     signIn,
     signOut: async () => {
       signedIn = false;
@@ -172,7 +177,7 @@ export function createFakeAdapter(
         throw new Error(notFound(name, null));
       let turn = 0;
       let closed = false;
-      let background = false;
+      const background = new Map<string, Task>();
       let { permission } = config;
       let planned = 0;
       const steered: string[] = [];
@@ -205,13 +210,14 @@ export function createFakeAdapter(
         switch (word) {
           case 'background': {
             // `background 200 Done.` ends and says so in a turn of its own.
-            background = true;
             const [, ms, said] = /^(\d+) ?(.*)$/.exec(text) ?? [];
+            const task = { id: id('task'), title: `sleep ${ms ?? 'forever'}` };
+            background.set(task.id, task);
             if (!ms) return;
             void sleep(Number(ms)).then(async () => {
               if (closed) return;
-              background = false;
-              emit({ type: 'background', running: false });
+              background.delete(task.id);
+              emit({ type: 'background', running: background.size > 0 });
               if (!said) return;
               const mine = ++turn;
               emit({ type: 'turn_started' });
@@ -461,11 +467,12 @@ export function createFakeAdapter(
           waiting.delete(requestId);
         },
         async update(change) {
-          if (adapter.fixed || !change.permission) return false;
-          ({ permission } = change);
+          if (adapter.fixed) return false;
+          adapter.changes.push(change);
+          if (change.permission) ({ permission } = change);
           return true;
         },
-        hasBackgroundWork: () => background,
+        background: () => [...background.values()],
         async close() {
           closed = true;
         },
