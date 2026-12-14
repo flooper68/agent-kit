@@ -87,6 +87,16 @@ export const toTool = (
         name: 'Agent',
         input: { description: raw.Role, prompt: raw.Prompt },
       };
+    case 'update_steps':
+      return {
+        name: 'TodoWrite',
+        input: {
+          todos: ((raw.steps ?? []) as Json[]).map(({ title, status }) => ({
+            content: title,
+            status: status === 'done' ? 'completed' : status,
+          })),
+        },
+      };
     case 'call_mcp_tool':
       return {
         name: `mcp__${text(raw.ServerName)}__${text(raw.ToolName)}`,

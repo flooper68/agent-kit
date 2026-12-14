@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Item, ItemContent, Outcome } from '@agent-kit/protocol';
-import { toRows } from './messages.ts';
+import { currentPlan, toRows } from './messages.ts';
 
 let count = 0;
 const item = (content: ItemContent, state: Item['state'] = 'done'): Item => ({
@@ -127,5 +127,35 @@ describe('toRows', () => {
     expect(toRows([{ ...thinking, state: 'open' }])[0]).toMatchObject({
       endedAt: null,
     });
+  });
+});
+
+describe('currentPlan', () => {
+  const plan = (...states: string[]) =>
+    item({
+      kind: 'tool',
+      callId: `p${count}`,
+      name: 'TodoWrite',
+      input: { todos: states.map((status) => ({ content: 'Step', status })) },
+    });
+
+  it('is the last one of the latest turn', () => {
+    const items = [
+      turn(null, null),
+      plan('in_progress', 'pending'),
+      plan('completed', 'in_progress'),
+    ];
+    expect(currentPlan(items)).toMatchObject({ done: 1, running: true });
+    expect(currentPlan([...items, turn(null, null)])).toBeNull();
+  });
+
+  it('stays after the turn only while something is open', () => {
+    expect(currentPlan([turn(), plan('completed', 'pending')])).toMatchObject({
+      done: 1,
+      running: false,
+    });
+    expect(currentPlan([turn(), plan('completed')])).toBeNull();
+    expect(currentPlan([turn(null, null), plan('completed')])).not.toBeNull();
+    expect(currentPlan([turn(), plan()])).toBeNull();
   });
 });

@@ -193,6 +193,36 @@ test('shows the threads around this one, also on another machine', async () => {
   }
 });
 
+test('shows the plan of the agent', async () => {
+  const { id } = await start({
+    title: 'Boss',
+    message: {
+      text: 'plan 1 Collect, Read, Write\nwait 1500\nplan 4 A, B, C, D, E, F, G\nwait 4000\nplan 2 A, B, C',
+    },
+  });
+  await resize(1200);
+  await open('Boss');
+  await toggle().click();
+  const rows = section('Plan').getByRole('listitem');
+  await expect(section('Plan')).toContainText('1 of 3');
+  await expect(rows).toHaveText([
+    'Collect, done',
+    'Read, current step',
+    'Write',
+  ]);
+  // A long one folds what is done.
+  await expect(section('Plan')).toContainText('4 of 7');
+  await expect(rows).toHaveText(['4 done', 'E, current step', 'F', 'G']);
+  await rows.first().getByRole('button').click();
+  await expect(rows).toHaveCount(8);
+  // After the turn it stays while something is open.
+  await expect(section('Plan')).toContainText('2 of 3', { timeout: 10_000 });
+  await expect(rows).toHaveText(['A, done', 'B, done', 'C']);
+  await expect(page.getByRole('log')).toContainText('Updated the plan');
+  await h.call('POST', `threads/${id}/messages`, { text: 'plan 2 A, B' });
+  await expect(section('Plan')).toBeHidden();
+});
+
 test('shows helpers while they run and after, and opens them', async () => {
   await start({
     title: 'Boss',
