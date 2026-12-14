@@ -40,17 +40,19 @@ export const toWindows = (
     | undefined
 ): UsageWindow[] =>
   [
-    { name: '5 hours', window: limits?.five_hour },
-    { name: 'Week', window: limits?.seven_day },
+    { name: '5 hours', minutes: 300, window: limits?.five_hour },
+    { name: 'Week', minutes: 10_080, window: limits?.seven_day },
     ...(limits?.model_scoped ?? []).map((window) => ({
       name: `Week, ${window.display_name}`,
+      minutes: 10_080,
       window,
     })),
-  ].flatMap(({ name, window }) =>
+  ].flatMap(({ name, minutes, window }) =>
     typeof window?.utilization === 'number'
       ? {
           name,
           percent: window.utilization,
+          minutes,
           resetsAt: window.resets_at ? Date.parse(window.resets_at) : null,
         }
       : []

@@ -194,8 +194,13 @@ it('shows the windows that Claude Code reports', () => {
       ],
     })
   ).toEqual([
-    { name: 'Week', percent: 41, resetsAt: Date.UTC(2026, 11, 20, 10) },
-    { name: 'Week, Opus', percent: 12, resetsAt: null },
+    {
+      name: 'Week',
+      percent: 41,
+      minutes: 10_080,
+      resetsAt: Date.UTC(2026, 11, 20, 10),
+    },
+    { name: 'Week, Opus', percent: 12, minutes: 10_080, resetsAt: null },
   ]);
   expect(toWindows(null)).toEqual([]);
 });

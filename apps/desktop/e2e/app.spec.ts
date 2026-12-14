@@ -648,8 +648,6 @@ test('continues after a limit, when asked or by itself', async () => {
 
   await list().getByRole('button', { name: 'Settings' }).click();
   const panel = page.getByRole('dialog', { name: 'Settings' });
-  await panel.getByRole('button', { name: 'Limits' }).click();
-  await expect(panel.getByText('40% used')).toBeVisible();
   await panel.getByRole('button', { name: 'Working alone' }).click();
   const setting = panel.getByRole('switch', { name: /after a limit/ });
   await setting.click();

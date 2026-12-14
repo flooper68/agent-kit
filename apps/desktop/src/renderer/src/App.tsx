@@ -6,11 +6,12 @@ import { useStored } from './hooks.ts';
 import { NeedsYou } from './NeedsYou.tsx';
 import { NewThread } from './NewThread.tsx';
 import { Search } from './Search.tsx';
-import { Settings } from './Settings.tsx';
+import { Settings, type Start } from './Settings.tsx';
 import { Setup } from './Setup.tsx';
 import { Sidebar, WIDTH } from './Sidebar.tsx';
 import { Header, ThreadView } from './ThreadView.tsx';
 import { IconButton } from './ui.tsx';
+import { Usage } from './Usage.tsx';
 import { useClients } from './useClients.ts';
 import {
   descendants,
@@ -96,7 +97,12 @@ export function App() {
   /** The message to show, when a search led to it. */
   const [goTo, setGoTo] = useState<string | undefined>();
   /** The panel over the window, and where it begins. */
-  const [settings, setSettings] = useState<'open' | 'adding' | null>(null);
+  const [settings, setSettings] = useState<Start | null>(null);
+  const [usage, setUsage] = useState<'open' | 'limits' | null>(null);
+  const openLimits = useCallback(() => {
+    setSettings(null);
+    setUsage('limits');
+  }, []);
 
   const all = clients.flatMap((client) =>
     [...client.threads.values()].map(
@@ -126,7 +132,7 @@ export function App() {
     [setSelected, closeCard]
   );
   // Drawn again with every change of a machine, so always current.
-  const world = { all, open };
+  const world = { all, open, openLimits };
   useReading(current);
   useOutside(all, selected);
 
@@ -153,7 +159,14 @@ export function App() {
   const commands: Record<MenuCommand, () => void> = {
     'new-thread': () => show('new'),
     search: () => show('search'),
-    settings: () => setSettings('open'),
+    settings: () => {
+      setUsage(null);
+      setSettings('machines');
+    },
+    usage: () => {
+      setSettings(null);
+      setUsage('open');
+    },
     'toggle-sidebar': () => setHidden(!hidden),
     'toggle-activity': () => current && activity.toggle(),
     'next-thread': () => step(1),
@@ -218,7 +231,8 @@ export function App() {
             onResize={setWidth}
             onHide={() => setHidden(true)}
             onPane={show}
-            onSettings={() => setSettings('open')}
+            onSettings={() => setSettings('machines')}
+            onUsage={() => setUsage('open')}
           />
         )}
         <main className="flex min-w-0 flex-1 flex-col">
@@ -242,7 +256,7 @@ export function App() {
                 <NewThread
                   key={composing}
                   clients={clients}
-                  onAddMachine={() => setSettings('adding')}
+                  onAddMachine={() => setSettings('add')}
                 />
               )}
             </>
@@ -251,9 +265,20 @@ export function App() {
         {settings && (
           <Settings
             clients={clients}
-            adding={settings === 'adding'}
+            start={settings}
             onChanged={refresh}
             onClose={() => setSettings(null)}
+          />
+        )}
+        {usage && (
+          <Usage
+            clients={clients}
+            start={usage === 'limits' ? 'limits' : undefined}
+            onSettings={(section) => {
+              setUsage(null);
+              setSettings(section);
+            }}
+            onClose={() => setUsage(null)}
           />
         )}
       </div>
