@@ -78,10 +78,13 @@ export interface World {
   open: (key: string, itemId?: string) => void;
   /** The page that says how much of each subscription is used. */
   openLimits: () => void;
+  /** The page that says what runs on each machine. */
+  openOverview: () => void;
 }
 export const WorldContext = createContext<World>({
   all: [],
   open: () => {},
   openLimits: () => {},
+  openOverview: () => {},
 });
 export const useWorld = () => useContext(WorldContext);

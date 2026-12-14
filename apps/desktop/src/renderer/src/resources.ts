@@ -1,4 +1,4 @@
-import type { AgentKind, Resources, Use } from '@agent-kit/protocol';
+import type { AgentKind, Machine, Resources, Use } from '@agent-kit/protocol';
 
 // Numbers of a machine, the way the page Overview shows them.
 
@@ -11,13 +11,17 @@ export function memoryText(bytes: number) {
   if (gb >= 0.995) return `${gb.toFixed(1)} GB`;
   return `${Math.round(bytes / MB / 10) * 10} MB`;
 }
+/** All the memory of a machine: `16 GB`, `15.5 GB`. */
+export const totalText = (bytes: number) =>
+  memoryText(bytes).replace('.0 ', ' ');
+/** Before `of 16 GB`, which has the unit. */
+export const amountText = (bytes: number) =>
+  memoryText(bytes).replace(/ GB$/, '');
 /** Disks are sold in thousands: `212 GB`, `1.4 TB`. */
 export function diskText(bytes: number) {
   const gb = bytes / 1e9;
   if (gb >= 999.5) return `${(gb / 1000).toFixed(1)} TB`;
-  return gb >= 9.95 || gb < 0.05
-    ? `${Math.round(gb)} GB`
-    : `${gb.toFixed(1)} GB`;
+  return `${gb >= 9.95 ? Math.round(gb) : Number(gb.toFixed(1))} GB`;
 }
 export const percentText = (percent: number) =>
   percent > 0 && percent < 1 ? '<1%' : `${Math.round(percent)}%`;
@@ -41,6 +45,14 @@ export interface Known {
 
 /** How long the lines are. */
 export const LINE_MS = 5 * 60_000;
+/** `Memory is short`, as the machine's service says it. Null when all is well. */
+export const shortText = (short: Machine['short']) =>
+  !short?.length
+    ? null
+    : short.length > 1
+      ? 'Memory and disk short'
+      : `${short[0] === 'memory' ? 'Memory' : 'Disk'} is short`;
+
 /** Without an answer for so long, the numbers are not the ones of now. */
 export const SILENT_MS = 15_000;
 
@@ -80,16 +92,16 @@ export function lineOf(points: Point[], key: 'processor' | 'memory') {
 
 /**
  * The machine with the most memory left, as a hint for the next thread. Only
- * one that is not busy, and only when there is a choice.
+ * one that is not busy or short of something, and only when there is a choice.
  */
 export function mostRoom(
-  machines: { id: string; known: Known | undefined }[],
+  machines: { id: string; known: Known | undefined; short?: boolean }[],
   now: number
 ) {
   if (machines.length < 2) return null;
-  const left = ({ known }: { known: Known | undefined }) => {
+  const left = ({ known, short }: (typeof machines)[number]) => {
     const { processor = 100, memory } = known?.report ?? {};
-    return !memory || processor >= 80 || now - known!.at! > SILENT_MS
+    return short || !memory || processor >= 80 || now - known!.at! > SILENT_MS
       ? 0
       : memory.total - memory.used;
   };

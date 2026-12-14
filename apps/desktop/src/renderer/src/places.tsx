@@ -13,6 +13,7 @@ import { fitting, type Choices } from './choices.ts';
 import type { Client } from './client.ts';
 import { FolderDialog } from './FolderDialog.tsx';
 import { readStored, useStored } from './hooks.ts';
+import { ShortHint, shortOf } from './Short.tsx';
 import { MenuItem, Pick } from './ui.tsx';
 import { agentName, clock, folderName, shortPath } from './words.ts';
 
@@ -185,7 +186,7 @@ export function MachinePicker({
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Pick aria-label="Machine">
+        <Pick aria-label="Machine" className="shrink-0">
           <MachineIcon client={client} />
           <b>{client.name}</b>
         </Pick>
@@ -194,6 +195,7 @@ export function MachinePicker({
         {clients.map((each) => {
           const ready = each.machine?.agents.filter((a) => !a.problem) ?? [];
           const online = each.state === 'online';
+          const short = shortOf(each);
           return (
             <MenuItem
               key={each.connection.id}
@@ -217,7 +219,14 @@ export function MachinePicker({
               chosen={each === client}
               onSelect={() => chooseMachine(each.connection.id)}
             >
-              {each.name}
+              {short ? (
+                <span className="flex items-center gap-2">
+                  <span className="truncate">{each.name}</span>
+                  <ShortHint text={short} />
+                </span>
+              ) : (
+                each.name
+              )}
             </MenuItem>
           );
         })}
