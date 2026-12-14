@@ -225,6 +225,16 @@ export function openDb(path: string) {
       );
       return row ? toItem(row) : null;
     },
+    /** The tool call that the agent gave this id. */
+    toolCall: (threadId: string, callId: string) => {
+      const row = one(
+        `SELECT * FROM items WHERE thread_id = ? AND kind = 'tool'
+         AND json_extract(content, '$.callId') = ? ORDER BY ord DESC LIMIT 1`,
+        threadId,
+        callId
+      );
+      return row ? toItem(row) : null;
+    },
     position: (threadId: string) => {
       const row = one(
         'SELECT max(ord) AS ord, max(turn) AS turn FROM items WHERE thread_id = ?',

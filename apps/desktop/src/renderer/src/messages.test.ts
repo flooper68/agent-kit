@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Item, ItemContent, Outcome } from '@agent-kit/protocol';
-import { currentPlan, toRows } from './messages.ts';
+import type { Item, ItemContent, Outcome, Task } from '@agent-kit/protocol';
+import { besides, currentPlan, toRows } from './messages.ts';
 
 let count = 0;
 const item = (content: ItemContent, state: Item['state'] = 'done'): Item => ({
@@ -46,6 +46,53 @@ const tool = (
   );
 const kinds = (items: Item[], within?: string) =>
   toRows(items, within).map((r) => r.kind);
+
+describe('besides', () => {
+  const helper = (callId: string, state?: Item['state'], endedAt?: number) =>
+    item(
+      {
+        kind: 'tool',
+        callId,
+        name: 'Agent',
+        input: { description: `Helper ${callId}` },
+        ...(endedAt && { endedAt }),
+      },
+      state
+    );
+  const said = (items: Item[], tasks?: Task[]) =>
+    besides(items, tasks).map((b) => `${b.title}: ${b.state}`);
+
+  it('keeps what still runs over later turns, the oldest first', () => {
+    const first = [turn(), tool('c'), helper('a', 'open'), helper('b')];
+    const tasks: Task[] = [
+      { id: '1', kind: 'command', title: 'Test', startedAt: 1, callId: 'c' },
+      { id: '2', kind: 'helper', title: 'Helper a', startedAt: 2, callId: 'a' },
+    ];
+    expect(said(first, tasks)).toEqual([
+      'Test: runs',
+      'Helper a: runs',
+      'Helper b: finished',
+    ]);
+    const later = [...first, turn(), turn(null, null), helper('d', 'open')];
+    expect(said(later, tasks)).toEqual([
+      'Test: runs',
+      'Helper a: runs',
+      'Helper d: runs',
+    ]);
+    expect(besides(later, tasks)[0]).toMatchObject({
+      command: 'ls',
+      earlier: true,
+    });
+  });
+
+  it('says how a helper of an earlier turn ended, until the next one', () => {
+    const before = [turn(), helper('a', 'done', 9e9), helper('b', 'cancelled')];
+    const now = [...before, turn()];
+    expect(said(now)).toEqual(['Helper a: finished']);
+    const next = item({ kind: 'turn', model: null }, 'open');
+    expect(said([...now, { ...next, createdAt: 1e10 }])).toEqual([]);
+  });
+});
 
 describe('toRows', () => {
   it('shows a turn from its message to the copy button', () => {

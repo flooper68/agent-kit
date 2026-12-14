@@ -1,6 +1,7 @@
 import type {
   AgentInfo,
   AgentKind,
+  Outcome,
   RequestAnswer,
   UsageWindow,
 } from '@agent-kit/protocol';
@@ -14,7 +15,7 @@ import type {
   SignInEvents,
   SignInRun,
   SessionChange,
-  Task,
+  BackgroundTask,
 } from './types.ts';
 
 // A scripted agent for tests and for looking at the app without a model. Each
@@ -177,7 +178,7 @@ export function createFakeAdapter(
         throw new Error(notFound(name, null));
       let turn = 0;
       let closed = false;
-      const background = new Map<string, Task>();
+      const background = new Map<string, BackgroundTask>();
       let { permission } = config;
       let planned = 0;
       const steered: string[] = [];
@@ -204,6 +205,14 @@ export function createFakeAdapter(
           emit({ type: 'request', requestId, content });
         });
 
+      const showTasks = () =>
+        emit({ type: 'background', tasks: [...background.values()] });
+      const endTask = (task: string, outcome: Outcome) => {
+        emit({ type: 'task_ended', id: task, outcome });
+        background.delete(task);
+        showTasks();
+      };
+
       const step = async (line: string, live: () => boolean) => {
         const [word, ...rest] = line.split(' ');
         const text = rest.join(' ');
@@ -211,13 +220,17 @@ export function createFakeAdapter(
           case 'background': {
             // `background 200 Done.` ends and says so in a turn of its own.
             const [, ms, said] = /^(\d+) ?(.*)$/.exec(text) ?? [];
-            const task = { id: id('task'), title: `sleep ${ms ?? 'forever'}` };
+            const task = {
+              id: id('task'),
+              kind: 'command' as const,
+              title: `sleep ${ms ?? 'forever'}`,
+            };
             background.set(task.id, task);
+            showTasks();
             if (!ms) return;
             void sleep(Number(ms)).then(async () => {
-              if (closed) return;
-              background.delete(task.id);
-              emit({ type: 'background', running: background.size > 0 });
+              if (closed || !background.has(task.id)) return;
+              endTask(task.id, 'completed');
               if (!said) return;
               const mine = ++turn;
               emit({ type: 'turn_started' });
@@ -225,6 +238,72 @@ export function createFakeAdapter(
               if (!closed && turn === mine)
                 emit({ type: 'turn_ended', outcome: 'completed' });
             });
+            return;
+          }
+          case 'behind': {
+            // `behind 500 Look` is a helper that its turn does not wait for.
+            // With `ask` it needs an answer, with `fail` it fails.
+            const [, ms, how, title] = /^(\d+) (?:(ask|fail) )?(.*)$/.exec(
+              text
+            )!;
+            const callId = id('call');
+            const inner = id('call');
+            const task = { id: id('task'), kind: 'helper' as const };
+            emit({
+              type: 'tool_started',
+              callId,
+              name: 'Agent',
+              input: { description: title, prompt: `Please: ${title}` },
+            });
+            background.set(task.id, { ...task, title: title!, callId });
+            showTasks();
+            emit({
+              type: 'tool_ended',
+              callId,
+              isError: false,
+              output: 'Async agent launched successfully.',
+            });
+            const textId = id('text');
+            emit({
+              type: 'text_delta',
+              id: textId,
+              text: 'I look ',
+              parentCall: callId,
+            });
+            emit({
+              type: 'tool_started',
+              callId: inner,
+              name: 'Read',
+              input: { file_path: 'notes.md' },
+              parentCall: callId,
+            });
+            const works = () => !closed && background.has(task.id);
+            void (async () => {
+              if (how === 'ask')
+                await ask({
+                  kind: 'approval',
+                  title: 'Read a file',
+                  tool: 'Read',
+                  input: { file_path: 'notes.md' },
+                  callId: inner,
+                });
+              await sleep(Number(ms));
+              if (!works()) return;
+              emit({
+                type: 'tool_ended',
+                callId: inner,
+                isError: false,
+                output: 'The notes.',
+              });
+              emit({
+                type: 'text_ended',
+                id: textId,
+                kind: 'text',
+                text: 'I look around.',
+                parentCall: callId,
+              });
+              endTask(task.id, how === 'fail' ? 'failed' : 'completed');
+            })();
             return;
           }
           case 'wait':
@@ -472,7 +551,7 @@ export function createFakeAdapter(
           if (change.permission) ({ permission } = change);
           return true;
         },
-        background: () => [...background.values()],
+        endTask: async (task) => endTask(task, 'interrupted'),
         async close() {
           closed = true;
         },

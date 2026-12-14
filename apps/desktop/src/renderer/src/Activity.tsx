@@ -27,18 +27,20 @@ import {
   Laptop,
   PanelRight,
   Plus,
+  SquareTerminal,
   X,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Timeline } from './client.ts';
 import { useAttempt, useNow, useSignal, useStored } from './hooks.ts';
-import { currentPlan, lastHelpers } from './messages.ts';
+import { besides, currentPlan } from './messages.ts';
 import { Schedules } from './Schedules.tsx';
 import { STATES, When } from './Sidebar.tsx';
 import { CopyButton, IconButton, Spin, WithCode } from './ui.tsx';
 import {
   agentName,
   brief,
+  clock,
   dayAndTime,
   firstLine,
   folderName,
@@ -149,6 +151,7 @@ function Section({
 function Row({
   icon,
   title,
+  long,
   tip,
   about,
   end,
@@ -161,6 +164,8 @@ function Row({
 }: {
   icon: ReactNode;
   title: ReactNode;
+  /** The title may take two lines. */
+  long?: boolean;
   tip?: string;
   about?: ReactNode;
   end?: ReactNode;
@@ -181,7 +186,7 @@ function Row({
       <span className="flex min-w-0 flex-1 flex-col">
         <span
           className={cn(
-            'truncate',
+            long ? 'line-clamp-2' : 'truncate',
             hot && 'font-medium',
             away && 'text-muted-foreground'
           )}
@@ -470,63 +475,75 @@ function Plan({ items }: { items: Timeline }) {
   );
 }
 
-/** The helper agents of the turn that runs, or of the last one. */
-function Helpers({
+/** Commands and helpers that go on beside the conversation. */
+function Background({
+  entry: { client, thread },
   items,
   shown,
   onOpen,
 }: {
+  entry: Entry;
   items: Timeline;
   shown: string | null;
   onOpen: (callId: string) => void;
 }) {
   useSignal(items.changed);
-  const helpers = lastHelpers(items.items.values());
-  const running = helpers.filter((h) => h.state === 'open').length;
+  const rows = besides(items.items.values(), thread.tasks);
+  const running = rows.filter((row) => row.state === 'runs').length;
   const now = useNow(running > 0);
-  if (!helpers.length) return null;
+  if (!rows.length) return null;
   return (
-    <Section title="Helpers" always={running}>
-      {helpers.map(({ id, state, createdAt, content }) => {
-        const { callId, name, input, isError } = content;
-        const runs = state === 'open';
-        const title = String(input.description ?? input.subagent_type ?? name);
-        const failed = isError && state !== 'cancelled';
-        return (
-          <Row
-            key={id}
-            icon={
-              runs ? (
-                <Spin size={15} />
-              ) : failed ? (
-                <CircleX {...icon} className="text-destructive-text" />
-              ) : (
-                <Bot {...icon} />
-              )
-            }
-            title={title}
-            tip={title}
-            on={shown === callId}
-            end={
-              runs ? (
-                <>
-                  <span className="sr-only">Working</span>
-                  {brief(now - createdAt)}
-                </>
-              ) : failed ? (
-                <span className="font-medium text-destructive-text">
-                  Failed
-                </span>
-              ) : state === 'cancelled' ? (
-                'Stopped'
-              ) : (
-                'Finished'
-              )
-            }
-            onOpen={() => onOpen(callId)}
-          />
-        );
-      })}
+    <Section title="In the background" always={running}>
+      {rows.map(
+        ({ id, kind, title, state, startedAt, earlier, callId, command }) => {
+          const runs = state === 'runs';
+          const tip = [
+            command ?? title,
+            runs &&
+              `Started ${clock(startedAt)}${earlier ? ', in an earlier turn' : ''}`,
+          ].filter(Boolean);
+          return (
+            <Row
+              key={id}
+              icon={
+                kind === 'command' ? (
+                  <SquareTerminal {...icon} />
+                ) : runs ? (
+                  <Spin size={15} />
+                ) : state === 'failed' ? (
+                  <CircleX {...icon} className="text-destructive-text" />
+                ) : (
+                  <Bot {...icon} />
+                )
+              }
+              title={title}
+              long={kind === 'command'}
+              tip={tip.join('. ')}
+              away={client.state !== 'online'}
+              on={kind === 'helper' && shown === callId}
+              end={
+                runs ? (
+                  <>
+                    <span className="sr-only">Working</span>
+                    {brief(now - startedAt)}
+                  </>
+                ) : state === 'failed' ? (
+                  <span className="font-medium text-destructive-text">
+                    Failed
+                  </span>
+                ) : state === 'stopped' ? (
+                  'Stopped'
+                ) : (
+                  'Finished'
+                )
+              }
+              onOpen={
+                kind === 'helper' && callId ? () => onOpen(callId) : undefined
+              }
+            />
+          );
+        }
+      )}
     </Section>
   );
 }
@@ -660,7 +677,12 @@ export const Activity = memo(function Activity({
         <Environment entry={entry} />
         <Threads entry={entry} />
         <Plan items={items} />
-        <Helpers items={items} shown={helper} onOpen={onHelper} />
+        <Background
+          entry={entry}
+          items={items}
+          shown={helper}
+          onOpen={onHelper}
+        />
         <Scheduled entry={entry} />
       </div>
     </aside>

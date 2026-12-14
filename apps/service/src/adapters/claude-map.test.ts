@@ -97,6 +97,7 @@ describe('Claude messages', () => {
       'end',
       'helper reasoning',
       'helper text',
+      'task_ended',
       'end',
       'reasoning',
       'text',
@@ -106,10 +107,42 @@ describe('Claude messages', () => {
     expect(bash!.parentCall).toBe(agent!.callId);
   });
 
+  it('says what runs in the background, over several turns', () => {
+    const events = replay('background');
+    const told = brief(events).filter((e) =>
+      /^(background|task_ended|completed|turn_started|start Agent)$/.test(e)
+    );
+    const lists = of(events, 'background').map((e) => e.tasks);
+    const command = {
+      kind: 'command',
+      title: 'Sleep 50 seconds then write done.txt',
+    };
+    const helper = { kind: 'helper', title: 'Slow helper' };
+    const first = lists.findIndex((tasks) => tasks[1]?.callId);
+    expect(lists[first]).toMatchObject([command, helper]);
+    expect(lists.slice(first + 1)).toMatchObject([[command], []]);
+    const agent = of(events, 'tool_started').find((e) => e.name === 'Agent')!;
+    expect(lists[first]![1]!.callId).toBe(agent.callId);
+    // It ended after the turn that began it, and after the next one.
+    const ids = lists[first]!.map((task) => task.id);
+    const ends = of(events, 'task_ended').filter((e) => ids.includes(e.id));
+    expect(ends).toEqual([
+      { type: 'task_ended', id: ids[1], outcome: 'completed' },
+      { type: 'task_ended', id: ids[0], outcome: 'completed' },
+    ]);
+    expect(told.filter((e) => e === 'completed')).toHaveLength(4);
+    // What it writes while no turn runs stays one text.
+    const said = events.filter(
+      (e) => 'parentCall' in e && e.parentCall && e.type.startsWith('text_')
+    );
+    expect(new Set(said.map((e) => 'id' in e && e.id)).size).toBe(1);
+  });
+
   it('ends a stopped turn as interrupted and runs the next one', () => {
     expect(brief(replay('interrupt'))).toEqual([
       'session',
       'start Bash',
+      'task_ended',
       'end error',
       'interrupted',
       'turn_started',

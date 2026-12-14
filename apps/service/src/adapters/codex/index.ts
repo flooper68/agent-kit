@@ -652,7 +652,6 @@ async function open(
     // Codex keeps the permission of a running turn. All that is new counts with
     // the session of the next one.
     update: async () => false,
-    background: () => [],
     pid: rpc.pid,
     async close() {
       if (closed) return;

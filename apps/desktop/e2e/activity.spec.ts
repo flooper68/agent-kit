@@ -260,7 +260,7 @@ test('shows helpers while they run and after, and opens them', async () => {
   await resize(1200);
   await open('Boss');
   await toggle().click();
-  const rows = section('Helpers').getByRole('listitem');
+  const rows = section('In the background').getByRole('listitem');
   await expect(rows.first()).toContainText('Working');
   await expect(rows).toHaveText([/Look aroundFinished/, /CountFinished/], {
     timeout: 10_000,
@@ -277,7 +277,95 @@ test('shows helpers while they run and after, and opens them', async () => {
   // A turn without helpers has none to show.
   await message().fill('thanks');
   await message().press('Enter');
-  await expect(section('Helpers')).toBeHidden();
+  await expect(section('In the background')).toBeHidden();
+});
+
+test('keeps in sight what runs in the background, and stops it', async () => {
+  const { id } = await start({
+    title: 'Boss',
+    message: {
+      text: 'background 60000\nbehind 60000 Look around\nhelper Count',
+    },
+  });
+  await resize(1200);
+  await open('Boss');
+  await toggle().click();
+  const rows = section('In the background').getByRole('listitem');
+  await expect(rows).toHaveText([
+    /sleep 60000Working\d+s/,
+    /Look aroundWorking\d+s/,
+    /CountFinished/,
+  ]);
+  // Over later turns, and also while one runs.
+  for (const text of ['wait 1500', 'wait 60000']) {
+    await message().fill(text);
+    await message().press('Enter');
+    await expect(
+      page.getByRole('button', { name: 'Stop', exact: true })
+    ).toBeVisible();
+    await expect(rows).toHaveText([/sleep 60000Working/, /Look aroundWorking/]);
+    if (text === 'wait 1500')
+      await expect(
+        page.getByRole('button', { name: 'Stop', exact: true })
+      ).toBeHidden();
+  }
+  await expect(rows.first().locator('[data-row]')).toHaveAttribute(
+    'title',
+    /^sleep 60000\. Started .*, in an earlier turn$/
+  );
+  // A command leads nowhere, a helper to its work.
+  await expect(rows.first().getByRole('button')).toHaveCount(0);
+  await rows.last().getByRole('button').click();
+  await expect(title()).toHaveText('Look around');
+  await page.getByRole('button', { name: 'Back to the thread' }).click();
+
+  const behind = page.getByText('things still run in the background.');
+  await expect(behind).toBeHidden();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(behind).toHaveText('2 things still run in the background.');
+  await page.getByRole('button', { name: 'Stop all' }).click();
+  await expect(behind).toBeHidden();
+  await expect(rows).toHaveText([/Look aroundStopped/]);
+  expect((await h.call<Thread>('GET', `threads/${id}`)).tasks).toBeUndefined();
+});
+
+test('settles no thread that works, and asks when something runs behind', async () => {
+  const { id } = await start({
+    title: 'Boss',
+    message: { text: 'background 60000\nwait 60000' },
+  });
+  await resize(1200);
+  await open('Boss');
+  const menu = async () => {
+    await page
+      .getByRole('main')
+      .getByRole('button', { name: 'Actions for Boss' })
+      .click();
+    return page.getByRole('menuitem', { name: 'Settle' });
+  };
+  const settle = await menu();
+  await expect(settle).toHaveAttribute('aria-disabled', 'true');
+  await expect(settle).toHaveAttribute('title', 'Works now. Stop it first.');
+  await settle.click({ force: true });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.getByText('A command still runs')).toBeVisible();
+
+  await (await menu()).click();
+  const asks = page.getByRole('dialog', { name: 'Settle “Boss”?' });
+  await expect(asks).toContainText(
+    'This ends what runs in the background:sleep 60000'
+  );
+  await asks.getByRole('button', { name: 'Cancel' }).click();
+  await expect(asks).toBeHidden();
+  const now = () => h.call<Thread>('GET', `threads/${id}`);
+  expect(await now()).toMatchObject({ archived: false, background: true });
+  await (await menu()).click();
+  await asks.getByRole('button', { name: 'Settle' }).click();
+  await expect.poll(now).toMatchObject({ archived: true, background: false });
+  await menu();
+  await page.getByRole('menuitem', { name: 'Back to the list' }).click();
+  await expect.poll(now).toMatchObject({ archived: false });
 });
 
 test('adds, changes and removes scheduled messages', async () => {
