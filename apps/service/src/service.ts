@@ -17,6 +17,7 @@ import { createProviders } from './providers.ts';
 import { socketFile } from './system.ts';
 import { createThreads } from './threads.ts';
 import { createTools } from './tools.ts';
+import { createUsage, type ReadHistory } from './usage/index.ts';
 import packageJson from '../package.json' with { type: 'json' };
 
 const PROBE_MS = 60 * 60_000;
@@ -35,6 +36,10 @@ export interface ServiceOptions {
   findAddress?: (port: number) => Promise<string | null>;
   retryMs?: number[];
   cacheMs?: number;
+  /** Reads what the programs wrote down about their use. Not there: nobody does. */
+  readHistory?: ReadHistory;
+  /** The folder of a program, when it is not the usual one. Only for tests. */
+  homeOf?: (kind: AgentKind) => string;
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -225,6 +230,14 @@ export async function startService(options: ServiceOptions) {
     revokeTools: (id) => auth.revokeSession(id),
   });
   const tools = createTools({ threads, peers, machine, refOf, log });
+  const usage = createUsage({
+    home,
+    kinds: adapters.map((a) => a.kind),
+    setup: (kind) => providers.setup(kind),
+    homeOf: options.homeOf,
+    read: options.readHistory,
+    log,
+  });
   const api = createApi({
     db,
     auth,
@@ -234,6 +247,7 @@ export async function startService(options: ServiceOptions) {
     refreshMachine,
     changeSettings,
     providers,
+    usage,
     tools,
     peers,
     peerInfo,
@@ -261,6 +275,7 @@ export async function startService(options: ServiceOptions) {
     close: async () => {
       clearInterval(timer);
       peers.close();
+      usage.close();
       await api.close();
       await threads.close();
       db.close();

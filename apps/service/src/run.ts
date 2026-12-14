@@ -1,8 +1,10 @@
 import { statSync, truncateSync } from 'node:fs';
+import { join } from 'node:path';
 import { createFakeAdapter } from './adapters/fake.ts';
 import { realAdapters } from './adapters/index.ts';
 import type { AgentAdapter } from './adapters/types.ts';
 import { startService } from './service.ts';
+import { readInProcess } from './usage/process.ts';
 import { findAddress } from './tailscale.ts';
 import {
   createKeepAwake,
@@ -49,6 +51,11 @@ export async function runService() {
     onWorking: createKeepAwake(log),
     findAddress,
     log,
+    readHistory: readInProcess,
+    // The scripted agents have a history of their own, or none.
+    homeOf: process.env.AGENT_KIT_FAKE
+      ? (kind) => join(serviceHome(), 'history', kind)
+      : undefined,
   });
   log(`Agent Kit listens on 127.0.0.1:${service.port}`);
 

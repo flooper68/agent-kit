@@ -98,6 +98,29 @@ const DropdownMenuItem = forwardRef<
 
 DropdownMenuItem.displayName = 'DropdownMenuItem';
 
+// DropdownMenu CheckboxItem, without a mark of its own. The menu stays open.
+const DropdownMenuCheckboxItem = forwardRef<
+  React.ComponentRef<typeof DropdownMenuPrimitive.CheckboxItem>,
+  Omit<
+    React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem>,
+    'onSelect'
+  >
+>(({ className, ...props }, ref) => (
+  <DropdownMenuPrimitive.CheckboxItem
+    ref={ref}
+    className={cn(
+      'relative flex min-h-[30px] cursor-pointer select-none items-start gap-2 rounded-[7px] px-2 py-[5px] outline-none',
+      'transition-colors focus:bg-accent focus:text-accent-foreground',
+      'data-[disabled]:pointer-events-none',
+      className
+    )}
+    onSelect={(e) => e.preventDefault()}
+    {...props}
+  />
+));
+
+DropdownMenuCheckboxItem.displayName = 'DropdownMenuCheckboxItem';
+
 // DropdownMenu Separator
 const DropdownMenuSeparator = forwardRef<
   React.ComponentRef<typeof DropdownMenuPrimitive.Separator>,
@@ -188,6 +211,7 @@ export const DropdownMenu = Object.assign(DropdownMenuRoot, {
   Trigger: DropdownMenuTrigger,
   Content: DropdownMenuContent,
   Item: DropdownMenuItem,
+  CheckboxItem: DropdownMenuCheckboxItem,
   Separator: DropdownMenuSeparator,
   Label: DropdownMenuLabel,
   Sub: DropdownMenuSub,
