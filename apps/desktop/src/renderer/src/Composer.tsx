@@ -5,15 +5,24 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { Attachment, Command, SendMessage } from '@agent-kit/protocol';
+import type { Command, SendMessage } from '@agent-kit/protocol';
 import { ArrowUp, MessageSquare, Paperclip, Plus } from 'lucide-react';
-import { droppedFiles, isPicture, useUploads } from './attached.ts';
+import {
+  canBeText,
+  droppedFiles,
+  isLongPaste,
+  isPicture,
+  linesOf,
+  pastedName,
+  useUploads,
+} from './attached.ts';
 import type { Client } from './client.ts';
 import {
   changeDraft,
   draftOf,
   sendDraft,
   useDraft,
+  type Attached,
   type Draft,
 } from './drafts.ts';
 import { FileChip, SmallPicture, StoredImage } from './FileChip.tsx';
@@ -115,6 +124,14 @@ export function Composer({
     change({ ...part, text: next });
     setCaret(at);
     moveTo.current = at;
+  };
+  /** At the cursor of now, also when it comes later than it was asked for. */
+  const insert = (added: string, part: Partial<Draft> = {}) => {
+    const { text, mentions = [] } = draftOf(draftKey);
+    const from = input.current?.selectionEnd ?? text.length;
+    const at = from + added.length;
+    const next = text.slice(0, from) + added + text.slice(from);
+    place(next, at, { ...part, mentions: moved(mentions, text, next, at) });
   };
   useEffect(() => {
     if (!taken) return;
@@ -238,6 +255,26 @@ export function Composer({
     );
     void upload([...list]);
   };
+  const attachPasted = (text: string) => {
+    const name = pastedName([...attachments, ...pending].map((f) => f.name));
+    setProblems([]);
+    void upload([new File([text], name, { type: 'text/plain' })], {
+      lines: linesOf(text),
+      onFailed: () => insert(text),
+    });
+  };
+  const putIntoText = async (id: string) => {
+    setProblems([]);
+    try {
+      const text = await (await client.file(id)).text();
+      const { attachments } = draftOf(draftKey);
+      // Pressed twice, or removed meanwhile.
+      if (!attachments.some((a) => a.id === id)) return;
+      insert(text, { attachments: attachments.filter((a) => a.id !== id) });
+    } catch (error) {
+      addProblem((error as Error).message);
+    }
+  };
   const removeFile = (id: string) => {
     setProblems([]);
     change({ attachments: attachments.filter((a) => a.id !== id) });
@@ -254,11 +291,12 @@ export function Composer({
     let wanted = true;
     const { attachments } = draftOf(draftKey);
     const before = clients.find((c) => c.connection.id === away);
-    const move = async (file: Attachment) => {
+    const move = async (file: Attached) => {
       try {
         if (before?.state !== 'online') throw new Error();
         const blob = await before.file(file.id);
-        return await client.upload(blob, file.name);
+        const { lines } = file;
+        return { ...(await client.upload(blob, file.name)), lines };
       } catch {
         return null;
       }
@@ -399,16 +437,22 @@ export function Composer({
                   key={file.id}
                   {...file}
                   busy={Boolean(away)}
+                  onPut={
+                    canBeText(file) && !away && !off
+                      ? () => void putIntoText(file.id)
+                      : undefined
+                  }
                   onRemove={() => removeFile(file.id)}
                 />
               ))}
               {pending
                 .filter((p) => !p.picture)
-                .map(({ key, name, size, cancel }) => (
+                .map(({ key, name, size, lines, cancel }) => (
                   <FileChip
                     key={key}
                     name={name}
                     size={size}
+                    lines={lines}
                     busy
                     onRemove={cancel}
                   />
@@ -455,9 +499,11 @@ export function Composer({
           }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onPaste={(e) => {
-            if (!e.clipboardData.files.length) return;
+            const text = e.clipboardData.getData('text/plain');
+            if (e.clipboardData.files.length) attach(e.clipboardData.files);
+            else if (isLongPaste(text) && !off && !away) attachPasted(text);
+            else return;
             e.preventDefault();
-            attach(e.clipboardData.files);
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
