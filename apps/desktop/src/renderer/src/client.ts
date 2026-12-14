@@ -54,6 +54,8 @@ export class Client {
   machine: Machine | null = null;
   /** When it was last heard of, while it is away. */
   lastSeen: number | null = null;
+  /** When it began to be away. */
+  since = Date.now();
   /** Which side is older, when the two speak different versions. */
   older: 'service' | 'app' | null = null;
   readonly threads = new Map<string, Thread>();
@@ -267,7 +269,7 @@ export class Client {
     if (this.closed) return;
     if (this.silence) clearTimeout(this.silence);
     this.socket = null;
-    if (this.state === 'online') this.lastSeen = Date.now();
+    if (this.state === 'online') this.since = this.lastSeen = Date.now();
     this.state = state;
     this.changed.bump();
     this.retry ??= setTimeout(() => void this.connect(), this.wait);
