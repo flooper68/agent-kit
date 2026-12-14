@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentKind, Program, ProgramJob } from '@agent-kit/protocol';
-import { startGuarded } from './adapters/login.ts';
+import { startGuarded } from './adapters/guard.ts';
 import type { Setup } from './adapters/types.ts';
 import { UserError } from './common.ts';
 import { findProgram } from './system.ts';
