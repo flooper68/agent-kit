@@ -1,6 +1,7 @@
 import { statSync, truncateSync } from 'node:fs';
 import { createFakeAdapter } from './adapters/fake.ts';
 import { realAdapters } from './adapters/index.ts';
+import type { AgentAdapter } from './adapters/types.ts';
 import { startService } from './service.ts';
 import { findAddress } from './tailscale.ts';
 import {
@@ -16,6 +17,21 @@ const MAX_LOG = 10_000_000;
 const log = (line: string) =>
   console.log(`${new Date().toISOString()} ${line}`);
 
+/**
+ * A scripted agent in place of the real ones, for tests and for working on the
+ * app. With `AGENT_KIT_FAKE=all` one in the place of each.
+ */
+const fakes = (which: string): AgentAdapter[] =>
+  which === 'all'
+    ? (
+        [
+          ['claude', 'Claude'],
+          ['codex', 'Codex'],
+          ['antigravity', 'Antigravity'],
+        ] as const
+      ).map(([kind, name]) => createFakeAdapter({ stepMs: 40, kind, name }))
+    : [createFakeAdapter({ stepMs: 40 })];
+
 /** Runs the service in this process until it is told to stop. */
 export async function runService() {
   try {
@@ -27,9 +43,8 @@ export async function runService() {
     home: serviceHome(),
     port: servicePort(),
     machineName: machineName(),
-    // A scripted agent in place of the real ones, for tests and for working on the app.
     adapters: process.env.AGENT_KIT_FAKE
-      ? [createFakeAdapter({ stepMs: 40 })]
+      ? fakes(process.env.AGENT_KIT_FAKE)
       : realAdapters,
     onWorking: createKeepAwake(log),
     findAddress,

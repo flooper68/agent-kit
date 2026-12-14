@@ -17,6 +17,8 @@ export interface ThreadSecret {
   background?: boolean;
   /** Threads on other machines that will report to this one. */
   awaits?: string[];
+  /** A message waits because the agent was turned off. */
+  held?: boolean;
 }
 
 const MIGRATIONS = [

@@ -19,17 +19,19 @@ interface Program {
   name: string;
   path: string;
   args: string[];
+  /** What the owner adds to the environment. */
+  env: Record<string, string>;
   cwd?: string;
 }
 
 export type Rpc = ReturnType<typeof startRpc>;
 
 export function startRpc(
-  { name, path, args, cwd }: Program,
+  { name, path, args, env, cwd }: Program,
   onMessage: (message: Incoming) => void,
   onExit: (reason: string) => void
 ) {
-  const child = spawn(path, args, { cwd, env: agentEnv() });
+  const child = spawn(path, args, { cwd, env: { ...agentEnv(), ...env } });
   const waiting = new Map<
     RequestId,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }

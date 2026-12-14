@@ -18,15 +18,21 @@ import { startService, type Service } from './service.ts';
 export let home: string;
 export let service: Service;
 export let fake: ReturnType<typeof createFakeAdapter>;
+/** Stands in for Codex, whose threads share one process. */
+export let codex: ReturnType<typeof createFakeAdapter>;
 
-export const boot = async (idleMs?: number) => {
+export const log: string[] = [];
+export const boot = async (idleMs?: number, withCodex = false) => {
   fake = createFakeAdapter();
+  codex = createFakeAdapter({ kind: 'codex', name: 'Codex' });
   service = await startService({
     home,
     port: 0,
     machineName: 'test',
-    adapters: [fake],
+    adapters: withCodex ? [fake, codex] : [fake],
     idleMs,
+    cacheMs: 0,
+    log: (line) => log.push(line),
     tickMs: 20,
   });
   await service.ready;

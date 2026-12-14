@@ -106,7 +106,7 @@ thread is left alone unless you add `--force`.
 | `AGENT_KIT_PORT`     | Its port on `127.0.0.1`. Default 4780                    |
 | `AGENT_KIT_MACHINE`  | This machine's name                                      |
 | `AGENT_KIT_ADDRESS`  | Its address for other machines, in place of Tailscale's  |
-| `AGENT_KIT_FAKE`     | A scripted agent in place of the real ones               |
+| `AGENT_KIT_FAKE`     | A scripted agent in place of the real ones, `all`: three |
 | `AGENT_KIT_RECORD`   | A folder for raw agent messages. They hold personal data |
 | `AGENT_KIT_APP_DATA` | Where the app keeps its settings                         |
 

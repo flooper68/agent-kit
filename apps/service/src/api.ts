@@ -12,6 +12,7 @@ import {
   ALIVE_MS,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
+  type AgentKind,
   type Device,
   type Machine,
   type NewSchedule,
@@ -24,12 +25,14 @@ import {
   type StartThread,
   type StopThread,
   type ThreadChange,
+  type Variable,
 } from '@agent-kit/protocol';
 import type { Auth } from './auth.ts';
 import type { Db } from './db.ts';
 import { newId, UserError } from './common.ts';
 import { listFolders, makeFolder } from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
+import type { Providers } from './providers.ts';
 import type { Threads } from './threads.ts';
 import type { OutsideCall, PeerCall, Tools } from './tools.ts';
 
@@ -44,6 +47,7 @@ export interface ApiDeps {
   machine: () => Machine;
   refreshMachine: () => Promise<Machine>;
   changeSettings: (change: Partial<Settings>) => Machine;
+  providers: Providers;
   tools: Tools;
   peers: Peers;
   peerInfo: () => PeerInfo;
@@ -99,7 +103,8 @@ export function createApi(deps: ApiDeps) {
     req: IncomingMessage,
     res: ServerResponse,
     url: URL,
-    device: Device
+    device: Device,
+    local: boolean
   ): Promise<unknown> => {
     const [resource, id, action, part] = url.pathname
       .slice('/api/v1/'.length)
@@ -108,6 +113,10 @@ export function createApi(deps: ApiDeps) {
     const after = Number(url.searchParams.get('after')) || 0;
     const method = req.method ?? 'GET';
     const key = `${method} ${[resource, id && ':id', action, part && ':part'].filter(Boolean).join('/')}`;
+    // They decide what runs on this machine. The socket is for the command
+    // `agent-kit`, which agents can use too.
+    if (resource === 'providers' && local)
+      throw new UserError('Only the app can change these settings.', 403);
     switch (key) {
       case 'GET machine':
         return url.searchParams.has('refresh')
@@ -115,6 +124,31 @@ export function createApi(deps: ApiDeps) {
           : deps.machine();
       case 'PATCH machine':
         return deps.changeSettings(await readJson<Partial<Settings>>(req));
+      /** The settings of another machine, sent by the app. */
+      case 'POST providers':
+        deps.providers.replace(await readJson(req));
+        return deps.machine();
+      case 'PATCH providers/:id':
+        deps.providers.change(id!, await readJson(req));
+        return deps.machine();
+      case 'POST providers/:id/variables':
+        deps.providers.setVariable(
+          id as AgentKind,
+          await readJson<Variable>(req)
+        );
+        return deps.machine();
+      case 'DELETE providers/:id/variables/:part':
+        deps.providers.removeVariable(id as AgentKind, part!);
+        return deps.machine();
+      case 'POST providers/:id/key':
+        deps.providers.setKey(
+          id as AgentKind,
+          (await readJson<{ value?: unknown }>(req)).value
+        );
+        return deps.machine();
+      case 'DELETE providers/:id/key':
+        deps.providers.setKey(id as AgentKind, null);
+        return deps.machine();
       case 'GET folders':
         return listFolders(url.searchParams.get('path'), deps.machine().name);
       case 'POST folders':
@@ -322,7 +356,7 @@ export function createApi(deps: ApiDeps) {
       else if (!device) throw new UserError('A valid token is required.', 401);
       else if (device.kind === 'machine')
         result = await peerRoute(req, path, device);
-      else result = await route(req, res, url, device);
+      else result = await route(req, res, url, device, local);
       if (!res.headersSent) sendJson(res, 200, result);
     } catch (error) {
       const known = error instanceof UserError;

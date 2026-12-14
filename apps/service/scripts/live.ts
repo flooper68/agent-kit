@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { PermissionLevel } from '@agent-kit/protocol';
 import { realAdapters } from '../src/adapters/index.ts';
+import type { Setup } from '../src/adapters/types.ts';
+import { readArgs } from '../src/args.ts';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -20,14 +22,30 @@ const { values, positionals } = parseArgs({
     after: { type: 'string', default: '3000' },
     wait: { type: 'string', default: '0' },
     probe: { type: 'boolean', default: false },
+    args: { type: 'string', default: '' },
+    compactAfter: { type: 'string' },
+    compactFirst: { type: 'boolean', default: false },
   },
 });
 const [kind = 'claude', ...messages] = positionals;
 const adapter = realAdapters.find((a) => a.kind === kind);
 if (!adapter) throw new Error(`There is no adapter for ${kind}.`);
 
+const setup: Setup = {
+  path: null,
+  home: null,
+  args: readArgs(adapter.kind, values.args),
+  env: {},
+  usage: true,
+  compactAfter: Number(values.compactAfter) || null,
+  signIn: 'google',
+  key: null,
+  project: null,
+  location: null,
+};
+
 if (values.probe) {
-  const { commands, ...info } = await adapter.probe();
+  const { commands, ...info } = await adapter.probe(setup);
   console.log(JSON.stringify(info, null, 2), `${commands.length} commands`);
   process.exit();
 }
@@ -45,6 +63,7 @@ const session = await adapter.open(
     sessionId: null,
     tools: null,
   },
+  setup,
   (event) => {
     if (event.type === 'reasoning_delta') return;
     if (event.type === 'text_delta') {
@@ -83,7 +102,14 @@ const session = await adapter.open(
 for (const [i, message] of messages.entries()) {
   const done = new Promise<void>((resolve) => (ended = resolve));
   console.log(`> ${message}`);
-  await session.send({ text: message, images: [] }, 'turn');
+  await session.send(
+    {
+      text: message,
+      images: [],
+      compactFirst: values.compactFirst && i === messages.length - 1,
+    },
+    'turn'
+  );
   if (i === 0 && (values.steer || values.stop))
     setTimeout(() => {
       console.log(values.stop ? '> stop' : `> steer: ${values.steer}`);
