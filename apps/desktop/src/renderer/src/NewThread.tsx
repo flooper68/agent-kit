@@ -1,19 +1,15 @@
 import { useState } from 'react';
-import { CircleAlert, Folder, TriangleAlert } from 'lucide-react';
+import { CircleAlert, TriangleAlert } from 'lucide-react';
 import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
 import { useAttempt } from './hooks.ts';
-import { ModelPicker, PermissionPicker } from './Pickers.tsx';
-import {
-  AgentPicker,
-  FolderPicker,
-  MachinePicker,
-  useFolderDialog,
-  usePlace,
-} from './places.tsx';
+import { ModelPicker } from './ModelPicker.tsx';
+import { PermissionPicker } from './Pickers.tsx';
+import { FolderPicker, MachinePicker, usePlace } from './places.tsx';
+import { latestSetups, QuickSetup } from './QuickSetup.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { Banner, Button, Spin, WithCode } from './ui.tsx';
-import { count, folderName, listOf, shortPath } from './words.ts';
+import { folderName, listOf } from './words.ts';
 import { keyOf, useWorld } from './world.ts';
 
 export function NewThread({
@@ -26,20 +22,21 @@ export function NewThread({
   const { all, open } = useWorld();
   const attempt = useAttempt();
   const chosen = usePlace(clients);
-  const { client, agent, agents, place, change } = chosen;
-  const { pick, dialog } = useFolderDialog(client);
+  const { client, agent, agents, place, change, chooseAgent } = chosen;
   const [checking, setChecking] = useState(false);
-  // Choosing a folder puts the cursor back into the message.
+  // Choosing a quick setup puts the cursor back into the message.
   const [focus, setFocus] = useState(0);
   if (!client) return null;
 
   const { folder } = place;
-  const here = all.filter((e) => e.client === client);
-  const working = (path: string) =>
-    here.filter(
-      ({ thread }) => thread.folder === path && thread.startedAt !== null
+  const working = (on: Client, path: string | null) =>
+    all.filter(
+      (e) =>
+        e.client === on &&
+        e.thread.folder === path &&
+        e.thread.startedAt !== null
     );
-  const sharing = folder ? working(folder) : [];
+  const sharing = working(client, folder);
   const online = client.state === 'online';
   const problem = agents.every((a) => a.problem)
     ? `No agent is ready on ${client.name}. ${agents[0]?.problem ?? ''}`
@@ -118,7 +115,15 @@ export function NewThread({
           rows={2}
           off={off}
           left={<PermissionPicker {...picker} />}
-          right={<ModelPicker {...picker} />}
+          right={
+            <ModelPicker
+              {...picker}
+              agents={agents}
+              onAgent={chooseAgent}
+              // Another agent may be the way out of a problem.
+              disabled={!online}
+            />
+          }
           onSend={async (message) => {
             const { model, effort, permission } = place;
             const thread = await client.start({
@@ -133,58 +138,24 @@ export function NewThread({
           }}
         />
         <div className="tray">
-          <FolderPicker chosen={chosen} pick={pick} />
           <MachinePicker
             chosen={chosen}
             clients={clients}
             onAdd={onAddMachine}
           />
-          <AgentPicker chosen={chosen} />
+          <FolderPicker chosen={chosen} />
         </div>
-        {(client.machine?.folders.length ?? 0) > 0 && (
-          <div className="mt-8">
-            <h2 className="px-2 pb-1 text-xs text-muted-foreground">
-              Recent folders
-            </h2>
-            {client.machine!.folders.slice(0, 5).map((path) => {
-              const busy = working(path);
-              const threads = here.filter((e) => e.thread.folder === path);
-              return (
-                <button
-                  key={path}
-                  type="button"
-                  className="nav"
-                  onClick={() => {
-                    change({ folder: path });
-                    setFocus((n) => n + 1);
-                  }}
-                >
-                  <Folder
-                    size={15}
-                    strokeWidth={1.75}
-                    className="text-muted-foreground"
-                  />
-                  <span className="shrink-0">{folderName(path)}</span>
-                  <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                    {shortPath(path)}
-                  </span>
-                  <span className="flex min-w-0 items-center gap-[5px] text-xs text-muted-foreground">
-                    {busy.length > 0 && <Spin size={12} />}
-                    <span className="truncate">
-                      {busy.length === 1
-                        ? `${busy[0]!.thread.title} is working`
-                        : busy.length
-                          ? `${busy.length} threads are working`
-                          : count(threads.length, 'thread')}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <QuickSetup
+          setups={latestSetups(all)}
+          chosen={{ ...place, machine: client.connection.id }}
+          manyMachines={clients.length > 1}
+          working={(setup) => working(setup.client, setup.place.folder).length}
+          onChoose={(next) => {
+            change(next);
+            setFocus((n) => n + 1);
+          }}
+        />
       </div>
-      {dialog}
     </div>
   );
 }

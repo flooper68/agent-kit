@@ -1,13 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import type { Client } from './client.ts';
-import { ModelPicker, PermissionPicker } from './Pickers.tsx';
-import {
-  AgentPicker,
-  FolderPicker,
-  MachinePicker,
-  useFolderDialog,
-  usePlace,
-} from './places.tsx';
+import { ModelPicker } from './ModelPicker.tsx';
+import { PermissionPicker } from './Pickers.tsx';
+import { FolderPicker, MachinePicker, usePlace } from './places.tsx';
 import { Button, Dialog, Field, Input, Spin, TextArea } from './ui.tsx';
 import { keyOf, useWorld, type Entry } from './world.ts';
 
@@ -107,44 +102,45 @@ export function NewAgent({
 }) {
   const { open } = useWorld();
   const chosen = usePlace(clients);
-  const { client, agent, place, change } = chosen;
-  const { pick, dialog } = useFolderDialog(client);
+  const { client, agent, agents, place, change, chooseAgent } = chosen;
   const picker = { agent, value: place, onChange: change } as const;
   return (
-    <>
-      <AgentForm
-        title="New agent"
-        about="A thread with a role that stays open."
-        label="Create"
-        first={{ name: '', instructions: '' }}
-        onClose={onClose}
-        onSave={async ({ name, instructions }) => {
-          if (!client || !agent) throw new Error('No agent is ready.');
-          const { folder, model, effort, permission } = place;
-          const thread = await client.start({
-            agent: agent.kind,
-            folder,
-            model,
-            effort,
-            permission,
-            name,
-            instructions,
-          });
-          open(keyOf(client, thread));
-        }}
-      >
-        <Group label="Where it works">
-          <FolderPicker chosen={chosen} pick={pick} />
-          <MachinePicker chosen={chosen} clients={clients} />
-          <AgentPicker chosen={chosen} />
-        </Group>
-        <Group label="How it works">
-          <ModelPicker {...picker} side="bottom" />
-          <PermissionPicker {...picker} side="bottom" />
-        </Group>
-      </AgentForm>
-      {dialog}
-    </>
+    <AgentForm
+      title="New agent"
+      about="A thread with a role that stays open."
+      label="Create"
+      first={{ name: '', instructions: '' }}
+      onClose={onClose}
+      onSave={async ({ name, instructions }) => {
+        if (!client || !agent) throw new Error('No agent is ready.');
+        const { folder, model, effort, permission } = place;
+        const thread = await client.start({
+          agent: agent.kind,
+          folder,
+          model,
+          effort,
+          permission,
+          name,
+          instructions,
+        });
+        open(keyOf(client, thread));
+      }}
+    >
+      <Group label="Where it works">
+        <MachinePicker chosen={chosen} clients={clients} />
+        <FolderPicker chosen={chosen} />
+      </Group>
+      <Group label="How it works">
+        <ModelPicker
+          {...picker}
+          agents={agents}
+          onAgent={chooseAgent}
+          side="bottom"
+          align="start"
+        />
+        <PermissionPicker {...picker} side="bottom" />
+      </Group>
+    </AgentForm>
   );
 }
 

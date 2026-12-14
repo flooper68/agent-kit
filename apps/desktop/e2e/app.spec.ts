@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Machine, Thread } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
@@ -115,9 +117,59 @@ test('queues, steers and stops', async () => {
   await expect(page.getByText('back again')).toHaveCount(2);
 });
 
+test('finds, makes and chooses a folder', async () => {
+  const at = join(h.folder, 'work');
+  mkdirSync(join(at, 'site'), { recursive: true });
+  mkdirSync(join(at, '.hidden'));
+  await page.getByRole('button', { name: 'Folder', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Choose another folder…' }).click();
+  const dialog = page.getByRole('dialog', {
+    name: 'Choose a folder on test-mac',
+  });
+  const path = dialog.getByRole('combobox');
+  await expect(path).toHaveValue('~/');
+  await path.fill(`${at}/`);
+  await expect(dialog.getByRole('option')).toHaveText([
+    `Up to ${basename(h.folder)}`,
+    'site',
+  ]);
+  await path.press('ArrowDown');
+  await path.press('ArrowDown');
+  await path.press('Enter');
+  await expect(path).toHaveValue(`${at}/site/`);
+  await path.fill(`${at}/site/new`);
+  await dialog.getByRole('option', { name: 'Make a new folder' }).click();
+  await expect(path).toHaveValue(`${at}/site/new/`);
+  await dialog.getByRole('button', { name: 'Choose new' }).click();
+  await expect(title()).toHaveText('Start your first thread');
+  await start('hello');
+  expect((await threads())[0]!.folder).toBe(join(at, 'site/new'));
+
+  // A folder that is gone is said, and cannot be chosen.
+  await page.getByRole('button', { name: 'New thread' }).click();
+  await page.getByRole('button', { name: 'Folder', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Choose another folder…' }).click();
+  await expect(path).toHaveValue(`${at}/site/`);
+  await path.fill(`${at}/nothing/`);
+  await expect(dialog.getByRole('alert')).toContainText('There is no folder');
+  await expect(
+    dialog.getByRole('button', { name: 'Choose', exact: true })
+  ).toBeDisabled();
+});
+
 test('keeps drafts and choices, lists commands', async () => {
   await page.getByLabel('Model').click();
-  await page.getByRole('menuitem', { name: 'Large' }).click();
+  const picker = page.getByRole('dialog', { name: 'Model and effort' });
+  await picker.getByRole('radio', { name: 'Small' }).click();
+  await picker.getByRole('radio', { name: 'High' }).click();
+  await expect(page.getByText('SmallHigh')).toBeVisible();
+  // An effort that the next model does not have goes away. The panel stays.
+  await picker.getByLabel('Search models').fill('lar');
+  await page.keyboard.press('Enter');
+  await expect(picker.getByRole('radio', { name: 'Large' })).toBeChecked();
+  await expect(picker).toContainText('This model has one effort only.');
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
   await page.getByLabel('Permission').click();
   await page.getByRole('menuitem', { name: /Edit files/ }).click();
   await start('hello');

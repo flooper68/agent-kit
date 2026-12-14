@@ -7,7 +7,7 @@ import type {
 import { DropdownMenu } from '@agent-kit/ui';
 import { FilePenLine, Hand, Route, ShieldOff } from 'lucide-react';
 import { Button, MenuItem, Pick } from './ui.tsx';
-import { capital, modelName, PERMISSIONS } from './words.ts';
+import { PERMISSIONS } from './words.ts';
 
 export interface Choices {
   model: string | null;
@@ -15,7 +15,7 @@ export interface Choices {
   permission: PermissionLevel;
 }
 
-interface PickerProps {
+export interface PickerProps {
   agent: AgentInfo | undefined;
   value: Choices;
   onChange: (change: Partial<Choices>) => void;
@@ -59,81 +59,6 @@ export function PermissionPicker({
             {PERMISSIONS[level].label}
           </MenuItem>
         ))}
-      </DropdownMenu.Content>
-    </DropdownMenu>
-  );
-}
-
-export function ModelPicker({
-  agent,
-  value,
-  onChange,
-  disabled,
-  side = 'top',
-}: PickerProps) {
-  const models = agent?.models ?? [];
-  const isDefault = (id: string | null) => !id || id === 'default';
-  const model = models.find((m) =>
-    isDefault(value.model) ? isDefault(m.id) : m.id === value.model
-  );
-  const efforts = (model ?? models[0])?.efforts ?? [];
-  const choose = (id: string | null) => {
-    const next = models.find((m) => m.id === id) ?? models[0];
-    const keeps = !value.effort || next?.efforts.includes(value.effort);
-    onChange({ model: id, ...(!keeps && { effort: null }) });
-  };
-  return (
-    <DropdownMenu>
-      <DropdownMenu.Trigger asChild>
-        <Pick
-          aria-label="Model"
-          disabled={disabled}
-          className="min-w-0 max-w-[260px]"
-        >
-          <b>{modelName(models, value.model)}</b>
-          {value.effort && capital(value.effort)}
-        </Pick>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end" side={side} className="w-[280px]">
-        <DropdownMenu.Label>Model</DropdownMenu.Label>
-        <div className="max-h-[300px] overflow-y-auto">
-          <MenuItem
-            chosen={isDefault(value.model)}
-            onSelect={() => choose(null)}
-          >
-            Default model
-          </MenuItem>
-          {models
-            .filter((m) => !isDefault(m.id))
-            .map(({ id, name }) => (
-              <MenuItem
-                key={id}
-                chosen={id === value.model}
-                onSelect={() => choose(id)}
-              >
-                {name}
-              </MenuItem>
-            ))}
-        </div>
-        {efforts.length > 0 && (
-          <>
-            <DropdownMenu.Separator />
-            <DropdownMenu.Label>Effort</DropdownMenu.Label>
-            <div className="flex flex-wrap gap-0.5 px-1 pb-[5px]">
-              {[null, ...efforts].map((effort) => (
-                <DropdownMenu.Item
-                  key={effort ?? 'default'}
-                  onSelect={() => onChange({ effort })}
-                  data-on={effort === value.effort || undefined}
-                  aria-label={`Effort: ${effort ? capital(effort) : 'Default'}`}
-                  className="pick min-h-7 flex-1 justify-center px-1.5 py-0"
-                >
-                  {effort ? capital(effort) : 'Default'}
-                </DropdownMenu.Item>
-              ))}
-            </div>
-          </>
-        )}
       </DropdownMenu.Content>
     </DropdownMenu>
   );

@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import type { AgentInfo, AgentKind } from '@agent-kit/protocol';
+import type { AgentKind } from '@agent-kit/protocol';
 import { DropdownMenu } from '@agent-kit/ui';
 import {
-  Bot,
   Folder,
   FolderOpen,
   FolderX,
@@ -11,27 +10,13 @@ import {
   Plus,
 } from 'lucide-react';
 import type { Client } from './client.ts';
+import { FolderDialog } from './FolderDialog.tsx';
 import { useStored } from './hooks.ts';
 import type { Choices } from './Pickers.tsx';
-import {
-  Button,
-  Dialog,
-  Field,
-  Input,
-  MenuItem,
-  Pick,
-  WithCode,
-} from './ui.tsx';
-import {
-  agentName,
-  capital,
-  clock,
-  folderName,
-  mostUsed,
-  shortPath,
-} from './words.ts';
+import { MenuItem, Pick } from './ui.tsx';
+import { agentName, clock, folderName, shortPath } from './words.ts';
 
-// Where a new thread works: the machine, the folder and the agent.
+// Where a new thread works: the machine, the folder, the agent and its model.
 
 export interface Place extends Choices {
   machine: string | null;
@@ -66,11 +51,12 @@ export function usePlace(clients: Client[]) {
     agent,
     place: last,
     change,
-    chooseAgent: (kind: AgentKind) => {
+    chooseAgent: (kind: AgentKind, model: string | null) => {
       const next = agents.find((a) => a.kind === kind);
       change({
         agent: kind,
-        ...(kind !== agent?.kind && { model: null, effort: null }),
+        model,
+        effort: null,
         ...(next &&
           !next.permissions.includes(last.permission) && {
             permission: next.permissions[0] ?? 'ask',
@@ -83,99 +69,72 @@ export function usePlace(clients: Client[]) {
 }
 export type Chosen = ReturnType<typeof usePlace>;
 
-/** The system's own dialog for this Mac, a path to type for another machine. */
-export function useFolderDialog(client: Client | undefined) {
-  const [typing, setTyping] = useState<((path: string) => void) | null>(null);
-  const [path, setPath] = useState('~/');
-  const pick = async (onPick: (path: string) => void) => {
-    if (!client?.local) return setTyping(() => onPick);
-    const picked = await window.desktop.pickFolder();
-    if (picked) onPick(picked);
-  };
-  const dialog = typing && (
-    <Dialog
-      title={`Choose a folder on ${client?.name}`}
-      onClose={() => setTyping(null)}
-      onSubmit={() => {
-        typing(path.trim());
-        setTyping(null);
-      }}
-      buttons={
-        <>
-          <Button kind="second" onClick={() => setTyping(null)}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={!path.trim()}>
-            Choose
-          </Button>
-        </>
-      }
-    >
-      <Field label="Folder" help="It has to exist on that machine.">
-        <Input
-          autoFocus
-          value={path}
-          className="font-mono text-xs"
-          onChange={(e) => setPath(e.target.value)}
-        />
-      </Field>
-    </Dialog>
-  );
-  return { pick, dialog };
-}
-
 const menu = { align: 'start', side: 'bottom' } as const;
 const icon = { size: 14, strokeWidth: 1.75 };
 
 export function FolderPicker({
   chosen: { client, place, change },
-  pick,
 }: {
   chosen: Chosen;
-  pick: ReturnType<typeof useFolderDialog>['pick'];
 }) {
+  const [browsing, setBrowsing] = useState(false);
   const folders = client?.machine?.folders ?? [];
   const { folder } = place;
   const choose = (path: string | null) => change({ folder: path });
+  const online = client?.state === 'online';
   return (
-    <DropdownMenu>
-      <DropdownMenu.Trigger asChild>
-        <Pick aria-label="Folder">
-          {folder ? <Folder {...icon} /> : <FolderX {...icon} />}
-          <b>{folder ? folderName(folder) : 'No folder'}</b>
-        </Pick>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content {...menu} className="w-[360px]">
-        {folders.length > 0 && (
-          <>
-            <DropdownMenu.Label>Recent on {client?.name}</DropdownMenu.Label>
-            {folders.slice(0, 8).map((path) => (
-              <MenuItem
-                key={path}
-                icon={Folder}
-                note={shortPath(path)}
-                chosen={path === folder}
-                onSelect={() => choose(path)}
-              >
-                {folderName(path)}
-              </MenuItem>
-            ))}
-            <DropdownMenu.Separator />
-          </>
-        )}
-        <MenuItem icon={FolderOpen} onSelect={() => void pick(choose)}>
-          Choose another folder…
-        </MenuItem>
-        <MenuItem
-          icon={FolderX}
-          about="The thread gets its own empty folder"
-          chosen={!folder}
-          onSelect={() => choose(null)}
-        >
-          No folder
-        </MenuItem>
-      </DropdownMenu.Content>
-    </DropdownMenu>
+    <>
+      <DropdownMenu>
+        <DropdownMenu.Trigger asChild>
+          <Pick aria-label="Folder">
+            {folder ? <Folder {...icon} /> : <FolderX {...icon} />}
+            <b>{folder ? folderName(folder) : 'No folder'}</b>
+          </Pick>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content {...menu} className="w-[360px]">
+          {folders.length > 0 && (
+            <>
+              <DropdownMenu.Label>Recent on {client?.name}</DropdownMenu.Label>
+              {folders.slice(0, 8).map((path) => (
+                <MenuItem
+                  key={path}
+                  icon={Folder}
+                  note={shortPath(path)}
+                  chosen={path === folder}
+                  onSelect={() => choose(path)}
+                >
+                  {folderName(path)}
+                </MenuItem>
+              ))}
+              <DropdownMenu.Separator />
+            </>
+          )}
+          <MenuItem
+            icon={FolderOpen}
+            disabled={!online}
+            onSelect={() => setBrowsing(true)}
+          >
+            Choose another folder…
+          </MenuItem>
+          <MenuItem
+            icon={FolderX}
+            about="The thread gets its own empty folder"
+            chosen={!folder}
+            onSelect={() => choose(null)}
+          >
+            No folder
+          </MenuItem>
+        </DropdownMenu.Content>
+      </DropdownMenu>
+      {browsing && client && (
+        <FolderDialog
+          client={client}
+          from={folder ?? folders[0] ?? null}
+          onChoose={choose}
+          onClose={() => setBrowsing(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -205,7 +164,7 @@ export function MachinePicker({
       <DropdownMenu.Trigger asChild>
         <Pick aria-label="Machine">
           <MachineIcon client={client} />
-          <span className="truncate">{client.name}</span>
+          <b>{client.name}</b>
         </Pick>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content {...menu} className="w-[340px]">
@@ -247,51 +206,6 @@ export function MachinePicker({
             </MenuItem>
           </>
         )}
-      </DropdownMenu.Content>
-    </DropdownMenu>
-  );
-}
-
-/** `Signed in · Max plan`, or what is in the way. */
-export const agentState = ({ problem, plan }: AgentInfo) =>
-  problem ??
-  ['Signed in', plan && `${capital(plan)} plan`].filter(Boolean).join(' · ');
-
-export function AgentPicker({
-  chosen: { agents, agent, chooseAgent },
-}: {
-  chosen: Chosen;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenu.Trigger asChild>
-        <Pick aria-label="Agent" disabled={!agents.length}>
-          <Bot {...icon} />
-          {agent ? agentName(agent.kind) : 'No agent'}
-        </Pick>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content {...menu} className="w-[340px]">
-        {agents.map((each) => (
-          <MenuItem
-            key={each.kind}
-            icon={Bot}
-            about={
-              <WithCode
-                text={[
-                  agentState(each),
-                  !each.problem && mostUsed(each.windows),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              />
-            }
-            disabled={Boolean(each.problem)}
-            chosen={each === agent}
-            onSelect={() => chooseAgent(each.kind)}
-          >
-            {agentName(each.kind)}
-          </MenuItem>
-        ))}
       </DropdownMenu.Content>
     </DropdownMenu>
   );

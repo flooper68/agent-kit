@@ -57,6 +57,14 @@ export const firstLine = (text: string) =>
 export const capital = (word: string) =>
   word.charAt(0).toUpperCase() + word.slice(1);
 
+export const effortName = (effort: string | null) =>
+  !effort ? 'Default' : effort === 'xhigh' ? 'Extra high' : capital(effort);
+
+/** `Signed in · Max plan`, or what is in the way. */
+export const agentState = ({ problem, plan }: AgentInfo) =>
+  problem ??
+  ['Signed in', plan && `${capital(plan)} plan`].filter(Boolean).join(' · ');
+
 /** `48s`, `2m 14s`, `1h 5m`. */
 export function duration(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));

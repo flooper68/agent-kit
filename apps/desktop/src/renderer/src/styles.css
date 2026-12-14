@@ -404,6 +404,43 @@ input:focus-visible,
     @apply -mt-4 flex items-center gap-0.5 bg-muted px-2 pb-1.5 pt-[22px];
     border-radius: 0 0 18px 18px;
   }
+  .setup {
+    @apply flex min-w-0 flex-col items-start gap-1 rounded-xl border bg-card px-3 py-2.5 text-left;
+  }
+  .setup:hover {
+    background: hsl(var(--muted) / 0.6);
+  }
+  .setup[aria-pressed='true'] {
+    border-color: hsl(var(--foreground) / 0.45);
+  }
+  .setup-line {
+    @apply flex w-full min-w-0 items-center gap-2 text-xs text-muted-foreground;
+  }
+  .setup-line svg {
+    margin: 0 1px;
+  }
+
+  /* --- the model picker: agents, models, effort */
+  .model-picker {
+    @apply z-50 flex h-[340px] w-[520px] max-w-[calc(100vw-16px)] overflow-hidden rounded-xl bg-popover text-[13px] leading-[18px] text-popover-foreground shadow-pop;
+    max-height: var(--radix-popover-content-available-height);
+  }
+  .rail {
+    @apply flex w-11 shrink-0 flex-col items-center gap-1 border-r py-1.5;
+  }
+  .rail-button {
+    @apply inline-flex h-8 w-8 items-center justify-center rounded-lg;
+  }
+  .rail-button:hover,
+  .rail-button[aria-pressed='true'] {
+    @apply bg-accent;
+  }
+  .rail-button[data-off] {
+    opacity: 0.4;
+  }
+  .picker-head {
+    @apply flex h-10 shrink-0 items-center gap-2 border-b px-3.5;
+  }
   .chip {
     @apply rounded-md text-info-text;
     background: hsl(var(--info) / 0.1);
