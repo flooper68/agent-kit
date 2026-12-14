@@ -32,8 +32,41 @@ export const claudeAnswer = (
   },
 });
 
+/** The lines of one answer of Codex in a thread. */
+export const codexAnswer = (
+  id: string,
+  at: number,
+  { size = 1, model = 'gpt-6.1-sol', tier = 'default' } = {}
+) => {
+  const line = (type: string, payload: object) => ({
+    timestamp: new Date(at).toISOString(),
+    type,
+    payload,
+  });
+  return [
+    line('event_msg', {
+      type: 'thread_settings_applied',
+      thread_settings: { model, service_tier: tier },
+    }),
+    line('turn_context', { model }),
+    line('token_usage_record', {
+      response_id: `resp_${id}`,
+      usage: {
+        input_tokens: Math.round(500_000 * size),
+        cached_input_tokens: Math.round(450_000 * size),
+        cache_write_input_tokens: 0,
+        output_tokens: Math.round(8_000 * size),
+      },
+    }),
+  ];
+};
+export const codexThread = (id: string, lines: unknown[]) => [
+  { type: 'session_meta', payload: { id, cli_version: '0.177.4' } },
+  ...lines,
+];
+
 /** Work of some weeks, less on Saturday and Sunday. */
-export function claudeDays(h: Harness, days: number, seed = 1) {
+export function workDays(h: Harness, days: number, seed = 1) {
   const next = random(seed);
   for (let i = 0; i < days; i++) {
     const day = new Date();
@@ -62,5 +95,21 @@ export function claudeDays(h: Harness, days: number, seed = 1) {
       );
     }
     h.history('claude', `projects/work/${seed}-${i}.jsonl`, lines);
+    const turns = Array.from({ length: Math.round(answers * next()) }, (_, n) =>
+      codexAnswer(
+        `${seed}-${i}-${n}`,
+        day.getTime() + (8 + next() * 12) * 3_600_000,
+        {
+          size: 0.4 + next(),
+          model: next() < 0.6 ? 'gpt-6.3-astra' : 'gpt-6.1-sol',
+          tier: next() < 0.2 ? 'priority' : 'default',
+        }
+      )
+    ).filter(([first]) => Date.parse(first!.timestamp) <= Date.now());
+    h.history(
+      'codex',
+      `sessions/${seed}-${i}.jsonl`,
+      codexThread(`${seed}-${i}`, turns.flat())
+    );
   }
 }

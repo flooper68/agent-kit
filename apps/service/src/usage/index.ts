@@ -24,10 +24,14 @@ export type ReadHistory = (
   tell: (progress: Progress) => void
 ) => { done: Promise<void>; stop: () => void };
 
+/** Where a program keeps its files when the owner did not choose a folder. */
 const usualHome = (kind: AgentKind) =>
-  kind === 'claude'
-    ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
-    : null;
+  ({
+    claude: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+    codex: process.env.CODEX_HOME || join(homedir(), '.codex'),
+    antigravity: null,
+    fake: null,
+  })[kind];
 
 export type Usage = ReturnType<typeof createUsage>;
 
