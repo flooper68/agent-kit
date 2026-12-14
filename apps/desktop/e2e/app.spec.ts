@@ -150,7 +150,7 @@ test('goes on after the service restarts and after the app closes', async () => 
   await expect(page.getByText('The service is not running.')).toBeVisible();
   await h.startService();
   await expect(
-    page.getByText('The service restarted during this turn.')
+    page.getByText('The service restarted while this was running.')
   ).toBeVisible({ timeout: 20_000 });
   await expect(row('wait 60000').getByLabel('Failed')).toBeVisible();
   await say('wait 2000\nfinished meanwhile');

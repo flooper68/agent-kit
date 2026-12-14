@@ -1,0 +1,53 @@
+import type { ItemContent } from '@agent-kit/protocol';
+
+// What agents read: how other threads work, and who a message is from.
+
+export const INSTRUCTIONS = `Agent Kit runs you as a thread. You can start other threads, which are separate agents with their own conversation, and exchange messages with them.
+
+- A thread you start knows nothing about your conversation. Put everything it needs into the message.
+- When a thread you started or wrote to stops working, you get a message with its last reply, every time. So after starting or messaging threads, end your turn if you have nothing else to do. Do not wait, sleep or read a thread in a loop.
+- Some threads are named agents. When a person mentions an agent by name, that is who they mean: write to it with thread_send.
+- Do not thank a thread or confirm that you got its report. Every message makes it work again. Write only when you need something from it.
+- If threads change files at the same time, give each its own folder, for example a Git worktree.`;
+
+const MAX_REPLY = 8_000;
+
+/** Keeps the start and the end of a very long reply. */
+export const shorten = (text: string, max = MAX_REPLY) =>
+  text.length <= max
+    ? text
+    : `${text.slice(0, max / 2)}\n\n[… ${text.length - max} characters left out, thread_read has them …]\n\n${text.slice(-max / 2)}`;
+
+const OUTCOME = {
+  completed: 'finished',
+  interrupted: 'was stopped',
+  failed: 'failed',
+};
+
+/** The message as the agent gets it. `hears`: the sender gets the final reply by itself. */
+export function toPrompt(
+  { from, text }: Extract<ItemContent, { kind: 'user' }>,
+  hears: boolean
+) {
+  switch (from.kind) {
+    case 'person':
+      return text;
+    case 'thread':
+      return [
+        `[Agent Kit] Message from thread "${from.title}" (${from.ref}). ${
+          hears
+            ? 'It gets your final reply by itself, so do not send it one.'
+            : 'It does not see your reply. To answer, use thread_send.'
+        }`,
+        text,
+      ].join('\n\n');
+    case 'report':
+      return [
+        `[Agent Kit] Thread "${from.title}" (${from.ref}) ${OUTCOME[from.outcome]}.`,
+        from.outcome === 'failed'
+          ? `The error: ${text}`
+          : `Its last reply:\n${text}`,
+        'Use thread_read to see more, thread_send to continue it.',
+      ].join('\n\n');
+  }
+}

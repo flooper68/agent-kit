@@ -14,12 +14,16 @@ import {
   type RequestAnswer,
   type SendMessage,
   type ServerEvent,
+  type Settings,
   type StartThread,
+  type StopThread,
   type ThreadChange,
 } from '@agent-kit/protocol';
 import type { Auth } from './auth.ts';
 import type { Db } from './db.ts';
-import { newId, UserError, type Threads } from './threads.ts';
+import { newId, UserError } from './common.ts';
+import type { Threads } from './threads.ts';
+import type { Tools } from './tools.ts';
 
 const MAX_JSON = 2_000_000;
 const MAX_FILE = 25_000_000;
@@ -31,6 +35,8 @@ export interface ApiDeps {
   threads: Threads;
   machine: () => Machine;
   refreshMachine: () => Promise<Machine>;
+  changeSettings: (change: Partial<Settings>) => Machine;
+  tools: Tools;
   log: (line: string) => void;
 }
 
@@ -96,6 +102,8 @@ export function createApi(deps: ApiDeps) {
         return url.searchParams.has('refresh')
           ? deps.refreshMachine()
           : deps.machine();
+      case 'PATCH machine':
+        return deps.changeSettings(await readJson<Partial<Settings>>(req));
       case 'GET threads':
         return { threads: threads.list(), seq: db.seq() };
       case 'POST threads':
@@ -124,7 +132,16 @@ export function createApi(deps: ApiDeps) {
           }),
         };
       case 'POST threads/:id/stop':
-        return { stopped: await threads.stop(id!, { kind: 'person' }) };
+        return {
+          stopped: await threads.stop(
+            id!,
+            { kind: 'person' },
+            (await readJson<StopThread>(req)).children
+          ),
+        };
+      case 'POST threads/:id/continue':
+        threads.continue(id!);
+        return {};
       case 'POST threads/:id/requests/:part':
         await threads.answer(id!, part!, await readJson<RequestAnswer>(req));
         return {};
@@ -172,6 +189,18 @@ export function createApi(deps: ApiDeps) {
     createReadStream(path).pipe(res);
   };
 
+  /** Where agents reach other threads. Their tokens open nothing else. */
+  const mcp = async (req: IncomingMessage, res: ServerResponse) => {
+    const threadId = auth.sessionThread(bearer(req));
+    if (!threadId) throw new UserError('A valid token is required.', 401);
+    // There is no stream to open: every answer comes with its request.
+    if (req.method !== 'POST')
+      throw new UserError('Only POST works here.', 405);
+    const answer = await deps.tools.handle(threadId, await readJson(req));
+    if (answer) sendJson(res, 200, answer);
+    else res.writeHead(202).end();
+  };
+
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     // The app's own origin differs from the service's. The token is what protects.
     res.setHeader('access-control-allow-origin', '*');
@@ -183,6 +212,7 @@ export function createApi(deps: ApiDeps) {
     if (req.method === 'OPTIONS') return void res.writeHead(204).end();
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname === '/mcp') return await mcp(req, res);
       if (!url.pathname.startsWith('/api/v1/'))
         throw new UserError('There is nothing at this address.', 404);
       if (!auth.device(bearer(req)))

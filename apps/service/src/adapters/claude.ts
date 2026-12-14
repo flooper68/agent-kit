@@ -248,6 +248,8 @@ async function open(
     allowDangerouslySkipPermissions: config.permission === 'full',
     tools: { type: 'preset', preset: 'claude_code' },
     allowedTools: config.tools ? ['mcp__agent-kit__*'] : [],
+    // Claude Code's own list of sessions on this computer. Agents confuse it with threads.
+    disallowedTools: ['ListAgents'],
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
