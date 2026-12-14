@@ -548,6 +548,7 @@ test('goes on after the service restarts and after the app closes', async () => 
   await expect(
     page.getByText('The service on this Mac is not running.')
   ).toBeVisible();
+  await expect(page.locator('nav .section')).toHaveText('ThreadsOffline');
   await message().fill('kept');
   await expect(page.getByLabel('Send')).toHaveCount(0);
   await expect(page.getByLabel('Stop', { exact: true })).toBeDisabled();
