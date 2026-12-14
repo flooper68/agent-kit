@@ -117,13 +117,14 @@ export function findProgram(name: string): string | null {
 export const runProgram = (
   path: string,
   args: string[],
-  timeout = 20_000
+  timeout = 20_000,
+  env: Record<string, string> = {}
 ): Promise<{ ok: boolean; output: string }> =>
   new Promise((resolve) =>
     execFile(
       path,
       args,
-      { env: agentEnv(), timeout, maxBuffer: 10_000_000 },
+      { env: { ...agentEnv(), ...env }, timeout, maxBuffer: 10_000_000 },
       (error, stdout, stderr) =>
         resolve({ ok: !error, output: `${stdout}${stderr}`.trim() })
     )

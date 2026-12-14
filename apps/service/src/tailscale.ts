@@ -24,10 +24,14 @@ const program = () => {
   );
 };
 
+/** Without a terminal, the program inside the Mac app would open the app. */
+const tailscale = (path: string, args: string[], timeout: number) =>
+  runProgram(path, args, timeout, { TAILSCALE_BE_CLI: '1' });
+
 const ask = async <T>(...args: string[]): Promise<T | null> => {
   const path = program();
   if (!path) return null;
-  const { ok, output } = await runProgram(path, args, 8_000);
+  const { ok, output } = await tailscale(path, args, 8_000);
   try {
     return ok ? (JSON.parse(output.slice(output.indexOf('{'))) as T) : null;
   } catch {
@@ -76,7 +80,7 @@ export async function publish(port: number) {
   if (await served(port)) return;
   const path = program();
   if (!path) return;
-  await runProgram(
+  await tailscale(
     path,
     ['serve', '--bg', `--https=${port}`, `http://127.0.0.1:${port}`],
     20_000
@@ -86,5 +90,5 @@ export async function publish(port: number) {
 export async function unpublish(port: number) {
   const path = program();
   if (path && (await served(port))?.ours)
-    await runProgram(path, ['serve', `--https=${port}`, 'off'], 20_000);
+    await tailscale(path, ['serve', `--https=${port}`, 'off'], 20_000);
 }
