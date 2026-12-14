@@ -11,6 +11,7 @@ import type {
   Thread,
 } from '@agent-kit/protocol';
 import { LEVELS, message, UserError } from './common.ts';
+import type { Events } from './events.ts';
 import { fromHome, noFolder } from './folders.ts';
 import {
   Unreachable,
@@ -168,11 +169,19 @@ export interface ToolDeps {
   machine: () => Machine;
   refOf: (id: string) => string;
   log: (line: string) => void;
+  event: Events['event'];
 }
 
 export type Tools = ReturnType<typeof createTools>;
 
-export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
+export function createTools({
+  threads,
+  peers,
+  machine,
+  refOf,
+  log,
+  event,
+}: ToolDeps) {
   const callerOf = (t: Thread): Caller => ({
     ref: refOf(t.id),
     title: t.title,
@@ -729,8 +738,10 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
         try {
           return result(await call(me, String(params.name), params.arguments));
         } catch (error) {
-          if (!(error instanceof UserError))
+          if (!(error instanceof UserError)) {
             log(`tool ${String(params.name)} failed: ${message(error)}`);
+            event('tool failed', { error });
+          }
           return result({ text: message(error) }, true);
         }
       }
@@ -777,6 +788,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
   /** Tells the sender about a message that can never arrive. */
   const lost = ({ from, to }: PeerMessage, peer: string, reason: string) => {
     log(`a message to ${peer}/${to} was dropped: ${reason}`);
+    event('message given up');
     if (from.kind !== 'thread') return;
     const sender = threads.find(idOf(from.ref));
     if (!sender) return;

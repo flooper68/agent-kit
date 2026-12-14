@@ -25,6 +25,7 @@ import { useNow, useSignal } from './hooks.ts';
 import { Log } from './Log.tsx';
 import { withMentions } from './mentions.tsx';
 import { isKind, toRows, type Row } from './messages.ts';
+import { Safe } from './Safe.tsx';
 import { describeTool, toolDetails, toolName } from './tools.ts';
 import { CopyButton, Spin, WithCode } from './ui.tsx';
 import {
@@ -568,65 +569,71 @@ const spacing = (row: Row, before: Row | undefined) => {
   return '';
 };
 
+function RowBody(props: { row: Row } & Place) {
+  const { row, client } = props;
+  switch (row.kind) {
+    case 'user':
+      return <UserMessage {...props} row={row} />;
+    case 'turn':
+      return <TurnLine row={row} />;
+    case 'text':
+      return (
+        <MarkdownRenderer
+          className="md"
+          content={row.item.content.text}
+          data-live={row.item.state === 'open' || undefined}
+        />
+      );
+    case 'thinking':
+      return <Thinking row={row} />;
+    case 'tool':
+      return <ToolLine {...props} row={row} />;
+    case 'helper':
+      return <Helper {...props} row={row} />;
+    case 'thread':
+      return <OtherThread {...props} row={row} />;
+    case 'approval':
+      return <OldApproval row={row} />;
+    case 'question':
+      return <Answered row={row} />;
+    case 'notice':
+      return <p className="notice">{noticeText(row.text, row.at)}</p>;
+    case 'model':
+      return (
+        <p className="notice">
+          Model changed to{' '}
+          {modelName(
+            client.machine?.agents.flatMap((a) => a.models) ?? [],
+            row.model
+          )}
+        </p>
+      );
+    case 'error':
+      return <Problem text={row.item.content.text} />;
+    case 'end':
+      return (
+        <div className="meta">
+          <CopyButton text={row.text} label="Copy reply" className="-ml-1" />
+          {clock(row.at)}
+        </div>
+      );
+  }
+}
+
 const RowView = memo(
-  function RowView(props: { row: Row; className: string } & Place) {
-    const { row, client, className } = props;
-    const view = () => {
-      switch (row.kind) {
-        case 'user':
-          return <UserMessage {...props} row={row} />;
-        case 'turn':
-          return <TurnLine row={row} />;
-        case 'text':
-          return (
-            <MarkdownRenderer
-              className="md"
-              content={row.item.content.text}
-              data-live={row.item.state === 'open' || undefined}
-            />
-          );
-        case 'thinking':
-          return <Thinking row={row} />;
-        case 'tool':
-          return <ToolLine {...props} row={row} />;
-        case 'helper':
-          return <Helper {...props} row={row} />;
-        case 'thread':
-          return <OtherThread {...props} row={row} />;
-        case 'approval':
-          return <OldApproval row={row} />;
-        case 'question':
-          return <Answered row={row} />;
-        case 'notice':
-          return <p className="notice">{noticeText(row.text, row.at)}</p>;
-        case 'model':
-          return (
-            <p className="notice">
-              Model changed to{' '}
-              {modelName(
-                client.machine?.agents.flatMap((a) => a.models) ?? [],
-                row.model
-              )}
-            </p>
-          );
-        case 'error':
-          return <Problem text={row.item.content.text} />;
-        case 'end':
-          return (
-            <div className="meta">
-              <CopyButton
-                text={row.text}
-                label="Copy reply"
-                className="-ml-1"
-              />
-              {clock(row.at)}
-            </div>
-          );
-      }
-    };
+  function RowView({
+    className,
+    ...props
+  }: { row: Row; className: string } & Place) {
+    const { row } = props;
     return (
       <div data-key={row.key} className={cn('flex flex-col', className)}>
-        {view()}
+        <Safe
+          of={row}
+          instead={<p className="notice">This could not be shown.</p>}
+        >
+          <RowBody {...props} />
+        </Safe>
       </div>
     );
   },

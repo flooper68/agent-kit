@@ -10,6 +10,7 @@ import { keysOf } from './keys.ts';
 import { NewThread } from './NewThread.tsx';
 import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
+import { Failed, Safe } from './Safe.tsx';
 import { Search } from './Search.tsx';
 import { Settings, type Section, type Start } from './Settings.tsx';
 import { forgetFailure } from './Service.tsx';
@@ -324,15 +325,27 @@ export function App() {
         )}
         <main className="flex min-w-0 flex-1 flex-col">
           {current ? (
-            <ThreadView
+            <Safe
               key={current.key}
-              entry={current}
-              before={before}
-              goTo={goTo}
-              toRequest={toRequest}
-              activity={activity}
-              moreThanOne={clients.length > 1}
-            />
+              instead={
+                <>
+                  <Header before={before} />
+                  <Failed
+                    title="This thread could not be shown"
+                    about="It goes on by itself. Reload tries to show it again."
+                  />
+                </>
+              }
+            >
+              <ThreadView
+                entry={current}
+                before={before}
+                goTo={goTo}
+                toRequest={toRequest}
+                activity={activity}
+                moreThanOne={clients.length > 1}
+              />
+            </Safe>
           ) : (
             <>
               <Header before={before} />

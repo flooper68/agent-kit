@@ -41,6 +41,7 @@ import {
   readStop,
 } from './check.ts';
 import { newId, UserError } from './common.ts';
+import type { Events } from './events.ts';
 import { listFolders, makeFolder } from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
 import type { Programs } from './programs.ts';
@@ -74,6 +75,7 @@ export interface ApiDeps {
   peers: Peers;
   peerInfo: () => PeerInfo;
   log: (line: string) => void;
+  event: Events['event'];
   goneMs?: number;
 }
 
@@ -416,6 +418,12 @@ export function createApi(deps: ApiDeps) {
     else res.writeHead(202).end();
   };
 
+  /** Somebody whose access was taken away, or who never had any. */
+  const refused = (token: string | null) => {
+    if (token) deps.event('access refused');
+    return new UserError('A valid token is required.', 401);
+  };
+
   const handle = async (
     req: IncomingMessage,
     res: ServerResponse,
@@ -442,17 +450,19 @@ export function createApi(deps: ApiDeps) {
       if (local && path === 'token') result = { token: auth.localToken };
       else if (path === 'pair' && req.method === 'POST')
         result = await pair(req);
-      else if (!device) throw new UserError('A valid token is required.', 401);
+      else if (!device) throw refused(bearer(req));
       else if (device.kind === 'machine')
         result = await peerRoute(req, path, device);
       else result = await route(req, res, url, device, local);
       if (!res.headersSent) sendJson(res, 200, result);
     } catch (error) {
       const known = error instanceof UserError;
-      if (!known)
+      if (!known) {
         deps.log(
           `request failed: ${error instanceof Error ? error.stack : error}`
         );
+        deps.event('request failed', { error });
+      }
       if (res.headersSent) return void res.destroy();
       sendJson(res, known ? error.status : 500, {
         error: known
@@ -481,6 +491,7 @@ export function createApi(deps: ApiDeps) {
       )?.[1] ??
       null;
     const device = auth.device(token);
+    if (!device) refused(token);
     if (url.pathname !== '/api/v1/events' || device?.kind !== 'app') {
       socket.end(
         `HTTP/1.1 ${device ? '404 Not Found' : '401 Unauthorized'}\r\nconnection: close\r\n\r\n`
@@ -528,6 +539,7 @@ export function createApi(deps: ApiDeps) {
       events.sort((a, b) => a.seq - b.seq).forEach(send);
     }
     clients.set(client, deviceId);
+    deps.event('app connected');
     let alive = true;
     client.on('pong', () => (alive = true));
     client.on('error', () => client.terminate());

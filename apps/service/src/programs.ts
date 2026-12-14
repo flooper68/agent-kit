@@ -6,6 +6,7 @@ import type { AgentKind, Program, ProgramJob } from '@agent-kit/protocol';
 import { startGuarded } from './adapters/guard.ts';
 import type { Setup } from './adapters/types.ts';
 import { UserError } from './common.ts';
+import type { Events } from './events.ts';
 import { findProgram } from './system.ts';
 
 // Installing and updating the agents' programs. Only from where their makers
@@ -135,6 +136,7 @@ interface Deps {
   onChange: () => void;
   keepMs?: number;
   log: (line: string) => void;
+  event: Events['event'];
 }
 
 export function createPrograms(deps: Deps) {
@@ -228,13 +230,16 @@ export function createPrograms(deps: Deps) {
       if (!ok) {
         failed.set(kind, reasonOf(output));
         deps.log(`${job.kind} of ${kind} failed: ${output.trim().slice(-600)}`);
+        deps.event(`${job.kind} failed`, { agent: kind, code: 'error' });
       }
       const now = deps.version(kind);
       if (
         ok &&
         (job.kind === 'install' ? !now : now === before && job.version !== now)
-      )
+      ) {
         failed.set(kind, 'same');
+        deps.event(`${job.kind} failed`, { agent: kind, code: 'same version' });
+      }
       if (ok && now) deps.log(`${job.kind} of ${kind}: ${now}`);
     }
     if (jobs.get(kind) === job) jobs.delete(kind);

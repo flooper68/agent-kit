@@ -12,6 +12,7 @@ import { createApi } from './api.ts';
 import { createAuth } from './auth.ts';
 import { nameMachine, UserError } from './common.ts';
 import { openDb } from './db.ts';
+import { createEvents } from './events.ts';
 import { createPeers } from './peers.ts';
 import { createPrograms, type Source } from './programs.ts';
 import { createProviders } from './providers.ts';
@@ -68,7 +69,9 @@ export type Service = Awaited<ReturnType<typeof startService>>;
 
 export async function startService(options: ServiceOptions) {
   const { home, adapters, machineName } = options;
-  const log = options.log ?? (() => {});
+  // One way into the log, so that no secret of the providers gets there.
+  let hide = (line: string) => line;
+  const log = (line: string) => options.log?.(hide(line));
   mkdirSync(home, { recursive: true, mode: 0o700 });
   chmodSync(home, 0o700);
   for (const folder of ['attachments', 'folders'])
@@ -79,6 +82,8 @@ export async function startService(options: ServiceOptions) {
   // Up to protocol 2 the app read its token here.
   rmSync(join(home, 'device-token'), { force: true });
 
+  const events = createEvents(db, log);
+  const { event } = events;
   const providers = createProviders({
     db,
     home,
@@ -92,6 +97,7 @@ export async function startService(options: ServiceOptions) {
       changed();
     },
   });
+  hide = (line) => providers.hide(line);
 
   /** What the programs said, before the owner's settings. */
   const found = new Map<AgentKind, AgentInfo>();
@@ -188,6 +194,8 @@ export async function startService(options: ServiceOptions) {
           const info = providers.hide(await probe(setup(kind)));
           if (asked.get(kind) !== turn) return;
           const { problem } = info;
+          if (found.get(kind)?.signedIn && info.installed && !info.signedIn)
+            event('signed out', { agent: kind });
           found.set(kind, {
             ...info,
             problem: problem && nameMachine(problem, machineName),
@@ -225,6 +233,7 @@ export async function startService(options: ServiceOptions) {
     onChange: changed,
     onLost: (lost, peer, reason) => tools.lost(lost, peer, reason),
     log,
+    event,
     retryMs: options.retryMs,
   });
 
@@ -236,8 +245,9 @@ export async function startService(options: ServiceOptions) {
     machine: machineName,
     refOf,
     adapters,
-    log: (line) => log(providers.hide(line)),
-    publish: (event) => api.publish(event),
+    log,
+    publish: (change) => api.publish(change),
+    event,
     onWorking: (count) => {
       options.onWorking?.(count);
       programs.check();
@@ -265,7 +275,7 @@ export async function startService(options: ServiceOptions) {
     }),
     revokeTools: (id) => auth.revokeSession(id),
   });
-  const tools = createTools({ threads, peers, machine, refOf, log });
+  const tools = createTools({ threads, peers, machine, refOf, log, event });
   const usage = createUsage({
     home,
     kinds: adapters.map((a) => a.kind),
@@ -300,7 +310,8 @@ export async function startService(options: ServiceOptions) {
     keepMs: options.keepMs,
     onInstalled: startAgain,
     onChange: () => changed(),
-    log: (line) => log(providers.hide(line)),
+    log,
+    event,
   });
   const meter = options.meter ?? createMeter();
   const short = watchShort({
@@ -332,9 +343,11 @@ export async function startService(options: ServiceOptions) {
     peers,
     peerInfo,
     log,
+    event,
     goneMs: options.goneMs,
   });
 
+  events.start();
   threads.recover();
   port = await api.listen(options.port, socketFile(home));
   await threads.afterRestart();
@@ -342,7 +355,7 @@ export async function startService(options: ServiceOptions) {
   const probe = () =>
     refreshMachine()
       .then(() => void peers.refresh())
-      .catch((error) => log(providers.hide(`probe failed: ${error}`)));
+      .catch((error) => log(`probe failed: ${error}`));
   const firstProbe = probe();
   const timer = setInterval(probe, PROBE_MS);
 
@@ -353,7 +366,9 @@ export async function startService(options: ServiceOptions) {
     peers,
     db,
     ready: firstProbe,
+    events: events.list,
     close: async () => {
+      events.stop();
       clearInterval(timer);
       peers.close();
       usage.close();
