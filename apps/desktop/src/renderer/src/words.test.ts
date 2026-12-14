@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
-import { inDraft, toSent } from './mentions.tsx';
+import { inDraft, mentionTitle, moved, toSent } from './mentions.tsx';
 import { describeTool, requestTitle, toolDetails } from './tools.ts';
 import {
   checkedText,
@@ -85,19 +85,43 @@ describe('tool calls', () => {
 });
 
 describe('mentions', () => {
+  const text = 'ask @Reviewer and @Re';
   const mentions = [
-    { title: 'Re', ref: 'mac/t_1' },
-    { title: 'Reviewer', ref: 'mac/t_2' },
+    { title: 'Re', ref: 'mac/t_1', at: 18 },
+    { title: 'Reviewer', ref: 'mac/t_2', at: 4 },
   ];
-  it('finds them in a draft, the longest title first', () => {
+  it('finds them in a draft at their places', () => {
     expect(
-      inDraft('ask @Reviewer now', mentions).filter((p) => p.mention)
-    ).toEqual([{ text: '@Reviewer', mention: true }]);
+      inDraft(text, mentions).flatMap((p) => (p.mention ? p.text : []))
+    ).toEqual(['@Reviewer', '@Re']);
   });
   it('adds the reference when it is sent', () => {
-    expect(toSent('ask @Reviewer and @Re', mentions)).toBe(
+    expect(toSent(text, mentions)).toBe(
       'ask @Reviewer (mac/t_2) and @Re (mac/t_1)'
     );
+  });
+  it('keeps two with the same title apart, also while the text changes', () => {
+    const before = '@Fix @Fix';
+    const two = [
+      { title: 'Fix', ref: 'mac/t_1', at: 0 },
+      { title: 'Fix', ref: 'box/t_2', at: 5 },
+    ];
+    expect(toSent(before, two)).toBe('@Fix (mac/t_1) @Fix (box/t_2)');
+    const sent = (after: string, caret: number) =>
+      toSent(after, moved(two, before, after, caret));
+    expect(sent('so @Fix @Fix', 3)).toBe('so @Fix (mac/t_1) @Fix (box/t_2)');
+    expect(sent('@Fix or @Fix', 8)).toBe('@Fix (mac/t_1) or @Fix (box/t_2)');
+    // The first one was deleted, then the second one.
+    expect(sent('@Fix', 0)).toBe('@Fix (box/t_2)');
+    expect(sent('@Fix ', 5)).toBe('@Fix (mac/t_1) ');
+    // Changed inside, it is only text.
+    expect(sent('@Fi @Fix', 3)).toBe('@Fi @Fix (box/t_2)');
+    expect(sent('', 0)).toBe('');
+  });
+  it('can be written for every title', () => {
+    expect(mentionTitle('mail @me,\n then  stop')).toBe('mail me, then stop');
+    expect(mentionTitle('@')).toBe('thread');
+    expect(mentionTitle('x'.repeat(200))).toHaveLength(80);
   });
 });
 

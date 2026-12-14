@@ -4,37 +4,71 @@ import { useWorld } from './world.ts';
 export interface Mention {
   title: string;
   ref: string;
+  /** Where its "@" stands. Two threads may have the same title. */
+  at: number;
 }
 
 const WRITTEN = /@([^@\n]{1,80}?) \(([\w.-]+\/t_\w+)\)/g;
 
+/** A title as it can stand in a message: `WRITTEN` finds it again. */
+export const mentionTitle = (title: string) =>
+  title
+    .replace(/[@\s]+/g, ' ')
+    .trim()
+    .slice(0, 80)
+    .trim() || 'thread';
+
+const endOf = ({ at, title }: Mention) => at + title.length + 1;
+
+/**
+ * The mentions after the text was changed, each still at its own words. One
+ * that was changed itself is only text from then on. `caret` is where the
+ * change ended.
+ */
+export function moved(
+  mentions: Mention[],
+  before: string,
+  after: string,
+  caret: number
+) {
+  let tail = after.length - caret;
+  // Not typed there, such as with "undo": what is the same at the end.
+  if (!before.endsWith(after.slice(caret))) {
+    tail = 0;
+    const most = Math.min(before.length, after.length);
+    while (tail < most && before.at(-1 - tail) === after.at(-1 - tail)) tail++;
+  }
+  const most = Math.min(before.length, after.length) - tail;
+  let head = 0;
+  while (head < most && before[head] === after[head]) head++;
+  return mentions.flatMap((m) =>
+    endOf(m) <= head
+      ? m
+      : m.at >= before.length - tail
+        ? { ...m, at: m.at + after.length - before.length }
+        : []
+  );
+}
+
 /** Splits a draft into its words and its mentions. */
 export function inDraft(text: string, mentions: Mention[]) {
-  const parts: { text: string; mention: boolean }[] = [];
-  let rest = text;
-  while (rest) {
-    const next = mentions
-      .map(({ title }) => ({ at: rest.indexOf(`@${title}`), title }))
-      .filter(({ at }) => at >= 0)
-      .sort((a, b) => a.at - b.at || b.title.length - a.title.length)[0];
-    if (!next) break;
-    const end = next.at + next.title.length + 1;
-    if (next.at) parts.push({ text: rest.slice(0, next.at), mention: false });
-    parts.push({ text: rest.slice(next.at, end), mention: true });
-    rest = rest.slice(end);
+  const parts: { text: string; mention?: Mention }[] = [];
+  let done = 0;
+  for (const mention of [...mentions].sort((a, b) => a.at - b.at)) {
+    const { at, title } = mention;
+    if (at < done || !text.startsWith(`@${title}`, at)) continue;
+    if (at > done) parts.push({ text: text.slice(done, at) });
+    done = endOf(mention);
+    parts.push({ text: text.slice(at, done), mention });
   }
-  if (rest) parts.push({ text: rest, mention: false });
+  if (done < text.length) parts.push({ text: text.slice(done) });
   return parts;
 }
 
 /** The text as it is sent: agents need the reference, not only the title. */
 export const toSent = (text: string, mentions: Mention[]) =>
   inDraft(text, mentions)
-    .map((part) => {
-      const found =
-        part.mention && mentions.find((m) => `@${m.title}` === part.text);
-      return found ? `${part.text} (${found.ref})` : part.text;
-    })
+    .map(({ text, mention }) => (mention ? `${text} (${mention.ref})` : text))
     .join('');
 
 function Chip({ title, reference }: { title: string; reference: string }) {

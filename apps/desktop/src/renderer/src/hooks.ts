@@ -29,6 +29,9 @@ export function useStored<T>(key: string, initial: T) {
   return [value, store] as const;
 }
 
+/** Where an answer is kept that a person has not sent yet. */
+export const answerKey = (requestId: string) => `answer:${requestId}`;
+
 /** The time, again and again while `running`. */
 export function useNow(running: boolean, every = 1000) {
   const [now, setNow] = useState(Date.now);

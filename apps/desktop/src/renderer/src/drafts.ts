@@ -9,6 +9,8 @@ interface Written {
   text: string;
   attachments: Attachment[];
   mentions?: Mention[];
+  /** The machine that has the files: the id of its connection. */
+  from?: string;
 }
 export interface Draft extends Written {
   /** On its way. What is written meanwhile is the next message. */
@@ -40,14 +42,26 @@ export const putBack = ({ sending, ...now }: Draft): Draft =>
     : {
         text: [sending.text, now.text].filter(Boolean).join('\n'),
         attachments: [...sending.attachments, ...now.attachments],
-        mentions: [...(sending.mentions ?? []), ...(now.mentions ?? [])],
+        mentions: [
+          ...(sending.mentions ?? []),
+          ...(now.mentions ?? []).map((m) => ({
+            ...m,
+            at: m.at + (sending.text ? sending.text.length + 1 : 0),
+          })),
+        ],
+        from: now.from ?? sending.from,
       };
 
 export const draftOf = (key: string): Draft => {
   let draft = drafts.get(key);
   if (!draft) {
     // The app was closed before the message had an answer.
-    draft = putBack(readStored<Draft>(nameOf(key), EMPTY));
+    const stored = putBack(readStored<Draft>(nameOf(key), EMPTY));
+    // An older app did not keep their places.
+    const mentions = stored.mentions
+      ?.map((m) => ({ ...m, at: m.at ?? stored.text.indexOf(`@${m.title}`) }))
+      .filter((m) => m.at >= 0);
+    draft = { ...stored, mentions };
     drafts.set(key, draft);
   }
   return draft;
