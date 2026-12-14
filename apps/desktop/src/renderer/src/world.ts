@@ -55,6 +55,19 @@ export function toTree(all: Entry[], order = byActivity): Node[] {
   });
 }
 
+/** The threads that each thread started, without the archived ones. */
+export function startedBy(all: Entry[]) {
+  const started = new Map<string, Entry[]>();
+  for (const entry of all) {
+    const { client, thread } = entry;
+    if (!thread.parent || thread.archived) continue;
+    const parent = findEntry(all, thread.parent, client);
+    if (!parent || parent === entry) continue;
+    started.set(parent.key, [...(started.get(parent.key) ?? []), entry]);
+  }
+  return started;
+}
+
 export const descendants = (node: Node): Entry[] =>
   node.children.flatMap((child) => [child.entry, ...descendants(child)]);
 
