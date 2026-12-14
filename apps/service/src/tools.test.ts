@@ -175,9 +175,9 @@ it('does not wake an archived parent', async () => {
   const me = await idle();
   await tool(me.id, 'thread_start', { message: 'wait 50' });
   await call('PATCH', `threads/${me.id}`, { archived: true });
-  await settle(100);
   const [child] = await childrenOf(me.id);
-  expect(child!.status).toBe('idle');
+  await until(child!.id, 'idle');
+  await settle(50);
   expect(await reports(me.id)).toEqual([]);
 });
 

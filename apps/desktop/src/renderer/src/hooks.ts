@@ -61,3 +61,15 @@ export function useAttempt() {
     [addToast]
   );
 }
+
+const NARROW = window.matchMedia?.('(max-width: 759px)');
+
+/** The window has only room for the parts below each other. */
+export const useNarrow = () =>
+  useSyncExternalStore(
+    (listener) => {
+      NARROW.addEventListener('change', listener);
+      return () => NARROW.removeEventListener('change', listener);
+    },
+    () => NARROW.matches
+  );
