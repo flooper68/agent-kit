@@ -229,6 +229,53 @@ it('does not go on with what a person had stopped', async () => {
   expect(fake.opened).toHaveLength(0);
 });
 
+it('holds a lower permission while something runs in the background', async () => {
+  const t = await start('background 60000');
+  await until(t.id, 'idle');
+  expect(await thread(t.id)).toMatchObject({
+    permission: 'full',
+    background: true,
+  });
+  await call('PATCH', `threads/${t.id}`, { permission: 'ask' });
+  // It went on with the same session, and what runs there was not ended.
+  expect(await thread(t.id)).toMatchObject({ background: true });
+  await say(t.id, 'run touch new');
+  await until(t.id, 'needs_you');
+  expect(fake.opened).toHaveLength(1);
+});
+
+it('ends what runs in the background when the agent cannot do less', async () => {
+  fake.fixed = true;
+  const t = await start('background 60000');
+  await until(t.id, 'idle');
+  // More is no reason to end anything, and neither is the same.
+  await call('PATCH', `threads/${t.id}`, { model: 'other' });
+  await call('PATCH', `threads/${t.id}`, { permission: 'full' });
+  expect(await thread(t.id)).toMatchObject({ background: true });
+  await call('PATCH', `threads/${t.id}`, { permission: 'edits' });
+  expect(await thread(t.id)).toMatchObject({ background: false });
+  expect(lines(await items(t.id)).at(-1)).toMatch(
+    /^notice:Ended what ran in the background/
+  );
+  await call('PATCH', `threads/${t.id}`, { permission: 'ask' });
+  await say(t.id, 'run touch new');
+  await until(t.id, 'needs_you');
+  expect(fake.opened.map((o) => o.permission)).toEqual(['full', 'ask']);
+});
+
+it('starts no turn with more than the thread may, also after a turn', async () => {
+  fake.fixed = true;
+  const t = await start('background 60000\nwait 300');
+  await settle();
+  // Too late for the turn that runs, but not for the next one.
+  await call('PATCH', `threads/${t.id}`, { permission: 'ask' });
+  await until(t.id, 'idle');
+  expect(await thread(t.id)).toMatchObject({ background: true });
+  await say(t.id, 'run touch new');
+  await until(t.id, 'needs_you');
+  expect(fake.opened.map((o) => o.permission)).toEqual(['full', 'ask']);
+});
+
 it('goes on when only its background work was interrupted', async () => {
   const t = await start('background');
   await until(t.id, 'idle');

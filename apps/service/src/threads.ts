@@ -8,6 +8,7 @@ import type {
   ItemContent,
   NewSchedule,
   Outcome,
+  PermissionLevel,
   RequestAnswer,
   Sender,
   Schedule,
@@ -24,7 +25,14 @@ import type {
   SessionConfig,
   Setup,
 } from './adapters/types.ts';
-import { message, nameMachine, newId, titleFrom, UserError } from './common.ts';
+import {
+  less,
+  message,
+  nameMachine,
+  newId,
+  titleFrom,
+  UserError,
+} from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
 import { noFolder } from './folders.ts';
 import { restartText, toPrompt } from './prompts.ts';
@@ -91,6 +99,8 @@ interface Live {
   session: AgentSession | null;
   /** Model, effort or permission changed since the session was opened. */
   stale: boolean;
+  /** The most that the open session may do. A turn never starts with more than the thread may. */
+  allowed: PermissionLevel;
   lastActive: number;
   stopTimer: NodeJS.Timeout | null;
   /** Its background work ended, and no turn has begun yet. */
@@ -235,6 +245,7 @@ export function createThreads(deps: Deps) {
       stoppedBy: null,
       session: null,
       stale: false,
+      allowed: thread.permission,
       lastActive: Date.now(),
       stopTimer: null,
       quietTimer: null,
@@ -257,7 +268,32 @@ export function createThreads(deps: Deps) {
     session?.close().catch(() => {});
   };
 
+  /** Changes the open session now, as far as its agent can. */
+  const changeSession = async (
+    t: Live,
+    change: Parameters<AgentSession['update']>[0]
+  ) => {
+    const { permission } = change;
+    if (permission && less(t.allowed, permission)) t.allowed = permission;
+    if ((await t.session?.update(change)) && permission) t.allowed = permission;
+  };
+
+  /** For a session that may do more than its thread and cannot be changed. */
+  const endForLess = (t: Live) => {
+    if (t.session?.hasBackgroundWork())
+      addItem(
+        t,
+        {
+          kind: 'notice',
+          text: 'Ended what ran in the background, because it had more access than this thread has now.',
+        },
+        'done'
+      );
+    closeSession(t);
+  };
+
   const openSession = async (t: Live) => {
+    if (t.session && less(t.thread.permission, t.allowed)) endForLess(t);
     if (t.session && t.stale && !t.session.hasBackgroundWork()) closeSession(t);
     if (t.session) return t.session;
     const adapter = adapters.get(t.thread.agent);
@@ -300,6 +336,12 @@ export function createThreads(deps: Deps) {
       return t.session;
     }
     t.session = session;
+    t.allowed = permission;
+    // Changed while the agent was starting.
+    if (t.thread.permission !== permission) {
+      t.stale = true;
+      await changeSession(t, { permission: t.thread.permission });
+    }
     return session;
   };
 
@@ -927,11 +969,17 @@ export function createThreads(deps: Deps) {
     save(t, false);
     if (agentChanged && t.session) {
       t.stale = true;
-      if (t.busy)
-        await t.session.update({
-          model: input.model,
-          permission: input.permission,
-        });
+      const now = { model: input.model, permission: input.permission };
+      if (t.busy) await changeSession(t, now);
+      // What runs in the background keeps the session, so it is changed too.
+      else if (t.session.hasBackgroundWork()) {
+        await changeSession(t, now).catch(() => {});
+        if (!t.busy && less(thread.permission, t.allowed)) {
+          endForLess(t);
+          save(t);
+          tell(t, 'interrupted');
+        }
+      }
     }
     return structuredClone(thread);
   };
