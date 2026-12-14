@@ -25,7 +25,8 @@ test.afterEach(() => h.close());
 
 const panel = () => page.getByRole('complementary', { name: 'Activity' });
 const section = (name: string) => panel().getByRole('region', { name });
-const toggle = () => page.getByRole('button', { name: /activity \(⌥⌘B\)/ });
+const toggle = () =>
+  page.getByRole('button', { name: /^(Show|Hide) activity$/ });
 const title = () => page.getByRole('heading', { level: 1 });
 const message = () => page.getByLabel('Message', { exact: true });
 const resize = (width: number, height = 800) =>
@@ -163,12 +164,16 @@ test('shows the threads around this one, also on another machine', async () => {
     const rows = section('Threads').getByRole('listitem');
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toContainText('Asks');
-    await expect(rows.nth(0)).toContainText('Needs you');
+    await expect(
+      rows
+        .nth(0)
+        .getByRole('img', { name: 'Needs you: Has a question for you' })
+    ).toBeVisible();
     const middle = rows.filter({ hasText: 'Middle' });
     await expect(middle).toContainText('One of its threads needs you');
     const there = rows.filter({ hasText: 'Far' });
     await expect(there).toContainText('linux-box');
-    await expect(there).toContainText('Working');
+    await expect(there).toContainText('Works for');
 
     linux.sleep();
     await expect(there).toContainText('Offline', { timeout: 20_000 });
@@ -198,6 +203,18 @@ test('shows the threads around this one, also on another machine', async () => {
   }
 });
 
+/** The steps of the plan, each with the word of its icon. */
+const steps = () =>
+  section('Plan')
+    .getByRole('listitem')
+    .evaluateAll((rows) =>
+      rows.map((row) =>
+        [row.querySelector('[role=img]')?.ariaLabel, row.textContent]
+          .filter(Boolean)
+          .join(': ')
+      )
+    );
+
 test('shows the plan of the agent', async () => {
   const { id } = await start({
     title: 'Boss',
@@ -210,19 +227,19 @@ test('shows the plan of the agent', async () => {
   await toggle().click();
   const rows = section('Plan').getByRole('listitem');
   await expect(section('Plan')).toContainText('1 of 3');
-  await expect(rows).toHaveText([
-    'Collect, done',
-    'Read, current step',
-    'Write',
-  ]);
+  await expect
+    .poll(steps)
+    .toEqual(['Done: Collect', 'Current step: Read', 'Open: Write']);
   // A long one folds what is done.
   await expect(section('Plan')).toContainText('4 of 7');
-  await expect(rows).toHaveText(['4 done', 'E, current step', 'F', 'G']);
+  await expect
+    .poll(steps)
+    .toEqual(['4 done', 'Current step: E', 'Open: F', 'Open: G']);
   await rows.first().getByRole('button').click();
   await expect(rows).toHaveCount(8);
   // After the turn it stays while something is open.
   await expect(section('Plan')).toContainText('2 of 3', { timeout: 10_000 });
-  await expect(rows).toHaveText(['A, done', 'B, done', 'C']);
+  await expect.poll(steps).toEqual(['Done: A', 'Done: B', 'Open: C']);
   await expect(page.getByRole('log')).toContainText('Updated the plan');
   await h.call('POST', `threads/${id}/messages`, { text: 'plan 2 A, B' });
   await expect(section('Plan')).toBeHidden();
@@ -238,18 +255,17 @@ test('follows a plan that changes step by step', async () => {
   await resize(1200);
   await open('Boss');
   await toggle().click();
-  const rows = section('Plan').getByRole('listitem');
-  await expect(rows).toHaveText(['Read, done', 'Write, current step']);
+  await expect.poll(steps).toEqual(['Done: Read', 'Current step: Write']);
   // Four calls, one line.
   await expect(page.getByRole('log').getByText('Updated the plan')).toHaveCount(
     1
   );
   // The list goes on in the next turn, also in a window that just opened.
   await h.call('POST', `threads/${id}/messages`, { text: 'step Test' });
-  await expect(rows).toHaveText(['Read, done', 'Write', 'Test']);
+  await expect.poll(steps).toEqual(['Done: Read', 'Open: Write', 'Open: Test']);
   await page.reload();
   await open('Boss');
-  await expect(rows).toHaveText(['Read, done', 'Write', 'Test']);
+  await expect.poll(steps).toEqual(['Done: Read', 'Open: Write', 'Open: Test']);
 });
 
 test('shows helpers while they run and after, and opens them', async () => {
@@ -310,7 +326,7 @@ test('keeps in sight what runs in the background, and stops it', async () => {
       ).toBeHidden();
   }
   await expect(rows.first().locator('[data-row]')).toHaveAttribute(
-    'title',
+    'data-tip',
     /^sleep 60000\. Started .*, in an earlier turn$/
   );
   // A command leads nowhere, a helper to its work.
@@ -345,7 +361,7 @@ test('settles no thread that works, and asks when something runs behind', async 
   };
   const settle = await menu();
   await expect(settle).toHaveAttribute('aria-disabled', 'true');
-  await expect(settle).toHaveAttribute('title', 'Works now. Stop it first.');
+  await expect(settle).toHaveAttribute('data-tip', 'Works now. Stop it first.');
   await settle.click({ force: true });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();

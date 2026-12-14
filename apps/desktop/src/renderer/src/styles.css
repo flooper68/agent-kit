@@ -58,6 +58,18 @@ input:focus-visible,
   --part-4: 0 0% 96%;
 }
 
+@keyframes ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  55%,
+  100% {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+
 @layer components {
   /* The window has no title bar of its own; these strips move it. */
   .drag {
@@ -846,69 +858,273 @@ input:focus-visible,
     }
   }
 
-  /* --- sidebar */
+  /* --- sidebar. All its measures stand here. */
+  .side {
+    @apply text-sm leading-5;
+  }
+  .side-head {
+    @apply flex h-12 shrink-0 items-center gap-1 pr-[13px];
+  }
+  /* Also the header of a pane, while the sidebar is hidden. */
+  :is(.side-head, .beside-lights) {
+    padding-left: 14px;
+  }
+  [data-lights='true'] :is(.side-head, .beside-lights) {
+    padding-left: 80px;
+  }
+  /* Too narrow: the name wraps out of sight, then the mark. */
+  .brand {
+    @apply flex h-7 min-w-0 flex-1 flex-wrap items-center gap-[7px] overflow-hidden;
+  }
+  .brand-mark {
+    @apply my-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-foreground text-background;
+  }
+  .brand b {
+    @apply whitespace-nowrap text-sm font-semibold leading-7 tracking-[-0.01em];
+  }
+  /* Beside the head of a hidden sidebar: how many need you. */
+  .waits {
+    @apply inline-flex h-7 shrink-0 items-center gap-[7px] rounded-lg px-2 text-[13px] font-medium tabular-nums;
+  }
+  .waits:hover {
+    @apply bg-accent;
+  }
   .nav {
     @apply flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left;
   }
   .nav:hover,
-  .nav[aria-current] {
+  .nav[aria-current],
+  .icon-button[aria-current] {
     @apply bg-accent;
+  }
+  .side .nav {
+    @apply h-9 px-3;
   }
   .section {
-    @apply mt-3 flex h-7 w-full items-center gap-1.5 pl-2 pr-1 text-xs font-medium text-muted-foreground;
+    @apply mt-3 flex h-8 w-full items-center gap-1.5 pl-3 pr-2 text-[13px] font-medium leading-[18px] text-muted-foreground;
+  }
+  .side-line {
+    @apply flex h-[34px] w-full items-center gap-2 rounded-lg px-[13px] text-left text-[13px] leading-[18px];
+  }
+  .side-line:hover {
+    @apply bg-accent;
+  }
+
+  .rows li + li,
+  .kids {
+    @apply mt-0.5;
+  }
+  .kids {
+    @apply ml-3.5 border-l pl-1;
   }
   .row {
-    @apply relative flex min-h-[46px] flex-col rounded-lg px-2 py-1.5;
+    --row-back: hsl(var(--accent) / 0.6);
+    @apply relative flex min-h-[62px] flex-col gap-1 rounded-lg px-3 py-2.5;
   }
   .row[data-line] {
-    @apply min-h-[30px] pl-[5px];
+    @apply min-h-[38px] py-[9px] pl-1.5;
   }
-  .row:hover {
-    background: hsl(var(--accent) / 0.6);
+  .row:is(:hover, [data-menu]),
+  .row:has(:focus-visible) {
+    background: var(--row-back);
   }
   .row[data-selected] {
-    @apply bg-accent;
+    --row-back: hsl(var(--accent));
+    background: var(--row-back);
+  }
+  .row:has(.row-open:focus-visible) {
+    box-shadow: inset 0 0 0 2px hsl(var(--ring));
+  }
+  .row-first {
+    @apply flex h-5 items-center gap-2;
+  }
+  .row[data-line] .row-first {
+    @apply gap-1.5;
+  }
+  .row-open {
+    @apply min-w-0 flex-1 truncate text-left;
+  }
+  .row-open:focus-visible {
+    outline: none;
+  }
+  .row[data-hot] .row-open {
+    @apply font-medium;
+  }
+  .row-elsewhere {
+    @apply shrink-0 text-[13px] leading-[18px] text-muted-foreground;
+  }
+  .row-mark {
+    @apply inline-flex shrink-0 text-foreground/75;
   }
   /* Its machine cannot be used now. */
   .row[data-away] :is(.row-open, .when) {
     @apply text-muted-foreground;
   }
-  /* The whole row opens the thread; its other buttons lie above. */
-  .row-open::after {
+  .row[data-away] .row-mark {
+    @apply opacity-50;
+  }
+  .row-second {
+    @apply flex h-[18px] items-center gap-2 text-[13px] leading-[18px] text-muted-foreground;
+  }
+  /* The folder shrinks to 40 px, then it wraps out of the line and is gone,
+     and only then the machine shrinks. */
+  .row-place {
+    @apply flex h-[18px] min-w-0 flex-wrap-reverse content-end gap-x-2 overflow-hidden;
+    flex: 0 1 auto;
+  }
+  .row-folder {
+    @apply truncate;
+    flex: 1 1 40px;
+    max-width: max-content;
+  }
+  .row-folder:only-child {
+    flex: 0 1 auto;
+  }
+  .row-machine {
+    @apply inline-flex min-w-0 max-w-full items-center gap-1;
+    flex: 0 1 auto;
+  }
+  .row-fold {
+    @apply inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded text-[13px] leading-[18px] text-muted-foreground;
+  }
+  .row-fold:hover {
+    @apply text-foreground;
+  }
+  .row-fold > :not(:last-child) {
+    @apply mr-[3px];
+  }
+  .row-end {
+    @apply relative flex h-5 shrink-0 items-center;
+  }
+  /* They lie over the end of the first line, so the title never moves and the
+     second line stays free. */
+  .row-buttons {
+    @apply pointer-events-none absolute -right-[5px] -top-0.5 z-[1] flex h-6 items-center opacity-0;
+  }
+  .row:is(:hover, [data-menu]) .row-buttons,
+  .row:has(:focus-visible) .row-buttons {
+    @apply pointer-events-auto opacity-100;
+  }
+  .row-buttons::before {
     content: '';
     position: absolute;
-    inset: 0;
-    border-radius: 8px;
+    z-index: -1;
+    inset: 0 0 0 -20px;
+    background: linear-gradient(var(--row-back), var(--row-back)),
+      hsl(var(--sidebar));
+    mask-image: linear-gradient(to right, transparent, #000 16px);
   }
-  .row-open:focus-visible {
-    outline: none;
+  .row-buttons .icon-button {
+    @apply h-6 w-[26px] rounded-md;
   }
-  .row-open:focus-visible::after {
-    box-shadow: inset 0 0 0 2px hsl(var(--ring));
+  .row-buttons .icon-button:is(:hover, [data-state='open']) {
+    background: hsl(var(--foreground) / 0.09);
   }
-  .kids {
-    @apply ml-3 border-l pl-1;
+  .row-buttons .icon-button[aria-disabled='true'] {
+    @apply bg-transparent text-muted-foreground;
   }
+  .row-buttons .icon-button[aria-disabled='true'] svg {
+    opacity: 0.35;
+  }
+  .row-buttons .dot {
+    @apply mr-2;
+  }
+  .row:not(:hover, [data-menu], :has(:focus-visible)) .row-buttons .dot {
+    /* Not `display`, so that its ring goes on with all the others. */
+    @apply invisible;
+  }
+  /* The field takes the whole first line, its text where the title was. */
+  .row-name {
+    @apply absolute left-[5px] right-[5px] top-2 z-[2] h-6 w-auto rounded-md text-sm leading-5;
+  }
+  .row[data-line] .row-name {
+    @apply left-[22px] top-[7px];
+  }
+  .side:not([data-slim]) .row-slim,
+  [data-slim] :is(.row-roomy, .row-elsewhere) {
+    @apply hidden;
+  }
+
   .when {
     @apply inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground;
   }
-  .when[data-state='needs_you'] {
-    @apply font-medium text-warning-text;
+  .side .when {
+    @apply text-[13px] leading-[18px];
   }
-  .when[data-state='failed'] {
-    @apply font-medium text-destructive-text;
+  .when-time {
+    @apply inline-flex items-center gap-1;
   }
-  .row[data-line] .when {
-    @apply gap-[3px];
+  /* Amber is filled and red has a hole, so that nobody has to tell the two
+     colours apart. One ring grows out of them and goes, then a pause. */
+  .dot {
+    --dot: 32 95% 40%;
+    @apply relative inline-block h-2 w-2 shrink-0 rounded-full;
+    background: hsl(var(--dot));
   }
-  /* In a narrow sidebar the title of a child needs the room of the words. */
-  [data-slim]
-    .row[data-line]
-    .when:not([data-state='idle'], [data-state='working']) {
-    @apply gap-0 text-[0px];
+  .dark .dot {
+    --dot: 38 92% 55%;
   }
-  [data-slim] .roomy {
-    @apply hidden;
+  .dot[data-kind='failed'] {
+    --dot: 0 72% 48%;
+    background: none;
+    box-shadow: inset 0 0 0 2.5px hsl(var(--dot));
+  }
+  .dark .dot[data-kind='failed'] {
+    --dot: 0 84% 66%;
+  }
+  .dot[data-kind='unread'] {
+    @apply mx-px h-1.5 w-1.5 bg-info;
+  }
+  .dot:not([data-kind='unread'])::after {
+    content: '';
+    @apply absolute inset-0 rounded-full;
+    box-shadow: 0 0 0 1px hsl(var(--dot));
+    background: hsl(var(--dot) / 0.45);
+    opacity: 0;
+    animation: ring 2.4s infinite;
+    /* cubic-bezier(0.2, 0.6, 0.35, 1) in 20 steps. Nobody sees them, and the
+       window draws 15 times a second in place of 60 or 120. */
+    animation-timing-function: linear(
+      0 0% 5%,
+      0.16 5% 10%,
+      0.3 10% 15%,
+      0.43 15% 20%,
+      0.54 20% 25%,
+      0.63 25% 30%,
+      0.71 30% 35%,
+      0.77 35% 40%,
+      0.82 40% 45%,
+      0.86 45% 50%,
+      0.89 50% 55%,
+      0.92 55% 60%,
+      0.94 60% 65%,
+      0.96 65% 70%,
+      0.97 70% 75%,
+      0.98 75% 80%,
+      0.99 80% 85%,
+      1 85% 90%,
+      1 90% 95%,
+      1 95% 100%
+    );
+    animation-delay: var(--phase, 0s);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dot:not([data-kind='unread'])::after {
+      animation: none;
+    }
+  }
+  [data-shown='false'] .dot::after,
+  [data-shown='false'] .animate-spin {
+    animation-play-state: paused;
+  }
+
+  .tip {
+    @apply pointer-events-none fixed left-0 top-0 z-[200] flex w-max max-w-[320px] gap-2 rounded-lg bg-popover px-[9px] py-[5px] text-xs text-foreground shadow-pop;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+  .tip kbd {
+    @apply shrink-0 font-sans text-muted-foreground;
   }
 
   /* --- activity: beside a conversation, or over it without the room */

@@ -42,9 +42,17 @@ export type MenuCommand =
   | 'usage'
   | 'stop'
   | 'next-thread'
+  | 'next-waiting'
   | 'previous-thread'
   | 'toggle-sidebar'
   | 'toggle-activity';
+
+export interface WindowState {
+  /** The three buttons of macOS lie over the window, at the top left. */
+  lights: boolean;
+  /** Somebody can see it. */
+  shown: boolean;
+}
 
 export interface DesktopApi {
   platform: string;
@@ -62,4 +70,6 @@ export interface DesktopApi {
   notify(notice: { key: string; title: string; body: string }): void;
   onCommand(handle: (command: MenuCommand) => void): () => void;
   onOpenThread(handle: (key: string) => void): () => void;
+  /** How the window stands: told at the start and with every change. */
+  onWindow(handle: (state: WindowState) => void): () => void;
 }

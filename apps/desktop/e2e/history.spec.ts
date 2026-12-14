@@ -57,11 +57,7 @@ const settings = () => page.getByRole('dialog', { name: 'Settings' });
 const radio = (name: string) =>
   usage().getByRole('radio', { name, exact: true });
 const total = (tokens: string) =>
-  expect(
-    usage()
-      .getByTitle(/ tokens$/)
-      .first()
-  ).toHaveText(tokens);
+  expect(usage().locator('[data-tip$=" tokens"]').first()).toHaveText(tokens);
 const open = () =>
   page.getByRole('button', { name: 'Usage', exact: true }).click();
 const close = () =>

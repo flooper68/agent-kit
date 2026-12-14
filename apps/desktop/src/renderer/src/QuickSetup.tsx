@@ -86,7 +86,7 @@ export function QuickSetup({
               type="button"
               className="setup"
               aria-pressed={on}
-              title={folder ? shortPath(folder) : undefined}
+              data-tip={folder ? shortPath(folder) : undefined}
               onClick={() => onChoose(place)}
             >
               <span className="flex w-full items-center gap-2">

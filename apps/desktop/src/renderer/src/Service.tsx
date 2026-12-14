@@ -109,7 +109,7 @@ export function NotInstalled({
                 <li
                   key={i}
                   className="flex items-center gap-1.5"
-                  title={narrow ? `${title} ${text}` : undefined}
+                  data-tip={narrow ? `${title} ${text}` : undefined}
                 >
                   <span className={`shrink-0 ${tone}`}>
                     {Icon ? (

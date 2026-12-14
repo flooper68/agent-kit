@@ -39,13 +39,22 @@ export const WithCode = ({ text }: { text: string }) => (
 
 export const IconButton = forwardRef<
   HTMLButtonElement,
-  ButtonProps & { icon: LucideIcon; label: string; size?: number }
->(({ icon: Icon, label, size = 16, className, ...props }, ref) => (
+  ButtonProps & {
+    icon: LucideIcon;
+    label: string;
+    /** What the tooltip says, when that is not the whole name. */
+    tip?: string;
+    /** The keys that do the same. */
+    keys?: string;
+    size?: number;
+  }
+>(({ icon: Icon, label, tip, keys, size = 16, className, ...props }, ref) => (
   <button
     ref={ref}
     type="button"
     aria-label={label}
-    title={label}
+    data-tip={tip ?? label}
+    data-tip-keys={keys}
     className={cn('icon-button', className)}
     {...props}
   >
@@ -144,7 +153,8 @@ export function MenuItem({
     <DropdownMenu.Item
       disabled={disabled}
       aria-disabled={Boolean(disabled || why)}
-      title={why}
+      data-tip={why}
+      aria-description={why}
       // Without a click there is no choice, and the menu stays.
       onClickCapture={(e) => why && e.preventDefault()}
       onSelect={onSelect}
@@ -296,7 +306,7 @@ export const Segments = ({
           role="radio"
           aria-checked={key === value}
           aria-label={name}
-          title={name}
+          data-tip={name}
           tabIndex={key === value ? 0 : -1}
           onClick={() => onChange(key)}
         >

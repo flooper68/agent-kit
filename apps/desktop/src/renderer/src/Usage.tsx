@@ -142,7 +142,7 @@ export function Usage({
             type="button"
             className="icon-button"
             aria-label={word}
-            title={
+            data-tip={
               view !== 'limits' && !busy && at
                 ? `${word}. Last read ${at}`
                 : word

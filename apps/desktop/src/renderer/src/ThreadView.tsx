@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { AgentKind, Command, SendMessage } from '@agent-kit/protocol';
+import { cn } from '@agent-kit/ui';
 import {
   ArrowLeft,
   CirclePause,
@@ -47,7 +48,10 @@ export const Header = ({
   children?: ReactNode;
 }) => (
   <header
-    className={`drag col-start-1 row-start-1 flex h-12 shrink-0 items-center gap-2 pr-3 ${before ? (window.desktop.platform === 'darwin' ? 'pl-[88px]' : 'pl-3') : 'pl-5'}`}
+    className={cn(
+      'drag col-start-1 row-start-1 flex h-12 shrink-0 items-center gap-2 pr-3',
+      before ? 'beside-lights' : 'pl-5'
+    )}
   >
     {before}
     {children}
@@ -113,6 +117,7 @@ export function ThreadView({
   entry,
   before,
   goTo,
+  toRequest,
   activity,
   moreThanOne,
 }: {
@@ -120,6 +125,8 @@ export function ThreadView({
   before: ReactNode;
   /** The message to begin at, instead of the end. */
   goTo?: string;
+  /** Another number puts the focus on the request that waits. */
+  toRequest: number;
   activity: ActivityState;
   /** With several machines the header names this one. */
   moreThanOne: boolean;
@@ -187,6 +194,24 @@ export function ThreadView({
     );
     return () => clearTimeout(timer);
   }, [requestId]);
+  /** Somebody came for the request, which may still be on its way. */
+  const comes = useRef(false);
+  useEffect(() => {
+    if (!toRequest) return;
+    comes.current = true;
+    const stays = () => (comes.current = false);
+    window.addEventListener('keydown', stays);
+    window.addEventListener('pointerdown', stays);
+    return () => {
+      window.removeEventListener('keydown', stays);
+      window.removeEventListener('pointerdown', stays);
+    };
+  }, [toRequest]);
+  useEffect(() => {
+    if (!comes.current || !requestId) return;
+    comes.current = false;
+    document.querySelector<HTMLElement>('.request')?.focus();
+  }, [toRequest, requestId]);
   const turn = list.findLast((i) => isKind(i, 'turn'));
   const stopped =
     isKind(turn, 'turn') && turn.content.outcome === 'interrupted';
@@ -294,9 +319,10 @@ export function ThreadView({
         <div className={helperItem ? 'hidden' : 'contents'}>
           <Header before={before}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              {/* Too narrow: the folder gets shorter first, then the title. */}
               <span
-                className="shrink-0 text-muted-foreground"
-                title={thread.folder}
+                className="min-w-10 shrink-[999] truncate text-muted-foreground"
+                data-tip={thread.folder}
               >
                 {threadFolder(thread)}
               </span>
@@ -310,7 +336,8 @@ export function ThreadView({
               ) : (
                 <h1
                   className="truncate font-medium"
-                  title={thread.title}
+                  data-tip={thread.title}
+                  data-tip-cut
                   onDoubleClick={(e) => {
                     if (online && onName(e)) setRenaming(true);
                   }}
@@ -333,12 +360,14 @@ export function ThreadView({
             {schedules[0] && !column && (
               <button
                 type="button"
-                title="Scheduled messages"
+                data-tip="Scheduled messages"
                 className="pick h-6 shrink-0 text-xs"
                 onClick={() => setScheduling(true)}
               >
                 <Clock size={13} strokeWidth={1.75} />
-                {capital(dayAndTime(schedules[0].next))}
+                <span className="max-[800px]:sr-only">
+                  {capital(dayAndTime(schedules[0].next))}
+                </span>
               </button>
             )}
             {!column && (

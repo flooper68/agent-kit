@@ -169,7 +169,7 @@ export function NewThread({
             <button
               type="button"
               aria-label={short}
-              title={`${short}. Opens Overview`}
+              data-tip={`${short}. Opens Overview`}
               className="ml-auto rounded px-2 hover:underline"
               onClick={openOverview}
             >

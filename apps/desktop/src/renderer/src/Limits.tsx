@@ -41,7 +41,7 @@ function Row({
   const { even, warning } = paceOf(window, now);
   return (
     <div className="limit">
-      <span className="truncate" title={name}>
+      <span className="truncate" data-tip={name} data-tip-cut>
         {name}
       </span>
       <span
@@ -58,7 +58,7 @@ function Row({
         {even !== null && !full && (
           <u
             style={{ left: `${even}%` }}
-            title={`Even use would be ${Math.round(even)}% now`}
+            data-tip={`Even use would be ${Math.round(even)}% now`}
           />
         )}
       </span>
@@ -69,7 +69,7 @@ function Row({
       </span>
       <span
         className="truncate text-right tabular-nums text-muted-foreground"
-        title={resetsAt ? capital(dayAndTime(resetsAt, now)) : undefined}
+        data-tip={resetsAt ? capital(dayAndTime(resetsAt, now)) : undefined}
       >
         {resetsAt &&
           `${over ? 'Was reset' : full ? 'Free' : 'Resets'} ${when(resetsAt, now)}`}
