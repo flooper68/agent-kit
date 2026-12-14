@@ -66,6 +66,30 @@ export interface ApiDeps {
   goneMs?: number;
 }
 
+/**
+ * All that the socket answers: what the command `agent-kit` needs, and the
+ * token with which the app on this computer asks for the rest. Agents can use
+ * the command too, so what decides about threads and settings is not here.
+ */
+const ON_SOCKET = new Set([
+  'GET token',
+  'GET machine',
+  'GET threads',
+  'POST outside',
+  'POST pairing',
+  'GET devices',
+  'DELETE devices/:id',
+  'POST peers',
+  'DELETE peers/:id',
+]);
+
+/** `/api/v1/threads/t_1/items` is `['threads', 't_1', 'items']`. */
+const partsOf = (url: URL) =>
+  url.pathname.slice('/api/v1/'.length).split('/').map(decodeURIComponent);
+/** The same as `GET threads/:id/items`. */
+const keyOf = (method: string, [resource, id, action, part]: string[]) =>
+  `${method} ${[resource, id && ':id', action, part && ':part'].filter(Boolean).join('/')}`;
+
 const bearer = (req: IncomingMessage) =>
   req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1] ?? null;
 
@@ -118,22 +142,10 @@ export function createApi(deps: ApiDeps) {
     device: Device,
     local: boolean
   ): Promise<unknown> => {
-    const [resource, id, action, part] = url.pathname
-      .slice('/api/v1/'.length)
-      .split('/')
-      .map(decodeURIComponent);
+    const parts = partsOf(url);
+    const [, id, , part] = parts;
     const after = Number(url.searchParams.get('after')) || 0;
-    const method = req.method ?? 'GET';
-    const key = `${method} ${[resource, id && ':id', action, part && ':part'].filter(Boolean).join('/')}`;
-    // They decide what runs on this machine. The socket is for the command
-    // `agent-kit`, which agents can use too.
-    if (resource === 'providers' && local)
-      throw new UserError('Only the app can change these settings.', 403);
-    if (resource === 'usage' && local)
-      throw new UserError('Only the app can ask what was used.', 403);
-    if (resource === 'resources' && local)
-      throw new UserError('Only the app can ask what runs here.', 403);
-    switch (key) {
+    switch (keyOf(req.method ?? 'GET', parts)) {
       case 'POST usage':
         return deps.usage.report(await readJson<AskUsage>(req));
       case 'GET resources':
@@ -392,6 +404,8 @@ export function createApi(deps: ApiDeps) {
     if (req.method === 'OPTIONS') return void res.writeHead(204).end();
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
+      if (local && !ON_SOCKET.has(keyOf(req.method ?? 'GET', partsOf(url))))
+        throw new UserError('Only the app can do this.', 403);
       if (url.pathname === '/mcp') return await mcp(req, res);
       if (!url.pathname.startsWith('/api/v1/'))
         throw new UserError('There is nothing at this address.', 404);
