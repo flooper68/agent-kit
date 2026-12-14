@@ -8,6 +8,8 @@ let mac: Harness;
 let linux: Harness;
 let page: Page;
 
+const GB = 1024 ** 3;
+
 test.beforeEach(async () => {
   [mac, linux] = [
     new Harness('studio-mac', 'all'),
@@ -98,6 +100,73 @@ test('shows what still runs after the turn has ended', async () => {
   await expect(log).toContainText('Test run finished');
 });
 
+test('has a row for a thread that failed and that nobody will wake', async () => {
+  await start(mac, 'Fix the parser', 'wait 60000');
+  const flaky = await start(mac, 'Check the types', 'fail No such file.');
+  await start(mac, 'Plan the release', 'run make build');
+  const list = await start(mac, 'Review the list', 'fail Broken.', {
+    agent: 'codex',
+  });
+  await start(mac, 'Tidy the script', 'wait 60000', { agent: 'codex' });
+  mac.measured({
+    memory: { used: 12 * GB, total: 36 * GB },
+    threads: { [flaky.id]: { processor: 0, memory: 0.5 * GB } },
+    codex: { processor: 11, memory: 1.8 * GB },
+  });
+  await open();
+  await expect(overview()).toContainText('2 threads work, 3 need you.');
+  const studio = card('studio-mac');
+  await expect(studio).toContainText('2 threads work, 3 need you');
+  const row = (name: string) =>
+    studio.getByRole('listitem').filter({ hasText: name });
+  await expect(studio.getByRole('listitem').first()).toContainText(
+    'Plan the release'
+  );
+  await expect(row('Check the types')).toContainText(/Failed \d+s/);
+  await expect(row('Review the list')).toContainText(/Failed \d+s/);
+  for (const name of ['Check the types', 'Review the list'])
+    await expect(row(name).getByRole('button', { name: /^Stop/ })).toHaveCount(
+      0
+    );
+  await expect(row('Check the types')).toContainText('510 MB');
+  await expect(studio).not.toContainText('idle thread');
+
+  // It is an ordinary thread again when it works again.
+  await mac.call('POST', `threads/${list.id}/messages`, { text: 'one' });
+  await expect(row('Review the list')).toHaveCount(0);
+  await expect(studio).toContainText('2 threads work, 2 need you');
+});
+
+test('says that a child failed or was stopped, and what still runs', async () => {
+  const child = (title: string, message: string) =>
+    `call thread_start ${JSON.stringify({ title, message })}`;
+  const behind = 'background 600000 Started.';
+  await start(
+    mac,
+    'Boss',
+    [
+      child('Check the upgrade', behind),
+      child('Check the types', `${behind}\nfail No such file.`),
+      child('Check the links', `${behind}\nBoth run.\nwait 60000`),
+    ].join('\n'),
+    { permission: 'full' }
+  );
+  const log = page.getByRole('log');
+  await page
+    .getByRole('button', { name: 'Check the links', exact: true })
+    .click();
+  await expect(log.getByText('Both run.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(log).toContainText('Stopped after');
+  await page.getByRole('button', { name: 'Boss', exact: true }).click();
+  for (const line of [
+    'Check the upgrade still runs something in the background',
+    'Check the types failed, something still runs in the background',
+    'Check the links was stopped, something still runs in the background',
+  ])
+    await expect(log).toContainText(line);
+});
+
 test('stops a turn after one question', async () => {
   await start(mac, 'Fix the parser', 'wait 60000');
   await open();
@@ -176,8 +245,6 @@ test('says what it cannot know', async () => {
     .click();
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
 });
-
-const GB = 1024 ** 3;
 
 test('shows the numbers of each machine, and who has most room', async () => {
   mac.measured({

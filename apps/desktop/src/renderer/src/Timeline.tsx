@@ -350,6 +350,47 @@ const BACKGROUND = {
   tone: '',
 };
 
+/** What a restart did, for the person. The agent was told more. */
+function Restarted({
+  own,
+  told,
+  at,
+}: {
+  own: boolean;
+  told: string;
+  at: number;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="card mt-3 rounded-xl px-3.5 py-2.5">
+      <div className="meta mb-1">
+        <RotateCw size={13} strokeWidth={1.75} />
+        After a restart of the service
+        <span className="ml-auto">{clock(at)}</span>
+      </div>
+      <p>
+        {own
+          ? 'The restart interrupted this thread. The agent checks first what is done, and then goes on.'
+          : 'The restart interrupted threads that this one had started. The agent decides which go on.'}
+      </p>
+      <button
+        type="button"
+        className="meta mt-1.5 hover:text-foreground"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Fold open={open} />
+        What the agent was told
+      </button>
+      {open && (
+        <div className="mt-1.5 text-muted-foreground">
+          <MarkdownRenderer className="md" content={told} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function UserMessage({
   row: { item },
   client,
@@ -360,37 +401,34 @@ function UserMessage({
   const onOpen = entry && (() => open(entry.key));
 
   if (from.kind === 'report') {
-    const { word, Icon, tone } = from.background
-      ? BACKGROUND
-      : OUTCOMES[from.outcome];
+    const { word, Icon, tone } =
+      from.background && from.outcome === 'completed'
+        ? BACKGROUND
+        : OUTCOMES[from.outcome];
+    const still =
+      from.background && from.outcome !== 'completed'
+        ? ', something still runs in the background'
+        : '';
     return (
       <Event
         icon={<Icon {...quiet} className={tone || quiet.className} />}
-        title={`${from.title} ${word}`}
+        title={`${from.title} ${word}${still}`}
         about={firstLine(text)}
         note={clock(item.createdAt)}
         onOpen={onOpen}
       />
     );
   }
-  if (
-    from.kind === 'schedule' ||
-    from.kind === 'restart' ||
-    from.kind === 'outside'
-  ) {
-    const Icon = {
-      schedule: Clock,
-      restart: RotateCw,
-      outside: SquareTerminal,
-    }[from.kind];
+  if (from.kind === 'restart')
+    return <Restarted own={from.own} told={text} at={item.createdAt} />;
+  if (from.kind === 'schedule' || from.kind === 'outside') {
+    const Icon = { schedule: Clock, outside: SquareTerminal }[from.kind];
     return (
       <div className="card mt-3 rounded-xl px-3.5 py-2.5">
         <div className="meta mb-1">
           <Icon size={13} strokeWidth={1.75} />
           {from.kind === 'schedule' ? (
             'Scheduled message'
-          ) : from.kind === 'restart' ? (
-            'After a restart of the service'
           ) : (
             <>
               From

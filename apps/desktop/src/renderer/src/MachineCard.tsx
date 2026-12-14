@@ -3,6 +3,7 @@ import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   ChevronDown,
   ChevronRight,
+  CircleAlert,
   CircleHelp,
   CircleStop,
   Clock,
@@ -121,11 +122,15 @@ function Scarce({
   );
 }
 
-/** A thread in a turn. Stop asks first: the thread is not in sight here. */
+/**
+ * A thread in a turn, or one that waits for a person. Stop asks first: the
+ * thread is not in sight here.
+ */
 function Working({
   entry,
   use,
   hot,
+  failed,
   child,
   now,
   onOpen,
@@ -134,6 +139,8 @@ function Working({
   use: Use | undefined;
   /** It uses the most of a memory that is short. */
   hot: boolean;
+  /** It goes on only when a person does something. */
+  failed: boolean;
   /** Below the line of Codex, which has the mark and the numbers. */
   child: boolean;
   now: number;
@@ -185,8 +192,8 @@ function Working({
     />
   );
   const needs = status === 'needs_you';
-  const behind = startedAt === null;
-  const time = brief(now - (needs || behind ? updatedAt : startedAt));
+  const ended = startedAt === null;
+  const time = brief(now - (needs || ended ? updatedAt : startedAt));
   return (
     <li className="ov-row" data-open data-child={child || undefined}>
       {!child && <Agent entry={entry} size={15} />}
@@ -208,7 +215,12 @@ function Working({
           <CircleHelp size={13} strokeWidth={2} />
           Needs you {time}
         </span>
-      ) : behind ? (
+      ) : failed ? (
+        <span className="flex items-center gap-1 whitespace-nowrap text-xs font-medium text-destructive-text">
+          <CircleAlert size={13} strokeWidth={2} />
+          Failed {time}
+        </span>
+      ) : ended ? (
         <span
           title="Its turn ended, but it still runs something in the background"
           className="flex items-center gap-1 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
@@ -226,7 +238,7 @@ function Working({
         </span>
       )}
       <Numbers use={use} hot={hot} />
-      {state === 'stopping' || behind ? (
+      {state === 'stopping' || ended ? (
         <span />
       ) : busy ? (
         <DropdownMenu>
@@ -317,6 +329,7 @@ function awayText({ state, lastSeen }: Client, now: number) {
 export function MachineCard({
   client,
   entries,
+  waiting,
   known,
   old,
   room,
@@ -327,6 +340,8 @@ export function MachineCard({
 }: {
   client: Client;
   entries: Entry[];
+  /** The threads, of all machines, that go on only with the person. */
+  waiting: Set<string>;
   known: Known | undefined;
   /** Its service does not know what runs there. */
   old: boolean;
@@ -340,16 +355,21 @@ export function MachineCard({
   const [whole, setWhole] = useState(false);
   const { name, state } = client;
   const online = state === 'online';
+  const failed = (e: Entry) =>
+    e.thread.status === 'failed' && waiting.has(e.key);
+  /** Who needs a person, then who failed, the longest turn, and the rest. */
+  const place = (e: Entry) =>
+    e.thread.status === 'needs_you'
+      ? 0
+      : failed(e)
+        ? 1
+        : e.thread.startedAt !== null
+          ? 2
+          : 3;
+  const since = ({ thread }: Entry) => thread.startedAt ?? thread.updatedAt;
   const work = entries
-    .filter(works)
-    .sort(
-      (a, b) =>
-        Number(b.thread.status === 'needs_you') -
-          Number(a.thread.status === 'needs_you') ||
-        Number(b.thread.startedAt !== null) -
-          Number(a.thread.startedAt !== null) ||
-        a.thread.startedAt! - b.thread.startedAt!
-    );
+    .filter((e) => works(e) || waiting.has(e.key))
+    .sort((a, b) => place(a) - place(b) || since(a) - since(b));
   const header = (about: ReactNode) => (
     <header>
       <span className="text-muted-foreground">
@@ -395,19 +415,23 @@ export function MachineCard({
   const { battery, inWindows } = report ?? {};
   const resting = (report?.idle ?? [])
     .flatMap((id) => entries.find((e) => e.thread.id === id) ?? [])
-    .filter((e) => !works(e));
+    .filter((e) => !work.includes(e));
+  /** One that failed may have no program any more, and so no numbers. */
+  const holds = (e: Entry) =>
+    works(e) || Boolean(report?.idle.includes(e.thread.id));
   const parts =
     report &&
     partsOf(
       report,
-      [...work, ...resting].map((e) => ({
+      [...work.filter(holds), ...resting].map((e) => ({
         id: e.thread.id,
         agent: e.thread.agent,
-        works: works(e),
+        works: work.includes(e),
       }))
     );
   const codex = parts?.codex;
-  const numbersOf = ({ thread }: Entry) => parts?.numbersOf(thread);
+  const numbersOf = (e: Entry) =>
+    holds(e) ? parts?.numbersOf(e.thread) : undefined;
   const memory = (entry: Entry) => numbersOf(entry)?.memory ?? 0;
   const idle = resting
     .filter((e) => !parts || parts.idle.includes(e.thread.id))
@@ -434,7 +458,8 @@ export function MachineCard({
   const blocks: Entry[][] = [];
   let together: Entry[] | null = null;
   for (const entry of work)
-    if (!codex || entry.thread.agent !== 'codex') blocks.push([entry]);
+    if (!codex || entry.thread.agent !== 'codex' || !holds(entry))
+      blocks.push([entry]);
     else if (together) together.push(entry);
     else blocks.push((together = [entry]));
   const shown: Entry[][] = [];
@@ -485,10 +510,7 @@ export function MachineCard({
           <div className="ov-row" data-head>
             <span />
             <p>
-              {doing(
-                work,
-                work.filter((e) => e.thread.status === 'needs_you').length
-              ).join(', ')}
+              {doing(work, work.filter((e) => place(e) < 2).length).join(', ')}
             </p>
             {parts && (
               <>
@@ -506,6 +528,7 @@ export function MachineCard({
                   entry={entry}
                   use={numbersOf(entry)}
                   hot={entry.key === most?.key}
+                  failed={failed(entry)}
                   child={block === together}
                   now={now}
                   onOpen={onOpen}
