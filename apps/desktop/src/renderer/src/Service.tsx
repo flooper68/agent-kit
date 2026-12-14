@@ -1,26 +1,142 @@
-import { useState } from 'react';
-import { useToast } from '@agent-kit/ui';
-import { Download, Unplug, WifiOff } from 'lucide-react';
-import type { Client } from './client.ts';
-import { Banner, Button, Spin } from './ui.tsx';
+import type { ReactNode } from 'react';
+import type { Running } from '@agent-kit/protocol';
+import {
+  CircleHelp,
+  Download,
+  SquareTerminal,
+  Unplug,
+  WifiOff,
+  type LucideIcon,
+} from 'lucide-react';
+import type { Installed } from '../../shared.ts';
+import { Signal, type Client } from './client.ts';
+import { useSignal } from './hooks.ts';
+import { Banner, Button, CopyButton, Spin } from './ui.tsx';
+import { count } from './words.ts';
+
+type Failure = Extract<Installed, { ok: false }>;
+
+// There is one service on this computer, so every screen that can install it
+// shows the same try. Why it failed stays until the next one.
+const changed = new Signal();
+let busy = false;
+let failure: Failure | null = null;
+const set = (now: boolean, why: Failure | null) => {
+  [busy, failure] = [now, why];
+  changed.bump();
+};
+
+/** The service runs, so it does not matter any more what was wrong. */
+export const forgetFailure = () => failure && set(busy, null);
 
 /** Installs the service again, which also starts and updates it. */
 export function useInstall(onDone: () => void) {
-  const { addToast } = useToast();
-  const [busy, setBusy] = useState(false);
+  useSignal(changed);
   const install = async () => {
-    setBusy(true);
-    const { ok, output } = await window.desktop.installService();
-    setBusy(false);
-    if (ok) onDone();
-    else addToast({ message: output, variant: 'error', duration: 15_000 });
+    set(true, failure);
+    const result = await window.desktop.installService();
+    set(false, result.ok ? null : result);
+    if (result.ok) onDone();
   };
-  return { busy, install };
+  return { busy, failure, install };
+}
+
+/** What a program printed, to read and to copy. */
+export const Output = ({ text }: { text: string }) => (
+  <div className="w-full overflow-hidden rounded-xl border bg-code">
+    <div className="flex h-[34px] items-center pl-3 pr-1.5 text-xs text-muted-foreground">
+      <span className="flex-1">Output</span>
+      <CopyButton text={text} label="Copy the output" />
+    </div>
+    <pre className="max-h-40 select-text overflow-y-auto whitespace-pre-wrap px-3 pb-3 font-mono text-xs leading-[18px]">
+      {text}
+    </pre>
+  </div>
+);
+
+const WHY: Record<
+  Running['why'],
+  { text: string; Icon?: LucideIcon; tone?: string }
+> = {
+  works: { text: 'works' },
+  waits: {
+    text: 'waits for your answer',
+    Icon: CircleHelp,
+    tone: 'text-warning-text',
+  },
+  background: {
+    text: 'runs something in the background',
+    Icon: SquareTerminal,
+  },
+};
+/** So many threads are named. */
+const FEW = 3;
+
+/** Why the service was not installed, and the button to try it again. */
+export function NotInstalled({
+  what,
+  failure: { busy: threads, output },
+  again,
+}: {
+  /** `The service was not updated` */
+  what: string;
+  failure: Failure;
+  again?: ReactNode;
+}) {
+  const one = threads?.length === 1;
+  return (
+    <div
+      role="alert"
+      className="flex min-w-0 flex-1 flex-col items-start gap-2"
+    >
+      <p className="font-medium">
+        {what}.
+        {threads &&
+          (threads.length
+            ? ` ${count(threads.length, 'thread')} still ${one ? 'runs' : 'run'} something.`
+            : ' It is not known whether something runs.')}
+      </p>
+      {!threads && <Output text={output} />}
+      {Boolean(threads?.length) && (
+        <>
+          <ul className="flex max-w-full flex-col gap-1">
+            {threads!.slice(0, FEW).map(({ title, why }, i) => {
+              const { text, Icon, tone = 'text-muted-foreground' } = WHY[why];
+              return (
+                <li key={i} className="flex items-center gap-1.5">
+                  <span className={`shrink-0 ${tone}`}>
+                    {Icon ? (
+                      <Icon size={13} strokeWidth={2} />
+                    ) : (
+                      <Spin size={13} />
+                    )}
+                  </span>
+                  <span className="truncate">{title}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    · {text}
+                  </span>
+                </li>
+              );
+            })}
+            {threads!.length > FEW && (
+              <li className="pl-[19px] text-muted-foreground">
+                and {threads!.length - FEW} more
+              </li>
+            )}
+          </ul>
+          <p className="text-muted-foreground">
+            Try again when {one ? 'it is' : 'they are'} done.
+          </p>
+        </>
+      )}
+      {again}
+    </div>
+  );
 }
 
 /** Says why a machine cannot be used now. Nothing while it can. */
 export function ConnectionBanner({ client }: { client: Client }) {
-  const { busy, install } = useInstall(() => client.reconnect());
+  const { busy, failure, install } = useInstall(() => client.reconnect());
   const fix = (label: string) => (
     <Button small disabled={busy} onClick={() => void install()}>
       {busy && <Spin />}
@@ -42,7 +158,31 @@ export function ConnectionBanner({ client }: { client: Client }) {
         Install the new version of the app to continue.
       </Banner>
     );
-  if (state === 'mismatch')
+  const update = state === 'mismatch';
+  // What ran has ended when the service has.
+  if (local && failure && !(failure.busy && state === 'offline')) {
+    const Icon = update ? Download : Unplug;
+    const done = update
+      ? 'updated'
+      : state === 'refused'
+        ? 'started again'
+        : 'started';
+    return (
+      <div className="banner items-start px-3 py-[11px]">
+        <Icon
+          size={16}
+          strokeWidth={1.75}
+          className="mt-px shrink-0 text-warning-text"
+        />
+        <NotInstalled
+          what={`The service was not ${done}`}
+          failure={failure}
+          again={fix('Try again')}
+        />
+      </div>
+    );
+  }
+  if (update)
     return (
       <Banner
         icon={Download}
@@ -52,7 +192,7 @@ export function ConnectionBanner({ client }: { client: Client }) {
         {local ? (
           <>
             The service on this Mac is older than the app. Update it to
-            continue. That is possible while no thread works.
+            continue. That is possible only while nothing runs.
           </>
         ) : (
           <>

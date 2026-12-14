@@ -3,7 +3,8 @@ import { Check, CircleAlert, Monitor } from 'lucide-react';
 import { Dialog } from '@agent-kit/ui';
 import type { Client } from './client.ts';
 import { AddMachine } from './Machines.tsx';
-import { Button, CopyButton, Spin } from './ui.tsx';
+import { Output } from './Service.tsx';
+import { Button, Spin } from './ui.tsx';
 
 const STEPS = [
   'Copy the service and start it at every login',
@@ -81,17 +82,8 @@ export function Setup({
           </ol>
         )}
         {failed && (
-          <div
-            role="alert"
-            className="overflow-hidden rounded-xl border bg-code"
-          >
-            <div className="flex h-[34px] items-center pl-3 pr-1.5 text-xs text-muted-foreground">
-              <span className="flex-1">Output</span>
-              <CopyButton text={output} label="Copy the output" />
-            </div>
-            <pre className="max-h-40 select-text overflow-y-auto whitespace-pre-wrap px-3 pb-3 font-mono text-xs leading-[18px]">
-              {output}
-            </pre>
+          <div role="alert">
+            <Output text={output} />
           </div>
         )}
         <div className="flex gap-2">

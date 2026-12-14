@@ -1,6 +1,8 @@
 // What the window may ask of the main process. Everything else goes straight
 // from the window to the services.
 
+import type { Running } from '@agent-kit/protocol';
+
 export interface Connection {
   /** Short and stable; part of every thread's address in the app. */
   id: string;
@@ -27,6 +29,11 @@ export interface ThreadSummary {
   state: 'working' | 'needs_you' | 'unread' | 'failed';
 }
 
+export type Installed =
+  | { ok: true }
+  /** `busy`: what runs and would be interrupted. Empty when that is not known. */
+  | { ok: false; output: string; busy?: Running[] };
+
 export type MenuCommand =
   | 'new-thread'
   | 'search'
@@ -46,7 +53,7 @@ export interface DesktopApi {
   /** The services this app knows. The token of the local one is new at every start. */
   connections(): Promise<Connection[]>;
   /** Installs the background service on this computer and starts it. */
-  installService(): Promise<{ ok: boolean; output: string }>;
+  installService(): Promise<Installed>;
   /** Lets this app into another machine, with a code from there. */
   addMachine(machine: NewMachine): Promise<AddResult>;
   removeMachine(id: string): Promise<void>;

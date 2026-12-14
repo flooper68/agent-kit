@@ -101,6 +101,12 @@ export type Sender =
       background?: boolean;
     };
 
+/** A thread that an update or a restart of the service would interrupt. */
+export interface Running {
+  title: string;
+  why: 'works' | 'waits' | 'background';
+}
+
 /** How a turn ended. */
 export type Outcome = 'completed' | 'interrupted' | 'failed';
 
