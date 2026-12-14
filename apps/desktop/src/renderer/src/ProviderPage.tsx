@@ -21,6 +21,7 @@ import type { Client } from './client.ts';
 import { useAttempt, useNow } from './hooks.ts';
 import { standing, useCheck, type SetUp } from './standing.ts';
 import { providerWords } from './ProviderMark.tsx';
+import { COMPACT_IDLE, SIGN_INS } from './compare.ts';
 import { threadsOf, TurnSwitch } from './TurnSwitch.tsx';
 import {
   Button,
@@ -30,6 +31,7 @@ import {
   Input,
   MenuItem,
   Spin,
+  Strip,
   Toggle,
   WithCode,
 } from './ui.tsx';
@@ -691,12 +693,6 @@ const HOMES: Partial<
   ],
 };
 
-const SIGN_INS = {
-  google: 'Google plan',
-  key: 'Gemini API key',
-  platform: 'Gemini Enterprise',
-};
-
 /** `300,000`, `300 000` and `300.000` are the same. Other texts go as they are. */
 const readTokens = (text: string) => {
   if (!text) return null;
@@ -903,34 +899,29 @@ export function ProviderPage({
         }
       >
         {kind === 'codex' && (
-          <div
-            role="status"
-            className="mb-3.5 flex items-start gap-2.5 rounded-[10px] bg-muted/75 px-3 py-[9px]"
+          <Strip
+            icon={Clock}
+            action={
+              provider.waits &&
+              working[0] && (
+                <button
+                  type="button"
+                  className="text-info-text hover:underline"
+                  onClick={() => {
+                    onLeave();
+                    open(keyOf(client, working[0]!));
+                  }}
+                >
+                  Show {working.length > 1 ? 'one' : 'it'}
+                </button>
+              )
+            }
           >
-            <Clock
-              size={16}
-              strokeWidth={1.75}
-              className="mt-px shrink-0 text-muted-foreground"
-            />
-            <p className="min-w-0 flex-1">
-              All Codex threads of a machine share one program.{' '}
-              {provider.waits
-                ? `Your last change waits until ${working.length > 1 ? `${working.length} threads finish` : '1 thread finishes'}.`
-                : 'A change waits until none of them works.'}
-            </p>
-            {provider.waits && working[0] && (
-              <button
-                type="button"
-                className="text-info-text hover:underline"
-                onClick={() => {
-                  onLeave();
-                  open(keyOf(client, working[0]!));
-                }}
-              >
-                Show {working.length > 1 ? 'one' : 'it'}
-              </button>
-            )}
-          </div>
+            All Codex threads of a machine share one program.{' '}
+            {provider.waits
+              ? `Your last change waits until ${working.length > 1 ? `${working.length} threads finish` : '1 thread finishes'}.`
+              : 'A change waits until none of them works.'}
+          </Strip>
         )}
         <div className="card">
           <ToggleRow
@@ -953,7 +944,7 @@ export function ProviderPage({
               <PickRow
                 title="Compact idle threads"
                 about="Only threads over 200,000 tokens."
-                options={{ return: 'When you return', never: 'Never' }}
+                options={COMPACT_IDLE}
                 value={provider.compactIdle}
                 onChange={(value) =>
                   void attempt(change({ compactIdle: value }))

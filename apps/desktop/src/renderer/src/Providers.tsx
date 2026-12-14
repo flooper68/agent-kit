@@ -227,11 +227,14 @@ function List({
 export function Providers({
   clients,
   place,
+  note,
   onPlace,
   onLeave,
 }: {
   clients: Client[];
   place: Place;
+  /** What the last sync did. */
+  note: ReactNode;
   onPlace: (place: Place) => void;
   /** Something behind the panel was opened. */
   onLeave: () => void;
@@ -252,6 +255,7 @@ export function Providers({
           onChange={(machine) => onPlace({ ...place, machine })}
         />
       )}
+      {note}
       {client.state !== 'online' || tooOld(client) ? (
         <Away client={client} />
       ) : set ? (
