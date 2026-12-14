@@ -543,6 +543,7 @@ export function ThreadView({
                 client={client}
                 draftKey={entry.key}
                 self={entry.key}
+                folder={thread.folder}
                 commands={commands}
                 focus={toMessage}
                 taken={taken}

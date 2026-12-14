@@ -6,14 +6,16 @@ import {
   type ReactNode,
 } from 'react';
 import type { Command, SendMessage } from '@agent-kit/protocol';
-import { ArrowUp, MessageSquare, Paperclip, Plus } from 'lucide-react';
+import { DropdownMenu } from '@agent-kit/ui';
+import { ArrowUp, Folder, MessageSquare, Paperclip, Plus } from 'lucide-react';
 import {
   canBeText,
-  droppedFiles,
+  given,
   isLongPaste,
   isPicture,
   linesOf,
   pastedName,
+  pathText,
   useUploads,
 } from './attached.ts';
 import type { Client } from './client.ts';
@@ -25,6 +27,7 @@ import {
   type Attached,
   type Draft,
 } from './drafts.ts';
+import { FolderDialog } from './FolderDialog.tsx';
 import { FileChip, SmallPicture, StoredImage } from './FileChip.tsx';
 import { keysOf } from './keys.ts';
 import { endOf, inDraft, mentionTitle, moved, toSent } from './mentions.tsx';
@@ -33,7 +36,7 @@ import {
   useSuggestions,
   type Suggestion,
 } from './Suggestions.tsx';
-import { Button, IconButton, Spin } from './ui.tsx';
+import { Button, IconButton, MenuItem, Spin } from './ui.tsx';
 import { ago, agentName, count, listOf, threadFolder } from './words.ts';
 import { refOf, useWorld, type Entry } from './world.ts';
 
@@ -45,6 +48,8 @@ export function Composer({
   clients = [client],
   draftKey,
   self,
+  folder = null,
+  side = 'top',
   commands,
   working = false,
   off = false,
@@ -65,6 +70,10 @@ export function Composer({
   draftKey: string;
   /** The open thread, which cannot be mentioned in itself. */
   self?: string;
+  /** Where the agent works. Looking for another folder begins beside it. */
+  folder?: string | null;
+  /** Where its menu opens. */
+  side?: 'top' | 'bottom';
   commands: Command[];
   working?: boolean;
   /** Writing still works, sending does not. */
@@ -95,6 +104,8 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
+  const [browsing, setBrowsing] = useState(false);
+  const browse = useRef(false);
   const { text, attachments, mentions = [] } = draft;
   const pictures = attachments.filter((a) => isPicture(a.mimeType));
   const others = attachments.filter((a) => !isPicture(a.mimeType));
@@ -245,14 +256,17 @@ export function Composer({
       }),
     addProblem
   );
-  const attach = (list: Iterable<File>, folders: string[] = []) => {
+  const attach = (list: Iterable<File>, folders: File[] = []) => {
     if (off || closed || away) return;
     setProblems(
-      folders.map(
-        (name) =>
-          `${name} is a folder. Write its path into the message instead.`
-      )
+      folders.length && !client.local
+        ? [
+            `${folders.length > 1 ? 'These folders are' : 'This folder is'} on this Mac, and the thread runs on ${client.name}.`,
+          ]
+        : []
     );
+    if (folders.length && client.local)
+      insert(folders.map((f) => pathText(window.desktop.pathOf(f))).join(''));
     void upload([...list]);
   };
   const attachPasted = (text: string) => {
@@ -371,7 +385,7 @@ export function Composer({
       onDrop={(e) => {
         e.preventDefault();
         setDragging(false);
-        const { files, folders } = droppedFiles(e.dataTransfer);
+        const { files, folders } = given(e.dataTransfer);
         attach(files, folders);
       }}
     >
@@ -499,8 +513,9 @@ export function Composer({
           }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onPaste={(e) => {
+            const { files, folders } = given(e.clipboardData);
             const text = e.clipboardData.getData('text/plain');
-            if (e.clipboardData.files.length) attach(e.clipboardData.files);
+            if (files.length || folders.length) attach(files, folders);
             else if (isLongPaste(text) && !off && !away) attachPasted(text);
             else return;
             e.preventDefault();
@@ -529,12 +544,46 @@ export function Composer({
         />
       </div>
       <div className="flex items-center gap-0.5 px-2 pb-2 pt-1">
-        <IconButton
-          icon={Plus}
-          label="Attach"
-          disabled={off || closed}
-          onClick={() => files.current?.click()}
-        />
+        <DropdownMenu>
+          <DropdownMenu.Trigger asChild>
+            <IconButton icon={Plus} label="Attach" disabled={off || closed} />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content
+            align="start"
+            side={side}
+            className={client.local ? 'w-[170px]' : 'w-[250px]'}
+            // The dialog gives the focus back to where it was: to the message.
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              input.current?.focus();
+              if (browse.current) setBrowsing(true);
+              browse.current = false;
+            }}
+          >
+            <MenuItem
+              icon={Paperclip}
+              note={client.local ? undefined : 'from this Mac'}
+              onSelect={() => files.current?.click()}
+            >
+              Files…
+            </MenuItem>
+            <MenuItem
+              icon={Folder}
+              note={client.local ? undefined : `on ${client.name}`}
+              onSelect={() => (browse.current = true)}
+            >
+              Folder…
+            </MenuItem>
+          </DropdownMenu.Content>
+        </DropdownMenu>
+        {browsing && (
+          <FolderDialog
+            client={client}
+            from={folder}
+            onChoose={(path) => insert(pathText(path))}
+            onClose={() => setBrowsing(false)}
+          />
+        )}
         <input
           ref={files}
           type="file"
