@@ -1,8 +1,0 @@
----
-import {env} from 'cloudflare:workers';
-import {signedInOwner} from '../server/auth';
-import Console from '../layouts/Console.astro';
-const owner=await signedInOwner(Astro.request,env);
-if(!owner)return Astro.redirect('/sign-in');
----
-<Console title="Settings" owner displayName={owner.name}/>

@@ -1,0 +1,16 @@
+{
+  "name": "@agent-kit/desktop",
+  "version": "0.0.1",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "build": "bun build src/main.ts --target=node --outfile=dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-kit/protocol": "workspace:*"
+  }
+}
