@@ -14,7 +14,7 @@ import type {
   Question,
   RequestAnswer,
 } from '@agent-kit/protocol';
-import { agentEnv, findProgram } from '../system.ts';
+import { agentEnv, findProgram, notFound } from '../system.ts';
 import { createClaudeMapper, toCommands, toWindows } from './claude-map.ts';
 import { createRecorder } from './record.ts';
 import type {
@@ -22,6 +22,7 @@ import type {
   AgentEvent,
   AgentSession,
   SessionConfig,
+  Setup,
   UserInput,
 } from './types.ts';
 
@@ -129,19 +130,38 @@ const missing: Omit<AgentInfo, 'problem'> = {
   commands: [],
 };
 
-async function probe(): Promise<AgentInfo> {
-  const path = findProgram('claude');
+/** How the owner wants Claude Code to start, for a thread and for a look at it. */
+const launch = (setup: Setup): Options => ({
+  env: {
+    ...agentEnv(),
+    // Without it Claude has no tools for a plan. The owner can take it back.
+    CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
+    ...(setup.home ? { CLAUDE_CONFIG_DIR: setup.home } : {}),
+    ...setup.env,
+  },
+  // Before the service's own, which therefore win.
+  executableArgs: setup.args,
+  ...(setup.compactAfter
+    ? {
+        settings: { autoCompactWindow: setup.compactAfter },
+        settingsDelivery: 'argv',
+      }
+    : {}),
+});
+
+async function probe(setup: Setup): Promise<AgentInfo> {
+  const path = findProgram('claude', setup.path);
   if (!path)
     return {
       ...missing,
-      problem: 'Claude Code is not installed on this machine.',
+      problem: notFound('Claude Code', setup.path),
     };
   const input = createInput();
   const session = query({
     prompt: input.stream(),
     options: {
+      ...launch(setup),
       cwd: homedir(),
-      env: agentEnv(),
       pathToClaudeCodeExecutable: path,
       permissionMode: 'default',
       settingSources: ['user'],
@@ -163,15 +183,16 @@ async function probe(): Promise<AgentInfo> {
         (account.apiProvider && account.apiProvider !== 'firstParty')
     );
     // The SDK may change this call at any time. Without it nothing else is missing.
-    const usage = signedIn
-      ? await within(
-          session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
-            skipBehaviors: true,
-          }),
-          10_000,
-          ''
-        ).catch(() => null)
-      : null;
+    const usage =
+      signedIn && setup.usage
+        ? await within(
+            session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+              skipBehaviors: true,
+            }),
+            10_000,
+            ''
+          ).catch(() => null)
+        : null;
     return {
       ...missing,
       installed: true,
@@ -204,10 +225,11 @@ async function probe(): Promise<AgentInfo> {
 
 async function open(
   config: SessionConfig,
+  setup: Setup,
   emit: (event: AgentEvent) => void
 ): Promise<AgentSession> {
-  const path = findProgram('claude');
-  if (!path) throw new Error('Claude Code is not installed on this machine.');
+  const path = findProgram('claude', setup.path);
+  if (!path) throw new Error(notFound('Claude Code', setup.path));
   const record = createRecorder('claude', config.threadId);
   const mapper = createClaudeMapper();
   const input = createInput();
@@ -218,6 +240,8 @@ async function open(
   let background = 0;
   let closed = false;
   let errors = '';
+  /** Waits until the conversation is shorter. */
+  let after: SDKUserMessage | null = null;
 
   const canUseTool: Options['canUseTool'] = (name, tool, options) =>
     new Promise((resolve) => {
@@ -256,9 +280,8 @@ async function open(
     });
 
   const options: Options = {
+    ...launch(setup),
     cwd: config.folder,
-    // Without it Claude has no tools for a plan.
-    env: { ...agentEnv(), CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
     pathToClaudeCodeExecutable: path,
     settingSources: ['user', 'project', 'local'],
     permissionMode: MODES[config.permission],
@@ -305,6 +328,15 @@ async function open(
         )
           background = message.tasks.filter((task) => !task.ambient).length;
         for (const event of mapper.map(message)) {
+          if (event.type === 'turn_ended' && after) {
+            const next = after;
+            after = null;
+            if (event.outcome !== 'interrupted') {
+              mapper.begin();
+              input.push(next);
+              continue;
+            }
+          }
           // The size is asked for before the turn ends, while the process is surely there.
           if (event.type === 'turn_ended')
             await within(usage(), 3_000, '').catch(() => {});
@@ -359,7 +391,7 @@ async function open(
         type: 'notice',
         text: 'Claude no longer has the earlier conversation and starts without it.',
       });
-      return open({ ...config, sessionId: null }, emit);
+      return open({ ...config, sessionId: null }, setup, emit);
     }
     throw new Error(errors.trim() || (error as Error).message);
   }
@@ -367,9 +399,13 @@ async function open(
 
   return {
     async send(message, how) {
+      if (how === 'steer' && after) throw new Error('It compacts first.');
       const prepared = await toMessage(message, how);
       if (how === 'turn') mapper.begin();
-      input.push(prepared);
+      if (how === 'turn' && message.compactFirst) {
+        after = prepared;
+        input.push(await toMessage({ text: '/compact', images: [] }, 'turn'));
+      } else input.push(prepared);
     },
     async interrupt() {
       const result = await session.interrupt();

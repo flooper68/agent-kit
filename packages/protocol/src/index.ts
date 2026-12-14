@@ -197,6 +197,8 @@ export interface AgentInfo {
   plan: string | null;
   /** Why the agent cannot be used, and what to do about it. */
   problem: string | null;
+  /** The owner turned it off on this machine. `problem` says so too, for older apps. */
+  off?: boolean;
   /** How much of the subscription is used. Empty when the agent does not say. */
   windows: UsageWindow[];
   models: Model[];
@@ -215,7 +217,59 @@ export interface Machine {
   agents: AgentInfo[];
   folders: string[];
   settings: Settings;
+  /** How the agents are set up here. A service without it is too old for that. */
+  providers?: Partial<Record<AgentKind, Provider>>;
+  /** When the agents were last asked what they have. */
+  checkedAt?: number | null;
 }
+
+/** A variable for the agent's process. A sensitive one never shows its value. */
+export interface Variable {
+  name: string;
+  value?: string;
+  sensitive?: boolean;
+  /** Whether this machine has the value of a sensitive one. */
+  set?: boolean;
+}
+
+/** The owner's settings for one agent on one machine. Not every agent has all. */
+export interface ProviderSettings {
+  enabled: boolean;
+  /** May the service ask how much of the plan is used. */
+  usage: boolean;
+  /** Launch arguments, as they were typed. */
+  args: string;
+  variables: Variable[];
+  hiddenModels: string[];
+  ownModels: string[];
+  /** The program, when it is not the one the service finds. */
+  path: string | null;
+  /** `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. */
+  home: string | null;
+  /** Claude compacts at this many tokens. */
+  compactAfter: number | null;
+  /** Whether a long thread is compacted before its next turn after a long break. */
+  compactIdle: 'never' | 'return';
+  /** How Antigravity signs in. `platform` is Gemini Enterprise. */
+  signIn: 'google' | 'key' | 'platform';
+  project: string | null;
+  location: string | null;
+}
+
+export interface Provider extends ProviderSettings {
+  /** Whether this machine has an API key for it. */
+  keySet: boolean;
+  /** Every model the program offers, also the hidden ones. */
+  found: Model[];
+  /** A change waits until the threads that share the program have finished. */
+  waits: boolean;
+}
+
+/** One change. Variables and the key have their own calls. */
+export type ProviderChange = Partial<Omit<ProviderSettings, 'variables'>>;
+
+/** What one machine gives to the others: nothing that belongs only to it. */
+export type SharedSettings = Omit<ProviderSettings, 'path' | 'home'>;
 
 export interface Settings {
   /**

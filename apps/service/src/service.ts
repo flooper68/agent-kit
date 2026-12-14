@@ -3,15 +3,17 @@ import { join } from 'node:path';
 import {
   PROTOCOL_VERSION,
   type AgentInfo,
+  type AgentKind,
   type Machine,
   type Settings,
 } from '@agent-kit/protocol';
-import type { AgentAdapter } from './adapters/types.ts';
+import type { AgentAdapter, Setup } from './adapters/types.ts';
 import { createApi } from './api.ts';
 import { createAuth } from './auth.ts';
 import { UserError } from './common.ts';
 import { openDb } from './db.ts';
 import { createPeers } from './peers.ts';
+import { createProviders } from './providers.ts';
 import { socketFile } from './system.ts';
 import { createThreads } from './threads.ts';
 import { createTools } from './tools.ts';
@@ -32,6 +34,7 @@ export interface ServiceOptions {
   /** Where other computers reach this port. */
   findAddress?: (port: number) => Promise<string | null>;
   retryMs?: number[];
+  cacheMs?: number;
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -49,7 +52,44 @@ export async function startService(options: ServiceOptions) {
   // Up to protocol 2 the app read its token here.
   rmSync(join(home, 'device-token'), { force: true });
 
-  let agents: AgentInfo[] = [];
+  const providers = createProviders({
+    db,
+    home,
+    machine: machineName,
+    kinds: adapters.map((a) => a.kind),
+    log,
+    onChange: (kind, { restart, turnedOn }) => {
+      if (restart) threads.restart(kind);
+      if (turnedOn) threads.release(kind);
+      if (restart) void look([kind]).catch(() => {});
+      changed();
+    },
+  });
+
+  /** What the programs said, before the owner's settings. */
+  const found = new Map<AgentKind, AgentInfo>();
+  let checkedAt: number | null = null;
+  const seen = () =>
+    adapters.flatMap(({ kind }) => {
+      const info = found.get(kind);
+      return info ? providers.seen(info) : [];
+    });
+
+  /**
+   * All Codex threads share one process. While others work in it, they keep the
+   * setup it was started with.
+   */
+  let codex: Setup | null = null;
+  const setup = (kind: AgentKind, threadId?: string) => {
+    const now = providers.setup(kind);
+    if (kind !== 'codex') return now;
+    if (!codex || !threads.working(kind, threadId)) codex = now;
+    return codex;
+  };
+  const codexWaits = () =>
+    Boolean(codex && threads.working('codex')) &&
+    JSON.stringify(codex) !== JSON.stringify(providers.setup('codex'));
+
   let { port } = options;
   let address: string | null = null;
   const machine = (): Machine => ({
@@ -58,7 +98,18 @@ export async function startService(options: ServiceOptions) {
     peers: peers.list(),
     protocol: PROTOCOL_VERSION,
     version: packageJson.version,
-    agents,
+    agents: seen(),
+    checkedAt,
+    providers: Object.fromEntries(
+      adapters.map(({ kind }) => [
+        kind,
+        providers.shown(
+          kind,
+          found.get(kind)?.models ?? [],
+          kind === 'codex' && codexWaits()
+        ),
+      ])
+    ),
     folders: [
       ...new Set(
         threads
@@ -87,28 +138,41 @@ export async function startService(options: ServiceOptions) {
     changed();
     return machine();
   };
-  const refreshMachine = async () => {
-    [agents, address] = await Promise.all([
-      Promise.all(
-        adapters.map(async (adapter) => {
-          const info = await adapter.probe();
+  /** An older answer must not replace a newer one. */
+  const asked = new Map<AgentKind, number>();
+  const look = async (kinds = adapters.map((a) => a.kind)) => {
+    await Promise.all(
+      adapters
+        .filter((a) => kinds.includes(a.kind))
+        .map(async ({ kind, probe }) => {
+          const turn = (asked.get(kind) ?? 0) + 1;
+          asked.set(kind, turn);
+          const info = providers.hide(await probe(setup(kind)));
+          if (asked.get(kind) !== turn) return;
           // Adapters do not know the name, and the person may sit elsewhere.
           const problem = info.problem?.replace(
             'this machine',
             () => machineName
           );
-          return { ...info, problem: problem ?? null };
+          found.set(kind, { ...info, problem: problem ?? null });
         })
-      ),
+    );
+    changed();
+  };
+  const refreshMachine = async () => {
+    const [where] = await Promise.all([
       options.findAddress?.(port) ?? null,
+      look(),
     ]);
+    address = where;
+    checkedAt = Date.now();
     changed();
     return machine();
   };
 
   const peerInfo = () => ({
     name: machineName,
-    agents: agents.map(({ kind, name, problem, models }) => ({
+    agents: seen().map(({ kind, name, problem, models }) => ({
       kind,
       name,
       problem,
@@ -126,6 +190,7 @@ export async function startService(options: ServiceOptions) {
     retryMs: options.retryMs,
   });
 
+  let waited = false;
   const refOf = (id: string) => `${machineName}/${id}`;
   const threads = createThreads({
     db,
@@ -134,7 +199,20 @@ export async function startService(options: ServiceOptions) {
     refOf,
     adapters,
     publish: (event) => api.publish(event),
-    onWorking: options.onWorking,
+    onWorking: (count) => {
+      options.onWorking?.(count);
+      // The last Codex thread may have let a change through.
+      const waits = codexWaits();
+      if (waited && !waits) {
+        threads.restart('codex');
+        void look(['codex']).catch(() => {});
+      }
+      if (waits !== waited) changed();
+      waited = waits;
+    },
+    providers,
+    setup,
+    cacheMs: options.cacheMs,
     idleMs: options.idleMs,
     tickMs: options.tickMs,
     maxTurnsAlone: () => settings().maxTurnsAlone,
@@ -155,6 +233,7 @@ export async function startService(options: ServiceOptions) {
     machine,
     refreshMachine,
     changeSettings,
+    providers,
     tools,
     peers,
     peerInfo,
@@ -168,7 +247,7 @@ export async function startService(options: ServiceOptions) {
   const probe = () =>
     refreshMachine()
       .then(() => void peers.refresh())
-      .catch((error) => log(`probe failed: ${error}`));
+      .catch((error) => log(providers.hide(`probe failed: ${error}`)));
   const firstProbe = probe();
   const timer = setInterval(probe, PROBE_MS);
 

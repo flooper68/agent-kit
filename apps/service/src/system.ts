@@ -101,18 +101,31 @@ export function agentEnv(): Record<string, string> {
   return env;
 }
 
-export function findProgram(name: string): string | null {
-  for (const folder of agentEnv().PATH!.split(delimiter)) {
-    const path = join(folder, name);
+/** `chosen` is the owner's own choice. Then no other one is taken. */
+export function findProgram(
+  name: string,
+  chosen: string | null = null
+): string | null {
+  const paths = chosen
+    ? [chosen]
+    : agentEnv()
+        .PATH!.split(delimiter)
+        .map((folder) => join(folder, name));
+  for (const path of paths) {
     try {
       accessSync(path, constants.X_OK);
       return path;
     } catch {
-      // Try the next folder.
+      // Try the next one.
     }
   }
   return null;
 }
+
+export const notFound = (name: string, chosen: string | null) =>
+  chosen
+    ? `There is no program at ${chosen} on this machine.`
+    : `${name} is not installed on this machine.`;
 
 export const runProgram = (
   path: string,
