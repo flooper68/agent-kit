@@ -38,7 +38,7 @@ export interface Node {
 
 /**
  * Threads under the threads that started them. A thread stands by itself when
- * its parent is gone or archived.
+ * its parent is gone or settled.
  */
 export function toTree(all: Entry[], order = byActivity): Node[] {
   const shown = all.filter((e) => !e.thread.archived).sort(order);
@@ -55,7 +55,7 @@ export function toTree(all: Entry[], order = byActivity): Node[] {
   });
 }
 
-/** The threads that each thread started, without the archived ones. */
+/** The threads that each thread started, without the settled ones. */
 export function startedBy(all: Entry[]) {
   const started = new Map<string, Entry[]>();
   for (const entry of all) {

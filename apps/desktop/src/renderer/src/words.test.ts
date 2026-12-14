@@ -56,6 +56,17 @@ describe('tool calls', () => {
       describeTool(call('Grep', { pattern: 'x' }, 'Found 1 file'), 'done', '/w')
     ).toMatchObject({ verb: 'Searched', arg: 'x', note: '1 result' });
     expect(
+      describeTool(
+        call(
+          'mcp__agent-kit__thread_settle',
+          { thread: 'mac/t_1' },
+          'Settled "Price "summary"". A scheduled message brings it back.'
+        ),
+        'done',
+        '/w'
+      )
+    ).toMatchObject({ verb: 'Settled', arg: 'Price "summary"' });
+    expect(
       describeTool(call('mcp__docs__find', { query: 'x' }), 'done', '/w')
     ).toMatchObject({ verb: 'docs · find', arg: 'x' });
   });

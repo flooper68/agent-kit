@@ -142,8 +142,9 @@ export function createPeers(deps: PeerDeps) {
 
   /** Sends what waits for a peer, in order. One at a time. */
   const flush = async (name: string) => {
+    if (closed || sending.has(name)) return;
     const peer = find(name);
-    if (!peer || sending.has(name) || closed) return;
+    if (!peer) return;
     const timer = timers.get(name);
     if (timer) clearTimeout(timer);
     timers.delete(name);

@@ -163,6 +163,12 @@ const commands: [
     1,
     ([thread], _, o) => threadCommand('thread_stop', { thread }, o),
   ],
+  [
+    'thread settle',
+    1,
+    1,
+    ([thread], _, o) => threadCommand('thread_settle', { thread }, o),
+  ],
   ['pair', 0, 0, pair],
   ['devices', 0, 0, devices],
   ['devices revoke', 1, 1, ([which]) => revoke(which!)],

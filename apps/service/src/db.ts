@@ -19,6 +19,11 @@ export interface ThreadSecret {
   awaits?: string[];
   /** A message waits because the agent was turned off. */
   held?: boolean;
+  /**
+   * It was settled, so its scheduled messages go on. Those of a thread that was
+   * archived before there was this never did.
+   */
+  settled?: boolean;
 }
 
 const MIGRATIONS = [

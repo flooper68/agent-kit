@@ -1,5 +1,6 @@
 import type { Item, ItemContent } from '@agent-kit/protocol';
 import {
+  CircleCheck,
   FilePenLine,
   FilePlus,
   FileText,
@@ -87,6 +88,11 @@ const TOOLS: Record<string, { icon: LucideIcon; verbs: Verbs; arg: string[] }> =
       verbs: ['Stop thread', 'Stopping thread', 'Stopped thread'],
       arg: ['thread'],
     },
+    thread_settle: {
+      icon: CircleCheck,
+      verbs: ['Settle', 'Settling', 'Settled'],
+      arg: ['thread'],
+    },
   };
 
 /** `mcp__agent-kit__thread_send` is `thread_send`; tools of other servers keep theirs. */
@@ -106,9 +112,15 @@ export function describeTool(
   const known = TOOLS[toolName(name)];
   const [before, during, after] = known?.verbs ?? [];
   const word = name.replace(/^mcp__/, '').replace(/__/g, ' · ');
-  const found = known
-    ? known.arg.map((key) => text(input[key])).find(Boolean)
-    : text(input.description) || Object.values(input).map(text).find(Boolean);
+  // Its title says more than the reference.
+  const settled =
+    toolName(name) === 'thread_settle' &&
+    /^Settled "(.*)"\./.exec(output ?? '')?.[1];
+  const found = settled
+    ? settled
+    : known
+      ? known.arg.map((key) => text(input[key])).find(Boolean)
+      : text(input.description) || Object.values(input).map(text).find(Boolean);
   const path = /path$/.test(known?.arg[0] ?? '');
   return {
     icon: known?.icon ?? Wrench,

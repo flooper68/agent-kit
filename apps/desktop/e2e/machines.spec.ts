@@ -371,7 +371,7 @@ test('names the machine and the agent on the rows of the list', async () => {
   await start(linux, 'Far', long);
   await expect(row('Near')).toContainText('studio-mac');
   await expect(row('Far')).toContainText('linux-box');
-  await button('Archived').click();
+  await button('Settled').click();
   await expect(row('Old')).toContainText('studio-mac');
 
   // The folder gives way, the machine stays whole.

@@ -72,6 +72,7 @@ it('describes the tools', async () => {
     'thread_read',
     'thread_list',
     'thread_stop',
+    'thread_settle',
   ]);
 });
 
@@ -171,14 +172,86 @@ it('tells the parent about children a restart interrupted', async () => {
   ]);
 });
 
-it('does not wake an archived parent', async () => {
+it('brings a settled parent back with a report', async () => {
   const me = await idle();
-  await tool(me.id, 'thread_start', { message: 'wait 50' });
+  await tool(me.id, 'thread_start', { title: 'A', message: 'wait 50\nDone.' });
   await call('PATCH', `threads/${me.id}`, { archived: true });
+  await quiet();
+  expect(await reports(me.id)).toEqual(['A completed: Done.']);
+  expect(await thread(me.id)).toMatchObject({ archived: false });
+});
+
+it('settles the threads of its own tree, and no others', async () => {
+  const me = await idle({ title: 'Me' });
+  const other = await idle({ title: 'Other' });
+  const settled = (by: string, id: string) =>
+    tool(by, 'thread_settle', { thread: id });
+  await tool(me.id, 'thread_start', { title: 'Child', message: 'hi' });
+  await quiet();
   const [child] = await childrenOf(me.id);
-  await until(child!.id, 'idle');
-  await settle(50);
-  expect(await reports(me.id)).toEqual([]);
+  await tool(child!.id, 'thread_start', { title: 'Grandchild', message: 'hi' });
+  await quiet();
+  const [grandchild] = await childrenOf(child!.id);
+
+  expect(await settled(me.id, me.id)).toContain('cannot settle yourself');
+  for (const [by, id] of [
+    [me.id, other.id],
+    [other.id, child!.id],
+    [child!.id, me.id],
+    [grandchild!.id, child!.id],
+  ] as const)
+    expect(await settled(by, id)).toContain('not yours to settle');
+  expect((await list()).some((t) => t.archived)).toBe(false);
+
+  expect(await settled(me.id, grandchild!.id)).toBe('Settled "Grandchild".');
+  expect(await settled(me.id, child!.id)).toBe('Settled "Child".');
+  // Again is no mistake.
+  expect(await settled(me.id, child!.id)).toBe('Settled "Child".');
+  expect(await tool(me.id, 'thread_list')).not.toContain('Child');
+  expect(await tool(me.id, 'thread_read', { thread: child!.id })).toContain(
+    'idle · settled'
+  );
+  await tool(me.id, 'thread_send', { thread: child!.id, message: 'again' });
+  await quiet();
+  expect(await thread(child!.id)).toMatchObject({ archived: false });
+  expect((await reports(me.id)).at(-1)).toBe('Child completed: again');
+});
+
+it('does not settle a thread that still does something', async () => {
+  const me = await idle();
+  const begin = async (title: string, message: string) => {
+    await tool(me.id, 'thread_start', { title, message });
+    return (await childrenOf(me.id)).at(-1)!.id;
+  };
+  const settled = (id: string) => tool(me.id, 'thread_settle', { thread: id });
+  const works = await begin('Works', 'wait 60000');
+  const asks = await begin('Asks', 'ask What?');
+  const runs = await begin('Runs', 'background');
+  await until(works, 'working');
+  await until(asks, 'needs_you');
+  await until(runs, 'idle');
+  expect(await settled(works)).toContain('is working');
+  expect(await settled(asks)).toContain('waits for a person');
+  expect(await settled(runs)).toContain('runs something in the background');
+  expect((await list()).some((t) => t.archived)).toBe(false);
+  await tool(me.id, 'thread_stop', { thread: works });
+  await until(works, 'idle');
+  expect(await settled(works)).toBe('Settled "Works".');
+});
+
+it('says when a scheduled message brings a settled thread back', async () => {
+  const me = await idle();
+  await tool(me.id, 'thread_start', { title: 'A', message: 'hi' });
+  await quiet();
+  const [child] = await childrenOf(me.id);
+  const at = Date.now() + 3_600_000;
+  await call('POST', `threads/${child!.id}/schedules`, {
+    text: 'x',
+    when: { kind: 'once', at },
+  });
+  expect(await tool(me.id, 'thread_settle', { thread: child!.id })).toBe(
+    `Settled "A". A scheduled message brings it back at ${new Date(at).toISOString()}.`
+  );
 });
 
 it('never gives a child more permission than its parent', async () => {

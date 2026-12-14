@@ -1,9 +1,8 @@
 import { useRef, useState } from 'react';
 import type { ThreadChange } from '@agent-kit/protocol';
-import { DropdownMenu } from '@agent-kit/ui';
+import { DropdownMenu, useToast } from '@agent-kit/ui';
 import {
-  Archive,
-  ArchiveRestore,
+  CircleCheck,
   CircleDot,
   CircleStop,
   Clock,
@@ -19,7 +18,7 @@ import {
 import { useAttempt } from './hooks.ts';
 import { Schedules } from './Schedules.tsx';
 import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
-import { count } from './words.ts';
+import { count, dayAndTime } from './words.ts';
 import { findEntry, useWorld, type Entry } from './world.ts';
 
 /** What can be done with a thread. */
@@ -52,6 +51,21 @@ export function ThreadMenu({
     void attempt(client.call(method, to, body));
   const change = (body: ThreadChange) => call('PATCH', path, body);
   const working = thread.startedAt !== null;
+  const { addToast } = useToast();
+  const settle = async () => {
+    const { pinned, schedules } = thread;
+    const body: ThreadChange = { archived: true };
+    if (!(await attempt(client.call('PATCH', path, body))) || !schedules[0])
+      return;
+    addToast({
+      message: `Settled. Its next scheduled message brings it back ${dayAndTime(schedules[0].next)}.`,
+      duration: 8000,
+      action: {
+        label: 'Undo',
+        onClick: () => change({ archived: false, pinned }),
+      },
+    });
+  };
 
   const below = (id: string): Entry[] =>
     all
@@ -106,21 +120,18 @@ export function ThreadMenu({
               Mark as unread
             </MenuItem>
           )}
+          <MenuItem
+            icon={Clock}
+            note={thread.schedules.length || undefined}
+            onSelect={() => setDialog('schedule')}
+          >
+            Schedule a message…
+          </MenuItem>
           {!thread.archived && (
-            <MenuItem
-              icon={Clock}
-              note={thread.schedules.length || undefined}
-              onSelect={() => setDialog('schedule')}
-            >
-              Schedule a message…
+            <MenuItem icon={CircleCheck} onSelect={() => void settle()}>
+              Settle
             </MenuItem>
           )}
-          <MenuItem
-            icon={thread.archived ? ArchiveRestore : Archive}
-            onSelect={() => change({ archived: !thread.archived })}
-          >
-            {thread.archived ? 'Unarchive' : 'Archive'}
-          </MenuItem>
           <DropdownMenu.Separator />
           {(working || busy > 0) && (
             <>
@@ -165,7 +176,7 @@ export function ThreadMenu({
             <MenuItem
               key={text}
               icon={icon}
-              disabled={working || thread.archived}
+              disabled={working}
               onSelect={() => call('POST', `${path}/messages`, { text })}
             >
               {label}
