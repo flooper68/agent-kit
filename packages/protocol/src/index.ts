@@ -249,8 +249,20 @@ export interface AskUsage {
   read?: boolean;
 }
 
-/** What runs on a machine now. Only the app may ask. */
+/**
+ * What a machine has and uses now, and what runs there. Only the app may ask.
+ * A number that is not known is missing.
+ */
 export interface Resources {
+  /** Percent of all cores together. Missing in the first answer. */
+  processor?: number;
+  /** In bytes. What programs need, without files that are kept to be faster. */
+  memory?: { used: number; total: number };
+  /** In bytes, where the home folder is. */
+  disk?: { free: number; total: number };
+  battery?: { percent: number; charging: boolean };
+  /** A Linux inside Windows: the numbers are those of the Linux part. */
+  inWindows?: boolean;
   /** Threads that do not work and still have a program open. */
   idle: string[];
 }

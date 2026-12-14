@@ -14,6 +14,11 @@ import { UserError } from './common.ts';
 import { openDb } from './db.ts';
 import { createPeers } from './peers.ts';
 import { createProviders } from './providers.ts';
+import {
+  createMeter,
+  createResources,
+  type Measured,
+} from './resources/index.ts';
 import { socketFile } from './system.ts';
 import { createThreads } from './threads.ts';
 import { createTools } from './tools.ts';
@@ -42,6 +47,8 @@ export interface ServiceOptions {
   priceList?: string;
   /** The folder of a program, when it is not the usual one. Only for tests. */
   homeOf?: (kind: AgentKind) => string;
+  /** Invented numbers of the machine, for tests. */
+  measure?: () => Promise<Measured>;
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -251,7 +258,10 @@ export async function startService(options: ServiceOptions) {
     changeSettings,
     providers,
     usage,
-    resources: () => ({ idle: threads.idle() }),
+    resources: createResources({
+      measure: options.measure ?? createMeter(),
+      idle: threads.idle,
+    }),
     tools,
     peers,
     peerInfo,
