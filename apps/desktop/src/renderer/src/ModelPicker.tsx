@@ -2,7 +2,7 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { fold, type AgentInfo, type AgentKind } from '@agent-kit/protocol';
 import { cn, Popover } from '@agent-kit/ui';
-import { Check, Search, Star } from 'lucide-react';
+import { Check, ChevronRight, Search, Star } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
 import { isDefault, sameModel } from './choices.ts';
 import { useStored } from './hooks.ts';
@@ -11,10 +11,12 @@ import { Pick, WithCode } from './ui.tsx';
 import {
   agentName,
   agentState,
+  capital,
   effortName,
   modelName,
   mostUsed,
 } from './words.ts';
+import { useWorld } from './world.ts';
 
 /** Agents name their newest models first, and Claude has a dozen older ones. */
 const FIRST = 6;
@@ -164,6 +166,7 @@ export function ModelPicker({
       : (shownAgent?.problem ?? '');
 
   const usage = mostUsed(shownAgent?.windows);
+  const { openLimits } = useWorld();
   const choose = ({ agent: { kind, models }, id }: Line) => {
     setTab(shownTab === 'stars' ? 'stars' : kind);
     if (kind !== agent?.kind) return onAgent?.(kind, id);
@@ -329,18 +332,31 @@ export function ModelPicker({
                 </p>
               )}
             </div>
-            {shownAgent && !words && lines.length > 0 && (
-              <p
+            {shownAgent && !words && lines.length > 0 && usage && (
+              <Popover.Close
+                title="Open Usage, Limits"
                 className={cn(
-                  'shrink-0 truncate border-t px-3.5 py-2 text-xs',
-                  usage?.high ? 'text-warning-text' : 'text-muted-foreground'
+                  'flex shrink-0 items-center gap-2 border-t px-3.5 py-2 text-left text-xs hover:text-foreground',
+                  usage.high ? 'text-warning-text' : 'text-muted-foreground'
                 )}
+                onClick={openLimits}
               >
-                {usage?.high
-                  ? usage.text
-                  : [agentState(shownAgent), usage?.text]
-                      .filter(Boolean)
-                      .join(' · ')}
+                <span className="flex-1 truncate">
+                  {[
+                    !usage.high &&
+                      shownAgent.plan &&
+                      `${capital(shownAgent.plan)} plan`,
+                    usage.text,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                <ChevronRight size={13} strokeWidth={1.75} />
+              </Popover.Close>
+            )}
+            {shownAgent && !words && lines.length > 0 && !usage && (
+              <p className="shrink-0 truncate border-t px-3.5 py-2 text-xs text-muted-foreground">
+                {agentState(shownAgent)}
               </p>
             )}
           </div>

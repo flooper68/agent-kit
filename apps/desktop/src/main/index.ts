@@ -199,6 +199,11 @@ const menu: MenuItemConstructorOptions[] = [
         accelerator: 'CmdOrCtrl+Alt+B',
         click: command('toggle-activity'),
       },
+      {
+        label: 'Usage…',
+        accelerator: 'CmdOrCtrl+U',
+        click: command('usage'),
+      },
       { type: 'separator' },
       { role: 'resetZoom' },
       { role: 'zoomIn' },

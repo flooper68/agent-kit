@@ -423,18 +423,68 @@ input:focus-visible,
   .map-details dd {
     @apply flex min-w-0;
   }
-  .usage {
-    @apply grid min-w-0 flex-1 items-center gap-x-3 gap-y-1;
-    grid-template-columns: minmax(0, 132px) minmax(24px, 1fr) 64px 128px;
+  /* --- usage, a page over the window */
+  .usage-head {
+    @apply flex h-14 shrink-0 items-center gap-1.5 pl-6 pr-3;
   }
-  .meter {
-    @apply h-1 overflow-hidden rounded-full bg-border;
+  .usage-head .segments button {
+    @apply h-[26px] w-auto px-3;
   }
-  .meter i {
-    @apply block h-full rounded-full bg-muted-foreground;
+  .usage-body {
+    @apply min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-3;
+    scrollbar-width: none;
   }
-  .meter[data-high] i {
+  @media (max-width: 799px) {
+    .usage-head {
+      @apply pl-4;
+    }
+    .usage-body {
+      @apply px-4 pb-5 pt-2;
+    }
+  }
+  .text-link {
+    @apply text-info-text hover:underline;
+  }
+  .sign-in {
+    @apply border-t px-4 py-3.5 first:border-t-0;
+  }
+  .limit {
+    @apply grid items-center gap-x-4 gap-y-1 py-[5px];
+    grid-template-columns: 150px minmax(0, 1fr) 72px 130px;
+  }
+  .limit > p {
+    @apply text-xs;
+    grid-column: 2 / -1;
+  }
+  .limit [role='meter'] {
+    @apply relative h-2 rounded bg-border;
+  }
+  .limit i {
+    @apply block h-full rounded bg-muted-foreground;
+  }
+  .limit [data-high] i {
     @apply bg-warning;
+  }
+  .limit [data-full] i {
+    @apply bg-destructive;
+  }
+  /* Where even use would be now. */
+  .limit u {
+    @apply absolute -bottom-1 -top-1 -ml-px w-0.5 bg-foreground;
+    box-shadow: 0 0 0 2px hsl(var(--card));
+  }
+  @media (max-width: 799px) {
+    .limit {
+      grid-template-columns: minmax(0, 1fr) 72px 130px;
+    }
+    .limit [role='meter'] {
+      @apply my-[3px];
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+    .limit > p {
+      grid-column: 1 / -1;
+    }
   }
 
   /* --- sidebar */

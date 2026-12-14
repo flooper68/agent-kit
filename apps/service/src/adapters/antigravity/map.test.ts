@@ -209,8 +209,9 @@ it('turns what is left into what is used', () => {
   ];
   expect(toWindows(JSON.stringify({ command: { data: { groups } } }))).toEqual([
     {
-      name: 'Week, Gemini Models',
+      name: 'Week, Gemini',
       percent: 38,
+      minutes: 10_080,
       resetsAt: Date.UTC(2026, 11, 20, 10),
     },
   ]);
