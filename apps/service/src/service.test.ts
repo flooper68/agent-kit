@@ -187,13 +187,25 @@ it('marks working threads as failed after a restart and re-runs nothing', async 
   ]);
 });
 
-it('never wakes an archived thread', async () => {
+it('brings a settled thread back with its next message', async () => {
   const t = await start('hi');
   await until(t.id, 'idle');
-  await call('PATCH', `threads/${t.id}`, { archived: true, unread: false });
-  expect((await say(t.id, 'psst')).delivery).toBe('queued');
-  await settle();
-  expect(await thread(t.id)).toMatchObject({ status: 'idle', unread: true });
+  await call('PATCH', `threads/${t.id}`, { pinned: true });
+  await call('PATCH', `threads/${t.id}`, { archived: true });
+  expect(await thread(t.id)).toMatchObject({ archived: true, pinned: false });
+  expect((await say(t.id, 'psst')).delivery).toBe('started');
+  expect(await until(t.id, 'idle')).toMatchObject({ archived: false });
+  expect(lines(await items(t.id)).slice(-2)).toEqual([
+    'user:psst',
+    'text:psst',
+  ]);
+});
+
+it('stops a thread that a person settles while it works', async () => {
+  const t = await start('wait 60000');
+  await until(t.id, 'working');
+  await call('PATCH', `threads/${t.id}`, { archived: true });
+  expect(await until(t.id, 'idle')).toMatchObject({ archived: true });
 });
 
 it('opens a new agent session after the model changed', async () => {

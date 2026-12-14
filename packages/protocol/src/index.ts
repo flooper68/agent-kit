@@ -31,6 +31,10 @@ export interface Thread {
   /** Why the thread failed or is waiting, in words a person can read. */
   statusReason: string | null;
   pinned: boolean;
+  /**
+   * Settled: finished and out of the list, until its next message. It has the
+   * name from before, so that older apps and services know it.
+   */
   archived: boolean;
   unread: boolean;
   queued: number;

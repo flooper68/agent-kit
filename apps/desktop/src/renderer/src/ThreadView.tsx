@@ -157,6 +157,8 @@ export function ThreadView({
   const call = (method: string, to: string, body?: object) =>
     attempt(client.call(method, to, body));
   const send = async (message: SendMessage) => {
+    // In a service before settled threads its message would wait.
+    if (thread.archived) await client.call('PATCH', path, { archived: false });
     await client.call('POST', `${path}/messages`, message);
     setFollow((n) => n + 1);
   };
@@ -297,7 +299,7 @@ export function ThreadView({
                 </button>
               )}
             </div>
-            {schedules[0] && !thread.archived && !column && (
+            {schedules[0] && !column && (
               <button
                 type="button"
                 title="Scheduled messages"

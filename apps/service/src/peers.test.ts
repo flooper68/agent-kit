@@ -251,6 +251,51 @@ it('starts, reads, lists and stops threads on another machine', async () => {
   expect(await heard(a, me)).toHaveLength(1);
 });
 
+it('settles threads of its tree on other machines', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  const stranger = await idle(a);
+  // A child there, which starts a thread back here.
+  await tool(a, me, 'thread_start', {
+    machine: 'linux',
+    title: 'Far',
+    message: 'hi',
+  });
+  const [far] = await eventually(
+    () => threads(b),
+    (all) => all[0]?.status === 'idle'
+  );
+  await tool(b, far!.id, 'thread_start', {
+    machine: 'mac',
+    title: 'Back',
+    message: 'hi',
+  });
+  const back = (
+    await eventually(
+      () => threads(a),
+      (all) => all.some((t) => t.title === 'Back' && t.status === 'idle')
+    )
+  ).find((t) => t.title === 'Back')!;
+  // Both have heard the reports, so nobody works.
+  await eventually(
+    async () => [...(await threads(a)), ...(await threads(b))],
+    (all) => all.every((t) => t.status === 'idle')
+  );
+  const settled = (by: string, thread: string) =>
+    tool(a, by, 'thread_settle', { thread });
+  expect(await settled(stranger, `linux/${far!.id}`)).toContain(
+    'not yours to settle'
+  );
+  expect(await settled(stranger, back.id)).toContain('not yours to settle');
+  expect(await settled(me, back.id)).toBe('Settled "Back".');
+  expect(await settled(me, `linux/${far!.id}`)).toBe('Settled "Far".');
+  expect((await threads(b))[0]).toMatchObject({ archived: true });
+  // Without the machine in between nobody knows.
+  await stop(b);
+  expect(await settled(stranger, back.id)).toContain('does not answer');
+  b = await restart(b);
+});
+
 it('lets a child write to a parent on another machine without an endless exchange', async () => {
   await link(a, b);
   const me = await idle(a);

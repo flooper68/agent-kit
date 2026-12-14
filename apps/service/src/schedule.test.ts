@@ -129,13 +129,35 @@ describe('scheduled messages', () => {
     expect(await thread(id)).toMatchObject({ status: 'idle', queued: 0 });
   });
 
-  it('do not wake an archived thread', async () => {
+  it('bring a settled thread back', async () => {
     const { id } = await idle();
-    await schedule(id, { text: 'x', when: once(50) });
+    await schedule(id, { text: 'say later', when: once(100) });
     await call('PATCH', `threads/${id}`, { archived: true });
+    await expect.poll(() => came(id), { timeout: 4000 }).toEqual(['say later']);
+    expect(await thread(id)).toMatchObject({ archived: false });
+  });
+
+  it('do not wake a thread that was archived before it could be settled', async () => {
+    const { id } = await idle();
+    await schedule(id, { text: 'old', when: { kind: 'every', minutes: 5 } });
+    await service.close();
+    const db = new DatabaseSync(join(home, 'agent-kit.db'));
+    const row = db.prepare('SELECT data FROM threads WHERE id = ?').get(id)!;
+    const data = JSON.parse(row.data as string) as Thread;
+    data.archived = true;
+    data.schedules[0]!.next = Date.now() - 1000;
+    db.prepare('UPDATE threads SET data = ? WHERE id = ?').run(
+      JSON.stringify(data),
+      id
+    );
+    db.close();
+    await boot();
     await settle(120);
     expect(await came(id)).toEqual([]);
-    expect((await thread(id)).status).toBe('idle');
+    expect(await thread(id)).toMatchObject({
+      archived: true,
+      schedules: data.schedules,
+    });
   });
 });
 

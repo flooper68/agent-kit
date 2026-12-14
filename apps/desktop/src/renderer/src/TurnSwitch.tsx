@@ -5,8 +5,11 @@ import { useAttempt } from './hooks.ts';
 import { Button, Dialog, Spin, Toggle } from './ui.tsx';
 import { agentName, count } from './words.ts';
 
+/** Without the settled ones, unless a scheduled message brings them back. */
 export const threadsOf = (client: Client, kind: AgentKind) =>
-  [...client.threads.values()].filter((t) => t.agent === kind && !t.archived);
+  [...client.threads.values()].filter(
+    (t) => t.agent === kind && (!t.archived || t.schedules.length > 0)
+  );
 
 const SHOWN = 3;
 
