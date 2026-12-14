@@ -598,7 +598,7 @@ async function open(
       if (rpcId !== undefined && answer) rpc.answer(rpcId, answer(reply));
     },
     // Codex takes a new model or permission with the next turn's session.
-    update: async () => {},
+    update: async () => false,
     hasBackgroundWork: () => false,
     pid: rpc.pid,
     async close() {
