@@ -197,7 +197,7 @@ input:focus-visible,
   }
   .usage {
     @apply grid min-w-0 flex-1 items-center gap-x-3 gap-y-1;
-    grid-template-columns: minmax(0, 132px) minmax(24px, 1fr) 64px 108px;
+    grid-template-columns: minmax(0, 132px) minmax(24px, 1fr) 64px 128px;
   }
   .meter {
     @apply h-1 overflow-hidden rounded-full bg-border;
