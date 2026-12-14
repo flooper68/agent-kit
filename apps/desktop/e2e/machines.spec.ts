@@ -245,12 +245,16 @@ test('connects to another machine without a service on this Mac', async () => {
   ).toBeVisible();
   await button('Connect to another machine').click();
   const add = dialog('Connect to another machine');
+  await expect(add).toContainText(
+    'On the other machine, where Agent Kit is installed, run agent-kit pair.'
+  );
+  await expect(add.getByRole('button')).toHaveText(['Cancel', 'Connect']);
   await add.getByRole('button', { name: 'Cancel' }).click();
   await button('Connect to another machine').click();
   await add.getByLabel('Address').fill(linux.address);
   const { code } = await linux.call<PairingCode>('POST', 'pairing');
   await add.getByLabel('One-time code').fill(code);
-  await add.getByRole('button', { name: 'Add', exact: true }).click();
+  await add.getByRole('button', { name: 'Connect', exact: true }).click();
   // The window is there as soon as the machine answers.
   await page.getByLabel('Message', { exact: true }).fill('Over there');
   await page.keyboard.press('Enter');
