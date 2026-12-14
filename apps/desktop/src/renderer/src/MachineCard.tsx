@@ -9,6 +9,7 @@ import {
   OctagonX,
   Square,
   SquarePen,
+  SquareTerminal,
   TriangleAlert,
 } from 'lucide-react';
 import type { Machine, Resources, Use } from '@agent-kit/protocol';
@@ -30,13 +31,17 @@ import { STATES } from './Sidebar.tsx';
 import { useStop } from './ThreadMenu.tsx';
 import { Button, IconButton, MenuItem, Spin } from './ui.tsx';
 import { agentName, brief, count, dayAndTime } from './words.ts';
-import type { Entry } from './world.ts';
+import { doing, type Entry } from './world.ts';
 
 // One machine on the page Overview.
 
 /** So many threads are shown, and the others after a click. */
 const FEW = 7;
 const CODEX = 'Codex';
+
+/** In a turn, or with something in the background. */
+const works = ({ thread }: Entry) =>
+  thread.startedAt !== null || Boolean(thread.background);
 
 const Agent = ({ entry, size }: { entry: Entry; size: number }) => (
   <span
@@ -180,7 +185,8 @@ function Working({
     />
   );
   const needs = status === 'needs_you';
-  const time = brief(now - (needs ? updatedAt : startedAt!));
+  const behind = startedAt === null;
+  const time = brief(now - (needs || behind ? updatedAt : startedAt));
   return (
     <li className="ov-row" data-open data-child={child || undefined}>
       {!child && <Agent entry={entry} size={15} />}
@@ -202,6 +208,15 @@ function Working({
           <CircleHelp size={13} strokeWidth={2} />
           Needs you {time}
         </span>
+      ) : behind ? (
+        <span
+          title="Its turn ended, but it still runs something in the background"
+          className="flex items-center gap-1 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+        >
+          <SquareTerminal size={13} strokeWidth={2} />
+          <span className="sr-only">Runs something in the background</span>
+          {time}
+        </span>
       ) : (
         <span
           title={`This turn works for ${time}`}
@@ -211,7 +226,7 @@ function Working({
         </span>
       )}
       <Numbers use={use} hot={hot} />
-      {state === 'stopping' ? (
+      {state === 'stopping' || behind ? (
         <span />
       ) : busy ? (
         <DropdownMenu>
@@ -326,11 +341,13 @@ export function MachineCard({
   const { name, state } = client;
   const online = state === 'online';
   const work = entries
-    .filter((e) => e.thread.startedAt !== null)
+    .filter(works)
     .sort(
       (a, b) =>
         Number(b.thread.status === 'needs_you') -
           Number(a.thread.status === 'needs_you') ||
+        Number(b.thread.startedAt !== null) -
+          Number(a.thread.startedAt !== null) ||
         a.thread.startedAt! - b.thread.startedAt!
     );
   const header = (about: ReactNode) => (
@@ -378,15 +395,15 @@ export function MachineCard({
   const { battery, inWindows } = report ?? {};
   const resting = (report?.idle ?? [])
     .flatMap((id) => entries.find((e) => e.thread.id === id) ?? [])
-    .filter((e) => e.thread.startedAt === null);
+    .filter((e) => !works(e));
   const parts =
     report &&
     partsOf(
       report,
-      [...work, ...resting].map(({ thread }) => ({
-        id: thread.id,
-        agent: thread.agent,
-        works: thread.startedAt !== null,
+      [...work, ...resting].map((e) => ({
+        id: e.thread.id,
+        agent: e.thread.agent,
+        works: works(e),
       }))
     );
   const codex = parts?.codex;
@@ -468,8 +485,10 @@ export function MachineCard({
           <div className="ov-row" data-head>
             <span />
             <p>
-              {count(work.length, 'thread')}{' '}
-              {work.length === 1 ? 'works' : 'work'}
+              {doing(
+                work,
+                work.filter((e) => e.thread.status === 'needs_you').length
+              ).join(', ')}
             </p>
             {parts && (
               <>

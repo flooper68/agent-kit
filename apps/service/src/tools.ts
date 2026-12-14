@@ -244,6 +244,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
       `"${t.title}"`,
       t.agent,
       t.status === 'needs_you' ? 'waits for a person' : t.status,
+      t.background && 'still runs something in the background',
       t.archived && 'settled',
       t.queued && `${t.queued} queued`,
       callerOf(t).parent === me.ref && 'started by you',
@@ -729,6 +730,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
       ref: refOf(child.id),
       title,
       outcome,
+      ...(child.background && { background: true }),
     };
     const peer = machineOf(ref);
     if (!isHere(peer)) {

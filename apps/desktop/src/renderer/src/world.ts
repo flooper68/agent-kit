@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { AgentKind, Thread } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
+import { count } from './words.ts';
 
 /** A thread and the machine it lives on. */
 export interface Entry {
@@ -71,6 +72,25 @@ export function startedBy(all: Entry[]) {
 export const descendants = (node: Node): Entry[] =>
   node.children.flatMap((child) => [child.entry, ...descendants(child)]);
 
+/** Whether something goes on there, in a turn or in the background. */
+export const isActive = ({ thread }: Entry) =>
+  thread.status === 'working' ||
+  thread.status === 'needs_you' ||
+  Boolean(thread.background);
+
+/** How many threads do what, for a sentence. */
+export const doing = (entries: Entry[], needs: number) => {
+  const working = entries.filter((e) => e.thread.status === 'working').length;
+  const behind = entries.filter((e) => e.thread.background).length;
+  const say = (n: number, one: string, more: string) =>
+    n ? [[n, n === 1 ? one : more] as const] : [];
+  return [
+    ...say(working, 'works', 'work'),
+    ...say(behind, 'runs in the background', 'run in the background'),
+    ...say(needs, 'needs you', 'need you'),
+  ].map(([n, does], i) => `${i ? n : count(n, 'thread')} ${does}`);
+};
+
 /**
  * A thread that failed and that nobody will wake: it has no parent, nothing
  * that it started still works, and no message comes by itself.
@@ -80,7 +100,11 @@ const standsStill = (
   all: Entry[],
   started: () => Map<string, Entry[]>
 ) => {
-  if (thread.status !== 'failed' || thread.schedules.some((s) => s.resume))
+  if (
+    thread.status !== 'failed' ||
+    thread.background ||
+    thread.schedules.some((s) => s.resume)
+  )
     return false;
   const { parent } = thread;
   // A parent on another machine that this app does not know was told.
@@ -92,10 +116,7 @@ const standsStill = (
   const works = (key: string, depth = 0): boolean =>
     depth < 20 &&
     (started().get(key) ?? []).some(
-      (e) =>
-        e.thread.status === 'working' ||
-        e.thread.status === 'needs_you' ||
-        works(e.key, depth + 1)
+      (e) => isActive(e) || works(e.key, depth + 1)
     );
   return !works(key);
 };

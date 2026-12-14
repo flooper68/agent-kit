@@ -321,6 +321,8 @@ function Threads({ entry }: { entry: Entry }) {
   const children = [...(started.get(entry.key) ?? [])].sort(
     (a, b) =>
       ORDER[statusOf(a)] - ORDER[statusOf(b)] ||
+      Number(b.thread.background ?? false) -
+        Number(a.thread.background ?? false) ||
       b.thread.updatedAt - a.thread.updatedAt
   );
   const parent = thread.parent
@@ -380,7 +382,8 @@ function Threads({ entry }: { entry: Entry }) {
       title="Threads"
       always={
         (thread.parent ? 1 : 0) +
-        children.filter((e) => statusOf(e) !== 'idle').length
+        children.filter((e) => statusOf(e) !== 'idle' || e.thread.background)
+          .length
       }
     >
       {[

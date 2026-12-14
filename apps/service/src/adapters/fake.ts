@@ -196,9 +196,24 @@ export function createFakeAdapter(
         const [word, ...rest] = line.split(' ');
         const text = rest.join(' ');
         switch (word) {
-          case 'background':
+          case 'background': {
+            // `background 200 Done.` ends and says so in a turn of its own.
             background = true;
+            const [, ms, said] = /^(\d+) ?(.*)$/.exec(text) ?? [];
+            if (!ms) return;
+            void sleep(Number(ms)).then(async () => {
+              if (closed) return;
+              background = false;
+              emit({ type: 'background', running: false });
+              if (!said) return;
+              const mine = ++turn;
+              emit({ type: 'turn_started' });
+              await say(said, () => !closed && turn === mine);
+              if (!closed && turn === mine)
+                emit({ type: 'turn_ended', outcome: 'completed' });
+            });
             return;
+          }
           case 'wait':
             return sleep(Number(text));
           case 'think': {
