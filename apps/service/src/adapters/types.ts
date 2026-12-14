@@ -127,6 +127,8 @@ export type AgentEvent =
   | { type: 'limit'; limit: Limit | null }
   | { type: 'commands'; commands: Command[] }
   | { type: 'notice'; text: string }
+  /** Work outside a turn began or ended. Often a turn of its own follows. */
+  | { type: 'background'; running: boolean }
   /** The agent's process is gone. The next message opens a new session. */
   | { type: 'closed'; error?: string };
 

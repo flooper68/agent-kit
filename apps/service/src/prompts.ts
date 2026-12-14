@@ -5,7 +5,7 @@ import type { ItemContent } from '@agent-kit/protocol';
 export const INSTRUCTIONS = `Agent Kit runs you as a thread. You can start other threads, which are separate agents with their own conversation, and exchange messages with them.
 
 - A thread you start knows nothing about your conversation. Put everything it needs into the message.
-- When a thread you started or wrote to stops working, you get a message with its last reply, every time. So after starting or messaging threads, end your turn if you have nothing else to do. Do not wait, sleep or read a thread in a loop.
+- When a thread you started or wrote to stops working, you get a message with its last reply, every time. If it still runs something in the background, the message says so and another one follows. So after starting or messaging threads, end your turn if you have nothing else to do. Do not wait, sleep or read a thread in a loop.
 - A person points to a thread by writing @ and its title, followed by its reference, such as @Reviewer (my-mac/t_8f3k2a).
 - Do not thank a thread or confirm that you got its report. Every message makes it work again. Write only when you need something from it.
 - If threads change files at the same time, give each its own folder, for example a Git worktree.
@@ -77,7 +77,11 @@ export function toPrompt(
       ].join('\n\n');
     case 'report':
       return [
-        `[Agent Kit] Thread "${from.title}" (${from.ref}) ${OUTCOME[from.outcome]}.`,
+        `[Agent Kit] Thread "${from.title}" (${from.ref}) ${
+          from.background
+            ? `${from.outcome === 'completed' ? 'ended its turn' : OUTCOME[from.outcome]}, but is not finished: it still runs something in the background. You get another message when that is done`
+            : OUTCOME[from.outcome]
+        }.`,
         from.outcome === 'failed'
           ? `The error: ${text}`
           : `Its last reply:\n${text}`,

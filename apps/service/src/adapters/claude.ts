@@ -352,8 +352,12 @@ async function open(
         if (
           message.type === 'system' &&
           message.subtype === 'background_tasks_changed'
-        )
+        ) {
+          const before = background;
           background = message.tasks.filter((task) => !task.ambient).length;
+          if (Boolean(before) !== Boolean(background))
+            emit({ type: 'background', running: background > 0 });
+        }
         for (const event of mapper.map(message)) {
           if (event.type === 'turn_ended' && after) {
             const next = after;

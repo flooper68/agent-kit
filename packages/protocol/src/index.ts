@@ -30,6 +30,8 @@ export interface Thread {
   status: ThreadStatus;
   /** Why the thread failed or is waiting, in words a person can read. */
   statusReason: string | null;
+  /** No turn runs, but a command or a helper that the agent started does. */
+  background?: boolean;
   pinned: boolean;
   /**
    * Settled: finished and out of the list, until its next message. It has the
@@ -90,7 +92,14 @@ export type Sender =
   /** `child`: it was started by the thread it writes to. */
   | { kind: 'thread'; ref: string; title: string; child?: boolean }
   /** The service tells a parent that a thread it started has stopped. */
-  | { kind: 'report'; ref: string; title: string; outcome: Outcome };
+  | {
+      kind: 'report';
+      ref: string;
+      title: string;
+      outcome: Outcome;
+      /** Something still runs there, so another report follows. */
+      background?: boolean;
+    };
 
 /** How a turn ended. */
 export type Outcome = 'completed' | 'interrupted' | 'failed';
