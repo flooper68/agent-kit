@@ -5,6 +5,7 @@ import { inDraft, toSent } from './mentions.tsx';
 import { describeTool, requestTitle, toolDetails } from './tools.ts';
 import {
   brief,
+  clock,
   dayAndTime,
   duration,
   listOf,
@@ -150,8 +151,15 @@ it('names the limit that ends first', () => {
     percent,
     resetsAt: null,
   });
-  expect(mostUsed([window('5 hours', 12), window('Week', 61.6)])).toBe(
-    'Week 62% used'
-  );
-  expect(mostUsed([])).toBeUndefined();
+  expect(mostUsed([window('5 hours', 12), window('Week', 61.6)])).toEqual({
+    text: 'Week 62% used',
+    high: false,
+  });
+  const now = new Date(2026, 11, 14, 9).getTime();
+  const resetsAt = new Date(2026, 11, 14, 17, 5).getTime();
+  expect(mostUsed([{ ...window('5 hours', 80), resetsAt }], now)).toEqual({
+    text: `5 hours 80% used, resets ${clock(resetsAt)}`,
+    high: true,
+  });
+  expect(mostUsed([])).toBeNull();
 });

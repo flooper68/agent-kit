@@ -59,6 +59,7 @@ export function Composer({
   off = false,
   placeholder,
   rows = 1,
+  focus = 0,
   left,
   right,
   onSend,
@@ -75,6 +76,8 @@ export function Composer({
   off?: boolean;
   placeholder: string;
   rows?: number;
+  /** Another number puts the cursor into the message. */
+  focus?: number;
   /** The pickers beside the attach button and beside the send button. */
   left?: ReactNode;
   right?: ReactNode;
@@ -99,7 +102,7 @@ export function Composer({
   const { text, attachments, mentions = [] } = draft;
   const empty = !text.trim() && !attachments.length;
 
-  useEffect(() => input.current?.focus(), [draftKey]);
+  useEffect(() => input.current?.focus(), [draftKey, focus]);
   useLayoutEffect(() => {
     const box = input.current!;
     box.style.height = 'auto';

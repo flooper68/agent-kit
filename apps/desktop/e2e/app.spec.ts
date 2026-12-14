@@ -1,6 +1,19 @@
+import { chmodSync, mkdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import type { Machine, Thread } from '@agent-kit/protocol';
+import type {
+  AgentInfo,
+  Machine,
+  ServerEvent,
+  Thread,
+} from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
+
+/** An image of one dot. */
+const DOT = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+);
 
 let h: Harness;
 let page: Page;
@@ -115,9 +128,296 @@ test('queues, steers and stops', async () => {
   await expect(page.getByText('back again')).toHaveCount(2);
 });
 
+test('finds, makes and chooses a folder', async () => {
+  const at = join(h.folder, 'work');
+  mkdirSync(join(at, 'site'), { recursive: true });
+  mkdirSync(join(at, '.hidden'));
+  await page.getByRole('button', { name: 'Folder', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Choose another folder…' }).click();
+  const dialog = page.getByRole('dialog', {
+    name: 'Choose a folder on test-mac',
+  });
+  const path = dialog.getByRole('combobox');
+  await expect(path).toHaveValue('~/');
+  await path.fill(`${at}/`);
+  await expect(dialog.getByRole('option')).toHaveText([
+    `Up to ${basename(h.folder)}`,
+    'site',
+  ]);
+  await path.press('ArrowDown');
+  await path.press('ArrowDown');
+  await path.press('Enter');
+  await expect(path).toHaveValue(`${at}/site/`);
+  await path.fill(`${at}/site/new`);
+  await dialog.getByRole('option', { name: 'Make a new folder' }).click();
+  await expect(path).toHaveValue(`${at}/site/new/`);
+  await dialog.getByRole('button', { name: 'Choose new' }).click();
+  await expect(title()).toHaveText('Start your first thread');
+  await start('hello');
+  expect((await threads())[0]!.folder).toBe(join(at, 'site/new'));
+
+  // A folder that is gone is said, and cannot be chosen.
+  await page.getByRole('button', { name: 'New thread' }).click();
+  await page.getByRole('button', { name: 'Folder', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Choose another folder…' }).click();
+  await expect(path).toHaveValue(`${at}/site/`);
+  await path.fill(`${at}/nothing/`);
+  await expect(dialog.getByRole('alert')).toContainText('There is no folder');
+  await expect(
+    dialog.getByRole('button', { name: 'Choose', exact: true })
+  ).toBeDisabled();
+});
+
+const folderDialog = async () => {
+  await page.getByRole('button', { name: 'Folder', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Choose another folder…' }).click();
+  const dialog = page.getByRole('dialog', { name: /^Choose a folder on/ });
+  await expect(dialog).toBeVisible();
+  return dialog;
+};
+/** The folders of a service that behaves in another way. */
+const FOLDERS = /\/api\/v1\/folders/;
+
+test('takes any folder name, and works with keys alone', async () => {
+  const name = 'a b #1 100% ~?&';
+  const dialog = await folderDialog();
+  const path = dialog.getByRole('combobox');
+  await expect(path).toBeFocused();
+  await path.fill(`${h.folder}/${name}`);
+  const make = dialog.getByRole('option', { name: 'Make a new folder' });
+  await expect(make).toBeVisible();
+  await path.press('ArrowDown');
+  await path.press('Enter');
+  await expect(path).toHaveValue(`${h.folder}/${name}/`);
+  // With nothing marked, Enter chooses where you are.
+  await expect(dialog.getByText('There are no folders')).toBeVisible();
+  await path.press('Enter');
+  await expect(dialog).toBeHidden();
+  await start('hello');
+  expect((await threads())[0]!.folder).toBe(join(h.folder, name));
+  // ⌘Enter chooses the marked folder without going into it.
+  await page.getByRole('button', { name: 'New thread' }).click();
+  await folderDialog();
+  await path.fill(`${h.folder}/hom`);
+  await expect(
+    dialog.getByRole('option', { name: 'home', selected: true })
+  ).toBeVisible();
+  await path.press('Meta+Enter');
+  await expect(
+    page.getByRole('button', { name: 'Folder', exact: true })
+  ).toHaveText('home');
+});
+
+test('keeps what is typed while the folders load, and says what failed', async () => {
+  mkdirSync(join(h.folder, 'one/same'), { recursive: true });
+  mkdirSync(join(h.folder, 'two/same'), { recursive: true });
+  await page.route(FOLDERS, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await route.continue();
+  });
+  const dialog = await folderDialog();
+  const path = dialog.getByRole('combobox');
+  await expect(path).toBeFocused();
+  await page.keyboard.type('zzz');
+  await expect(dialog.getByRole('option')).toHaveText([/Make a new folder/]);
+  await expect(path).toHaveValue('~/zzz');
+  await path.fill(`${h.folder}/one/sa`);
+  await expect(dialog.getByRole('option').first()).toHaveText('same');
+  // The list is still the one of the last folder, so Enter waits.
+  await path.fill(`${h.folder}/two/sa`);
+  await path.press('Enter');
+  await expect(path).toHaveValue(`${h.folder}/two/sa`);
+  await expect(
+    dialog.getByRole('button', { name: 'Choose same' })
+  ).toBeEnabled();
+  await path.press('Enter');
+  await expect(path).toHaveValue(`${h.folder}/two/same/`);
+  await page.unroute(FOLDERS);
+
+  const closed = join(h.folder, 'closed');
+  mkdirSync(closed);
+  chmodSync(closed, 0o000);
+  await path.fill(`${closed}/`);
+  await expect(dialog.getByRole('alert')).toContainText('not allowed to use');
+  chmodSync(closed, 0o500);
+  await path.press('ArrowDown');
+  await path.press('Enter');
+  await expect(dialog.getByText('There are no folders')).toBeVisible();
+  // A folder that cannot be made does not stop the rest.
+  await path.fill(`${closed}/new`);
+  await dialog.getByRole('option', { name: 'Make a new folder' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('not allowed to use');
+  await path.fill(`${closed}/other`);
+  await expect(dialog.getByRole('alert')).toBeHidden();
+  await expect(
+    dialog.getByRole('option', { name: 'Make a new folder' })
+  ).toBeVisible();
+  chmodSync(closed, 0o700);
+});
+
+test('asks for an update when the service knows no folders', async () => {
+  await page.route(FOLDERS, (route) =>
+    route.fulfill({
+      status: 404,
+      headers: { 'access-control-allow-origin': '*' },
+      json: { error: 'There is nothing at this address.' },
+    })
+  );
+  const dialog = await folderDialog();
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'Update Agent Kit on test-mac to see its folders.'
+  );
+});
+
+test('chooses a model with keys, and in a thread', async () => {
+  const picker = page.getByRole('dialog', { name: 'Model and effort' });
+  const search = picker.getByLabel('Search models');
+  const radio = (name: string) =>
+    picker.getByRole('radio', { name, exact: true });
+  await page.getByLabel('Model').press('Enter');
+  await expect(search).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(radio('Default model')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(radio('Small')).toBeChecked();
+  await page.keyboard.press('ArrowRight');
+  await expect(radio('Default')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+  await expect(radio('Low')).toBeChecked();
+  await page.keyboard.press('ArrowLeft');
+  await expect(radio('Small')).toBeFocused();
+  // The star is the next stop, and the arrows go on from there.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(picker.getByLabel('Favourite: Small')).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await page.keyboard.press('ArrowDown');
+  await expect(radio('Large')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Model')).toBeFocused();
+
+  await start('hello');
+  await page.getByLabel('Model').click();
+  await expect(radio('Small')).toBeChecked();
+  await expect(picker.getByLabel('Favourites')).toHaveCount(0);
+  const above = (await picker.boundingBox())!;
+  const button = (await page
+    .getByLabel('Model', { exact: true })
+    .boundingBox())!;
+  expect(above.y + above.height).toBeLessThanOrEqual(button.y);
+  await radio('Large').click();
+  await expect(radio('Large')).toBeChecked();
+  await expect
+    .poll(async () => (await threads())[0])
+    .toMatchObject({ model: 'large', effort: null });
+});
+
+test('asks the agents again, and the open list stays as it is', async () => {
+  // Agents like the real ones: many models, a high limit, one signed out.
+  let models = Array.from({ length: 12 }, (_, i) => ({
+    id: `m${i}`,
+    name: `Model ${i}`,
+    efforts: ['low', 'high'],
+  }));
+  const agents = ([fake]: AgentInfo[]): AgentInfo[] => [
+    {
+      ...fake!,
+      models,
+      windows: [
+        { name: '5 hours', percent: 86, resetsAt: Date.now() + 3_600_000 },
+      ],
+    },
+    { ...fake!, kind: 'codex', models: [], problem: 'Codex is signed out.' },
+  ];
+  let asked = 0;
+  page.on('request', (r) => {
+    if (r.url().endsWith('machine?refresh')) asked++;
+  });
+  await page.routeWebSocket(/\/events/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((data) => {
+      const event = JSON.parse(String(data)) as ServerEvent;
+      if (event.type === 'machine')
+        event.machine.agents = agents(event.machine.agents);
+      socket.send(JSON.stringify(event));
+    });
+  });
+  await page.reload();
+  await page.getByLabel('Model').click();
+  const picker = page.getByRole('dialog', { name: 'Model and effort' });
+  const list = picker.getByRole('radiogroup', { name: 'Models' });
+  const names = list.getByRole('radio');
+  await expect(names).toHaveCount(6);
+  await expect(picker.getByText(/^5 hours 86% used, resets/)).toBeVisible();
+  // More models came in the meantime. They show the next time.
+  models = [{ id: 'new', name: 'Newest', efforts: [] }, ...models];
+  await h.call('GET', 'machine?refresh');
+  await page.waitForTimeout(300);
+  await expect(names.nth(1)).toHaveText('Model 0');
+  await picker.getByRole('button', { name: 'Show more' }).press('Enter');
+  await expect(names).toHaveCount(13);
+  await expect(names.nth(6)).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(picker.getByRole('button', { name: 'Fake' })).toBeFocused();
+  await picker.getByRole('button', { name: 'Codex' }).click();
+  await expect(picker).toContainText('Codex is signed out.');
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Model').click();
+  await expect(names.nth(1)).toHaveText('Newest');
+  expect(asked).toBe(1);
+});
+
+test('offers an earlier setup without a model that is gone', async () => {
+  await h.call('POST', 'threads', {
+    agent: 'fake',
+    folder: h.folder,
+    model: 'retired',
+    effort: 'high',
+    permission: 'edits',
+    message: { text: 'long ago' },
+  });
+  // An image that is still on its way stays with the message.
+  await page.route(/\/api\/v1\/files$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.continue();
+  });
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'dot.png',
+    mimeType: 'image/png',
+    buffer: DOT,
+  });
+  const card = page.locator('.setup');
+  await expect(card).toContainText('Default model · Edit files');
+  await card.click();
+  await expect(message()).toBeFocused();
+  await expect(page.getByAltText('dot.png')).toBeVisible();
+  await say('again');
+  await expect(title()).toHaveText('again');
+  expect((await threads()).find((t) => t.title === 'again')).toMatchObject({
+    model: null,
+    effort: null,
+    permission: 'edits',
+    folder: h.folder,
+  });
+});
+
 test('keeps drafts and choices, lists commands', async () => {
   await page.getByLabel('Model').click();
-  await page.getByRole('menuitem', { name: 'Large' }).click();
+  const picker = page.getByRole('dialog', { name: 'Model and effort' });
+  await picker.getByRole('radio', { name: 'Small' }).click();
+  await picker.getByRole('radio', { name: 'High' }).click();
+  await expect(page.getByText('SmallHigh')).toBeVisible();
+  // An effort that the next model does not have goes away. The panel stays.
+  await picker.getByLabel('Search models').fill('lar');
+  await page.keyboard.press('Enter');
+  await expect(picker.getByRole('radio', { name: 'Large' })).toBeChecked();
+  await expect(picker).toContainText('This model has one effort only.');
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
   await page.getByLabel('Permission').click();
   await page.getByRole('menuitem', { name: /Edit files/ }).click();
   await start('hello');
@@ -144,10 +444,7 @@ test('attaches an image', async () => {
   await page.locator('input[type=file]').setInputFiles({
     name: 'dot.png',
     mimeType: 'image/png',
-    buffer: Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-      'base64'
-    ),
+    buffer: DOT,
   });
   await expect(page.getByAltText('dot.png')).toBeVisible();
   await say('what is this');
@@ -209,8 +506,33 @@ test('creates a named agent, edits it and mentions it', async () => {
   await expect(page.getByRole('alert')).toContainText('cannot contain');
   await page.getByLabel('Name').fill('Reviewer');
   await page.getByLabel('Instructions').fill('Be kind');
+  // The panels over the dialog do not close or send it.
+  const form = page.getByRole('dialog', { name: 'New agent' });
+  const folders = await folderDialog();
+  await folders.getByRole('combobox').fill(`${h.folder}/`);
+  await folders.getByRole('button', { name: /^Choose agent-kit/ }).click();
+  await expect(folders).toBeHidden();
+  await folderDialog();
+  await page.keyboard.press('Escape');
+  await expect(folders).toBeHidden();
+  // Measured first: an open panel hides the form from roles.
+  const outer = await form.boundingBox();
+  const label = await page.getByLabel('Name').boundingBox();
+  await form.getByLabel('Model').click();
+  const models = page.getByRole('dialog', { name: 'Model and effort' });
+  await models.getByRole('radio', { name: 'Small' }).click();
+  const inner = await models.boundingBox();
+  expect(inner!.x).toBeGreaterThanOrEqual(outer!.x);
+  expect(inner!.x + inner!.width).toBeLessThanOrEqual(outer!.x + outer!.width);
+  expect(inner!.y).toBeGreaterThanOrEqual(label!.y + label!.height);
+  await page.keyboard.press('Escape');
+  await expect(models).toBeHidden();
   await page.getByRole('button', { name: 'Create' }).click();
   await expect(title()).toHaveText('Reviewer');
+  expect((await threads())[0]).toMatchObject({
+    folder: h.folder,
+    model: 'small',
+  });
   await menu('Reviewer', 'Edit name');
   await expect(page.getByLabel('Instructions')).toHaveValue('Be kind');
   await page.getByLabel('Name').fill('Critic');

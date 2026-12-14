@@ -47,7 +47,6 @@ export interface DesktopApi {
   /** Lets this app into another machine, with a code from there. */
   addMachine(machine: NewMachine): Promise<AddResult>;
   removeMachine(id: string): Promise<void>;
-  pickFolder(): Promise<string | null>;
   /** What the menu bar and the Dock show. */
   showThreads(threads: ThreadSummary[]): void;
   notify(notice: { key: string; title: string; body: string }): void;

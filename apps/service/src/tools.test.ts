@@ -114,13 +114,13 @@ it('reports failures, and starts that were not possible', async () => {
   const me = await idle();
   expect(
     await tool(me.id, 'thread_start', { message: 'hi', folder: 'nope' })
-  ).toBe(`error: There is no folder ${join(home, 'nope')} on this machine.`);
+  ).toBe(`error: There is no folder ${join(home, 'nope')} on test.`);
   expect(
     await tool(me.id, 'thread_start', { message: 'hi', model: 'huge' })
   ).toContain('It has: small, large.');
   expect(
     await tool(me.id, 'thread_start', { message: 'hi', agent: 'codex' })
-  ).toBe('error: codex is not available on this machine.');
+  ).toBe('error: codex is not available on test.');
   await tool(me.id, 'thread_start', { title: 'Bad', message: 'fail No luck' });
   await quiet();
   expect(await reports(me.id)).toEqual(['Bad failed: No luck']);
@@ -159,7 +159,8 @@ it('tells the parent about children a restart interrupted', async () => {
   const me = await idle();
   await tool(me.id, 'thread_start', { title: 'A', message: 'wait 60000' });
   await tool(me.id, 'thread_start', { title: 'B', message: 'background' });
-  await settle();
+  // The scripted agent says one word at a time, so this takes a while.
+  await expect.poll(() => reports(me.id)).toHaveLength(1);
   await service.close();
   await boot();
   await settle();

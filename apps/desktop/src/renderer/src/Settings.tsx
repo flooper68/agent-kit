@@ -20,10 +20,17 @@ import {
 import type { Client } from './client.ts';
 import { useAttempt } from './hooks.ts';
 import { AddMachine, RemoveMachine, WorksWith } from './Machines.tsx';
-import { agentState, MachineIcon } from './places.tsx';
+import { MachineIcon } from './places.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { Button, IconButton, MenuItem, WithCode } from './ui.tsx';
-import { agentName, capital, dayAndTime, listOf, soon } from './words.ts';
+import {
+  agentState,
+  agentName,
+  capital,
+  dayAndTime,
+  listOf,
+  soon,
+} from './words.ts';
 
 const STATES = {
   online: ['bg-success', 'Online'],

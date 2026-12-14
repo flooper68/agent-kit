@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Device, Item, PairingCode, Thread } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
@@ -122,6 +124,40 @@ test('adds a machine, works on it, and removes it', async () => {
       async () => (await linux.call<{ devices: [] }>('GET', 'devices')).devices
     )
     .toEqual([]);
+});
+
+test('chooses a folder on another machine, and the setup again', async () => {
+  const site = join(linux.folder, 'site');
+  mkdirSync(site);
+  await addAndConnect();
+  await close();
+  // The machine comes before the folder, which lies on it.
+  await expect(page.locator('.tray > button').first()).toHaveText('studio-mac');
+  await button('Machine').click();
+  await page.getByRole('menuitem', { name: 'linux-box' }).click();
+  await button('Folder').click();
+  await page.getByRole('menuitem', { name: 'Choose another folder…' }).click();
+  const folders = dialog('Choose a folder on linux-box');
+  await folders.getByRole('combobox').fill(`${linux.folder}/si`);
+  await folders.getByRole('button', { name: 'Choose site' }).click();
+  await expect(button('Folder')).toHaveText('site');
+  await page.getByLabel('Message', { exact: true }).fill('Far away');
+  await page.keyboard.press('Enter');
+  await expect(row('Far away')).toBeVisible();
+  expect((await threads(linux))[0]!.folder).toBe(site);
+
+  await button('New thread').click();
+  await button('Machine').click();
+  await page.getByRole('menuitem', { name: 'studio-mac' }).click();
+  await expect(button('Folder')).toHaveText('No folder');
+  const card = page.getByRole('button', { name: /^site\b.*linux-box/ });
+  await card.click();
+  await expect(card).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('Machine')).toHaveText('linux-box');
+  await expect(button('Folder')).toHaveText('site');
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused();
+  linux.sleep();
+  await expect(card).toBeHidden({ timeout: 15_000 });
 });
 
 test('shows a sleeping machine as offline, and comes back by itself', async () => {
