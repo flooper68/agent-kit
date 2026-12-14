@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import { changeDraft, draftOf, sendDraft } from './drafts.ts';
+import { addToDraft, changeDraft, draftOf, sendDraft } from './drafts.ts';
 
 const stored = new Map<string, string>();
 beforeEach(() => {
@@ -46,4 +46,25 @@ it('keeps a message that was on its way when the app was closed', () => {
     })
   );
   expect(draftOf('c').text).toBe('one\ntwo');
+});
+
+it('puts a message that comes back above the draft', () => {
+  const image = { id: 'f_2', name: 'b.png', mimeType: 'image/png', size: 1 };
+  changeDraft('e', {
+    text: 'see @B',
+    mentions: [{ title: 'B', ref: 'mac/t_b', at: 4 }],
+  });
+  addToDraft('e', {
+    text: '@A first',
+    attachments: [image],
+    mentions: [{ title: 'A', ref: 'mac/t_a', at: 0 }],
+  });
+  expect(draftOf('e')).toMatchObject({
+    text: '@A first\n\nsee @B',
+    attachments: [image],
+    mentions: [
+      { ref: 'mac/t_a', at: 0 },
+      { ref: 'mac/t_b', at: 14 },
+    ],
+  });
 });

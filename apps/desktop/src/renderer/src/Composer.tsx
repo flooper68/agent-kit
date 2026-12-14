@@ -17,7 +17,7 @@ import {
 } from './drafts.ts';
 import { prepareImage } from './images.ts';
 import { keysOf } from './keys.ts';
-import { inDraft, mentionTitle, moved, toSent } from './mentions.tsx';
+import { endOf, inDraft, mentionTitle, moved, toSent } from './mentions.tsx';
 import {
   Suggestions,
   useSuggestions,
@@ -62,6 +62,7 @@ export function Composer({
   placeholder,
   rows = 1,
   focus = 0,
+  taken = 0,
   left,
   right,
   onSend,
@@ -84,6 +85,8 @@ export function Composer({
   rows?: number;
   /** Another number puts the cursor into the message. */
   focus?: number;
+  /** Another number: a message came into the draft, to be changed. */
+  taken?: number;
   /** The pickers beside the attach button and beside the send button. */
   left?: ReactNode;
   right?: ReactNode;
@@ -129,6 +132,13 @@ export function Composer({
     setCaret(at);
     moveTo.current = at;
   };
+  useEffect(() => {
+    if (!taken) return;
+    const end = draftOf(draftKey).text.length;
+    setCaret(end);
+    input.current?.focus();
+    input.current?.setSelectionRange(end, end);
+  }, [draftKey, taken]);
   const { all } = useWorld();
   /** Another one in the list has the same title. */
   const twins = ({ key, thread }: Entry) =>
@@ -138,7 +148,10 @@ export function Composer({
     );
   const before = text.slice(0, caret);
   const typed = /^\/(\S*)$/.exec(text)?.[1]?.toLowerCase();
-  const asked = /(?:^|\s)@([^\s@]{0,40})$/.exec(before)?.[1]?.toLowerCase();
+  // Not behind a mention that is there already.
+  const asked = mentions.some((m) => endOf(m) === caret)
+    ? undefined
+    : /(?:^|\s)@([^\s@]{0,40})$/.exec(before)?.[1]?.toLowerCase();
   const suggested: Suggestion[] =
     closedAt === text
       ? []
@@ -307,9 +320,7 @@ export function Composer({
   const removeMention = () => {
     const { selectionStart, selectionEnd } = input.current!;
     if (selectionStart !== selectionEnd) return false;
-    const found = mentions.find(
-      ({ at, title }) => at + title.length + 1 === selectionStart
-    );
+    const found = mentions.find((m) => endOf(m) === selectionStart);
     if (!found) return false;
     const from = found.at;
     const next = text.slice(0, from) + text.slice(selectionStart);

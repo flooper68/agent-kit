@@ -135,6 +135,8 @@ export function createFakeAdapter(
     deaf?: boolean;
     /** Cannot change the permission of a running session. */
     fixed?: boolean;
+    /** Takes time before it accepts a message for the running turn, or refuses. */
+    steers?: () => Promise<void>;
   } = {
     kind,
     opened,
@@ -501,6 +503,7 @@ export function createFakeAdapter(
       return {
         async send(input, how) {
           if (how === 'steer') {
+            await adapter.steers?.();
             steered.push(input.text);
             return;
           }
