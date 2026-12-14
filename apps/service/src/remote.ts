@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { message } from './common.ts';
 import { builtProgram } from './install.ts';
-import { serviceHome } from './system.ts';
+import { machineName, serviceHome } from './system.ts';
 
 // Puts the service on other machines over SSH, with the person's own access.
 
@@ -39,7 +39,7 @@ base64 -d > "$new/agent-kit.js" <<'END_OF_PROGRAM'
 ${program.toString('base64').replace(/(.{76})/g, '$1\n')}
 END_OF_PROGRAM
 node=""
-for each in "$home/bin/node" "$(command -v node || true)" "$HOME"/.nvm/versions/node/v2[4-9]*/bin/node; do
+for each in "$home/bin/node" "$(command -v node || true)" /opt/homebrew/bin/node /usr/local/bin/node "$HOME"/.nvm/versions/node/v2[4-9]*/bin/node; do
   if [ -x "$each" ] && [ "$("$each" -p 'Number(process.versions.node.split(".")[0]) >= 24' </dev/null 2>/dev/null)" = true ]; then
     node="$each"
     break
@@ -111,6 +111,7 @@ export async function installRemote(
 
 /** Gives every machine that was installed from here this version. */
 export async function updateAll(force: boolean) {
+  console.log(`${machineName()}: has this version`);
   const known = hosts();
   if (!known.length)
     console.log(
