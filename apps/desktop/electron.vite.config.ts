@@ -7,7 +7,7 @@ const policy = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  'connect-src http://127.0.0.1:* ws://127.0.0.1:* https://*.ts.net wss://*.ts.net',
+  'connect-src http://127.0.0.1:* ws://127.0.0.1:* https://*.ts.net:* wss://*.ts.net:*',
 ].join('; ');
 
 export default defineConfig({
