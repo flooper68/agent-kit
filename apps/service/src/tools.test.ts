@@ -667,3 +667,86 @@ it('lets through what the receiver wanted: replies and its own children', async 
   await tool(parent.id, 'thread_send', { thread: child!.id, message: 'do' });
   expect(await held(child!.id)).toHaveLength(1);
 });
+
+it('gives less to everything below a thread that gets less', async () => {
+  const top = await idle({ permission: 'full' });
+  await tool(top.id, 'thread_start', { title: 'A', message: 'hi' });
+  await tool(top.id, 'thread_start', {
+    title: 'B',
+    message: 'background 60000',
+    permission: 'ask',
+  });
+  await quiet();
+  const [a, b] = await childrenOf(top.id);
+  await tool(a!.id, 'thread_start', { title: 'C', message: 'wait 60000' });
+  const [c] = await childrenOf(a!.id);
+  const levels = async () =>
+    Promise.all(
+      [top, a!, b!, c!].map(async ({ id }) => (await thread(id)).permission)
+    );
+  const change = (permission: string) =>
+    call('PATCH', `threads/${top.id}`, { permission });
+  expect(await levels()).toEqual(['full', 'full', 'ask', 'full']);
+  await change('edits');
+  expect(await levels()).toEqual(['edits', 'edits', 'ask', 'edits']);
+  // More is for this one only, and a person may still raise one by itself.
+  await change('full');
+  await call('PATCH', `threads/${a!.id}`, { permission: 'auto' });
+  expect(await levels()).toEqual(['full', 'auto', 'ask', 'edits']);
+  expect(await thread(c!.id)).toMatchObject({ status: 'working' });
+});
+
+it('gives less at the end of a turn that cannot take it', async () => {
+  const top = await idle({ permission: 'full' });
+  fake.fixed = true;
+  await tool(top.id, 'thread_start', { title: 'A', message: 'wait 300' });
+  await settle();
+  const [a] = await childrenOf(top.id);
+  await call('PATCH', `threads/${top.id}`, { permission: 'ask' });
+  expect(await thread(a!.id)).toMatchObject({
+    status: 'working',
+    permission: 'full',
+    permissionNext: 'ask',
+  });
+  // Meanwhile it gives no more to others than it keeps.
+  await tool(a!.id, 'thread_start', { title: 'C', message: 'hi' });
+  expect((await childrenOf(a!.id))[0]!.permission).toBe('ask');
+  await say(a!.id, 'run touch new');
+  const after = await until(a!.id, 'needs_you');
+  expect(after).toMatchObject({ permission: 'ask' });
+  expect(after).not.toHaveProperty('permissionNext');
+});
+
+it('keeps a command in the background, but begins no turn with more', async () => {
+  const top = await idle({ permission: 'full' });
+  fake.fixed = true;
+  await tool(top.id, 'thread_start', {
+    title: 'A',
+    message: 'background 60000',
+  });
+  await quiet();
+  const [a] = await childrenOf(top.id);
+  // As the app asks for a child on another machine.
+  const less = { permission: 'ask', withParent: true };
+  expect(await call('PATCH', `threads/${a!.id}`, less)).toMatchObject({
+    permission: 'ask',
+    background: true,
+  });
+  await call('PATCH', `threads/${a!.id}`, { ...less, permission: 'full' });
+  expect(await thread(a!.id)).toMatchObject({ permission: 'ask' });
+  await say(a!.id, 'run touch new');
+  await until(a!.id, 'needs_you');
+});
+
+it('gives the lower permission also after a restart', async () => {
+  const top = await idle({ permission: 'full' });
+  fake.fixed = true;
+  await tool(top.id, 'thread_start', { title: 'A', message: 'wait 60000' });
+  await settle();
+  const [a] = await childrenOf(top.id);
+  await call('PATCH', `threads/${top.id}`, { permission: 'edits' });
+  expect(await thread(a!.id)).toMatchObject({ permissionNext: 'edits' });
+  await service.close();
+  await boot();
+  expect(await thread(a!.id)).toMatchObject({ permission: 'edits' });
+});

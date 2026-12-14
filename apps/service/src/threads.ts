@@ -258,12 +258,18 @@ export function createThreads(deps: Deps) {
       )
       .map((t) => structuredClone(t.thread));
 
+  const takeNext = (thread: Thread) => {
+    if (thread.permissionNext) thread.permission = thread.permissionNext;
+    delete thread.permissionNext;
+  };
+
   const register = (thread: Thread, secret: ThreadSecret) => {
     const at = db.position(thread.id);
     if (secret.background) thread.background = true;
     delete secret.background;
     // Nothing outlives the agent's process.
     delete thread.tasks;
+    takeNext(thread);
     const t: Live = {
       thread,
       secret,
@@ -341,7 +347,8 @@ export function createThreads(deps: Deps) {
   };
 
   const openSession = async (t: Live): Promise<AgentSession> => {
-    if (t.session && t.stale && !t.thread.tasks) closeSession(t);
+    const tooMuch = less(t.thread.permission, t.allowed);
+    if (t.session && (tooMuch || (t.stale && !t.thread.tasks))) closeSession(t);
     if (t.session) return t.session;
     const adapter = adapters.get(t.thread.agent);
     if (!adapter)
@@ -620,6 +627,7 @@ export function createThreads(deps: Deps) {
     if (t.turnItem) closeTurn(t.turnItem, outcome, Date.now());
     t.turnItem = null;
     t.busy = false;
+    takeNext(t.thread);
     t.thread.startedAt = null;
     t.thread.background = Boolean(t.thread.tasks);
     t.lastActive = Date.now();
@@ -1287,9 +1295,41 @@ export function createThreads(deps: Deps) {
     await t.session?.answer(open.requestId, reply);
   };
 
+  /** The thread that started it got less. Something that runs goes on. */
+  const lowerOne = async (t: Live, level: PermissionLevel) => {
+    const { thread, session } = t;
+    const isMore = () =>
+      live.get(thread.id) === t &&
+      less(level, thread.permissionNext ?? thread.permission);
+    if (!isMore()) return;
+    if (session) {
+      const taken = await session
+        .update({ permission: level })
+        .catch(() => false);
+      // Closed or changed meanwhile.
+      if (!isMore()) return;
+      if (taken && t.session === session) t.allowed = level;
+      else if (t.busy) {
+        thread.permissionNext = level;
+        return save(t, false);
+      } else if (t.session && !thread.tasks) closeSession(t);
+      // Otherwise its next turn begins without this session.
+    }
+    thread.permission = level;
+    delete thread.permissionNext;
+    save(t, false);
+  };
+  const lower = async (id: string, level?: PermissionLevel) => {
+    const t = get(id);
+    if (level)
+      await Promise.all(treeOf(t).map((each) => lowerOne(each, level)));
+    return structuredClone(t.thread);
+  };
+
   const change = async (id: string, input: ThreadChange) => {
     const t = get(id);
     const { thread } = t;
+    const before = thread.permission;
     const wasArchived = thread.archived;
     const chosen = pick(input);
     const changed = (Object.keys(chosen) as (keyof typeof chosen)[]).filter(
@@ -1311,6 +1351,7 @@ export function createThreads(deps: Deps) {
       get(id);
     }
     Object.assign(thread, chosen);
+    if (chosen.permission) delete thread.permissionNext;
     if (input.title?.trim()) thread.title = input.title.trim();
     for (const key of ['pinned', 'archived', 'unread'] as const)
       if (typeof input[key] === 'boolean') thread[key] = input[key];
@@ -1322,6 +1363,12 @@ export function createThreads(deps: Deps) {
       if (background) tell(t, 'interrupted');
     }
     save(t, false);
+    // Less counts at once for all that work for it. More is for this one only.
+    const { permission } = chosen;
+    if (permission && less(permission, before))
+      await Promise.all(
+        childrenOf(id).map((child) => lower(child.thread.id, permission))
+      );
     return structuredClone(thread);
   };
 
@@ -1543,6 +1590,7 @@ export function createThreads(deps: Deps) {
     parentOf,
     answer,
     change,
+    lower,
     settle,
     remove,
     awaits,
@@ -1649,7 +1697,7 @@ const NAMES: Partial<Record<AgentKind, string>> = {
 };
 
 const pick = (input: ThreadChange) => {
-  const out: ThreadChange = {};
+  const out: Omit<ThreadChange, 'withParent'> = {};
   if (input.model !== undefined) out.model = input.model;
   if (input.effort !== undefined) out.effort = input.effort;
   if (input.permission !== undefined) out.permission = input.permission;
