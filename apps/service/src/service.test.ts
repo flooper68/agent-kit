@@ -1,7 +1,13 @@
 import { statSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { PROTOCOL_VERSION, type ThreadList } from '@agent-kit/protocol';
+import {
+  PROTOCOL_VERSION,
+  type Thread,
+  type ThreadList,
+} from '@agent-kit/protocol';
 import { socketFile } from './system.ts';
 import { titleFrom } from './common.ts';
 import {
@@ -302,4 +308,54 @@ it('shortens the first line into a title', () => {
   expect(titleFrom('\n  Fix it \nmore')).toBe('Fix it');
   expect(titleFrom('word '.repeat(30))).toMatch(/^(word ){11}word…$/);
   expect(titleFrom('')).toBe('New thread');
+});
+
+it('keeps threads that had a name, as ordinary ones', async () => {
+  const at = Date.now() + 3_600_000;
+  const before = async (title: string, name: string | null) => {
+    const { id } = await start('hi', { title, instructions: 'Be strict.' });
+    await until(id, 'idle');
+    await call('PATCH', `threads/${id}`, { pinned: true });
+    await call('POST', `threads/${id}/schedules`, {
+      text: 'Look again',
+      when: { kind: 'once', at },
+    });
+    return { name, thread: await thread(id), items: await items(id) };
+  };
+  const old = [
+    await before('Check the parser', 'Žofie'),
+    await before('zofie, the strict one', 'Žofie'),
+    await before('Ordinary', null),
+  ];
+  await service.close();
+  // As the version before wrote them.
+  const db = new DatabaseSync(join(home, 'agent-kit.db'));
+  for (const { name, thread } of old)
+    db.prepare('UPDATE threads SET data = ? WHERE id = ?').run(
+      JSON.stringify({ ...thread, name }),
+      thread.id
+    );
+  db.exec('PRAGMA user_version = 2');
+  db.close();
+
+  await boot();
+  const titles = ['Žofie', 'zofie, the strict one', 'Ordinary'];
+  for (const [i, { thread: was, items: had }] of old.entries()) {
+    expect(await thread(was.id)).toEqual({ ...was, title: titles[i] });
+    expect(await items(was.id)).toEqual(had);
+  }
+  // Still the same conversation, with the same instructions.
+  await say(old[0]!.thread.id, 'again');
+  await until(old[0]!.thread.id, 'idle');
+  expect(fake.opened.at(-1)!.instructions).toBe('Be strict.');
+});
+
+it('starts a thread for an older app that still gives it a name', async () => {
+  const t = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    name: 'Reviewer',
+    instructions: 'Be strict.',
+  });
+  expect(t).toMatchObject({ title: 'New thread', instructions: 'Be strict.' });
+  expect(t).not.toHaveProperty('name');
 });

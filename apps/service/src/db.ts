@@ -52,6 +52,10 @@ const MIGRATIONS = [
      id TEXT PRIMARY KEY, peer TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL
    ) STRICT;
    CREATE TABLE delivered (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL) STRICT;`,
+  // Some threads had a name besides the title. A title that says it stays.
+  `UPDATE threads SET data = json_set(data, '$.title', data ->> '$.name')
+     WHERE instr(fold(data ->> '$.title'), fold(data ->> '$.name')) = 0;
+   UPDATE threads SET data = json_remove(data, '$.name');`,
 ];
 
 /** About two lines of text with the words in them. */

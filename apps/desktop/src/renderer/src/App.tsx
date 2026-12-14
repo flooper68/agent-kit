@@ -139,11 +139,6 @@ export function App() {
 
   const step = (by: number) => {
     const keys = toTree(all)
-      .sort(
-        (a, b) =>
-          Number(Boolean(b.entry.thread.name)) -
-          Number(Boolean(a.entry.thread.name))
-      )
       .flatMap((node) => [node.entry, ...descendants(node)])
       .map((e) => e.key);
     if (!keys.length) return;
