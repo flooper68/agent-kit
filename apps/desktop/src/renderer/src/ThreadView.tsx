@@ -25,7 +25,7 @@ import { inOrder, isKind, type Message } from './messages.ts';
 import { ModelPicker } from './ModelPicker.tsx';
 import { ContextRing, PermissionPicker } from './Pickers.tsx';
 import { Queue, writtenOf } from './Queue.tsx';
-import { EARLY_MS, nothingFocused, Request } from './Request.tsx';
+import { EARLY_MS, LetThrough, nothingFocused, Request } from './Request.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { onName, ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { Schedules } from './Schedules.tsx';
@@ -157,7 +157,14 @@ export function ThreadView({
       i.state === 'open' && (isKind(i, 'approval') || isKind(i, 'question'))
   );
   const request = requests[0];
-  const requestId = request?.id;
+  const queued = list.filter(
+    (i): i is Message => i.state === 'queued' && isKind(i, 'user')
+  );
+  /** Messages that a person has to let through. During a turn it is early. */
+  const held = working ? [] : queued.filter((i) => i.content.held);
+  const toLet = request ? undefined : held[0];
+  const asked = requests.length + held.length;
+  const requestId = (request ?? toLet)?.id;
   /** The focus was in a request that is answered now. */
   const answered = useRef(false);
   const [toMessage, setToMessage] = useState(0);
@@ -194,13 +201,17 @@ export function ThreadView({
     comes.current = false;
     document.querySelector<HTMLElement>('.request')?.focus();
   }, [toRequest, requestId]);
+  /** Answers the card, and remembers whether the focus was in it. */
+  const reply = async (method: string, to: string, body?: object) => {
+    answered.current = Boolean(document.activeElement?.closest('.request'));
+    const done = await call(method, `${path}/${to}`, body);
+    if (!done) answered.current = false;
+    return done;
+  };
   const turn = list.findLast((i) => isKind(i, 'turn'));
   const stopped =
     isKind(turn, 'turn') && turn.content.outcome === 'interrupted';
   const behind = thread.tasks;
-  const queued = list.filter(
-    (i): i is Message => i.state === 'queued' && isKind(i, 'user')
-  );
   const edit = (written: Written) => {
     addToDraft(entry.key, written);
     setTaken((n) => n + 1);
@@ -480,18 +491,23 @@ export function ThreadView({
                 focus={answered.current}
                 off={!online}
                 folder={thread.folder}
-                note={
-                  requests.length > 1 ? `1 of ${requests.length}` : undefined
+                note={asked > 1 ? `1 of ${asked}` : undefined}
+                onAnswer={(answer) =>
+                  reply('POST', `requests/${request.id}`, answer)
                 }
-                onAnswer={async (answer) => {
-                  answered.current = Boolean(
-                    document.activeElement?.closest('.request')
-                  );
-                  const to = `${path}/requests/${request.id}`;
-                  const done = await call('POST', to, answer);
-                  if (!done) answered.current = false;
-                  return done;
-                }}
+              />
+            )}
+            {toLet && (
+              <LetThrough
+                key={toLet.id}
+                item={toLet}
+                focus={answered.current}
+                off={!online}
+                closed={closed}
+                note={asked > 1 ? `1 of ${asked}` : undefined}
+                onAnswer={(send) =>
+                  reply(send ? 'POST' : 'DELETE', `queue/${toLet.id}`)
+                }
               />
             )}
             <div>
@@ -499,7 +515,7 @@ export function ThreadView({
                 key={thread.id}
                 client={client}
                 path={path}
-                messages={queued}
+                messages={queued.filter((i) => !held.includes(i))}
                 working={working}
                 closed={closed}
                 stands={online && !closed && !working && !top.thread.paused}

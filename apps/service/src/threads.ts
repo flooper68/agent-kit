@@ -73,6 +73,8 @@ export interface Deps {
   event: Events['event'];
   /** The one event: a thread stopped, and the thread `to` has to know. */
   onStopped?: (thread: Thread, outcome: Outcome, to: string) => void;
+  /** A person did not let a message of `to` through to this thread. */
+  onRemoved?: (thread: Thread, to: string) => void;
   onWorking?: (count: number) => void;
   /** How many turns a tree may run without a person. 0 means no end. */
   maxTurnsAlone: () => number;
@@ -239,7 +241,11 @@ export function createThreads(deps: Deps) {
     if (!top.busy) showStatus(top);
     save(top);
     for (const each of treeOf(top))
-      if (each.thread.status === 'idle') startNext(each);
+      if (
+        each.thread.status === 'idle' ||
+        (each.thread.status === 'needs_you' && !each.requests.size)
+      )
+        startNext(each);
   };
 
   /** Threads that are at work in this folder right now. */
@@ -455,7 +461,13 @@ export function createThreads(deps: Deps) {
       : asking.kind === 'approval'
         ? asking.title
         : 'Has a question for you';
-    if (!asking && !t.busy && t.thread.paused) showPaused(t);
+    if (asking || t.busy) return;
+    if (t.thread.paused) return showPaused(t);
+    const held = t.thread.queued && queue(t).find((i) => i.content.held);
+    if (!held) return;
+    const { from } = held.content;
+    t.thread.status = 'needs_you';
+    t.thread.statusReason = `${'title' in from ? from.title : 'Another thread'} may do less than this thread, so its message waits for you.`;
   };
   const updateStatus = (t: Live) => {
     showStatus(t);
@@ -490,14 +502,16 @@ export function createThreads(deps: Deps) {
     saveItem(item);
   };
 
-  /** The messages for the next turns, in their order. */
-  const waiting = (t: Live) =>
+  /** The messages that were not sent yet, in their order. */
+  const queue = (t: Live) =>
     db
       .itemsIn(t.thread.id, 'queued')
       .filter(
         (item): item is Message =>
           item.content.kind === 'user' && !t.steering.has(item.id)
       );
+  /** Those for the next turns. The others wait for a person first. */
+  const waiting = (t: Live) => queue(t).filter((item) => !item.content.held);
 
   /** Rule 2: the next queued message starts the next turn. */
   const startNext = (t: Live) => {
@@ -630,7 +644,7 @@ export function createThreads(deps: Deps) {
       t.thread.unread = true;
     // Not at an end: its next message waits for a person to continue the tree.
     t.secret.untold =
-      outcome === 'completed' && t.thread.queued > 0 && !t.thread.archived;
+      outcome === 'completed' && waiting(t).length > 0 && !t.thread.archived;
     save(t);
     if (!t.secret.untold) tell(t, outcome);
   };
@@ -950,7 +964,9 @@ export function createThreads(deps: Deps) {
   const send = async (
     id: string,
     input: SendMessage,
-    from: Sender
+    from: Sender,
+    /** A person has to let it through. */
+    held = false
   ): Promise<'started' | 'steered' | 'queued'> => {
     const t = get(id);
     const text = input.text.trim();
@@ -962,6 +978,7 @@ export function createThreads(deps: Deps) {
       from,
       text,
       attachments: attachments(input.attachments),
+      ...(held && { held }),
     };
     // What comes by itself waits. A person or an agent hears it and can act.
     if (
@@ -1015,9 +1032,10 @@ export function createThreads(deps: Deps) {
       return 'queued';
     }
     db.saveItem(item);
-    if (startNext(t)) return 'started';
-    // The tree is paused.
+    if (!held && startNext(t)) return 'started';
+    // The tree is paused, or it waits for a person.
     saveItem(item);
+    if (held) showStatus(t);
     save(t);
     return 'queued';
   };
@@ -1029,13 +1047,13 @@ export function createThreads(deps: Deps) {
     }));
 
   const waitingMessage = (t: Live, itemId: string) => {
-    const item = waiting(t).find(({ id }) => id === itemId);
+    const item = queue(t).find(({ id }) => id === itemId);
     if (!item) throw new UserError('This message was already sent.', 409);
     return item;
   };
   /** Nothing waits any more, so whoever asked hears now how the turn ended. */
   const tellLate = (t: Live) => {
-    if (!t.secret.untold || t.busy || t.thread.queued) return;
+    if (!t.secret.untold || t.busy || waiting(t).length) return;
     t.secret.untold = false;
     tell(t, 'completed');
     db.saveThread(t.thread, t.secret);
@@ -1045,8 +1063,8 @@ export function createThreads(deps: Deps) {
   const unqueue = (id: string, itemId: string) => {
     const t = get(id);
     const item = waitingMessage(t, itemId);
-    const { from } = item.content;
-    if (from.kind !== 'person' && from.kind !== 'schedule')
+    const { from, held } = item.content;
+    if (from.kind !== 'person' && from.kind !== 'schedule' && !held)
       throw new UserError(
         'Only your own messages and scheduled ones can be removed.',
         409
@@ -1059,7 +1077,10 @@ export function createThreads(deps: Deps) {
     item.order = ++t.order;
     t.thread.queued--;
     saveItem(item);
+    if (held && t.thread.status === 'needs_you') showStatus(t);
     save(t, false);
+    if (held && from.kind === 'thread')
+      deps.onRemoved?.(structuredClone(t.thread), from.ref);
     tellLate(t);
     return before;
   };
@@ -1074,6 +1095,15 @@ export function createThreads(deps: Deps) {
     const { content } = item;
     if (providers.isOff(t.thread.agent))
       throw new UserError(offText(t.thread.agent), 409);
+    if (content.held) {
+      delete content.held;
+      if (t.busy) {
+        personIsHere(t);
+        saveItem(item);
+        save(t, false);
+        return 'queued';
+      }
+    }
     const toFront = () => {
       item.order = (waiting(t)[0]?.order ?? QUEUE_ORDER) - 1;
       saveItem(item);
@@ -1081,6 +1111,7 @@ export function createThreads(deps: Deps) {
     if (!t.busy) {
       toFront();
       t.thread.archived = false;
+      if (t.thread.status === 'needs_you') showStatus(t);
       personIsHere(t);
       if (!t.busy && !startNext(t)) save(t);
       return t.busy ? 'started' : 'queued';
@@ -1420,14 +1451,16 @@ export function createThreads(deps: Deps) {
   const recover = () => {
     for (const t of live.values()) {
       const { thread } = t;
+      const open = db.itemsIn(thread.id, 'open');
+      // It also needs a person when a message waits for one, and that stays.
       const inTurn =
         thread.status === 'working' ||
-        (thread.status === 'needs_you' && !thread.paused);
+        (thread.status === 'needs_you' && !thread.paused && open.length > 0);
       if (!inTurn && !thread.background) continue;
       t.stoppedBy = t.secret.stopped ?? null;
       const outcome = t.stoppedBy ? 'interrupted' : 'failed';
       thread.startedAt = null;
-      for (const item of db.itemsIn(thread.id, 'open')) {
+      for (const item of open) {
         if (item.content.kind === 'turn') {
           closeTurn(item, outcome, thread.updatedAt);
           continue;
