@@ -176,6 +176,18 @@ const modelsOf = async (rpc: Rpc) => {
   return models;
 };
 
+const SIGN_IN =
+  'Codex is not signed in. Run `codex login` in a terminal on this machine.';
+
+/** The account, or null when Codex needs one and has none. */
+const accountOf = async (rpc: Rpc) => {
+  const { account, requiresOpenaiAuth } = await rpc.call<{
+    account: Account | null;
+    requiresOpenaiAuth: boolean;
+  }>('account/read', { refreshToken: false });
+  return account || !requiresOpenaiAuth ? { account } : null;
+};
+
 async function probe(): Promise<AgentInfo> {
   const path = findProgram('codex');
   if (!path) return { ...info, problem: 'Codex is not installed here.' };
@@ -187,17 +199,10 @@ async function probe(): Promise<AgentInfo> {
   };
   try {
     const server = await connect();
-    const { account, requiresOpenaiAuth } = await server.rpc.call<{
-      account: Account | null;
-      requiresOpenaiAuth: boolean;
-    }>('account/read', { refreshToken: false });
+    const signedIn = await accountOf(server.rpc);
     release(server);
-    if (!account && requiresOpenaiAuth)
-      return {
-        ...found,
-        problem:
-          'Codex is not signed in. Run `codex login` in a terminal on this machine.',
-      };
+    if (!signedIn) return { ...found, problem: SIGN_IN };
+    const { account } = signedIn;
     return {
       ...found,
       signedIn: true,
@@ -469,6 +474,8 @@ async function open(
 
   let id = config.sessionId;
   try {
+    // Without this Codex tries for a while and then shows a web address.
+    if (!(await accountOf(rpc))) throw new Error(SIGN_IN);
     if (id) listen(id);
     const resumed = id ? await resume(id) : null;
     if (id && !resumed) {

@@ -212,7 +212,7 @@ export function createTools({ threads, machine, refOf, log }: ToolDeps) {
           permission !== wanted &&
             `Its permission is "${permission}", not "${wanted}".`,
           others.length &&
-            `Warning: ${others.map((o) => `"${o.title}" (${refOf(o.id)})`).join(', ')} also works in ${folder} right now. If both change files they can overwrite each other.`,
+            `Warning: ${others.map((o) => `"${o.title}" (${refOf(o.id)})`).join(', ')} also ${others.length > 1 ? 'work' : 'works'} in ${folder} right now. If both change files they can overwrite each other.`,
           input.message?.trim() && WAKES_YOU,
         ]
           .filter(Boolean)
