@@ -36,7 +36,7 @@ import {
   providersOf,
   providerWords,
 } from './ProviderMark.tsx';
-import { ConnectionBanner } from './Service.tsx';
+import { ConnectionBanner, UpdateService } from './Service.tsx';
 import {
   Button,
   CopyButton,
@@ -704,6 +704,7 @@ function MachineDetails({
   const [removing, setRemoving] = useState(false);
   const { name, state, machine, local, lastSeen, older } = client;
   const online = state === 'online';
+  const outdated = state === 'mismatch' && older !== 'app';
   const working = workingOn(client);
   const others = clients.filter(
     (c) =>
@@ -782,15 +783,7 @@ function MachineDetails({
             )}
           </dl>
           <ProviderRows client={client} onOpen={onProvider} />
-          {online ? null : state === 'mismatch' && older !== 'app' && !local ? (
-            <>
-              <p>Run this in a terminal on this Mac:</p>
-              <div className="flex items-center rounded-lg bg-code py-1 pl-3 pr-1.5">
-                <code className="flex-1">agent-kit update --all</code>
-                <CopyButton text="agent-kit update --all" label="Copy" />
-              </div>
-            </>
-          ) : state === 'offline' && !local ? (
+          {online || outdated ? null : state === 'offline' && !local ? (
             <p className="text-xs text-muted-foreground">
               The app tries again by itself. Is it on, and connected to
               Tailscale?
@@ -799,102 +792,115 @@ function MachineDetails({
             <ConnectionBanner client={client} />
           )}
         </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex h-7 items-center">
-            <h4 className="flex-1 text-muted-foreground">Works with</h4>
-            {online && clients.length > 1 && (
-              <DropdownMenu open={connecting} onOpenChange={onConnecting}>
-                <DropdownMenu.Trigger asChild>
-                  <Button
-                    small
-                    kind="second"
-                    disabled={busy || Boolean(blocked) || !others.length}
-                    title={
-                      others.length
-                        ? undefined
-                        : 'It works with all your machines'
-                    }
-                  >
-                    {busy ? <Spin /> : <Link2 size={14} strokeWidth={1.75} />}
-                    Connect with…
-                  </Button>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Content align="end" className="w-[250px]">
-                  {others.map((other) => (
-                    <MenuItem
-                      key={idOf(other)}
-                      icon={other.local ? Laptop : Monitor}
-                      disabled={Boolean(obstacle(other, ''))}
-                      note={
-                        other.state === 'mismatch'
-                          ? 'Update needed'
-                          : other.state !== 'online'
-                            ? 'Offline'
-                            : obstacle(other, '') && 'Not reachable'
+        {outdated && local ? (
+          <UpdateService client={client} />
+        ) : (
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex h-7 items-center">
+              <h4 className="flex-1 text-muted-foreground">Works with</h4>
+              {online && clients.length > 1 && (
+                <DropdownMenu open={connecting} onOpenChange={onConnecting}>
+                  <DropdownMenu.Trigger asChild>
+                    <Button
+                      small
+                      kind="second"
+                      disabled={busy || Boolean(blocked) || !others.length}
+                      title={
+                        others.length
+                          ? undefined
+                          : 'It works with all your machines'
                       }
-                      onSelect={() => onJoin(other)}
+                    >
+                      {busy ? <Spin /> : <Link2 size={14} strokeWidth={1.75} />}
+                      Connect with…
+                    </Button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Content align="end" className="w-[250px]">
+                    {others.map((other) => (
+                      <MenuItem
+                        key={idOf(other)}
+                        icon={other.local ? Laptop : Monitor}
+                        disabled={Boolean(obstacle(other, ''))}
+                        note={
+                          other.state === 'mismatch'
+                            ? 'Update needed'
+                            : other.state !== 'online'
+                              ? 'Offline'
+                              : obstacle(other, '') && 'Not reachable'
+                        }
+                        onSelect={() => onJoin(other)}
+                      >
+                        {other.name}
+                      </MenuItem>
+                    ))}
+                  </DropdownMenu.Content>
+                </DropdownMenu>
+              )}
+            </div>
+            <ul aria-label="Works with">
+              {links.map((link) => {
+                const other = otherOf(link, client);
+                return (
+                  <li key={link.key} className="flex h-7 items-center gap-2">
+                    <MachineIcon client={other} size={15} />
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 truncate text-left hover:underline"
+                      onClick={() => onLink(link)}
                     >
                       {other.name}
-                    </MenuItem>
-                  ))}
-                </DropdownMenu.Content>
-              </DropdownMenu>
+                    </button>
+                    {link.state === 'half' ? (
+                      <span className="text-xs text-warning-text">
+                        Only one side
+                      </span>
+                    ) : (
+                      link.state === 'away' && (
+                        <span className="text-xs text-muted-foreground">
+                          {online ? 'Away' : `${other.name} says so`}
+                        </span>
+                      )
+                    )}
+                    <IconButton
+                      icon={X}
+                      label={`Stop working with ${other.name}`}
+                      onClick={() => onPart(link)}
+                    />
+                  </li>
+                );
+              })}
+              {unknown.map((peer) => (
+                <li key={peer} className="flex h-7 items-center gap-2">
+                  <Monitor size={15} strokeWidth={1.75} />
+                  <span className="min-w-0 flex-1 truncate">{peer}</span>
+                  <span className="pr-2 text-xs text-muted-foreground">
+                    Not in this app
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground empty:hidden">
+              {blocked && online ? (
+                <WithCode text="Other machines cannot reach it. `agent-kit status` there says why." />
+              ) : state === 'mismatch' ? (
+                'It can be connected after the update.'
+              ) : !online ? (
+                `${links.length ? 'Other links' : 'The links'} of ${name} are not known while it is away.`
+              ) : (
+                !links.length && !unknown.length && 'No other machine'
+              )}
+            </p>
+            {outdated && (
+              <>
+                <p className="mt-2.5">Run this in a terminal on this Mac:</p>
+                <div className="flex items-center rounded-lg bg-code py-1 pl-3 pr-1.5">
+                  <code className="flex-1">agent-kit update --all</code>
+                  <CopyButton text="agent-kit update --all" label="Copy" />
+                </div>
+              </>
             )}
           </div>
-          <ul aria-label="Works with">
-            {links.map((link) => {
-              const other = otherOf(link, client);
-              return (
-                <li key={link.key} className="flex h-7 items-center gap-2">
-                  <MachineIcon client={other} size={15} />
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 truncate text-left hover:underline"
-                    onClick={() => onLink(link)}
-                  >
-                    {other.name}
-                  </button>
-                  {link.state === 'half' ? (
-                    <span className="text-xs text-warning-text">
-                      Only one side
-                    </span>
-                  ) : (
-                    link.state === 'away' && (
-                      <span className="text-xs text-muted-foreground">
-                        {online ? 'Away' : `${other.name} says so`}
-                      </span>
-                    )
-                  )}
-                  <IconButton
-                    icon={X}
-                    label={`Stop working with ${other.name}`}
-                    onClick={() => onPart(link)}
-                  />
-                </li>
-              );
-            })}
-            {unknown.map((peer) => (
-              <li key={peer} className="flex h-7 items-center gap-2">
-                <Monitor size={15} strokeWidth={1.75} />
-                <span className="min-w-0 flex-1 truncate">{peer}</span>
-                <span className="pr-2 text-xs text-muted-foreground">
-                  Not in this app
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="text-xs text-muted-foreground empty:hidden">
-            {blocked && online ? (
-              <WithCode text="Other machines cannot reach it. `agent-kit status` there says why." />
-            ) : state === 'mismatch' ? (
-              'It can be connected after the update.'
-            ) : !online ? (
-              `${links.length ? 'Other links' : 'The links'} of ${name} are not known while it is away.`
-            ) : (
-              !links.length && !unknown.length && 'No other machine'
-            )}
-          </p>
-        </div>
+        )}
       </div>
       {removing && (
         <RemoveMachine

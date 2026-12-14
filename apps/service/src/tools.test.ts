@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import type { Thread, ThreadList } from '@agent-kit/protocol';
+import type { Thread, ThreadList, ItemList } from '@agent-kit/protocol';
 import {
   boot,
   call,
@@ -214,6 +214,10 @@ it('lets a thread in the middle go on, and reports it when it stops', async () =
   const text = (await restarts(middle!.id)).join();
   expect(text).toContain('interrupted you');
   expect(text).toContain('this thread, which waits for you:\n- @C (');
+  const { items } = await call<ItemList>('GET', `threads/${middle!.id}/items`);
+  expect(items.map((i) => i.content)).toContainEqual(
+    expect.objectContaining({ from: { kind: 'restart', own: true, others: 1 } })
+  );
   const after = (await reports(me.id)).slice(before);
   expect(after).toEqual([expect.stringMatching(/^Middle completed/)]);
 });
