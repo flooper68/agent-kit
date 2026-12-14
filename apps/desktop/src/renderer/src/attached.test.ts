@@ -5,6 +5,7 @@ import {
   isLongPaste,
   linesOf,
   pastedName,
+  pathText,
   problemOf,
   sizeText,
 } from './attached.ts';
@@ -68,4 +69,9 @@ test('puts only a pasted text of at most 1 MB back', () => {
   expect(can('pasted-text-12.txt')).toBe(true);
   expect(can('pasted-text.txt', 1_000_001)).toBe(false);
   expect(can('notes.txt')).toBe(false);
+});
+
+test('writes a path with a space in it between backticks', () => {
+  expect(pathText('/home/anna/data')).toBe('/home/anna/data ');
+  expect(pathText('/home/anna/my data')).toBe('`/home/anna/my data` ');
 });

@@ -223,6 +223,35 @@ test('takes attached files along to another machine', async () => {
   await expect(page.locator('[data-tip="far.png"]')).toBeHidden();
 });
 
+test('says where the files and the folders are for a thread elsewhere', async () => {
+  await addAndConnect();
+  await close();
+  await button('Machine').click();
+  await page.getByRole('menuitem', { name: 'linux-box' }).click();
+  await button('Attach').click();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Files…from this Mac',
+    'Folder…on linux-box',
+  ]);
+  await page.keyboard.press('Escape');
+
+  // Its path would mean nothing there.
+  const message = page.getByLabel('Message', { exact: true });
+  const { x, y } = (await message.boundingBox())!;
+  const session = await page.context().newCDPSession(page);
+  for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
+    await session.send('Input.dispatchDragEvent', {
+      type,
+      x: x + 20,
+      y: y + 10,
+      data: { items: [], files: [mac.folder], dragOperationsMask: 1 },
+    });
+  await expect(page.getByRole('alert')).toHaveText(
+    'This folder is on this Mac, and the thread runs on linux-box.'
+  );
+  await expect(message).toHaveValue('');
+});
+
 test('shows a sleeping machine as offline, and comes back by itself', async () => {
   await addAndConnect();
   const { id } = await linux.call<Thread>('POST', 'threads', {
