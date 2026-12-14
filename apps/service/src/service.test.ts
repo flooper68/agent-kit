@@ -67,6 +67,38 @@ it('queues messages for a working thread and runs them in order', async () => {
   expect((await thread(t.id)).queued).toBe(0);
 });
 
+it('takes the same message and the same start only once', async () => {
+  const body = { agent: 'fake', permission: 'full', folder: home, id: 'one' };
+  const first = { ...body, message: { text: 'wait 100' } };
+  const [t, again] = await Promise.all([
+    call<Thread>('POST', 'threads', first),
+    call<Thread>('POST', 'threads', first),
+  ]);
+  expect(again.id).toBe(t.id);
+  expect((await call<ThreadList>('GET', 'threads')).threads).toHaveLength(1);
+  const path = `threads/${t.id}/messages`;
+  const message = { text: 'more', id: 'two' };
+  await Promise.all([call('POST', path, message), call('POST', path, message)]);
+  await until(t.id, 'idle');
+  await call('POST', path, message);
+  // What was refused did not arrive, so it can come again.
+  const lost = { text: 'image', id: 'three', attachments: ['f_gone'] };
+  await expect(call('POST', path, lost)).rejects.toThrow('no uploaded file');
+  await call('POST', path, { text: 'image', id: 'three' });
+  await until(t.id, 'idle');
+  expect(
+    lines(await items(t.id)).filter((line) => line.startsWith('user:'))
+  ).toEqual(['user:wait 100', 'user:more', 'user:image']);
+});
+
+it('starts no thread when its message cannot be sent', async () => {
+  await expect(
+    start('look', { message: { text: 'look', attachments: ['f_gone'] } })
+  ).rejects.toThrow('There is no uploaded file f_gone.');
+  await expect(start(' ')).rejects.toThrow('The message is empty.');
+  expect((await call<ThreadList>('GET', 'threads')).threads).toHaveLength(0);
+});
+
 it('steers a running turn instead of starting another', async () => {
   const t = await start('wait 60\nend');
   await settle();

@@ -377,12 +377,8 @@ it('lets a message wait for a machine that is away', async () => {
   ]);
 });
 
-it('delivers a message once although its answer was lost', async () => {
-  await link(a, b);
-  const me = await idle(a);
-  const other = await idle(b);
-  // Passes the calls on, but cuts the first answers off.
-  let cut = 2;
+/** Passes the calls of `a` on to `b`, but cuts the first answers off. */
+const losing = async (cut: number) => {
   const between = createServer((req, res) => {
     const parts: Buffer[] = [];
     req.on('data', (part: Buffer) => parts.push(part));
@@ -403,6 +399,17 @@ it('delivers a message once although its answer was lost', async () => {
   await new Promise<void>((r) => between.listen(0, '127.0.0.1', r));
   const { port } = between.address() as { port: number };
   a.service.db.run('UPDATE peers SET address = ?', `http://127.0.0.1:${port}`);
+  return () => {
+    between.closeAllConnections();
+    between.close();
+  };
+};
+
+it('delivers a message once although its answer was lost', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  const other = await idle(b);
+  const done = await losing(2);
   await tool(a, me, 'thread_send', {
     thread: `linux/${other}`,
     message: 'once',
@@ -416,6 +423,27 @@ it('delivers a message once although its answer was lost', async () => {
     (rows) => rows.length === 0
   );
   expect(await heard(b, other)).toHaveLength(1);
-  between.closeAllConnections();
-  between.close();
+  done();
+});
+
+it('starts a thread once although the answer was lost', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  const before = (await threads(b)).length;
+  const done = await losing(1);
+  const begin = () =>
+    tool(a, me, 'thread_start', { machine: 'linux', message: 'build it' });
+  expect(await begin()).toMatch(
+    /^error: linux does not answer.* It is not known whether thread_start arrived there. Call it again/
+  );
+  const started = await begin();
+  const now = await threads(b);
+  expect(now).toHaveLength(before + 1);
+  expect(started).toContain(
+    `Started linux/${now.find((t) => t.title === 'build it')!.id}.`
+  );
+  // Its answer arrived, so the same once more is another one.
+  await begin();
+  expect(await threads(b)).toHaveLength(before + 2);
+  done();
 });

@@ -221,8 +221,23 @@ export class Client {
     return (await response.json()) as T;
   }
 
+  /**
+   * Sends something that must not happen twice. Without an answer it may have
+   * arrived, so the same thing has the same number when it is sent again.
+   */
+  async once<T>(path: string, body: object): Promise<T> {
+    const key = `unanswered/${this.connection.id}/${path}`;
+    const what = JSON.stringify(body);
+    const before = readStored<{ what: string; id: string } | null>(key, null);
+    const id = before?.what === what ? before.id : crypto.randomUUID();
+    localStorage.setItem(key, JSON.stringify({ what, id }));
+    const answer = await this.call<T>('POST', path, { ...body, id });
+    localStorage.removeItem(key);
+    return answer;
+  }
+
   start = async (body: StartThread) => {
-    const thread = await this.call<Thread>('POST', 'threads', body);
+    const thread = await this.once<Thread>('threads', body);
     this.putThread(thread);
     return thread;
   };

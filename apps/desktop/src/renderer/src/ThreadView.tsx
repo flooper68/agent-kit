@@ -159,7 +159,7 @@ export function ThreadView({
   const send = async (message: SendMessage) => {
     // In a service before settled threads its message would wait.
     if (thread.archived) await client.call('PATCH', path, { archived: false });
-    await client.call('POST', `${path}/messages`, message);
+    await client.once(`${path}/messages`, message);
     setFollow((n) => n + 1);
   };
 

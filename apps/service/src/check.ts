@@ -46,6 +46,7 @@ const only = <T extends object>(input: T, fields: Fields<T>): T => {
 };
 
 const MESSAGE: Fields<SendMessage> = {
+  id: TEXT,
   text: TEXT,
   attachments: TEXTS,
   how: oneOf('queue', 'steer'),
@@ -64,6 +65,7 @@ const CHOICES = {
 export const readStart = (input: StartThread): StartThread => {
   const start = only(input, {
     ...CHOICES,
+    id: TEXT,
     agent: TEXT,
     folder: TEXT_OR_NULL,
     message: OBJECT,

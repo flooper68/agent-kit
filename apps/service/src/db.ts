@@ -31,6 +31,8 @@ export interface ThreadSecret {
    * archived before there was this never did.
    */
   settled?: boolean;
+  /** The number of the call that started it. */
+  call?: string;
 }
 
 const MIGRATIONS = [
@@ -151,6 +153,10 @@ export function openDb(path: string) {
         key,
         value
       ),
+
+    /** True once for each id, so that nothing is delivered twice. */
+    isNew: (id: string) =>
+      run('INSERT OR IGNORE INTO delivered VALUES (?, ?)', id, Date.now()) > 0,
 
     saveThread(thread: Thread, secret: ThreadSecret) {
       thread.seq = ++seq;
