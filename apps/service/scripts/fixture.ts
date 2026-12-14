@@ -15,7 +15,8 @@ const DROP = new Set(
    unifiedWindows output_file report_message_uuids diagnostics iterations
    tool_use_result tool_result_meta subagent_stats request_id requestId
    overageDisabledReason overageStatus output_style
-   total_cost_usd apiKeySource permission_suggestions account_uuid`.split(/\s+/)
+   total_cost_usd apiKeySource permission_suggestions account_uuid
+   args _meta`.split(/\s+/)
 );
 const IGNORED = /^(thinking_tokens|session_state_changed|hook_)/;
 
@@ -43,9 +44,11 @@ const lines = readFileSync(from, 'utf8')
   .split('\n')
   .filter(Boolean)
   .map((line) => JSON.parse(line) as Record<string, unknown>)
+  // Lists the skills that are installed on the machine.
+  .filter((m) => !JSON.stringify(m).includes('available_commands_update'))
   .filter((m) =>
     m.method
-      ? /^(item\/|turn\/(started|completed)|serverRequest|thread\/tokenUsage)/.test(
+      ? /^(item\/|turn\/(started|completed)|serverRequest|thread\/tokenUsage|session\/)/.test(
           `${m.method as string}/`
         )
       : m.type && !IGNORED.test(String(m.subtype ?? ''))

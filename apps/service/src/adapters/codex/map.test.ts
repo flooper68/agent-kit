@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import type { Incoming } from '../rpc.ts';
 import type { AgentEvent } from '../types.ts';
 import { createCodexMapper, plainCommand, toLimit, toUsage } from './map.ts';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
-import type { Incoming } from './rpc.ts';
 
 // Recorded with codex-cli 0.177.4. See scripts/fixture.ts.
 const replay = (name: string, parentCall?: string) => {
