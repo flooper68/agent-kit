@@ -155,7 +155,7 @@ const connect = (setup: Setup) => {
     setup.path,
     setup.args,
     envOf(setup),
-    setup.account,
+    setup.start,
   ]);
   if (running && runningWith !== wanted) {
     void running.then(

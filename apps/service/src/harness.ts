@@ -12,6 +12,7 @@ import type {
 } from '@agent-kit/protocol';
 import { createFakeAdapter } from './adapters/fake.ts';
 import type { Invented } from './resources/index.ts';
+import { fakeSources } from './adapters/fake-programs.ts';
 import { startService, type Service } from './service.ts';
 
 // A service with the scripted agent and its own data folder, new for every test.
@@ -30,8 +31,9 @@ export const boot = async (
   withCodex = false,
   signInMs?: number
 ) => {
-  fake = createFakeAdapter();
-  codex = createFakeAdapter({ kind: 'codex', name: 'Codex' });
+  const programs = join(home, 'programs');
+  fake = createFakeAdapter({ programs });
+  codex = createFakeAdapter({ kind: 'codex', name: 'Codex', programs });
   service = await startService({
     home,
     port: 0,
@@ -44,6 +46,8 @@ export const boot = async (
     watchMs: 10,
     signInMs,
     goneMs: 20,
+    sources: fakeSources(programs, ['fake', 'codex']),
+    keepMs: 0,
     meter: {
       measure: async () => {
         meter.reads++;

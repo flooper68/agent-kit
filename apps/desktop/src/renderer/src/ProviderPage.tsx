@@ -19,7 +19,22 @@ import { AgentIcon } from './AgentIcon.tsx';
 import { isDefault } from './choices.ts';
 import type { Client } from './client.ts';
 import { useAttempt, useNow } from './hooks.ts';
-import { canSignIn, standing, useCheck, type SetUp } from './standing.ts';
+import {
+  CommandLine,
+  failedText,
+  InstallCard,
+  JobLine,
+  useProgram,
+  versionText,
+} from './Program.tsx';
+import {
+  canSignIn,
+  canUpdate,
+  updateOf,
+  standing,
+  useCheck,
+  type SetUp,
+} from './standing.ts';
 import { providerWords } from './ProviderMark.tsx';
 import { COMPACT_IDLE, SIGN_INS } from './compare.ts';
 import { threadsOf, TurnSwitch } from './TurnSwitch.tsx';
@@ -793,6 +808,8 @@ export function ProviderPage({
   const home = HOMES[kind];
   const signedOut = info?.installed && !info.signedIn;
   const here = canSignIn(set);
+  const program = useProgram(client, kind);
+  const { command, failed, job } = provider.program ?? {};
   return (
     <>
       <div className="flex items-center gap-3 px-0.5">
@@ -815,6 +832,9 @@ export function ProviderPage({
         />
       </div>
 
+      {info && !info.installed && provider.program && enabled && (
+        <InstallCard client={client} set={set} />
+      )}
       {info && (info.installed || google) && (
         <Section title="Account">
           <div className="card">
@@ -939,16 +959,37 @@ export function ProviderPage({
             about={
               info && !info.installed && enabled && info.problem ? (
                 <WithCode text={info.problem} />
+              ) : failed && !job ? (
+                `${failedText(client, set)}.`
               ) : (
-                checkedText(client.machine?.checkedAt, now)
+                versionText(
+                  client,
+                  set,
+                  checkedText(client.machine?.checkedAt, now)
+                )
               )
             }
           >
-            <Button small kind="second" disabled={busy} onClick={check}>
-              {busy && <Spin />}
-              Check again
-            </Button>
+            <div className="flex shrink-0 gap-2">
+              {canUpdate(set) && (
+                <Button small disabled={program.busy} onClick={program.run}>
+                  {failed ? 'Try again' : 'Update'}
+                </Button>
+              )}
+              <Button small kind="second" disabled={busy} onClick={check}>
+                {busy && <Spin />}
+                Check again
+              </Button>
+            </div>
           </Row>
+          {info?.installed && job && (
+            <div className="px-3.5 pb-3">
+              <JobLine client={client} set={set} />
+            </div>
+          )}
+          {command && updateOf(set) && (
+            <CommandLine client={client} command={command} />
+          )}
           <TextRow
             title="Binary path"
             about="Empty: the service finds it."

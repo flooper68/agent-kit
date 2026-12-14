@@ -106,7 +106,7 @@ test('running threads take the new account with their next start', async () => {
   await until(id, 'idle');
   await until(other.id, 'idle');
   expect(fake.opened).toHaveLength(2);
-  expect(codex.opened.map((o) => o.setup.account)).toEqual([undefined, 1]);
+  expect(codex.opened.map((o) => o.setup.start)).toEqual([undefined, 1]);
 });
 
 test('one at a time: another computer is asked first', async () => {

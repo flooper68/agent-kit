@@ -1,9 +1,11 @@
 import { statSync, truncateSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fakeSources } from './adapters/fake-programs.ts';
 import { createFakeAdapter } from './adapters/fake.ts';
 import { realAdapters } from './adapters/index.ts';
 import type { AgentAdapter } from './adapters/types.ts';
+import { SOURCES } from './programs.ts';
 import type { Invented } from './resources/index.ts';
 import { startService } from './service.ts';
 import { PRICE_LIST } from './usage/prices.ts';
@@ -34,7 +36,14 @@ const fakes = (which: string): AgentAdapter[] =>
           ['codex', 'Codex'],
           ['antigravity', 'Antigravity'],
         ] as const
-      ).map(([kind, name]) => createFakeAdapter({ stepMs: 40, kind, name }))
+      ).map(([kind, name]) =>
+        createFakeAdapter({
+          stepMs: 40,
+          kind,
+          name,
+          programs: join(serviceHome(), 'programs'),
+        })
+      )
     : [createFakeAdapter({ stepMs: 40 })];
 
 /** The numbers of the machine as a test wrote them down, or none. */
@@ -57,6 +66,17 @@ export async function runService() {
     adapters: process.env.AGENT_KIT_FAKE
       ? fakes(process.env.AGENT_KIT_FAKE)
       : realAdapters,
+    sources:
+      process.env.AGENT_KIT_FAKE === 'all'
+        ? fakeSources(join(serviceHome(), 'programs'), [
+            'claude',
+            'codex',
+            'antigravity',
+          ])
+        : process.env.AGENT_KIT_FAKE
+          ? undefined
+          : SOURCES,
+    keepMs: process.env.AGENT_KIT_FAKE ? 0 : undefined,
     onWorking: createKeepAwake(log),
     findAddress,
     log,
