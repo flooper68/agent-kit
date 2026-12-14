@@ -31,6 +31,7 @@ const freePort = () =>
 export class Harness {
   readonly folder = mkdtempSync(join(tmpdir(), 'agent-kit-e2e-'));
   private env: Record<string, string> = {};
+  private shell: string | undefined;
   private service: ChildProcess | null = null;
   private app: ElectronApplication | null = null;
 
@@ -81,6 +82,21 @@ export class Harness {
     mkdirSync(dirname(path), { recursive: true });
     const at = Date.now();
     writeFileSync(path, JSON.stringify({ at, triedAt: at, models }));
+  }
+
+  /**
+   * What the app runs in place of the installer, which would change this
+   * computer. Give it before the app opens. A later one takes its place.
+   */
+  installer(script: string) {
+    const path = join(this.folder, 'installer.sh');
+    writeFileSync(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    this.shell = path;
+  }
+  /** Refuses as the true one does, and never installs. */
+  refusingInstaller() {
+    const cli = join(root, '../service/src/cli.ts');
+    this.installer(`exec node '${cli}' service check --json`);
   }
 
   /** Where other services and apps reach this one. */
@@ -146,7 +162,7 @@ export class Harness {
               root,
             ]
           : ['--use-mock-keychain', root],
-      env: this.env,
+      env: this.shell ? { ...this.env, SHELL: this.shell } : this.env,
     });
     const page = await this.app.firstWindow();
     return { app: this.app, page };

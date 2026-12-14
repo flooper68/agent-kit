@@ -10,6 +10,7 @@ import type { AgentKind } from '@agent-kit/protocol';
 import { Dialog, DropdownMenu } from '@agent-kit/ui';
 import {
   Blocks,
+  CircleAlert,
   Ellipsis,
   Link2,
   Monitor,
@@ -33,7 +34,7 @@ import {
 import { MachineIcon } from './places.tsx';
 import { ProviderRows } from './ProviderMark.tsx';
 import { clientOf, Providers, type Place } from './Providers.tsx';
-import { ConnectionBanner, useInstall } from './Service.tsx';
+import { ConnectionBanner, NotInstalled, useInstall } from './Service.tsx';
 import {
   Button,
   IconButton,
@@ -317,7 +318,8 @@ export function Settings({
     setPlace({ machine: client.connection.id, kind });
     setSection('providers');
   };
-  const { busy, install } = useInstall(() => void onChanged());
+  const { busy, failure, install } = useInstall(() => void onChanged());
+  const isHere = clients.some((c) => c.local);
   const links = useLinks(clients);
   const narrow = useNarrow();
   const [stored, setView] = useStored<string | null>('machines-view', null);
@@ -437,7 +439,7 @@ export function Settings({
               onChange={setView}
             />
           )}
-          {section === 'machines' && !page && !clients.some((c) => c.local) && (
+          {section === 'machines' && !page && !isHere && (
             <Button small kind="second" disabled={busy} onClick={install}>
               {busy && <Spin />}
               Set up this Mac
@@ -453,6 +455,16 @@ export function Settings({
           <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
         <div className="panel-body" data-map={map || undefined}>
+          {section === 'machines' && !page && !isHere && failure && (
+            <div className={`problem ${map ? 'm-4' : 'mb-4'}`}>
+              <CircleAlert
+                size={16}
+                strokeWidth={1.75}
+                className="mt-px shrink-0 text-destructive-text"
+              />
+              <NotInstalled what="This Mac was not set up" failure={failure} />
+            </div>
+          )}
           {page === 'add' ? (
             <AddMachine
               clients={clients}
