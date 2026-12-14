@@ -1,5 +1,10 @@
-import type { AgentInfo, RequestAnswer } from '@agent-kit/protocol';
-import type { AgentAdapter, AgentEvent, SessionConfig } from './types.ts';
+import type { AgentInfo, AgentKind, RequestAnswer } from '@agent-kit/protocol';
+import type {
+  AgentAdapter,
+  AgentEvent,
+  SessionConfig,
+  Setup,
+} from './types.ts';
 
 // A scripted agent for tests and for looking at the app without a model. Each
 // line of a message is one step; a line it does not know is repeated back.
@@ -27,17 +32,20 @@ export const fakeInfo: AgentInfo = {
   ],
 };
 
-export function createFakeAdapter(options: { stepMs?: number } = {}) {
+export function createFakeAdapter(
+  options: { stepMs?: number; kind?: AgentKind; name?: string } = {}
+) {
   const stepMs = options.stepMs ?? 0;
-  const opened: SessionConfig[] = [];
+  const { kind = 'fake', name = 'Fake' } = options;
+  const opened: (SessionConfig & { setup: Setup })[] = [];
   let count = 0;
 
-  const adapter: AgentAdapter & { opened: SessionConfig[] } = {
-    kind: 'fake',
+  const adapter: AgentAdapter & { opened: typeof opened } = {
+    kind,
     opened,
-    probe: async () => fakeInfo,
-    async open(config, emit) {
-      opened.push(config);
+    probe: async () => ({ ...fakeInfo, kind, name }),
+    async open(config, setup, emit) {
+      opened.push({ ...config, setup });
       if (config.model === 'broken')
         throw new Error('The fake agent could not start.');
       let turn = 0;
@@ -238,6 +246,13 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
               },
             });
             throw new Error('You have used up your limit.');
+          case 'env':
+            return say(String(setup.env[text]), live);
+          case 'full':
+            return emit({
+              type: 'usage',
+              usage: { used: Number(text), total: 1_000_000 },
+            });
           case 'fail':
             throw new Error(text || 'The fake agent failed.');
           case 'crash':
@@ -270,6 +285,8 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
           const live = () => !closed && turn === mine;
           void (async () => {
             try {
+              if (input.compactFirst)
+                emit({ type: 'notice', text: 'Conversation compacted' });
               if (input.images.length)
                 await say(`I see ${input.images.length} image(s).`, live);
               for (const line of input.text.split('\n')) {
@@ -279,7 +296,11 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
                   await say(`Steered: ${text}`, live);
               }
               if (!live()) return;
-              emit({ type: 'usage', usage: { used: 40_000, total: 100_000 } });
+              if (!/^full /m.test(input.text))
+                emit({
+                  type: 'usage',
+                  usage: { used: 40_000, total: 100_000 },
+                });
               emit({ type: 'turn_ended', outcome: 'completed' });
             } catch (error) {
               if (live())
