@@ -170,12 +170,14 @@ export function costOf(
 
 /** Reads the kept list again only when it changed. */
 export function openPrices(path: string) {
-  let time = 0;
+  let seen = '';
   let kept: Kept = { at: null, triedAt: 0, models: {} };
   return () => {
-    const now = statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
-    if (now !== time) {
-      time = now;
+    const file = statSync(path, { throwIfNoEntry: false });
+    // On Linux two files written shortly after each other can have one time.
+    const now = file ? `${file.ino} ${file.mtimeMs}` : '';
+    if (now !== seen) {
+      seen = now;
       kept = readKept(path);
     }
     return kept;
