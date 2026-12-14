@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Item } from '@agent-kit/protocol';
 import {
   ArrowUp,
+  CircleHelp,
   CirclePause,
   Clock,
   ListEnd,
@@ -15,12 +16,14 @@ import type { Client } from './client.ts';
 import type { Written } from './drafts.ts';
 import { useAttempt } from './hooks.ts';
 import { fromSent } from './mentions.tsx';
-import type { Message } from './messages.ts';
+import { heldBy, type Message } from './messages.ts';
 import { IconButton } from './ui.tsx';
 import { firstLine } from './words.ts';
 
 /** Who wrote it, when it was not the person. */
-function writer({ content: { from } }: Message): [LucideIcon, string?] {
+function writer(item: Message): [LucideIcon, string?] {
+  const { from, held } = item.content;
+  if (held) return [CircleHelp, `From ${heldBy(item).name}`];
   switch (from.kind) {
     case 'person':
       return [ListEnd];
@@ -133,6 +136,9 @@ export function Queue({
     e.stopPropagation();
   };
 
+  /** More than five lines scroll. */
+  const tall =
+    messages.reduce((sum, m) => sum + (m.content.held ? 48 : 30), 0) > 150;
   // Still here when it is empty, to give the focus back.
   if (!messages.length) return null;
   return (
@@ -146,10 +152,10 @@ export function Queue({
       <ul
         ref={list}
         aria-label="Queued messages"
-        className={messages.length > 5 ? 'h-[165px]' : undefined}
+        className={tall ? 'h-[165px]' : undefined}
       >
         {messages.map((item, i) => {
-          const { text, from, attachments } = item.content;
+          const { text, from, held, attachments } = item.content;
           const [Icon, by] = writer(item);
           const first = firstLine(text);
           const name = first || attachments[0]?.name || 'A message';
@@ -158,27 +164,45 @@ export function Queue({
             <li
               key={item.id}
               className="queued"
+              data-held={held}
               tabIndex={i === at ? 0 : -1}
               onFocus={() => setChosen(i)}
               onKeyDown={onKey}
             >
               <Icon size={13} strokeWidth={1.75} className="shrink-0" />
-              {by && (
-                <span className="max-w-[40%] shrink-0 truncate">{by}</span>
-              )}
-              {!first && attachments[0] && (
-                <Paperclip size={12} strokeWidth={1.75} className="shrink-0" />
-              )}
-              <span
-                className="min-w-0 flex-1 truncate text-foreground"
-                data-tip={text.slice(0, 600) || undefined}
-                data-tip-cut={text.trim() === first || undefined}
-              >
-                {name}
-              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  {by && (
+                    <span className="max-w-[40%] shrink-0 truncate">{by}</span>
+                  )}
+                  {!first && attachments[0] && (
+                    <Paperclip
+                      size={12}
+                      strokeWidth={1.75}
+                      className="shrink-0"
+                    />
+                  )}
+                  <span
+                    className="min-w-0 flex-1 truncate text-foreground"
+                    data-tip={text.slice(0, 600) || undefined}
+                    data-tip-cut={text.trim() === first || undefined}
+                  >
+                    {name}
+                  </span>
+                </div>
+                {held && (
+                  <p
+                    className="truncate text-xs leading-4"
+                    data-tip={heldBy(item).why}
+                    data-tip-cut
+                  >
+                    {heldBy(item).why}
+                  </p>
+                )}
+              </div>
               {online && (
                 <span className="queued-buttons">
-                  {!closed && (!working || mine) && (
+                  {!closed && (!working || mine || held) && (
                     <IconButton
                       icon={ArrowUp}
                       size={15}
@@ -198,7 +222,7 @@ export function Queue({
                       onClick={() => void edit(item)}
                     />
                   )}
-                  {(mine || from.kind === 'schedule') && (
+                  {(mine || held || from.kind === 'schedule') && (
                     <IconButton
                       icon={X}
                       size={15}

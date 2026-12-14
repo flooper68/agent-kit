@@ -377,6 +377,38 @@ it('lets a message wait for a machine that is away', async () => {
   ]);
 });
 
+it('lets a message from less to more wait there, also when it comes late', async () => {
+  await link(a, b);
+  const me = await idle(a, { permission: 'ask' });
+  const other = await idle(b, { permission: 'full' });
+  const write = (message: string) =>
+    tool(a, me, 'thread_send', { thread: `linux/${other}`, message });
+  const waiting = async () =>
+    (
+      await call<{ items: Item[] }>(b, 'GET', `threads/${other}/items`)
+    ).items.filter((i) => i.content.kind === 'user' && i.content.held);
+  expect(await write('say one')).toContain('A person has to let your message');
+  expect(await waiting()).toHaveLength(1);
+  await stop(b);
+  await write('say two');
+  b = await restart(b);
+  const [one, two] = await eventually(waiting, (w) => w.length === 2);
+  await call(b, 'POST', `threads/${other}/queue/${one!.id}`);
+  await eventually(
+    () => heard(a, me),
+    (h) => h.length === 1
+  );
+  await call(b, 'DELETE', `threads/${other}/queue/${two!.id}`);
+  const all = await eventually(
+    () => heard(a, me),
+    (h) => h.length === 2
+  );
+  expect(all).toEqual([
+    `report linux/${other}: say one`,
+    `report linux/${other}: Your message was not let through. A person removed it.`,
+  ]);
+});
+
 /** Passes the calls of `a` on to `b`, but cuts the first answers off. */
 const losing = async (cut: number) => {
   const between = createServer((req, res) => {

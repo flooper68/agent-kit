@@ -514,3 +514,111 @@ it('pauses a tree that runs on without a person', async () => {
   expect(after.every((t) => t.queued === 0 && !t.paused)).toBe(true);
   expect(await thread(me.id)).toMatchObject({ status: 'idle' });
 });
+
+const WAITS = 'may do less than this thread, so its message waits for you.';
+const held = async (id: string) =>
+  (await items(id)).flatMap((i) =>
+    i.state === 'queued' && i.content.kind === 'user' && i.content.held
+      ? [`threads/${id}/queue/${i.id}`]
+      : []
+  );
+const heard = async (id: string) =>
+  (await items(id)).flatMap(({ content: c, state }) =>
+    c.kind === 'user' && state === 'done' ? [c.text] : []
+  );
+
+it('lets a message from less to more wait for a person', async () => {
+  const me = await idle({ permission: 'ask', title: 'Reviewer' });
+  const other = await idle({ permission: 'full', title: 'Builder' });
+  const write = (text: string) =>
+    tool(me.id, 'thread_send', { thread: other.id, message: text });
+  expect(await write('say one')).toMatch(
+    /^"Builder" may do more without asking than you\. A person has to let/
+  );
+  expect(await thread(other.id)).toMatchObject({
+    status: 'needs_you',
+    statusReason: `Reviewer ${WAITS}`,
+    queued: 1,
+  });
+  expect(await tool(me.id, 'thread_read', { thread: other.id })).toContain(
+    '"Reviewer" (test/' + me.id + '), waits until a person lets it through:'
+  );
+  expect(await tool(me.id, 'thread_settle', { thread: other.id })).toMatch(
+    /^error/
+  );
+  // It holds up nobody, and still waits after the turn of somebody else.
+  await say(other.id, 'mine');
+  await until(other.id, 'needs_you');
+  expect(await heard(other.id)).toEqual(['hi', 'mine']);
+  // Also after a restart.
+  await service.close();
+  await boot();
+  expect(await thread(other.id)).toMatchObject({
+    status: 'needs_you',
+    queued: 1,
+  });
+  const [path] = await held(other.id);
+  expect(await call('POST', path!)).toEqual({ delivery: 'started' });
+  await quiet();
+  expect(await thread(other.id)).toMatchObject({
+    status: 'idle',
+    statusReason: null,
+    queued: 0,
+  });
+  expect(await heard(other.id)).toEqual(['hi', 'mine', 'say one']);
+  expect(await reports(me.id)).toEqual(['Builder completed: say one']);
+});
+
+it('lets a message through during a turn, and it waits like any other', async () => {
+  const me = await idle({ permission: 'edits' });
+  const other = await start('wait 150', { permission: 'auto' });
+  await settle();
+  const write = (text: string) =>
+    tool(me.id, 'thread_send', { thread: other.id, message: text });
+  await write('say one');
+  await write('say two');
+  expect(await thread(other.id)).toMatchObject({ status: 'working' });
+  const [one] = await held(other.id);
+  expect(await call('POST', one!)).toEqual({ delivery: 'queued' });
+  expect(await held(other.id)).toHaveLength(1);
+  await until(other.id, 'needs_you');
+  expect(await heard(other.id)).toEqual(['wait 150', 'say one']);
+});
+
+it('tells the thread whose message a person removed', async () => {
+  const me = await idle({ permission: 'ask' });
+  const other = await idle({ permission: 'full', title: 'Builder' });
+  await tool(me.id, 'thread_send', { thread: other.id, message: 'say one' });
+  const [path] = await held(other.id);
+  await call('DELETE', path!);
+  await quiet();
+  expect(await thread(other.id)).toMatchObject({ status: 'idle', queued: 0 });
+  const { content } = (await items(me.id)).findLast(
+    (i) => i.content.kind === 'user'
+  )!;
+  expect(content).toMatchObject({
+    text: 'Your message was not let through. A person removed it.',
+    from: { kind: 'report', title: 'Builder', removed: true },
+  });
+  expect(lines(await items(me.id)).at(-1)).toContain(
+    'did not let your message to thread "Builder"'
+  );
+});
+
+it('lets through what the receiver wanted: replies and its own children', async () => {
+  const parent = await idle({ permission: 'full' });
+  await tool(parent.id, 'thread_start', { message: 'hi', permission: 'ask' });
+  await quiet();
+  const [child] = await childrenOf(parent.id);
+  expect(child).toMatchObject({ permission: 'ask' });
+  await tool(child!.id, 'thread_send', { thread: parent.id, message: 'fyi' });
+  await quiet();
+  expect(await heard(parent.id)).toEqual(['hi', 'hi', 'fyi']);
+  // A parent has no right over a child that a person gave more.
+  await call('PATCH', `threads/${parent.id}`, { permission: 'ask' });
+  await call('PATCH', `threads/${child!.id}`, { permission: 'full' });
+  await say(parent.id, 'hi');
+  await quiet();
+  await tool(parent.id, 'thread_send', { thread: child!.id, message: 'do' });
+  expect(await held(child!.id)).toHaveLength(1);
+});

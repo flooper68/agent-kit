@@ -116,6 +116,8 @@ export type Sender =
       ref: string;
       title: string;
       outcome: Outcome;
+      /** A person removed the message before that thread got it. */
+      removed?: boolean;
       /** Something still runs there, so another report follows. */
       background?: boolean;
     };
@@ -154,6 +156,8 @@ export type ItemContent =
       text: string;
       attachments: Attachment[];
       steered?: boolean;
+      /** It waits until a person lets it through, see `POST queue/:id`. */
+      held?: boolean;
     }
   | { kind: 'text'; text: string; parentCall?: string }
   | { kind: 'reasoning'; text: string; parentCall?: string }

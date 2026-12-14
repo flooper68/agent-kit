@@ -24,6 +24,8 @@ const message = () => page.getByLabel('Message', { exact: true });
 const say = async (text: string) => {
   await message().fill(text);
   await message().press('Enter');
+  // While one is on its way, Enter does nothing for the next.
+  await expect(message()).toHaveValue('');
 };
 const start = async (text: string) => {
   await page.getByRole('button', { name: 'New thread' }).click();
@@ -210,4 +212,74 @@ test('shows many, and nothing to press where nothing is possible', async () => {
   await expect(line('message 1').getByRole('button')).toHaveCount(1);
   await press('message 1', 'Remove');
   await expect(lines()).toHaveCount(5);
+});
+
+test('asks before a thread that may do less gets its message through', async () => {
+  const begin = (title: string, permission: string, text: string) =>
+    h.call<Thread>('POST', 'threads', {
+      agent: 'fake',
+      permission,
+      folder: h.folder,
+      title,
+      message: { text },
+    });
+  const write = (to: Thread, text: string) =>
+    `use thread_send ${JSON.stringify({ thread: to.id, message: text })}`;
+  const builder = await begin('Builder', 'full', 'wait 60000');
+  const reviewer = await begin(
+    'Reviewer',
+    'ask',
+    ['first', 'second', 'third'].map((text) => write(builder, text)).join('\n')
+  );
+  const open = (title: string) =>
+    page
+      .getByRole('navigation')
+      .getByRole('button', { name: new RegExp(`^${title}`) })
+      .first()
+      .click();
+  const why =
+    'Reviewer may do less than this thread, so its message waits for you.';
+
+  // At work it is a line whose buttons are always there.
+  await open('Builder');
+  await expect(lines()).toHaveCount(3);
+  await expect(line('first')).toContainText(why);
+  await expect(queue().getByRole('button')).toHaveCount(6);
+  await expect(line('first').getByRole('button')).toHaveCount(2);
+  const height = (await line('first').boundingBox())!.height;
+  expect(height).toBe(48);
+  await expect(page.getByText('Let a message from')).toBeHidden();
+
+  await open('Reviewer');
+  await expect(
+    log().getByText('Waits there until you let it through')
+  ).toHaveCount(3);
+  await open('Builder');
+  await stop();
+  // Then it is a card, and not a line as well.
+  const card = page.getByRole('region', {
+    name: 'Let a message from Reviewer through?',
+  });
+  await expect(card).toContainText('1 of 3');
+  await expect(card).toContainText('first');
+  await expect(card).toContainText(why);
+  await expect(queue()).toBeHidden();
+  const thread = () => h.call<Thread>('GET', `threads/${builder.id}`);
+  expect(await thread()).toMatchObject({ status: 'needs_you', queued: 3 });
+
+  await card.getByRole('button', { name: 'Remove' }).click();
+  await expect(card).toContainText('1 of 2');
+  await expect(card).toContainText('second');
+  await card.getByRole('button', { name: 'Send now' }).click();
+  await expect(log().locator('.card')).toContainText('second');
+  await expect(card).toContainText('third');
+  await card.getByRole('button', { name: 'Remove' }).click();
+  await expect(card).toBeHidden();
+  expect(await thread()).toMatchObject({ status: 'idle', queued: 0 });
+
+  await open('Reviewer');
+  await expect(log().getByText('Not sent to Builder')).toHaveCount(2);
+  await expect(log().getByText('You removed it there.')).toHaveCount(2);
+  await expect(log().getByText('Waits there until')).toHaveCount(0);
+  expect(reviewer.permission).toBe('ask');
 });
