@@ -1,5 +1,5 @@
 import type { Item, ItemContent } from '@agent-kit/protocol';
-import { toolName } from './tools.ts';
+import { aboutPlan, changesPlan, toolName } from './tools.ts';
 
 type Of<K extends ItemContent['kind']> = Item & {
   content: Extract<ItemContent, { kind: K }>;
@@ -47,24 +47,70 @@ export interface Step {
 }
 
 /**
- * What the agent means to do in the latest turn. Each call writes the whole
- * plan again. Null without one, and once the turn is over and all is done.
+ * What the agent means to do, when the latest turn changed it. Null without a
+ * plan, and once the turn is over and all is done.
+ *
+ * `TodoWrite` gives the whole plan each time. `TaskCreate` and `TaskUpdate`
+ * change one step of a list that lives on in later turns, so they are followed
+ * from the start of the thread.
  */
 export function currentPlan(all: Iterable<Item>) {
-  const [turn, ...items] = latestTurn(all);
-  const last = items.findLast(
-    (i): i is Of<'tool'> =>
-      isKind(i, 'tool') && !parentOf(i) && i.content.name === 'TodoWrite'
-  );
-  const todos = last?.content.input.todos;
-  if (!Array.isArray(todos) || !todos.length) return null;
-  const steps = todos.map(
-    (todo: { content?: unknown; status?: Step['status'] }): Step => ({
-      text: String(todo.content ?? ''),
-      status: todo.status ?? 'pending',
-    })
-  );
-  const running = turn!.state === 'open';
+  let turn: Of<'turn'> | null = null;
+  let changed = false;
+  /** Steps are kept when they are `gone`, because their number stays taken. */
+  let plan = new Map<string, Step & { gone?: boolean }>();
+  const shown = () => [...plan.values()].filter((step) => !step.gone);
+
+  for (const item of inOrder(all)) {
+    if (isKind(item, 'turn')) {
+      turn = item;
+      changed = false;
+      // A plan that was finished earlier is not part of the next one.
+      if (shown().every((step) => step.status === 'completed'))
+        for (const step of plan.values()) step.gone = true;
+    }
+    if (!isKind(item, 'tool')) continue;
+    const { name, input, output = '', isError } = item.content;
+    if (name === 'TodoWrite') {
+      if (parentOf(item) || !Array.isArray(input.todos)) continue;
+      plan = new Map(
+        input.todos.map(
+          (todo: { content?: unknown; status?: Step['status'] }, i) => [
+            `todo ${i}`,
+            {
+              text: String(todo.content ?? ''),
+              status: todo.status ?? 'pending',
+            },
+          ]
+        )
+      );
+      changed = true;
+    }
+    // Helpers work on the same list, so theirs count too.
+    if (item.state !== 'done' || isError) continue;
+    if (name === 'TaskCreate') {
+      const id = /^Task #(\S+) created/.exec(output)?.[1];
+      if (!id) continue;
+      // The numbers start again when the conversation was cleared.
+      if (plan.has(id)) plan.clear();
+      plan.set(id, { text: String(input.subject ?? ''), status: 'pending' });
+      changed = true;
+    }
+    if (name === 'TaskUpdate') {
+      const step = plan.get(String(input.taskId));
+      // Also answers "Task not found", which is not marked as an error.
+      if (!step || !output.startsWith('Updated')) continue;
+      if (input.subject) step.text = String(input.subject);
+      step.gone = input.status === 'deleted';
+      if (input.status && !step.gone)
+        step.status = input.status as Step['status'];
+      changed = true;
+    }
+  }
+
+  const steps = shown();
+  if (!turn || !changed || !steps.length) return null;
+  const running = turn.state === 'open';
   const done = steps.filter((s) => s.status === 'completed').length;
   return running || done < steps.length ? { steps, done, running } : null;
 }
@@ -150,6 +196,7 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
     } else if (isKind(item, 'tool')) {
       const { callId, name } = item.content;
       const tool = toolName(name);
+      const before = rows.at(-1);
       // The question itself is shown instead.
       if (tool === 'AskUserQuestion') return;
       if (last.has(callId) || tool === 'Agent' || tool === 'Task')
@@ -160,7 +207,14 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
         !item.content.isError
       )
         rows.push({ key, kind: 'thread', item });
-      else
+      else if (
+        aboutPlan(tool) &&
+        before?.kind === 'tool' &&
+        aboutPlan(before.item.content.name)
+      ) {
+        // Claude changes a plan step by step. Together that is one line.
+        if (changesPlan(tool)) rows[rows.length - 1] = { ...before, item };
+      } else
         rows.push({ key, kind: 'tool', item, approval: approvals.get(callId) });
     } else if (isKind(item, 'approval')) {
       // Open ones lie above the composer, answered ones are part of their call.
