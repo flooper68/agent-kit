@@ -4,6 +4,7 @@ import type { Client } from './client.ts';
 import { inDraft, toSent } from './mentions.tsx';
 import { describeTool, requestTitle, toolDetails } from './tools.ts';
 import {
+  checkedText,
   brief,
   clock,
   dayAndTime,
@@ -160,4 +161,14 @@ it('names the limit that ends first', () => {
     high: true,
   });
   expect(mostUsed([])).toBeNull();
+});
+
+it('says when something was checked', () => {
+  const now = new Date(2026, 11, 14, 12).getTime();
+  const at = (minutes: number) => checkedText(now - minutes * 60_000, now);
+  expect(checkedText(null, now)).toBe('Not checked yet');
+  expect(at(0.5)).toBe('Checked just now');
+  expect(at(1)).toBe('Checked 1 minute ago');
+  expect(at(59)).toBe('Checked 59 minutes ago');
+  expect(at(120)).toMatch(/^Checked today at /);
 });
