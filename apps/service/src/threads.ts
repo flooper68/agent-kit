@@ -39,6 +39,7 @@ import {
 import type { Db, ThreadSecret } from './db.ts';
 import type { Events, Reasons } from './events.ts';
 import { noFolder } from './folders.ts';
+import { isInside } from './places.ts';
 import { restartText, toPrompt } from './prompts.ts';
 import type { Providers } from './providers.ts';
 import { checkSchedule, nextTime } from './schedule.ts';
@@ -1521,6 +1522,15 @@ export function createThreads(deps: Deps) {
     }
   };
 
+  /** Who wrote the first message. */
+  const startedBy = (id: string): Sender | null => {
+    const [first] = db
+      .items(id, 0)
+      .filter((item) => item.content.kind === 'user')
+      .sort((a, b) => a.createdAt - b.createdAt);
+    return first?.content.kind === 'user' ? first.content.from : null;
+  };
+
   return {
     /** Call once, before anyone can connect. */
     recover,
@@ -1583,14 +1593,16 @@ export function createThreads(deps: Deps) {
     },
     /** A person lets a paused tree go on. */
     continue: (id: string) => personIsHere(get(id)),
-    /** Who wrote the first message. */
-    startedBy: (id: string): Sender | null => {
-      const [first] = db
-        .items(id, 0)
-        .filter((item) => item.content.kind === 'user')
-        .sort((a, b) => a.createdAt - b.createdAt);
-      return first?.content.kind === 'user' ? first.content.from : null;
-    },
+    startedBy,
+    /** Whether a person lets a thread do this much in a folder around it. */
+    isAllowedIn: (folder: string, level: PermissionLevel) =>
+      [...live.values()].some(
+        ({ thread }) =>
+          !thread.parent &&
+          !less(thread.permission, level) &&
+          isInside(folder, thread.folder) &&
+          startedBy(thread.id)?.kind !== 'outside'
+      ),
     /** The last thing the agent said in its latest turn. */
     lastReply: (id: string) => {
       const item = db.lastItem(id, 'text', get(id).turn);

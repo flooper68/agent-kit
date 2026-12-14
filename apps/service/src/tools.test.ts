@@ -370,6 +370,51 @@ it('never gives a child more permission than its parent', async () => {
   expect((await childrenOf(me.id))[0]!.permission).toBe('ask');
 });
 
+it('gives its permission on only in folders where a person gave it', async () => {
+  const folder = (name: string) => {
+    const path = join(home, name);
+    mkdirSync(path, { recursive: true });
+    return path;
+  };
+  const mine = folder('mine');
+  const me = await idle({ permission: 'edits', folder: mine });
+  const began = async (from: string, where?: string, permission?: string) => {
+    const said = await tool(from, 'thread_start', {
+      message: 'hi',
+      folder: where,
+      permission,
+    });
+    const id = /test\/(t_\w+)/.exec(said)![1]!;
+    return { said, level: (await thread(id)).permission };
+  };
+  expect((await began(me.id)).level).toBe('edits');
+  expect((await began(me.id, folder('mine/inside'))).level).toBe('edits');
+  const other = folder('other');
+  const { said, level } = await began(me.id, other);
+  expect(level).toBe('ask');
+  expect(said).toContain(
+    `Its permission is "ask", not "edits", because no person has allowed more in ${other}.`
+  );
+  expect((await began(me.id, other, 'ask')).said).not.toContain('permission');
+  // What a child or a program outside may do there says nothing.
+  await service.threads.start(
+    {
+      agent: 'fake',
+      folder: other,
+      permission: 'full',
+      message: { text: 'x' },
+    },
+    { kind: 'outside', title: 'A script' }
+  );
+  expect((await began(me.id, other)).level).toBe('ask');
+  const theirs = await idle({ permission: 'edits', folder: other });
+  expect((await began(me.id, folder('other/inside'))).level).toBe('edits');
+  await call('PATCH', `threads/${theirs.id}`, { permission: 'ask' });
+  expect((await began(me.id, other)).level).toBe('ask');
+  const all = await idle({ permission: 'full', folder: mine });
+  expect((await began(all.id, folder('third'))).level).toBe('full');
+});
+
 it('warns about two threads at work in one folder', async () => {
   const me = await idle();
   const first = { title: 'A', message: 'wait 60000' };
