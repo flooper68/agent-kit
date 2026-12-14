@@ -13,6 +13,7 @@ import { createAuth } from './auth.ts';
 import { UserError } from './common.ts';
 import { openDb } from './db.ts';
 import { createPeers } from './peers.ts';
+import { createPrograms, type Source } from './programs.ts';
 import { createProviders } from './providers.ts';
 import {
   createMeter,
@@ -56,6 +57,10 @@ export interface ServiceOptions {
   /** How long a sign-in stays open, and how long without its app. */
   signInMs?: number;
   goneMs?: number;
+  /** Where the programs come from. Not there: none is installed or updated. */
+  sources?: Partial<Record<AgentKind, Source>>;
+  /** How long their newest versions are known. */
+  keepMs?: number;
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -101,11 +106,11 @@ export async function startService(options: ServiceOptions) {
    * setup it was started with.
    */
   let codex: Setup | null = null;
-  /** Another account needs another process too. */
-  const accounts = new Map<AgentKind, number>();
+  /** Another account or version needs another process too. */
+  const starts = new Map<AgentKind, number>();
   const wanted = (kind: AgentKind): Setup => ({
     ...providers.setup(kind),
-    account: accounts.get(kind),
+    start: starts.get(kind),
   });
   const setup = (kind: AgentKind, threadId?: string) => {
     const now = wanted(kind);
@@ -138,6 +143,7 @@ export async function startService(options: ServiceOptions) {
             kind === 'codex' && codexWaits()
           ),
           account: Boolean(signIn),
+          program: programs.shown(kind),
         },
       ])
     ),
@@ -194,6 +200,7 @@ export async function startService(options: ServiceOptions) {
     const [where] = await Promise.all([
       options.findAddress?.(port) ?? null,
       look(),
+      programs.look(),
     ]);
     address = where;
     checkedAt = Date.now();
@@ -232,6 +239,7 @@ export async function startService(options: ServiceOptions) {
     publish: (event) => api.publish(event),
     onWorking: (count) => {
       options.onWorking?.(count);
+      programs.check();
       // The last Codex thread may have let a change through.
       const waits = codexWaits();
       if (waited && !waits) {
@@ -265,17 +273,32 @@ export async function startService(options: ServiceOptions) {
     priceList: options.priceList,
     log,
   });
+  /** Another account or another version: it counts from the next start. */
+  const startAgain = async (kind: AgentKind) => {
+    starts.set(kind, (starts.get(kind) ?? 0) + 1);
+    threads.restart(kind);
+    await look([kind]);
+  };
   const signIns = createSignIns({
     adapters,
     machine: machineName,
     setup: (kind) => providers.setup(kind),
     onAccount: async (kind) => {
-      accounts.set(kind, (accounts.get(kind) ?? 0) + 1);
-      threads.restart(kind);
-      await look([kind]);
+      await startAgain(kind);
       return found.get(kind)?.signedIn ?? false;
     },
     openMs: options.signInMs,
+  });
+  const programs = createPrograms({
+    sources: options.sources ?? {},
+    machine: machineName,
+    setup: (kind) => providers.setup(kind),
+    working: (kind) => threads.working(kind),
+    version: (kind) => found.get(kind)?.version ?? null,
+    keepMs: options.keepMs,
+    onInstalled: startAgain,
+    onChange: () => changed(),
+    log: (line) => log(providers.hide(line)),
   });
   const meter = options.meter ?? createMeter();
   const short = watchShort({
@@ -293,6 +316,7 @@ export async function startService(options: ServiceOptions) {
     changeSettings,
     providers,
     signIns,
+    programs,
     usage,
     resources: createResources({
       measure: meter.measure,
@@ -328,6 +352,7 @@ export async function startService(options: ServiceOptions) {
       peers.close();
       usage.close();
       signIns.close();
+      programs.close();
       short.close();
       await api.close();
       await threads.close();

@@ -10,6 +10,7 @@ import {
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useNow } from './hooks.ts';
+import { JobLine, ProgramButton, Updates } from './Program.tsx';
 import { ProviderPage, ProviderModels } from './ProviderPage.tsx';
 import { MachineIcon } from './places.tsx';
 import { ConnectionBanner, useInstall } from './Service.tsx';
@@ -162,9 +163,11 @@ function Away({ client }: { client: Client }) {
 }
 
 function List({
+  clients,
   client,
   onOpen,
 }: {
+  clients: Client[];
   client: Client;
   onOpen: (kind: AgentKind, page?: Place['page']) => void;
 }) {
@@ -179,46 +182,57 @@ function List({
           const name = agentName(kind);
           const off = !provider.enabled;
           return (
-            <li
-              key={kind}
-              className="flex items-center gap-3 border-t px-3.5 py-3 first:border-t-0"
-            >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                onClick={() => onOpen(kind)}
-              >
-                <span className={off ? 'opacity-[0.55]' : undefined}>
-                  <AgentIcon kind={kind} size={20} />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span
-                    className={`font-medium ${off ? 'opacity-[0.55]' : ''}`}
-                  >
-                    {name}
+            <li key={kind} className="border-t px-3.5 py-3 first:border-t-0">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  onClick={() => onOpen(kind)}
+                >
+                  <span className={off ? 'opacity-[0.55]' : undefined}>
+                    <AgentIcon kind={kind} size={20} />
                   </span>
-                  <span
-                    title={text.replaceAll('`', '')}
-                    className={`truncate text-xs ${warn ? 'text-warning-text' : 'text-muted-foreground'}`}
-                  >
-                    <WithCode text={text} />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span
+                      className={`font-medium ${off ? 'opacity-[0.55]' : ''}`}
+                    >
+                      {name}
+                    </span>
+                    <span
+                      title={text.replaceAll('`', '')}
+                      className={`truncate text-xs ${warn ? 'text-warning-text' : 'text-muted-foreground'}`}
+                    >
+                      <WithCode text={text} />
+                    </span>
                   </span>
-                </span>
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  {info?.installed && info.version}
-                </span>
-              </button>
-              {!off && !info?.signedIn && canSignIn(set) && (
-                <Button small onClick={() => onOpen(kind, 'signin')}>
-                  Sign in
-                </Button>
-              )}
-              <TurnSwitch client={client} kind={kind} on={!off} label={name} />
-              <IconButton
-                icon={ChevronRight}
-                label={`Open ${name}`}
-                onClick={() => onOpen(kind)}
-              />
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {info?.installed && info.version}
+                  </span>
+                </button>
+                {!off && !info?.signedIn && canSignIn(set) ? (
+                  <Button small onClick={() => onOpen(kind, 'signin')}>
+                    Sign in
+                  </Button>
+                ) : (
+                  <ProgramButton
+                    client={client}
+                    set={set}
+                    onOpen={() => onOpen(kind)}
+                  />
+                )}
+                <TurnSwitch
+                  client={client}
+                  kind={kind}
+                  on={!off}
+                  label={name}
+                />
+                <IconButton
+                  icon={ChevronRight}
+                  label={`Open ${name}`}
+                  onClick={() => onOpen(kind)}
+                />
+              </div>
+              <JobLine client={client} set={set} />
             </li>
           );
         })}
@@ -232,6 +246,7 @@ function List({
           className={busy ? '[&_svg]:animate-spin' : undefined}
           onClick={check}
         />
+        <Updates clients={clients} />
       </div>
     </>
   );
@@ -292,6 +307,7 @@ export function Providers({
       ) : (
         <List
           key={id}
+          clients={clients}
           client={client}
           onOpen={(kind, page) => onPlace({ machine: id, kind, page })}
         />

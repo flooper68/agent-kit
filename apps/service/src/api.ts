@@ -34,6 +34,7 @@ import type { Db } from './db.ts';
 import { newId, UserError } from './common.ts';
 import { listFolders, makeFolder } from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
+import type { Programs } from './programs.ts';
 import type { Providers } from './providers.ts';
 import type { SignIns } from './signins.ts';
 import type { Usage } from './usage/index.ts';
@@ -55,6 +56,7 @@ export interface ApiDeps {
   changeSettings: (change: Partial<Settings>) => Machine;
   providers: Providers;
   signIns: SignIns;
+  programs: Programs;
   usage: Usage;
   resources: () => Promise<Resources>;
   tools: Tools;
@@ -187,6 +189,13 @@ export function createApi(deps: ApiDeps) {
         return deps.signIns.cancel(id as AgentKind, part!);
       case 'DELETE providers/:id/account':
         await deps.signIns.signOut(id as AgentKind);
+        return deps.machine();
+      /** Installs the program, or updates it. */
+      case 'POST providers/:id/program':
+        deps.programs.start(id as AgentKind);
+        return deps.machine();
+      case 'DELETE providers/:id/program':
+        deps.programs.cancel(id as AgentKind);
         return deps.machine();
       case 'GET folders':
         return listFolders(url.searchParams.get('path'), deps.machine().name);

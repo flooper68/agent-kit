@@ -4,6 +4,7 @@ import type {
   RequestAnswer,
   UsageWindow,
 } from '@agent-kit/protocol';
+import { fakeVersion } from './fake-programs.ts';
 import type {
   AgentAdapter,
   AgentEvent,
@@ -68,7 +69,13 @@ const fakeWindows = (kind: AgentKind): UsageWindow[] => {
 };
 
 export function createFakeAdapter(
-  options: { stepMs?: number; kind?: AgentKind; name?: string } = {}
+  options: {
+    stepMs?: number;
+    kind?: AgentKind;
+    name?: string;
+    /** The folder with its scripted program, when there is one. */
+    programs?: string;
+  } = {}
 ) {
   const stepMs = options.stepMs ?? 0;
   const { kind = 'fake', name = 'Fake' } = options;
@@ -128,6 +135,9 @@ export function createFakeAdapter(
       ...fakeInfo,
       kind,
       name,
+      ...(options.programs && {
+        version: fakeVersion(options.programs, kind),
+      }),
       windows: fakeWindows(kind),
       ...(signedIn
         ? {}
@@ -136,6 +146,15 @@ export function createFakeAdapter(
             windows: [],
             problem: `${name} is not signed in. Run \`${kind} login\` in a terminal on this machine.`,
           }),
+      ...(options.programs && !fakeVersion(options.programs, kind)
+        ? {
+            installed: false,
+            signedIn: false,
+            models: [],
+            windows: [],
+            problem: `${name} is not installed on this machine.`,
+          }
+        : {}),
     }),
     async open(config, setup, emit) {
       opened.push({ ...config, setup });
