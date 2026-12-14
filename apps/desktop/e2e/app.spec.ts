@@ -194,6 +194,29 @@ test('takes an answer in your own words', async () => {
   await expect(page.getByText('You chose Coffee.')).toBeVisible();
 });
 
+test('keeps an answer that is not sent yet, like a draft', async () => {
+  await start('hello');
+  await start('ask What to drink?');
+  const own = page.getByLabel('Your own answer');
+  const answer = page.getByRole('button', { name: 'Answer' });
+  await own.fill('Coff');
+  await row('hello').click();
+  await expect(own).toBeHidden();
+  await row('ask What').click();
+  await expect(own).toHaveValue('Coff');
+  // The card stays while the machine is away, and what is written in it.
+  h.sleep();
+  await expect(page.getByPlaceholder('You can write now')).toBeVisible({
+    timeout: 15_000,
+  });
+  await own.fill('Coffee');
+  await expect(answer).toBeDisabled();
+  h.wake();
+  await expect(answer).toBeEnabled({ timeout: 30_000 });
+  await answer.click();
+  await expect(page.getByText('You chose Coffee.')).toBeVisible();
+});
+
 test('queues, steers and stops', async () => {
   await start('wait 3000\nfirst done');
   await expect(log().getByText(/^Working for/)).toBeVisible();
@@ -649,6 +672,46 @@ test('shows threads that threads started, and their reports', async () => {
   await expect
     .poll(async () => (await threads()).map((t) => t.status))
     .toEqual(['idle', 'idle', 'idle']);
+});
+
+test('mentions two threads with the same title', async () => {
+  for (const name of ['shop', 'blog']) {
+    const folder = join(h.folder, name);
+    mkdirSync(folder);
+    await h.call('POST', 'threads', {
+      agent: 'fake',
+      folder,
+      title: 'Fix @login',
+      message: { text: name },
+    });
+  }
+  await start('hello');
+  const idOf = async (folder: string) =>
+    (await threads()).find((t) => basename(t.folder) === folder)!.id;
+  const take = async (folder: string) => {
+    await message().press('End');
+    await message().pressSequentially('@fix');
+    await page.getByRole('option', { name: `${folder} · test-mac` }).click();
+  };
+  await take('shop');
+  await take('blog');
+  await expect(message()).toHaveValue('@Fix login @Fix login ');
+  // The words before them move both.
+  await message().press('Home');
+  await message().pressSequentially('see ');
+  await message().press('Enter');
+  const chips = log().getByRole('button', { name: '@Fix login' });
+  await expect(chips).toHaveCount(2);
+  const [{ id }] = (await threads()).filter((t) => t.title === 'hello') as [
+    Thread,
+  ];
+  const { items } = await h.call<ItemList>('GET', `threads/${id}/items`);
+  const sent = items.findLast((i) => i.content.kind === 'user')!;
+  expect((sent.content as { text: string }).text.trim()).toBe(
+    `see @Fix login (test-mac/${await idOf('shop')}) @Fix login (test-mac/${await idOf('blog')})`
+  );
+  await chips.nth(1).click();
+  await expect(log()).toContainText('blog');
 });
 
 test('mentions another thread and opens it from there', async () => {
