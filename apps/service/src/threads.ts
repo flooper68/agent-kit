@@ -1,6 +1,7 @@
 import { mkdirSync, rmdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type {
+  AgentKind,
   Attachment,
   Command,
   Item,
@@ -21,11 +22,13 @@ import type {
   AgentEvent,
   AgentSession,
   SessionConfig,
+  Setup,
 } from './adapters/types.ts';
 import { message, newId, titleFrom, UserError } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
 import { noFolder } from './folders.ts';
 import { toPrompt } from './prompts.ts';
+import type { Providers } from './providers.ts';
 import { checkSchedule, nextTime } from './schedule.ts';
 
 const FLUSH_MS = 2_000;
@@ -36,6 +39,10 @@ const QUEUE_ORDER = 1e9;
 const RESUME_MS = 60_000;
 /** When the reset has passed already and the limit is still there. */
 const RESUME_AGAIN_MS = 15 * 60_000;
+/** Claude forgets its cache of a conversation after an hour without a turn. */
+const CACHE_MS = 60 * 60_000;
+/** Only a conversation this long is worth compacting first. */
+const LONG = 200_000;
 const RESUME_TEXT = 'The limit has been reset. Continue where you stopped.';
 export const RESTARTED = 'The service restarted during this turn.';
 
@@ -55,6 +62,11 @@ export interface Deps {
   maxTurnsAlone: () => number;
   /** Whether threads go on by themselves after a limit was reset. */
   continueAfterLimit: () => boolean;
+  /** The owner's settings for the agents. */
+  providers: Pick<Providers, 'isOff' | 'offText' | 'compactsOnReturn' | 'hide'>;
+  /** How an agent's program is started now, for this thread. */
+  setup: (agent: AgentKind, threadId: string) => Setup;
+  cacheMs?: number;
   /** Gives a session its access to the agent tools, and takes it away again. */
   grantTools?: (threadId: string) => SessionConfig['tools'];
   revokeTools?: (threadId: string) => void;
@@ -86,7 +98,7 @@ interface Live {
 export type Threads = ReturnType<typeof createThreads>;
 
 export function createThreads(deps: Deps) {
-  const { db, publish } = deps;
+  const { db, publish, providers } = deps;
   const adapters = new Map(deps.adapters.map((a) => [a.kind, a]));
   const live = new Map<string, Live>();
 
@@ -102,6 +114,7 @@ export function createThreads(deps: Deps) {
     });
   };
   const saveItem = (item: Item) => {
+    item.content = providers.hide(item.content);
     db.saveItem(item);
     publish({ type: 'item', seq: item.seq, item: structuredClone(item) });
   };
@@ -119,6 +132,9 @@ export function createThreads(deps: Deps) {
     saveItem(item);
     return item;
   };
+
+  const offText = (agent: AgentKind) =>
+    providers.offText(NAMES[agent] ?? agent);
 
   const get = (id: string) => {
     const t = live.get(id);
@@ -250,6 +266,7 @@ export function createThreads(deps: Deps) {
         sessionId: t.secret.sessionId,
         tools: deps.grantTools?.(id) ?? null,
       },
+      deps.setup(t.thread.agent, id),
       (event) => {
         if (session && t.session !== session) return;
         if (event.type === 'closed' && !session) {
@@ -332,6 +349,7 @@ export function createThreads(deps: Deps) {
 
   const beginTurn = (t: Live) => {
     t.busy = true;
+    t.secret.held = false;
     t.stoppedBy = null;
     t.turn++;
     t.thread.status = 'working';
@@ -357,7 +375,12 @@ export function createThreads(deps: Deps) {
     if (t.busy || t.thread.archived || !t.thread.queued) return false;
     const [item] = db.itemsIn(t.thread.id, 'queued');
     if (!item || item.content.kind !== 'user') return false;
+    if (providers.isOff(t.thread.agent)) {
+      t.secret.held = true;
+      return false;
+    }
     if (!mayStart(t, item.content.from)) return false;
+    const compactFirst = returnsLate(t) && !/^\//.test(item.content.text);
     beginTurn(t);
     t.secret.asker = askerAfter(t, item.content.from);
     item.turn = t.turn;
@@ -370,11 +393,28 @@ export function createThreads(deps: Deps) {
     const { from } = item.content;
     const hears =
       from.kind === 'thread' && from.ref === (t.secret.asker ?? parentRef(t));
-    void run(t, toPrompt(item.content, hears), item.content.attachments);
+    void run(
+      t,
+      toPrompt(item.content, hears),
+      item.content.attachments,
+      compactFirst
+    );
     return true;
   };
 
-  const run = async (t: Live, text: string, attachments: Attachment[]) => {
+  /** A long conversation whose cache is gone. Reading it all again costs much. */
+  const returnsLate = ({ thread, secret }: Live) =>
+    providers.compactsOnReturn(thread.agent) &&
+    secret.sessionId !== null &&
+    (thread.usage?.used ?? 0) > LONG &&
+    Date.now() - thread.updatedAt > (deps.cacheMs ?? CACHE_MS);
+
+  const run = async (
+    t: Live,
+    text: string,
+    attachments: Attachment[],
+    compactFirst: boolean
+  ) => {
     const turn = t.turn;
     try {
       const session = await openSession(t);
@@ -388,6 +428,7 @@ export function createThreads(deps: Deps) {
             path: filePath(a.id),
             mimeType: a.mimeType,
           })),
+          compactFirst,
         },
         'turn'
       );
@@ -396,8 +437,9 @@ export function createThreads(deps: Deps) {
     }
   };
 
-  const endTurn = (t: Live, outcome: Outcome, error?: string) => {
+  const endTurn = (t: Live, outcome: Outcome, why?: string) => {
     if (!t.busy) return;
+    const error = providers.hide(why);
     if (t.stopTimer) clearTimeout(t.stopTimer);
     t.stopTimer = null;
     for (const id of [...t.texts.keys()]) endText(t, id);
@@ -505,7 +547,8 @@ export function createThreads(deps: Deps) {
     saveItem(open.item);
   };
 
-  const onEvent = (t: Live, event: AgentEvent) => {
+  const onEvent = (t: Live, raw: AgentEvent) => {
+    const event = providers.hide(raw);
     t.lastActive = Date.now();
     switch (event.type) {
       case 'session':
@@ -641,6 +684,14 @@ export function createThreads(deps: Deps) {
       text,
       attachments: attachments(input.attachments),
     };
+    // What comes by itself waits. A person or an agent hears it and can act.
+    if (
+      providers.isOff(t.thread.agent) &&
+      from.kind !== 'schedule' &&
+      from.kind !== 'report' &&
+      !(input.how === 'steer' && t.busy)
+    )
+      throw new UserError(offText(t.thread.agent), 409);
     if (from.kind === 'person') personIsHere(t);
     if (from.kind === 'report') awaits(id, from.ref, false);
     const session = t.session;
@@ -699,6 +750,8 @@ export function createThreads(deps: Deps) {
       throw new UserError(
         `${input.agent} is not available on ${deps.machine}.`
       );
+    if (providers.isOff(input.agent))
+      throw new UserError(offText(input.agent), 409);
     const id = newId('t');
     const folder = input.folder
       ? resolve(input.folder)
@@ -984,6 +1037,24 @@ export function createThreads(deps: Deps) {
       save(t, false);
       return structuredClone(t.thread);
     },
+    /** How many threads of an agent work, without this one. */
+    working: (agent: AgentKind, except?: string) =>
+      [...live.values()].filter(
+        (t) => t.busy && t.thread.agent === agent && t.thread.id !== except
+      ).length,
+    /** The next turn of each thread starts the agent's program again. */
+    restart: (agent: AgentKind) => {
+      for (const t of live.values())
+        if (t.thread.agent === agent) t.stale = true;
+    },
+    /** The agent is on again: what was kept goes on. */
+    release: (agent: AgentKind) => {
+      for (const t of live.values())
+        if (t.thread.agent === agent && t.secret.held && !t.busy) {
+          t.secret.held = false;
+          if (!startNext(t)) save(t, false);
+        }
+    },
     /** A person lets a paused tree go on. */
     continue: (id: string) => personIsHere(get(id)),
     /** The last thing the agent said in its latest turn. */
@@ -1024,6 +1095,13 @@ export function createThreads(deps: Deps) {
     },
   };
 }
+
+const NAMES: Partial<Record<AgentKind, string>> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+  fake: 'Fake',
+};
 
 const pick = (input: ThreadChange) => {
   const out: ThreadChange = {};

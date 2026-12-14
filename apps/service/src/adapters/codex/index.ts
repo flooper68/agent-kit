@@ -5,7 +5,7 @@ import type {
   PermissionLevel,
   RequestAnswer,
 } from '@agent-kit/protocol';
-import { findProgram, runProgram } from '../../system.ts';
+import { findProgram, notFound, runProgram } from '../../system.ts';
 import { createRecorder } from '../record.ts';
 import { startRpc, type Incoming, type RequestId, type Rpc } from '../rpc.ts';
 import type {
@@ -13,6 +13,7 @@ import type {
   AgentEvent,
   AgentSession,
   SessionConfig,
+  Setup,
   UserInput,
 } from '../types.ts';
 import {
@@ -77,16 +78,24 @@ interface Server {
   threads: Map<string, (message: Incoming) => void>;
   ended: Set<(reason: string) => void>;
   limits: RateLimitSnapshot | null;
+  /** Ended by the service, so that a new setup counts. */
+  replaced?: boolean;
 }
 
 // --- the one process for all Codex threads
 
 let running: Promise<Server> | null = null;
+let runningWith = '';
 let idle: NodeJS.Timeout | null = null;
 
-const boot = async (): Promise<Server> => {
-  const path = findProgram('codex');
-  if (!path) throw new Error('Codex is not installed on this machine.');
+const envOf = (setup: Setup) => ({
+  ...(setup.home ? { CODEX_HOME: setup.home } : {}),
+  ...setup.env,
+});
+
+const boot = async (setup: Setup): Promise<Server> => {
+  const path = findProgram('codex', setup.path);
+  if (!path) throw new Error(notFound('Codex', setup.path));
   const threads: Server['threads'] = new Map();
   const ended: Server['ended'] = new Set();
   const record = createRecorder('codex', 'server');
@@ -98,7 +107,8 @@ const boot = async (): Promise<Server> => {
       {
         name: 'Codex',
         path,
-        args: ['app-server', '-c', 'thread_unload_delay_secs=0'],
+        args: ['app-server', ...setup.args, '-c', 'thread_unload_delay_secs=0'],
+        env: envOf(setup),
       },
       (message) => {
         record(message);
@@ -113,7 +123,7 @@ const boot = async (): Promise<Server> => {
           server.rpc.refuse(message.id, 'Agent Kit cannot answer this.');
       },
       (reason) => {
-        running = null;
+        if (!server.replaced) running = null;
         for (const end of [...ended]) end(reason);
       }
     ),
@@ -127,13 +137,32 @@ const boot = async (): Promise<Server> => {
   return server;
 };
 
-const connect = () => {
+/**
+ * A new setup needs a new process. The service gives one only when no Codex
+ * thread works, so this ends nobody's turn.
+ */
+const connect = (setup: Setup) => {
   if (idle) clearTimeout(idle);
   idle = null;
-  running ??= boot().catch((error) => {
+  const wanted = JSON.stringify([setup.path, setup.args, envOf(setup)]);
+  if (running && runningWith !== wanted) {
+    void running.then(
+      (server) => {
+        server.replaced = true;
+        server.rpc.kill();
+      },
+      () => {}
+    );
     running = null;
-    throw error;
-  });
+  }
+  if (!running) {
+    runningWith = wanted;
+    const mine = boot(setup).catch((error) => {
+      if (running === mine) running = null;
+      throw error;
+    });
+    running = mine;
+  }
   return running;
 };
 const release = (server: Server) => {
@@ -195,10 +224,12 @@ const accountOf = async (rpc: Rpc) => {
   return account || !requiresOpenaiAuth ? { account } : null;
 };
 
-async function probe(): Promise<AgentInfo> {
-  const path = findProgram('codex');
-  if (!path)
-    return { ...info, problem: 'Codex is not installed on this machine.' };
+async function probe(setup: Setup): Promise<AgentInfo> {
+  const path = findProgram('codex', setup.path);
+  if (!path) return { ...info, problem: notFound('Codex', setup.path) };
+  // At once: a later call may bring a newer setup, and this one must not undo it.
+  const connecting = connect(setup);
+  connecting.catch(() => {});
   const { output } = await runProgram(path, ['--version']);
   const found = {
     ...info,
@@ -206,16 +237,18 @@ async function probe(): Promise<AgentInfo> {
     version: output.match(/\d+\.\d+\.\d+\S*/)?.[0] ?? null,
   };
   try {
-    const server = await connect();
+    const server = await connecting;
     const signedIn = await accountOf(server.rpc);
     release(server);
     if (!signedIn) return { ...found, problem: SIGN_IN };
     const { account } = signedIn;
-    const limits = await server.rpc
-      .call<{ rateLimits: RateLimitSnapshot }>('account/rateLimits/read', {
-        excludeResetCreditDetails: true,
-      })
-      .catch(() => null);
+    const limits = setup.usage
+      ? await server.rpc
+          .call<{ rateLimits: RateLimitSnapshot }>('account/rateLimits/read', {
+            excludeResetCreditDetails: true,
+          })
+          .catch(() => null)
+      : null;
     if (limits) server.limits = limits.rateLimits;
     return {
       ...found,
@@ -244,9 +277,10 @@ const toInput = (input: UserInput): TurnStartParams['input'] => [
 
 async function open(
   config: SessionConfig,
+  setup: Setup,
   emit: (event: AgentEvent) => void
 ): Promise<AgentSession> {
-  const server = await connect();
+  const server = await connect(setup);
   const { rpc, threads, ended } = server;
   const map = createCodexMapper();
   const requests = new Map<string, (answer: RequestAnswer) => unknown>();

@@ -6,12 +6,32 @@ import type {
   Limit,
   PermissionLevel,
   Question,
+  ProviderSettings,
   RequestAnswer,
 } from '@agent-kit/protocol';
 
 export interface UserInput {
   text: string;
   images: { path: string; mimeType: string }[];
+  /** Shorten the conversation before this message. Only for a new turn. */
+  compactFirst?: boolean;
+}
+
+/** How the agent's program is started here: the owner's settings. */
+export interface Setup
+  extends Pick<
+    ProviderSettings,
+    | 'path'
+    | 'home'
+    | 'usage'
+    | 'compactAfter'
+    | 'signIn'
+    | 'project'
+    | 'location'
+  > {
+  args: string[];
+  env: Record<string, string>;
+  key: string | null;
 }
 
 export interface SessionConfig {
@@ -105,9 +125,10 @@ export interface AgentSession {
 
 export interface AgentAdapter {
   kind: AgentKind;
-  probe(): Promise<AgentInfo>;
+  probe(setup: Setup): Promise<AgentInfo>;
   open(
     config: SessionConfig,
+    setup: Setup,
     emit: (event: AgentEvent) => void
   ): Promise<AgentSession>;
 }

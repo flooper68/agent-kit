@@ -4,14 +4,15 @@ import type {
   PermissionLevel,
   RequestAnswer,
 } from '@agent-kit/protocol';
-import { findProgram, runProgram } from '../../system.ts';
+import { findProgram, notFound, runProgram } from '../../system.ts';
 import { createRecorder } from '../record.ts';
-import { RpcError, startRpc, type Incoming } from '../rpc.ts';
+import { RpcError, startRpc, type Incoming, type Rpc } from '../rpc.ts';
 import type {
   AgentAdapter,
   AgentEvent,
   AgentSession,
   SessionConfig,
+  Setup,
   UserInput,
 } from '../types.ts';
 import {
@@ -27,7 +28,7 @@ import {
 } from './map.ts';
 
 // `agy acp` speaks the Agent Client Protocol. One process per thread. It uses
-// the sign-in of the `agy` terminal app.
+// the sign-in of the `agy` terminal app, unless the owner chose another way.
 
 const MODES: Record<PermissionLevel, string | null> = {
   ask: 'default',
@@ -39,6 +40,65 @@ const MODES: Record<PermissionLevel, string | null> = {
 
 const SIGN_IN =
   'Antigravity is not signed in. Run `agy` in a terminal on this machine.';
+
+/** The owner's way to sign in, as `agy` calls it. It saves nothing about it. */
+const METHODS = {
+  google: null,
+  key: 'gemini-api-key',
+  platform: 'agent-platform',
+} as const;
+
+const PLATFORM =
+  'Gemini Enterprise needs a project and a location. Set them in Settings, Providers.';
+const NO_KEY = 'Antigravity has no API key. Set it in Settings, Providers.';
+
+const envOf = (setup: Setup) => ({
+  ...setup.env,
+  ...(setup.project ? { GOOGLE_CLOUD_PROJECT: setup.project } : {}),
+  ...(setup.location ? { GOOGLE_CLOUD_LOCATION: setup.location } : {}),
+});
+
+const HELLO = {
+  protocolVersion: 1,
+  clientInfo: { name: 'agent-kit', title: 'Agent Kit', version: '1.0.0' },
+  clientCapabilities: { elicitation: { form: {} } },
+};
+
+/** Not in the environment: there the agent's own commands could read the key. */
+const signIn = async (rpc: Rpc, setup: Setup) => {
+  const methodId = METHODS[setup.signIn];
+  if (!methodId) return;
+  await rpc.call('authenticate', {
+    methodId,
+    ...(setup.signIn === 'key' ? { _meta: { apiKey: setup.key } } : {}),
+  });
+};
+
+/** What is missing for the chosen way, before anything is started. */
+const unready = ({ signIn, key, project, location }: Setup) =>
+  signIn === 'key' && !key
+    ? NO_KEY
+    : signIn === 'platform' && !(project && location)
+      ? PLATFORM
+      : null;
+
+/** Signs in and leaves, to see whether it works. Starts no conversation. */
+const trySignIn = async (path: string, setup: Setup) => {
+  const rpc = startRpc(
+    { name: 'Antigravity', path, args: ['acp'], env: envOf(setup) },
+    () => {},
+    () => {}
+  );
+  try {
+    await rpc.call('initialize', HELLO, 20_000);
+    await signIn(rpc, setup);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  } finally {
+    rpc.kill();
+  }
+};
 
 const info: Omit<AgentInfo, 'problem'> = {
   kind: 'antigravity',
@@ -59,25 +119,36 @@ const info: Omit<AgentInfo, 'problem'> = {
   ],
 };
 
-async function probe(): Promise<AgentInfo> {
-  const path = findProgram('agy');
-  if (!path)
-    return {
-      ...info,
-      problem: 'Antigravity is not installed on this machine.',
-    };
-  const [version, listed, usage] = await Promise.all([
-    runProgram(path, ['--version']),
-    runProgram(path, ['models']),
-    runProgram(path, ['usage', '--json']),
+async function probe(setup: Setup): Promise<AgentInfo> {
+  const path = findProgram('agy', setup.path);
+  if (!path) return { ...info, problem: notFound('Antigravity', setup.path) };
+  const env = envOf(setup);
+  const own = setup.signIn !== 'google';
+  const missing = unready(setup);
+  const run = (args: string[], more = {}) =>
+    runProgram(path, args, undefined, { ...env, ...more });
+  const [version, listed, usage, refused] = await Promise.all([
+    run(['--version']),
+    missing
+      ? { output: '' }
+      : setup.signIn === 'key'
+        ? run(['--settings', '{"modelProvider":"gemini"}', 'models'], {
+            GEMINI_API_KEY: setup.key!,
+          })
+        : run(['models'], own ? { AGY_ADC_AUTH: '1' } : {}),
+    setup.usage && !own ? run(['usage', '--json']) : { output: '' },
+    own && !missing ? trySignIn(path, setup) : null,
   ]);
   const found = {
     ...info,
     installed: true,
     version: version.output.match(/\d+\.\d+\.\d+\S*/)?.[0] ?? null,
   };
+  if (missing) return { ...found, problem: missing };
+  if (refused)
+    return { ...found, problem: `Antigravity could not sign in: ${refused}` };
   const models = toModels(listed.output);
-  if (models.length)
+  if (models.length || own)
     return {
       ...found,
       signedIn: true,
@@ -112,10 +183,13 @@ const TITLES: Record<string, string> = {
 
 async function open(
   config: SessionConfig,
+  setup: Setup,
   emit: (event: AgentEvent) => void
 ): Promise<AgentSession> {
-  const path = findProgram('agy');
-  if (!path) throw new Error('Antigravity is not installed on this machine.');
+  const path = findProgram('agy', setup.path);
+  if (!path) throw new Error(notFound('Antigravity', setup.path));
+  const missing = unready(setup);
+  if (missing) throw new Error(missing);
   const record = createRecorder('antigravity', config.threadId);
   const { map, endText } = createAntigravityMapper();
   const requests = new Map<
@@ -137,6 +211,7 @@ async function open(
           ? ['--dangerously-skip-permissions']
           : []),
       ],
+      env: envOf(setup),
       cwd: config.folder,
     },
     (message) => {
@@ -291,11 +366,8 @@ async function open(
     rpc.call('session/set_config_option', { sessionId, configId, value });
 
   try {
-    await rpc.call('initialize', {
-      protocolVersion: 1,
-      clientInfo: { name: 'agent-kit', title: 'Agent Kit', version: '1.0.0' },
-      clientCapabilities: { elicitation: { form: {} } },
-    });
+    await rpc.call('initialize', HELLO);
+    await signIn(rpc, setup);
     if (sessionId)
       try {
         await rpc.call('session/resume', { ...settings, sessionId });
@@ -323,7 +395,11 @@ async function open(
   } catch (error) {
     closed = true;
     rpc.kill();
-    if (error instanceof RpcError && /auth|sign in/i.test(error.message))
+    if (
+      setup.signIn === 'google' &&
+      error instanceof RpcError &&
+      /auth|sign in/i.test(error.message)
+    )
       throw new Error(SIGN_IN);
     throw error;
   }
