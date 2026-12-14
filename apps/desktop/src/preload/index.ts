@@ -23,6 +23,7 @@ const api: DesktopApi = {
   showThreads: (threads) => ipcRenderer.send('show-threads', threads),
   notify: (notice) => ipcRenderer.send('notify', notice),
   pathOf: (file) => webUtils.getPathForFile(file),
+  openFile: (what) => ipcRenderer.invoke('open-file', what),
   onCommand: (handle) => listen('command', handle),
   onOpenThread: (handle) => listen('open-thread', handle),
   onWindow: (handle) => listen('window', handle),
