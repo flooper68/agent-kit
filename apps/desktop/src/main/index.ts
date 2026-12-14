@@ -87,6 +87,8 @@ function createWindow() {
     return { action: 'deny' };
   });
   created.webContents.on('will-navigate', (event) => {
+    // Its own page again, after a part of it failed.
+    if (event.url === created.webContents.getURL()) return;
     event.preventDefault();
     openOutside(event.url);
   });

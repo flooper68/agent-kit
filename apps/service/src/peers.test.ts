@@ -447,3 +447,21 @@ it('starts a thread once although the answer was lost', async () => {
   expect(await threads(b)).toHaveLength(before + 2);
   done();
 });
+
+it('says once that another machine is away, and that it is back', async () => {
+  const [a, b] = [await add('a'), await add('b')];
+  await link(a, b);
+  const told = () =>
+    a.service
+      .events()
+      .filter(({ kind }) => kind.startsWith('machine'))
+      .map(({ kind, code }) => [kind, code].filter(Boolean).join(': '));
+  await stop(b);
+  await a.service.peers.refresh();
+  await a.service.peers.refresh();
+  expect(told()).toEqual(['machine away: no answer']);
+  await restart(b);
+  await a.service.peers.refresh();
+  expect(told()).toEqual(['machine away: no answer', 'machine back']);
+  expect(JSON.stringify(a.service.events())).not.toContain('127.0.0.1');
+});
