@@ -33,6 +33,8 @@ export interface Job {
   /** The database with the totals. */
   store: string;
   sources: Source[];
+  /** Where the list of prices is kept, and where a new one comes from. */
+  prices?: { path: string; url: string } | null;
 }
 export interface Progress {
   kind: AgentKind;

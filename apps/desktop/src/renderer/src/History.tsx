@@ -20,6 +20,8 @@ import {
   historyOf,
   inUnit,
   KINDS,
+  longDate,
+  modelTitle,
   readSince,
   rowsOf,
   shortDay,
@@ -358,7 +360,9 @@ export function History({
   const { range } = filter;
   const machines = chosenOf(all, filter);
   const reports = reportsOf(machines);
-  const priced = reports.some((r) => r.pricesFrom);
+  const lists = reports.flatMap((r) => r.pricesFrom ?? []);
+  const priced = lists.length > 0;
+  const pricesFrom = Math.min(...lists);
   const strips = (
     <>
       {problem && (
@@ -443,8 +447,8 @@ export function History({
   const unpriced = (kind?: AgentKind) => [
     ...new Set(
       rows
-        .filter((r) => r.cost === null && (!kind || r.kind === kind))
-        .map((r) => r.model)
+        .filter((r) => !r.cost && (!kind || r.kind === kind))
+        .map((r) => modelTitle(r.model))
     ),
   ];
   const gaps = kinds.flatMap((kind) => {
@@ -465,14 +469,16 @@ export function History({
       ({ report, old }) =>
         !old && report?.histories.some((h) => h.kind === kind && h.off)
     );
-    const free = unit === 'cost' ? unpriced(kind).length : 0;
+    const free = unit === 'cost' ? unpriced(kind) : [];
     return (
       [
         kind === 'claude' && since && `Since ${shortDay(from!)}`,
         problem !== null && `Until ${shortDay(problem)}`,
         off.length > 0 && `Off on ${listOf(off.map((m) => m.client.name))}`,
-        free > 0 &&
-          `${count(free, 'model')} ${free > 1 ? 'have' : 'has'} no price`,
+        free.length > 0 &&
+          (free.length > 1
+            ? `${count(free.length, 'model')} have no price`
+            : `${free[0]} has no price`),
       ]
         .filter(Boolean)
         .join(' · ') || null
@@ -505,7 +511,7 @@ export function History({
           </span>{' '}
           {problem.never
             ? 'its history could not be read. All other numbers are right.'
-            : `its history could not be read since ${new Date(problem.since).getDate()} ${new Date(problem.since).toLocaleDateString('en-US', { month: 'long' })}. Its format may have changed with an update.`}
+            : `its history could not be read since ${longDate(problem.since)}. Its format may have changed with an update.`}
         </Note>
       ))}
       {since && range === 90 && !told && (
@@ -574,6 +580,8 @@ export function History({
           <p className="mt-5 max-w-[720px] text-xs text-muted-foreground">
             Counts all your work with these programs on these machines, also in
             a terminal or another app. Not only threads of Agent Kit.
+            {unit === 'cost' &&
+              ` Prices from a public list of ${longDate(pricesFrom)}.`}
           </p>
         </>
       )}

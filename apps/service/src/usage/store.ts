@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { AgentKind, AskUsage, UsageRow } from '@agent-kit/protocol';
+import type {
+  AgentKind,
+  AskUsage,
+  UsageCost,
+  UsageRow,
+} from '@agent-kit/protocol';
 import type { Answer } from './format.ts';
 
 // The totals of what the programs used. Nothing here says what the work was
@@ -15,7 +20,11 @@ export const KEPT_MS = 92 * DAY_MS;
  * Some prices are higher when a request is long. The totals keep requests with
  * more input than each of these apart.
  */
-export const LONG = [128_000, 200_000, 272_000];
+export const LONG = [100_000, 128_000, 200_000, 272_000];
+
+/** With another number everything is read again. */
+const VERSION = 1;
+const TABLES = ['totals', 'sessions', 'counted', 'files', 'histories'];
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS totals (
@@ -70,7 +79,22 @@ export interface Counted extends Counts {
   slot: number | null;
   model: string;
   speed: string;
+  /** The highest limit of `LONG` that the request is over, or 0. */
   long: number;
+}
+
+/** A line of the table. */
+export interface Total {
+  slot: number;
+  kind: AgentKind;
+  model: string;
+  speed: UsageRow['speed'];
+  long: number;
+  input: number;
+  cached: number;
+  written: number;
+  written_hour: number;
+  output: number;
 }
 
 export type Store = ReturnType<typeof openStore>;
@@ -78,7 +102,18 @@ export type Store = ReturnType<typeof openStore>;
 export function openStore(path: string) {
   const sql = new DatabaseSync(path, { timeout: 10_000 });
   sql.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
-  sql.exec(SCHEMA);
+  const isOld = () =>
+    (sql.prepare('PRAGMA user_version').get() as { user_version: number })
+      .user_version !== VERSION;
+  if (isOld()) {
+    sql.exec('BEGIN IMMEDIATE');
+    // The service and the reader can come here at the same time.
+    if (isOld()) {
+      for (const table of TABLES) sql.exec(`DROP TABLE IF EXISTS ${table}`);
+      sql.exec(`${SCHEMA} PRAGMA user_version = ${VERSION};`);
+    }
+    sql.exec('COMMIT');
+  }
   const add = sql.prepare(
     `INSERT INTO totals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT DO UPDATE SET input = input + excluded.input,
@@ -153,7 +188,7 @@ export function openStore(path: string) {
             : null,
         model: answer.model,
         speed: answer.speed,
-        long: LONG.filter((limit) => context > limit).length,
+        long: Math.max(0, ...LONG.filter((limit) => context > limit)),
         input,
         cached,
         written,
@@ -244,8 +279,15 @@ export function openStore(path: string) {
           n: number;
         }
       ).n,
-    /** The totals of each part of the time, by provider, model and speed. */
-    rows(kinds: AgentKind[], { edges }: AskUsage) {
+    /**
+     * The totals of each part of the time, by provider, model and speed. With
+     * `costOf` also their cost, which is null when some of it has no price.
+     */
+    rows(
+      kinds: AgentKind[],
+      { edges }: Pick<AskUsage, 'edges'>,
+      costOf?: (total: Total) => UsageCost | null
+    ) {
       const slots = edges.map((edge) => Math.ceil(edge / SLOT_MS));
       const found = new Map<string, UsageRow & { written: number }>();
       let part = 0;
@@ -253,15 +295,10 @@ export function openStore(path: string) {
         .prepare(
           'SELECT * FROM totals WHERE slot >= ? AND slot < ? ORDER BY slot'
         )
-        .iterate(slots[0]!, slots.at(-1)!) as Iterable<
-        Record<string, number> & {
-          kind: AgentKind;
-          model: string;
-          speed: UsageRow['speed'];
-        }
-      >) {
-        while (row.slot! >= slots[part + 1]!) part++;
-        const { kind, model, speed } = row;
+        .iterate(slots[0]!, slots.at(-1)!) as Iterable<unknown>) {
+        const total = row as Total;
+        while (total.slot >= slots[part + 1]!) part++;
+        const { kind, model, speed } = total;
         if (!kinds.includes(kind)) continue;
         const key = JSON.stringify([part, kind, model, speed]);
         let sum = found.get(key);
@@ -275,13 +312,22 @@ export function openStore(path: string) {
             cached: 0,
             written: 0,
             output: 0,
+            ...(costOf && {
+              cost: { input: 0, cached: 0, written: 0, output: 0, saved: 0 },
+            }),
           };
           found.set(key, sum);
         }
-        sum.input += row.input!;
-        sum.cached += row.cached!;
-        sum.written += row.written! + row.written_hour!;
-        sum.output += row.output!;
+        sum.input += total.input;
+        sum.cached += total.cached;
+        sum.written += total.written + total.written_hour;
+        sum.output += total.output;
+        if (!sum.cost || !costOf) continue;
+        const more = costOf(total);
+        if (more)
+          for (const key of Object.keys(more) as (keyof UsageCost)[])
+            sum.cost[key] += more[key];
+        else sum.cost = null;
       }
       return [...found.values()];
     },
