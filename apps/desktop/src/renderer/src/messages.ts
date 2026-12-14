@@ -35,18 +35,49 @@ const parentOf = ({ content }: Item) =>
 export const inOrder = (items: Iterable<Item>) =>
   [...items].sort((a, b) => a.order - b.order);
 
+const latestTurn = (all: Iterable<Item>) => {
+  const items = inOrder(all).filter((i) => i.state !== 'queued');
+  const at = items.findLastIndex((i) => isKind(i, 'turn'));
+  return at < 0 ? [] : items.slice(at);
+};
+
+export interface Step {
+  text: string;
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+/**
+ * What the agent means to do in the latest turn. Each call writes the whole
+ * plan again. Null without one, and once the turn is over and all is done.
+ */
+export function currentPlan(all: Iterable<Item>) {
+  const [turn, ...items] = latestTurn(all);
+  const last = items.findLast(
+    (i): i is Of<'tool'> =>
+      isKind(i, 'tool') && !parentOf(i) && i.content.name === 'TodoWrite'
+  );
+  const todos = last?.content.input.todos;
+  if (!Array.isArray(todos) || !todos.length) return null;
+  const steps = todos.map(
+    (todo: { content?: unknown; status?: Step['status'] }): Step => ({
+      text: String(todo.content ?? ''),
+      status: todo.status ?? 'pending',
+    })
+  );
+  const running = turn!.state === 'open';
+  const done = steps.filter((s) => s.status === 'completed').length;
+  return running || done < steps.length ? { steps, done, running } : null;
+}
+
 const isHelper = (item: Of<'tool'>, parents: Set<string | undefined>) =>
   ['Agent', 'Task'].includes(toolName(item.content.name)) ||
   parents.has(item.content.callId);
 
 /** The helper agents of the latest turn, those that still work first. */
 export function lastHelpers(all: Iterable<Item>) {
-  const items = inOrder(all).filter((i) => i.state !== 'queued');
-  const turn = items.findLast((i) => isKind(i, 'turn'));
-  if (!turn) return [];
+  const items = latestTurn(all);
   const parents = new Set(items.map(parentOf));
   return items
-    .slice(items.indexOf(turn))
     .filter((i): i is Of<'tool'> => isKind(i, 'tool'))
     .filter((i) => !parentOf(i) && isHelper(i, parents))
     .sort((a, b) => Number(b.state === 'open') - Number(a.state === 'open'));
