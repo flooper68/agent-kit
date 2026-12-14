@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { ThemeProvider, ToastProvider } from '@agent-kit/ui';
 import type { DesktopApi, WindowState } from '../../shared.ts';
 import { App } from './App.tsx';
+import { Failed, Safe } from './Safe.tsx';
 import { Tips } from './Tips.tsx';
 import './styles.css';
 
@@ -24,7 +25,19 @@ window.desktop.onWindow(setWindow);
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <ToastProvider>
-      <App />
+      <Safe
+        instead={
+          <main className="flex h-full select-none flex-col bg-background text-foreground">
+            <div className="drag h-[52px] shrink-0" />
+            <Failed
+              title="Something went wrong in this window"
+              about="Your threads go on. Reload shows them again."
+            />
+          </main>
+        }
+      >
+        <App />
+      </Safe>
     </ToastProvider>
     <Tips />
   </ThemeProvider>

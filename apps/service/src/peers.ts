@@ -9,6 +9,7 @@ import {
 import type { Auth } from './auth.ts';
 import { message, newId, UserError } from './common.ts';
 import type { Db } from './db.ts';
+import type { Events } from './events.ts';
 
 // The services on other machines. Each side has a token for the other, which
 // opens the calls below and nothing else. What must arrive goes through the
@@ -66,6 +67,7 @@ export interface PeerDeps {
   /** A message can never arrive: its thread or the machine is gone. */
   onLost: (message: PeerMessage, peer: string, reason: string) => void;
   log: (line: string) => void;
+  event: Events['event'];
   /** Shorter waits in tests. */
   retryMs?: number[];
 }
@@ -73,12 +75,14 @@ export interface PeerDeps {
 export type Peers = ReturnType<typeof createPeers>;
 
 export function createPeers(deps: PeerDeps) {
-  const { db, auth, log } = deps;
+  const { db, auth, log, event } = deps;
   const retryMs = deps.retryMs ?? RETRY;
   const known = new Map<string, PeerInfo>();
   const timers = new Map<string, NodeJS.Timeout>();
   const attempts = new Map<string, number>();
   const sending = new Set<string>();
+  /** Did not answer when it was last asked. */
+  const away = new Set<string>();
   let closed = false;
 
   const toPeer = (row: Record<string, unknown>): Peer => ({
@@ -226,6 +230,7 @@ export function createPeers(deps: PeerDeps) {
     db.run('DELETE FROM peers WHERE name = ?', peer.name);
     auth.revoke(peer.deviceId);
     known.delete(peer.name);
+    away.delete(peer.name);
     for (const lost of waiting(peer.name))
       deps.onLost(lost, peer.name, `${peer.name} was disconnected.`);
     db.run('DELETE FROM outbox WHERE peer = ?', peer.name);
@@ -327,9 +332,17 @@ export function createPeers(deps: PeerDeps) {
       );
       await Promise.all(
         list().map(async (peer) => {
-          await learn(peer).catch((error) =>
-            log(`${peer.name}: ${message(error)}`)
-          );
+          try {
+            await learn(peer);
+            if (away.delete(peer.name)) event('machine back');
+          } catch (error) {
+            log(`${peer.name}: ${message(error)}`);
+            // Said once, and again when it is back.
+            if (closed || away.has(peer.name)) return;
+            away.add(peer.name);
+            const code = error instanceof Unreachable ? 'no answer' : 'refused';
+            event('machine away', { code });
+          }
           void flush(peer.name);
         })
       );
