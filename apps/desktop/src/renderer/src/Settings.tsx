@@ -11,7 +11,6 @@ import { Dialog, DropdownMenu } from '@agent-kit/ui';
 import {
   Blocks,
   Ellipsis,
-  Gauge,
   Link2,
   Monitor,
   Moon,
@@ -44,14 +43,8 @@ import {
   WithCode,
 } from './ui.tsx';
 import { useSync } from './Sync.tsx';
-import {
-  agentName,
-  capital,
-  count,
-  dayAndTime,
-  listOf,
-  soon,
-} from './words.ts';
+import { agentName, capital, count, dayAndTime, listOf } from './words.ts';
+import { useWorld } from './world.ts';
 
 /** A machine in the list: the same as on the map, in words. */
 function MachineRow({
@@ -172,89 +165,6 @@ function MachineRow({
   );
 }
 
-/** How much of each subscription is used, as its agent says it. */
-function Limits({ clients }: { clients: Client[] }) {
-  const online = clients.filter((c) => c.state === 'online');
-  const away = clients.filter((c) => c.state !== 'online').map((c) => c.name);
-  return (
-    <div className="flex flex-col gap-4">
-      {online.map((client) => {
-        const agents = client.machine?.agents.filter((a) => !a.problem) ?? [];
-        return (
-          <section key={client.connection.id} aria-label={client.name}>
-            <h3 className="mb-2 flex items-center gap-2 font-medium">
-              <MachineIcon client={client} />
-              {client.name}
-            </h3>
-            <ul className="card">
-              {!agents.length && (
-                <li className="px-3.5 py-3 text-muted-foreground">
-                  No agent is ready here.
-                </li>
-              )}
-              {agents.map(({ kind, plan, windows }) => (
-                <li
-                  key={kind}
-                  className="flex gap-3 border-t px-3.5 py-2.5 first:border-t-0"
-                >
-                  <div className="flex w-[92px] shrink-0 flex-col">
-                    <span className="font-medium">{agentName(kind)}</span>
-                    {plan && (
-                      <span className="text-xs text-muted-foreground">
-                        {capital(plan)} plan
-                      </span>
-                    )}
-                  </div>
-                  <div className="usage">
-                    {!windows.length && (
-                      <span className="col-span-4 text-muted-foreground">
-                        {client.machine?.providers?.[kind]?.usage === false
-                          ? 'Turned off in Providers.'
-                          : 'It does not say how much is used.'}
-                      </span>
-                    )}
-                    {windows.map(({ name, percent, resetsAt }) => (
-                      <Fragment key={name}>
-                        <span className="truncate" title={name}>
-                          {name}
-                        </span>
-                        <span
-                          className="meter"
-                          data-high={percent >= 80 || undefined}
-                        >
-                          <i style={{ width: `${Math.min(100, percent)}%` }} />
-                        </span>
-                        <span
-                          className={`text-right text-xs tabular-nums ${percent >= 80 ? 'text-warning-text' : ''}`}
-                        >
-                          {Math.round(percent)}% used
-                        </span>
-                        <span
-                          className="truncate text-right text-xs tabular-nums text-muted-foreground"
-                          title={
-                            resetsAt ? capital(dayAndTime(resetsAt)) : undefined
-                          }
-                        >
-                          {resetsAt && `Resets ${soon(resetsAt)}`}
-                        </span>
-                      </Fragment>
-                    ))}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      })}
-      <Note>
-        {online.length > 1 &&
-          'Limits belong to the subscription, so two machines with the same sign-in show the same numbers.'}
-        {away.length > 0 && ` ${notConnected(away)}.`}
-      </Note>
-    </div>
-  );
-}
-
 const notConnected = (names: string[]) =>
   `${listOf(names)} ${names.length > 1 ? 'are' : 'is'} not connected`;
 const Note = ({ children }: { children: ReactNode }) => (
@@ -318,6 +228,7 @@ function Turns({
 
 /** Off at first: it spends the subscription with nobody there. */
 function AfterLimit({ clients }: { clients: Client[] }) {
+  const { openLimits } = useWorld();
   const attempt = useAttempt();
   const online = clients.filter((c) => c.state === 'online');
   const on = online[0]?.machine?.settings.continueAfterLimit ?? false;
@@ -335,11 +246,14 @@ function AfterLimit({ clients }: { clients: Client[] }) {
     <div className="flex items-center gap-4 border-t px-3.5 py-3">
       <div className="flex min-w-0 flex-1 flex-col">
         <span id="after-limit" className="font-medium">
-          Continue by itself after a limit
+          Continue after a limit by itself
         </span>
         <span className="text-xs text-muted-foreground">
-          A thread that stopped at a limit goes on when it resets. This spends
-          your subscription while nobody is there.
+          A thread that stopped at a limit continues after the reset. This uses
+          your subscription while you are away.{' '}
+          <button type="button" className="text-link" onClick={openLimits}>
+            See limits
+          </button>
         </span>
       </div>
       <Toggle
@@ -355,10 +269,11 @@ function AfterLimit({ clients }: { clients: Client[] }) {
 const SECTIONS = {
   machines: { title: 'Machines', icon: Monitor },
   providers: { title: 'Providers', icon: Blocks },
-  limits: { title: 'Limits', icon: Gauge },
   alone: { title: 'Working alone', icon: Moon },
 };
 type Section = keyof typeof SECTIONS;
+/** Where it opens. `add` is the page that adds a machine. */
+export type Start = Section | 'add';
 
 const VIEWS = [
   { key: 'map', text: 'Map' },
@@ -368,20 +283,21 @@ const VIEWS = [
 /** A panel over the window. What is behind it goes on. */
 export function Settings({
   clients,
-  adding = false,
+  start,
   onChanged,
   onClose,
 }: {
   clients: Client[];
-  /** Begins with the page that adds a machine. */
-  adding?: boolean;
+  start: Start;
   onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
-  const [section, setSection] = useState<Section>('machines');
+  const [section, setSection] = useState<Section>(
+    start === 'add' ? 'machines' : start
+  );
   /** A page inside Machines: adding one, or what this one works with. */
   const [page, setPage] = useState<'add' | Client | null>(
-    adding ? 'add' : null
+    start === 'add' ? 'add' : null
   );
   const typed = useRef(false);
   const onTyped = useCallback((is: boolean) => void (typed.current = is), []);
@@ -405,7 +321,7 @@ export function Settings({
   const map = section === 'machines' && !page && view === 'map' && !narrow;
   const escape = useRef<(() => boolean) | null>(null);
 
-  // What is used changes all the time, and the service looks only now and then.
+  // The service looks only now and then whether a program is still signed in.
   const online = clients.filter((c) => c.state === 'online');
   useEffect(
     () => {
@@ -560,8 +476,6 @@ export function Settings({
               onPlace={setPlace}
               onLeave={onClose}
             />
-          ) : section === 'limits' ? (
-            <Limits clients={clients} />
           ) : (
             <div className="flex flex-col gap-2.5">
               <div className="card">

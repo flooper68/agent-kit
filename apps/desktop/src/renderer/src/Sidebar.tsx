@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@agent-kit/ui';
 import {
+  ChartNoAxesColumn,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -375,6 +376,7 @@ export function Sidebar({
   onHide,
   onPane,
   onSettings,
+  onUsage,
 }: {
   clients: Client[];
   selected: string | null;
@@ -384,6 +386,7 @@ export function Sidebar({
   onHide: () => void;
   onPane: (pane: 'new' | 'search' | 'needs') => void;
   onSettings: () => void;
+  onUsage: () => void;
 }) {
   const { all, open } = useWorld();
   const [folds, setFolds] = useStored<Record<string, boolean>>('folds', {});
@@ -612,10 +615,19 @@ export function Sidebar({
             </span>
           </button>
         ))}
-        <button type="button" className="nav" onClick={onSettings}>
-          <Settings size={16} strokeWidth={1.75} />
-          Settings
-        </button>
+        <div className="flex items-center gap-0.5">
+          <button type="button" className="nav flex-1" onClick={onSettings}>
+            <Settings size={16} strokeWidth={1.75} />
+            Settings
+          </button>
+          <IconButton
+            icon={ChartNoAxesColumn}
+            label="Usage"
+            title="Usage ⌘U"
+            className="h-8 w-8"
+            onClick={onUsage}
+          />
+        </div>
       </div>
       <div
         role="separator"

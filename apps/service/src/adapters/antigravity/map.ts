@@ -294,9 +294,10 @@ export const toWindows = (output: string): UsageWindow[] => {
   }
   return (usage?.command?.data?.groups ?? []).flatMap(({ name, buckets }) =>
     (buckets ?? []).map((b) => ({
-      name: `${b.window === 'weekly' ? 'Week' : b.window}, ${name}`,
+      name: `${b.window === 'weekly' ? 'Week' : b.window}, ${`${name}`.replace(/ models$/i, '')}`,
       // The output leaves out a zero.
       percent: Math.round((1 - (b.remaining_fraction ?? 0)) * 100),
+      ...(b.window === 'weekly' && { minutes: 10_080 }),
       resetsAt: b.reset_time ? Date.parse(b.reset_time) : null,
     }))
   );

@@ -107,8 +107,8 @@ it('names the windows by their length', () => {
     secondary: window(10_080),
   } as RateLimitSnapshot;
   expect(toWindows(limits)).toEqual([
-    { name: '5 hours', percent: 20, resetsAt: 1_800_000_000_000 },
-    { name: 'Week', percent: 20, resetsAt: 1_800_000_000_000 },
+    { name: '5 hours', percent: 20, minutes: 300, resetsAt: 1_800_000_000_000 },
+    { name: 'Week', percent: 20, minutes: 10_080, resetsAt: 1_800_000_000_000 },
   ]);
   expect(toWindows(null)).toEqual([]);
 });

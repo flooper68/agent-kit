@@ -76,6 +76,12 @@ export interface World {
   all: Entry[];
   /** With an item, at that place of the conversation. */
   open: (key: string, itemId?: string) => void;
+  /** The page that says how much of each subscription is used. */
+  openLimits: () => void;
 }
-export const WorldContext = createContext<World>({ all: [], open: () => {} });
+export const WorldContext = createContext<World>({
+  all: [],
+  open: () => {},
+  openLimits: () => {},
+});
 export const useWorld = () => useContext(WorldContext);

@@ -1,4 +1,9 @@
-import type { AgentInfo, AgentKind, RequestAnswer } from '@agent-kit/protocol';
+import type {
+  AgentInfo,
+  AgentKind,
+  RequestAnswer,
+  UsageWindow,
+} from '@agent-kit/protocol';
 import type {
   AgentAdapter,
   AgentEvent,
@@ -18,7 +23,7 @@ export const fakeInfo: AgentInfo = {
   signedIn: true,
   version: '1.0.0',
   plan: null,
-  windows: [{ name: '5 hours', percent: 40, resetsAt: null }],
+  windows: [{ name: '5 hours', percent: 40, minutes: 300, resetsAt: null }],
   problem: null,
   models: [
     { id: 'small', name: 'Small', efforts: ['low', 'high'] },
@@ -32,6 +37,34 @@ export const fakeInfo: AgentInfo = {
   ],
 };
 
+/** Invented limits for the stand-ins: one too fast, one used up, one calm. */
+const fakeWindows = (kind: AgentKind): UsageWindow[] => {
+  const [HOUR, DAY] = [3_600_000, 86_400_000];
+  const now = Date.now();
+  const short = (percent: number, left: number, of = '') => ({
+    name: `5 hours${of}`,
+    percent,
+    minutes: 300,
+    resetsAt: now + left * HOUR,
+  });
+  const week = (percent: number, left: number, of = '') => ({
+    name: `Week${of}`,
+    percent,
+    minutes: 10_080,
+    resetsAt: now + left * DAY,
+  });
+  switch (kind) {
+    case 'claude':
+      return [short(88, 2), week(31, 2.7), week(12, 2.7, ', Opus')];
+    case 'codex':
+      return [short(9, 3), week(100, 4.8)];
+    case 'antigravity':
+      return [week(8, 3.8, ', Gemini'), week(35, 3.8, ', Claude and GPT')];
+    default:
+      return fakeInfo.windows;
+  }
+};
+
 export function createFakeAdapter(
   options: { stepMs?: number; kind?: AgentKind; name?: string } = {}
 ) {
@@ -43,7 +76,12 @@ export function createFakeAdapter(
   const adapter: AgentAdapter & { opened: typeof opened } = {
     kind,
     opened,
-    probe: async () => ({ ...fakeInfo, kind, name }),
+    probe: async () => ({
+      ...fakeInfo,
+      kind,
+      name,
+      windows: fakeWindows(kind),
+    }),
     async open(config, setup, emit) {
       opened.push({ ...config, setup });
       if (config.model === 'broken')
