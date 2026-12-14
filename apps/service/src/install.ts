@@ -12,11 +12,13 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ThreadList } from '@agent-kit/protocol';
+import type { Machine, Thread, ThreadList } from '@agent-kit/protocol';
+import { message, UserError } from './common.ts';
 import { control } from './control.ts';
 import { daemon } from './daemon.ts';
 import {
   agentEnv,
+  logFile,
   nameFile,
   runProgram,
   serviceHome,
@@ -28,6 +30,12 @@ const commandLink = join(homedir(), '.local/bin/agent-kit');
 
 /** Node calls `node:sqlite` experimental at every start. That is known. */
 const QUIET = '--disable-warning=ExperimentalWarning';
+
+/** The copy that the service runs from. */
+const ownProgram = () => join(serviceHome(), 'bin/agent-kit.js');
+/** True when this program is another one than the service here runs. */
+export const isNewHere = () =>
+  daemon.installed() && builtProgram() !== ownProgram();
 
 /** The file this runs from. Only the built one can be installed. */
 export const builtProgram = () => {
@@ -49,6 +57,15 @@ export const stop = async () => {
   if (daemon.installed()) await daemon.stop();
 };
 
+export const waitUntilRunning = async () => {
+  for (let i = 0; i < 120; i++) {
+    const found = await control<Machine>('GET', 'machine').catch(() => null);
+    if (found?.agents.length) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`The service does not answer. Its log: ${logFile()}`);
+};
+
 /**
  * The service keeps its own copy of Node, so that removing or changing the
  * person's version does not stop it. A Node that cannot be copied is used in place.
@@ -68,18 +85,40 @@ const ownNode = async () => {
   return process.execPath;
 };
 
-/** An update ends what runs, so it waits for a person to say so. */
-const checkIdle = async () => {
-  const { threads } = await control<ThreadList>('GET', 'threads').catch(() => ({
-    threads: [],
-  }));
-  const working = threads.filter(
-    (t) => t.startedAt !== null || t.background
-  ).length;
-  if (working)
-    throw new Error(
-      `${working === 1 ? 'A thread is' : `${working} threads are`} working here. Wait for ${working === 1 ? 'it' : 'them'}, or add --force to interrupt.`
+/** Something runs, or may run, that an update or a restart would end. */
+export class Busy extends Error {}
+
+/** An update or a restart ends what runs, so it waits for a person to say so. */
+export const checkIdle = async () => {
+  const { threads } = await control<ThreadList>(
+    'GET',
+    'threads',
+    undefined,
+    10_000
+  ).catch((error: unknown) => {
+    // What does not run has nothing to end.
+    if (error instanceof UserError && error.status === 503)
+      return { threads: [] };
+    throw new Busy(
+      `It is not known what works here: ${message(error)} Try again, or use --force in a terminal.`
     );
+  });
+  const busy = threads.filter((t) => t.startedAt !== null || t.background);
+  if (!busy.length) return;
+  const one = busy.length === 1;
+  const why = (t: Thread) =>
+    t.startedAt === null
+      ? 'runs something in the background'
+      : t.status === 'needs_you'
+        ? 'waits for you in its turn'
+        : 'works';
+  throw new Busy(
+    [
+      `${one ? 'A thread is' : `${busy.length} threads are`} working here:`,
+      ...busy.map((t) => `  “${t.title}” ${why(t)}`),
+      `Wait for ${one ? 'it' : 'them'}, or use --force in a terminal to interrupt.`,
+    ].join('\n')
+  );
 };
 
 /** Copies this program into the service's folder, so that the app can move or go. */
@@ -88,7 +127,7 @@ export async function install(name?: string, force = false) {
     throw new Error(`Node 24 or newer is needed. This is ${process.version}.`);
   const source = builtProgram();
   if (!force) await checkIdle();
-  const program = join(serviceHome(), 'bin/agent-kit.js');
+  const program = ownProgram();
   mkdirSync(dirname(program), { recursive: true, mode: 0o700 });
   const node = await ownNode();
   if (name) writeFileSync(nameFile(), name);

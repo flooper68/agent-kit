@@ -2,7 +2,14 @@ import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { message } from './common.ts';
-import { builtProgram } from './install.ts';
+import {
+  Busy,
+  builtProgram,
+  checkIdle,
+  install,
+  isNewHere,
+  waitUntilRunning,
+} from './install.ts';
 import { machineName, serviceHome } from './system.ts';
 
 // Puts the service on other machines over SSH, with the person's own access.
@@ -17,15 +24,19 @@ const hosts = () => {
   }
 };
 
+/** How the program ends when threads work there. */
+export const BUSY = 3;
+
 const word = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Runs on the other machine, on macOS and Linux. Brings the program, finds
- * Node 24 or downloads it from nodejs.org, and lets the program install itself.
+ * Node 24 or downloads it from nodejs.org, and lets the program do the rest.
  */
 export const installScript = (
   program: Buffer,
-  { name, force, update }: { name?: string; force: boolean; update: boolean }
+  command: string,
+  update: boolean
 ) => `set -eu
 umask 077
 home="\${AGENT_KIT_HOME:-$HOME/.agent-kit}"
@@ -59,11 +70,11 @@ if [ -z "$node" ]; then
   mv "$new/$file/bin/node" "$home/bin/node"
   node="$home/bin/node"
 fi
-"$node" --disable-warning=ExperimentalWarning "$new/agent-kit.js" service install ${name ? word(name) : ''} ${force ? '--force' : ''} </dev/null
+"$node" --disable-warning=ExperimentalWarning "$new/agent-kit.js" ${command} </dev/null
 `;
 
 const ssh = (host: string, shell: string, input: string) =>
-  new Promise<{ ok: boolean; output: string }>((resolve) => {
+  new Promise<{ code: number | null; output: string }>((resolve) => {
     // Never asks for a password: several machines are updated at once.
     const child = spawn(
       'ssh',
@@ -74,17 +85,15 @@ const ssh = (host: string, shell: string, input: string) =>
     child.stdout.on('data', (part) => (output += part));
     child.stderr.on('data', (part) => (output += part));
     child.stdin.on('error', () => {});
-    child.on('error', (error) => resolve({ ok: false, output: error.message }));
-    child.on('close', (code) =>
-      resolve({ ok: code === 0, output: output.trim() })
+    child.on('error', (error) =>
+      resolve({ code: null, output: error.message })
     );
+    child.on('close', (code) => resolve({ code, output: output.trim() }));
     child.stdin.end(input);
   });
 
-const installOn = async (
-  host: string,
-  options: { name?: string; force: boolean; update: boolean }
-) => {
+/** Runs a command of this program there, before or without installing it. */
+const runOn = async (host: string, command: string, update: boolean) => {
   const there = await ssh(host, 'uname -s', '');
   // Windows answers for its own shell. The service runs in WSL.
   const shell = /Darwin|Linux/.test(there.output)
@@ -93,41 +102,90 @@ const installOn = async (
       ? 'wsl.exe sh'
       : null;
   if (!shell) throw new Error(there.output || 'It does not answer.');
-  const script = installScript(readFileSync(builtProgram()), options);
-  const { ok, output } = await ssh(host, shell, script);
-  if (!ok) throw new Error(output || 'It failed without saying why.');
+  const script = installScript(readFileSync(builtProgram()), command, update);
+  const { code, output } = await ssh(host, shell, script);
+  if (code === BUSY) throw new Busy(output);
+  if (code !== 0) throw new Error(output || 'It failed without saying why.');
   return output;
 };
+const installCommand = (force: boolean, name?: string) =>
+  ['service install', name && word(name), force && '--force']
+    .filter(Boolean)
+    .join(' ');
 
 export async function installRemote(
   host: string,
   name: string | undefined,
   force: boolean
 ) {
-  console.log(await installOn(host, { name, force, update: false }));
+  console.log(await runOn(host, installCommand(force, name), false));
   if (!hosts().includes(host))
     writeFileSync(hostsFile(), `${[...hosts(), host].join('\n')}\n`);
 }
 
-/** Gives every machine that was installed from here this version. */
-export async function updateAll(force: boolean) {
-  console.log(`${machineName()}: has this version`);
-  const known = hosts();
-  if (!known.length)
-    console.log(
-      'No other machine was installed from here. Use: agent-kit install <ssh name>'
-    );
-  const results = await Promise.all(
-    known.map(async (host) => {
+export interface Target {
+  name: string;
+  /** Fails with `Busy` while threads work there, and otherwise when it is away. */
+  check(): Promise<unknown>;
+  update(force: boolean): Promise<unknown>;
+}
+const remote = (host: string): Target => ({
+  name: host,
+  check: () => runOn(host, 'service check', true),
+  update: (force) => runOn(host, installCommand(force), true),
+});
+const here = (): Target => ({
+  name: machineName(),
+  check: checkIdle,
+  update: async (force) => {
+    await install(undefined, force);
+    await waitUntilRunning();
+  },
+});
+
+/**
+ * Gives this version to every machine that was installed from here, and to this
+ * one. All are asked first: when something runs on one, none is updated, so that
+ * the versions stay together.
+ */
+export async function updateAll(
+  { force, skipOffline }: { force: boolean; skipOffline: boolean },
+  targets = [...(isNewHere() ? [here()] : []), ...hosts().map(remote)]
+) {
+  const asked = await Promise.all(
+    targets.map(async (target) => {
       try {
-        await installOn(host, { force, update: true });
-        console.log(`${host}: updated`);
-        return true;
+        await target.check();
+        return { target, problem: null, busy: false };
       } catch (error) {
-        console.log(`${host}: not updated. ${message(error)}`);
-        return false;
+        return { target, problem: message(error), busy: error instanceof Busy };
       }
     })
   );
-  if (results.includes(false)) process.exitCode = 1;
+  const busy = asked.filter((a) => a.busy && !force);
+  const away = asked.filter((a) => a.problem && !a.busy);
+  for (const { target, problem } of [...busy, ...away])
+    console.log(`${target.name}: ${problem}`);
+  if (busy.length || (away.length && !skipOffline)) {
+    console.log(
+      busy.length
+        ? 'No machine was updated, so that all keep the same version.'
+        : 'No machine was updated. Add --skip-offline to update the others.'
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const ready = asked.filter((a) => !away.includes(a));
+  if (!ready.length) console.log('There is no machine to update.');
+  await Promise.all(
+    ready.map(async ({ target }) => {
+      try {
+        await target.update(force);
+        console.log(`${target.name}: updated`);
+      } catch (error) {
+        console.log(`${target.name}: not updated. ${message(error)}`);
+        process.exitCode = 1;
+      }
+    })
+  );
 }
