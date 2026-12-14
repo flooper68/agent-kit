@@ -24,6 +24,16 @@ const RUN: Verbs = ['Run', 'Running', 'Ran'];
 const EDIT: Verbs = ['Edit', 'Editing', 'Edited'];
 const SEARCH: Verbs = ['Search', 'Searching', 'Searched'];
 const FETCH: Verbs = ['Fetch', 'Fetching', 'Fetched'];
+const PLAN = {
+  icon: ListChecks,
+  verbs: ['Update the plan', 'Updating the plan', 'Updated the plan'] as Verbs,
+  arg: [],
+};
+const PLAN_READ = {
+  icon: ListChecks,
+  verbs: ['Read the plan', 'Reading the plan', 'Read the plan'] as Verbs,
+  arg: [],
+};
 
 const TOOLS: Record<string, { icon: LucideIcon; verbs: Verbs; arg: string[] }> =
   {
@@ -46,11 +56,12 @@ const TOOLS: Record<string, { icon: LucideIcon; verbs: Verbs; arg: string[] }> =
     WebSearch: { icon: Search, verbs: SEARCH, arg: ['query'] },
     ToolSearch: { icon: Search, verbs: SEARCH, arg: ['query'] },
     WebFetch: { icon: Globe, verbs: FETCH, arg: ['url'] },
-    TodoWrite: {
-      icon: ListChecks,
-      verbs: ['Update the plan', 'Updating the plan', 'Updated the plan'],
-      arg: [],
-    },
+    // One call writes the whole plan, or, in newer Claude, one step of it.
+    TodoWrite: PLAN,
+    TaskCreate: PLAN,
+    TaskUpdate: PLAN,
+    TaskList: PLAN_READ,
+    TaskGet: PLAN_READ,
     thread_start: {
       icon: GitBranch,
       verbs: ['Start', 'Starting', 'Started'],
@@ -80,6 +91,10 @@ const TOOLS: Record<string, { icon: LucideIcon; verbs: Verbs; arg: string[] }> =
 
 /** `mcp__agent-kit__thread_send` is `thread_send`; tools of other servers keep theirs. */
 export const toolName = (name: string) => name.replace(/^mcp__agent-kit__/, '');
+
+export const changesPlan = (name: string) => TOOLS[name] === PLAN;
+export const aboutPlan = (name: string) =>
+  changesPlan(name) || TOOLS[name] === PLAN_READ;
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 

@@ -43,6 +43,7 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
       let turn = 0;
       let closed = false;
       let background = false;
+      let planned = 0;
       const steered: string[] = [];
       const waiting = new Map<string, (answer: RequestAnswer) => void>();
       const id = (kind: string) => `${kind}-${++count}`;
@@ -190,6 +191,25 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
               input: { todos },
             });
             return emit({ type: 'tool_ended', callId, isError: false });
+          }
+          case 'step': {
+            // `step Read` adds a step to the plan, `step 1 completed` changes it.
+            const [, taskId, status] = /^(\d+) (\w+)$/.exec(text) ?? [];
+            const callId = id('call');
+            emit({
+              type: 'tool_started',
+              callId,
+              name: taskId ? 'TaskUpdate' : 'TaskCreate',
+              input: taskId ? { taskId, status } : { subject: text },
+            });
+            return emit({
+              type: 'tool_ended',
+              callId,
+              isError: false,
+              output: taskId
+                ? `Updated task #${taskId} status`
+                : `Task #${++planned} created successfully: ${text}`,
+            });
           }
           case 'call': {
             const [name, ...json] = rest;
