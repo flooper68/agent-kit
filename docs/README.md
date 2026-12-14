@@ -51,6 +51,11 @@ and times, nothing of the conversations. Turn it off for each program with
 "Show how much is used". Once a day it downloads a public
 [list of prices](https://github.com/BerriAI/litellm). It sends nothing.
 
+While the Overview page is open, the service measures every 5 seconds what the
+machine and the agents' programs use. Nothing of it is written down, and no
+names of programs are sent. Once a minute it also looks whether memory or disk
+get short, and the app then says so.
+
 ## From a terminal and from other programs
 
 ```sh

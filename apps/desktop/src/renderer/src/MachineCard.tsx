@@ -1,5 +1,5 @@
 import { Fragment, useRef, useState, type ReactNode } from 'react';
-import { DropdownMenu } from '@agent-kit/ui';
+import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   ChevronDown,
   ChevronRight,
@@ -9,14 +9,18 @@ import {
   OctagonX,
   Square,
   SquarePen,
+  TriangleAlert,
 } from 'lucide-react';
-import type { Use } from '@agent-kit/protocol';
+import type { Machine, Resources, Use } from '@agent-kit/protocol';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { Meters } from './Meters.tsx';
 import { MachineIcon } from './places.tsx';
 import {
+  amountText,
+  diskText,
   memoryText,
+  totalText,
   partsOf,
   percentText,
   sumOf,
@@ -32,6 +36,7 @@ import type { Entry } from './world.ts';
 
 /** So many threads are shown, and the others after a click. */
 const FEW = 7;
+const CODEX = 'Codex';
 
 const Agent = ({ entry, size }: { entry: Entry; size: number }) => (
   <span
@@ -45,27 +50,85 @@ const Agent = ({ entry, size }: { entry: Entry; size: number }) => (
 );
 
 /** The two columns of numbers. Empty where nothing is known. */
-const Numbers = ({ use }: { use: Use | undefined }) => (
+const Numbers = ({ use, hot }: { use: Use | undefined; hot?: boolean }) => (
   <>
     <span className="ov-number">
       {use?.processor !== undefined && percentText(use.processor)}
     </span>
-    <span className="ov-number">
+    <span className={cn('ov-number', hot && 'font-medium text-warning-text')}>
       {use?.memory !== undefined && memoryText(use.memory)}
     </span>
   </>
 );
 
+/** What is short here, and for memory who uses the most. */
+function Scarce({
+  short,
+  report,
+  most,
+}: {
+  short: Machine['short'];
+  report: Resources | undefined;
+  most: { title: string; memory: number } | null | undefined;
+}) {
+  const { memory, disk } = report ?? {};
+  return (
+    <>
+      {short?.map((what) => (
+        <p key={what} className="ov-scarce">
+          <TriangleAlert
+            size={14}
+            strokeWidth={2}
+            className="mt-px shrink-0 text-warning-text"
+          />
+          {what === 'memory' ? (
+            <span>
+              Memory is short
+              {memory &&
+                `: ${amountText(memory.total - memory.used)} of ${totalText(memory.total)} left`}
+              .
+              {most && (
+                <>
+                  {' '}
+                  {most.title ? (
+                    <>
+                      <b className="font-medium">{most.title}</b> uses
+                    </>
+                  ) : (
+                    'Other programs use'
+                  )}{' '}
+                  the most,{' '}
+                  <span className="whitespace-nowrap">
+                    {memoryText(most.memory)}.
+                  </span>
+                </>
+              )}
+            </span>
+          ) : (
+            <span>
+              Disk is short{disk && `: ${diskText(disk.free)} free`}. When it is
+              full, threads fail and work can be lost.
+            </span>
+          )}
+        </p>
+      ))}
+    </>
+  );
+}
+
 /** A thread in a turn. Stop asks first: the thread is not in sight here. */
 function Working({
   entry,
   use,
+  hot,
   child,
   now,
   onOpen,
 }: {
   entry: Entry;
   use: Use | undefined;
+  /** It uses the most of a memory that is short. */
+  hot: boolean;
   /** Below the line of Codex, which has the mark and the numbers. */
   child: boolean;
   now: number;
@@ -147,7 +210,7 @@ function Working({
           {time}
         </span>
       )}
-      <Numbers use={use} />
+      <Numbers use={use} hot={hot} />
       {state === 'stopping' ? (
         <span />
       ) : busy ? (
@@ -332,6 +395,20 @@ export function MachineCard({
   const idle = resting
     .filter((e) => !parts || parts.idle.includes(e.thread.id))
     .sort((a, b) => memory(b) - memory(a));
+  const short = online ? client.machine?.short : undefined;
+  /** Without a title: all the programs that are no threads. */
+  const most =
+    short?.includes('memory') && parts
+      ? [
+          ...[...work, ...resting].map((e) => ({
+            key: e.key,
+            title: e.thread.title,
+            memory: memory(e),
+          })),
+          { key: CODEX, title: CODEX, memory: codex?.use?.memory ?? 0 },
+          { key: '', title: '', memory: parts.others.memory ?? 0 },
+        ].sort((a, b) => b.memory - a.memory)[0]
+      : null;
   const next = entries
     .filter((e) => online && e.thread.schedules.length)
     .sort((a, b) => a.thread.schedules[0]!.next - b.thread.schedules[0]!.next)
@@ -381,7 +458,10 @@ export function MachineCard({
         </p>
       )}
       {!old && online && (
-        <Meters known={known} parts={parts ?? null} now={now} />
+        <>
+          <Scarce short={short} report={report} most={most} />
+          <Meters known={known} parts={parts ?? null} short={short} now={now} />
+        </>
       )}
       {work.length > 0 ? (
         <>
@@ -406,6 +486,7 @@ export function MachineCard({
                   key={entry.key}
                   entry={entry}
                   use={numbersOf(entry)}
+                  hot={entry.key === most?.key}
                   child={block === together}
                   now={now}
                   onOpen={onOpen}
@@ -423,7 +504,7 @@ export function MachineCard({
                       Codex, shared by {codex!.count} threads
                     </span>
                     <span />
-                    <Numbers use={codex!.use} />
+                    <Numbers use={codex!.use} hot={most?.key === CODEX} />
                   </li>
                   {rows}
                 </Fragment>

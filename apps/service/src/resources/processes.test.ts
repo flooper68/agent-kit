@@ -136,7 +136,7 @@ it('measures real programs', async () => {
     detached: true,
   });
   try {
-    const measure = createMeter();
+    const { measure } = createMeter();
     const ask = () =>
       measure([{ id: 't_1', agent: 'claude', busy: true, pid: child.pid }]);
     await new Promise((r) => setTimeout(r, 700));

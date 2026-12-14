@@ -14,11 +14,13 @@ import {
   Search,
   Settings,
   SquarePen,
+  TriangleAlert,
   WifiOff,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useNow, useStored } from './hooks.ts';
+import { shortOf } from './Short.tsx';
 import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { IconButton, Spin } from './ui.tsx';
 import {
@@ -618,6 +620,30 @@ export function Sidebar({
             </span>
           </button>
         ))}
+        {clients.map((client) => {
+          const text = shortOf(client);
+          return (
+            text && (
+              <button
+                key={client.connection.id}
+                type="button"
+                title={`${client.name}: ${text}. Opens Overview`}
+                className="nav h-[30px] px-[9px] text-xs"
+                onClick={onOverview}
+              >
+                <TriangleAlert
+                  size={14}
+                  strokeWidth={2}
+                  className="shrink-0 text-warning-text"
+                />
+                <span className="truncate font-medium">{client.name}</span>
+                <span className="-ml-1 shrink-0 text-warning-text">
+                  · {text}
+                </span>
+              </button>
+            )
+          );
+        })}
         <div className="flex items-center gap-0.5">
           <button type="button" className="nav flex-1" onClick={onSettings}>
             <Settings size={16} strokeWidth={1.75} />

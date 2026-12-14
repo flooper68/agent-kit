@@ -108,6 +108,8 @@ export function App() {
     setUsage('limits');
   }, []);
 
+  const openOverview = useCallback(() => setOverview(true), []);
+
   const all = clients.flatMap((client) =>
     [...client.threads.values()].map(
       (thread): Entry => ({
@@ -136,7 +138,7 @@ export function App() {
     [setSelected, closeCard]
   );
   // Drawn again with every change of a machine, so always current.
-  const world = { all, open, openLimits };
+  const world = { all, open, openLimits, openOverview };
   useReading(current);
   useOutside(all, selected);
 
@@ -243,7 +245,7 @@ export function App() {
             onHide={() => setHidden(true)}
             onPane={show}
             onSettings={() => setSettings('machines')}
-            onOverview={() => setOverview(true)}
+            onOverview={openOverview}
             onUsage={() => setUsage('open')}
           />
         )}

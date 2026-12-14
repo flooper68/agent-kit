@@ -1,13 +1,17 @@
-import { totalmem } from 'node:os';
 import type { Resources, Use } from '@agent-kit/protocol';
 import type { Threads } from '../threads.ts';
 import { createProcessReader, type Root } from './processes.ts';
 import { coreTimes, createMachineReader, readBattery } from './machine.ts';
+import { createJudge, type Check, type Short } from './short.ts';
 
-// What the machine has and uses now. Nothing runs here by itself: every answer
-// comes from a question of an app, and is kept for other apps for a moment.
+// What the machine has and uses now. Every answer comes from a question of an
+// app, and is kept for other apps for a moment. By itself the service only looks
+// once a minute whether memory or disk get short.
 
 export type Measured = Omit<Resources, 'idle'>;
+
+/** What a test can write down in the place of a machine. */
+export type Invented = Measured & Check;
 
 /** Apps ask every 5 seconds. */
 const KEEP_MS = 4000;
@@ -54,13 +58,16 @@ const codexOf = (uses: Record<string, Use>): Use | undefined => {
     : undefined;
 };
 
+export interface Meter {
+  measure(programs: Programs): Promise<Measured>;
+  check(): Promise<Check>;
+}
+
 /** Measures this machine. */
-export function createMeter(): (programs: Programs) => Promise<Measured> {
-  const reader = createMachineReader(totalmem());
+export function createMeter(): Meter {
+  const machine = createMachineReader();
   const processes = createProcessReader();
   const battery = slowly(readBattery);
-  // Looking for the Windows drive again and again would cost too much.
-  let diskFails = -Infinity;
   let before: { at: number; busy: number; total: number } | null = null;
 
   const processor = () => {
@@ -71,27 +78,20 @@ export function createMeter(): (programs: Programs) => Promise<Measured> {
       ? ((now.busy - last.busy) / (now.total - last.total)) * 100
       : undefined;
   };
-  return async (programs) => {
-    const machine = await reader;
-    const disk = async () => {
-      if (Date.now() - diskFails < MINUTE) return undefined;
-      return machine.disk().catch(() => {
-        diskFails = Date.now();
-        return undefined;
-      });
-    };
-    const [uses, memory, space, charge] = await Promise.all([
+  const measure = async (programs: Programs): Promise<Measured> => {
+    const [uses, memory, disk, charge, inWindows] = await Promise.all([
       processes(rootsOf(programs), OLD_MS).catch(() => undefined),
-      machine.memory().catch(() => undefined),
-      disk(),
+      machine.memory(),
+      machine.disk(),
       battery(),
+      machine.inWindows,
     ]);
     return {
       processor: processor(),
       memory,
-      disk: space,
+      disk,
       battery: charge,
-      inWindows: machine.inWindows || undefined,
+      inWindows: inWindows || undefined,
       threads:
         uses &&
         Object.fromEntries(
@@ -100,6 +100,15 @@ export function createMeter(): (programs: Programs) => Promise<Measured> {
       codex: uses && codexOf(uses),
     };
   };
+  const check = async (): Promise<Check> => {
+    const [pressure, memory, disk] = await Promise.all([
+      machine.pressure(),
+      machine.memory(),
+      machine.disk(),
+    ]);
+    return { pressure, memory, disk };
+  };
+  return { measure, check };
 }
 
 export function createResources(deps: {
@@ -125,4 +134,23 @@ export function createResources(deps: {
     const idle = deps.programs().filter((program) => !program.busy);
     return { ...measured, idle: idle.map(({ id }) => id) };
   };
+}
+
+/** Looks at memory and disk by itself, and says when their state changes. */
+export function watchShort(deps: {
+  check: () => Promise<Check>;
+  onChange: () => void;
+  everyMs?: number;
+}) {
+  const judge = createJudge();
+  let short: Short = [];
+  const look = async () => {
+    const next = judge(await deps.check().catch(() => ({})));
+    if (next.join() === short.join()) return;
+    short = next;
+    deps.onChange();
+  };
+  void look();
+  const timer = setInterval(() => void look(), deps.everyMs ?? MINUTE);
+  return { state: () => short, close: () => clearInterval(timer) };
 }

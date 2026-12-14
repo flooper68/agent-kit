@@ -17,8 +17,8 @@ import { createProviders } from './providers.ts';
 import {
   createMeter,
   createResources,
-  type Measured,
-  type Programs,
+  watchShort,
+  type Meter,
 } from './resources/index.ts';
 import { socketFile } from './system.ts';
 import { createThreads } from './threads.ts';
@@ -49,7 +49,9 @@ export interface ServiceOptions {
   /** The folder of a program, when it is not the usual one. Only for tests. */
   homeOf?: (kind: AgentKind) => string;
   /** Invented numbers of the machine, for tests. */
-  measure?: (programs: Programs) => Promise<Measured>;
+  meter?: Meter;
+  /** How often it looks whether memory or disk get short. */
+  watchMs?: number;
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -115,6 +117,7 @@ export async function startService(options: ServiceOptions) {
     version: packageJson.version,
     agents: seen(),
     checkedAt,
+    short: short.state(),
     providers: Object.fromEntries(
       adapters.map(({ kind }) => [
         kind,
@@ -249,6 +252,12 @@ export async function startService(options: ServiceOptions) {
     priceList: options.priceList,
     log,
   });
+  const meter = options.meter ?? createMeter();
+  const short = watchShort({
+    check: meter.check,
+    onChange: () => changed(),
+    everyMs: options.watchMs,
+  });
   const api = createApi({
     db,
     auth,
@@ -260,7 +269,7 @@ export async function startService(options: ServiceOptions) {
     providers,
     usage,
     resources: createResources({
-      measure: options.measure ?? createMeter(),
+      measure: meter.measure,
       programs: threads.programs,
     }),
     tools,
@@ -291,6 +300,7 @@ export async function startService(options: ServiceOptions) {
       clearInterval(timer);
       peers.close();
       usage.close();
+      short.close();
       await api.close();
       await threads.close();
       db.close();

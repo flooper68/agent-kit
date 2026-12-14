@@ -131,10 +131,12 @@ export function createApi(deps: ApiDeps) {
         return deps.usage.report(await readJson<AskUsage>(req));
       case 'GET resources':
         return deps.resources();
-      case 'GET machine':
-        return url.searchParams.has('refresh')
-          ? deps.refreshMachine()
+      case 'GET machine': {
+        const machine = url.searchParams.has('refresh')
+          ? await deps.refreshMachine()
           : deps.machine();
+        return local ? { ...machine, short: undefined } : machine;
+      }
       case 'PATCH machine':
         return deps.changeSettings(await readJson<Partial<Settings>>(req));
       /** The settings of another machine, sent by the app. */
