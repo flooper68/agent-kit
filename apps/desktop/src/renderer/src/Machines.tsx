@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Machine, PairingCode } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
 import { Check } from 'lucide-react';
+import { useAttempt } from './hooks.ts';
+import { linksOf, type Link } from './links.ts';
 import { Button, Dialog, Field, Input, Option, Spin } from './ui.tsx';
 import { foundAgents } from './words.ts';
 
@@ -15,7 +17,7 @@ const connect = async (client: Client, other: Client) => {
 };
 
 /** Why two machines cannot be connected now. Null when they can. */
-const obstacle = (other: Client, later: string) => {
+export const obstacle = (other: Client, later: string) => {
   if (other.state === 'mismatch')
     return other.older === 'app'
       ? 'This app is too old for it.'
@@ -25,6 +27,106 @@ const obstacle = (other: Client, later: string) => {
     return 'Not reachable from others. `agent-kit status` there says why.';
   return null;
 };
+
+const STATES = {
+  online: ['bg-success', 'Online'],
+  connecting: ['', 'Connecting'],
+  offline: ['border-[1.5px] border-muted-foreground', 'Offline'],
+  refused: ['bg-warning', 'Not accepted'],
+  mismatch: ['bg-warning', 'Update needed'],
+} as const;
+
+export function StateWord({ client: { state } }: { client: Client }) {
+  const [dot, word] = STATES[state];
+  return (
+    <span
+      className={`flex shrink-0 items-center gap-1.5 text-xs ${dot === 'bg-warning' ? 'text-warning-text' : 'text-muted-foreground'}`}
+    >
+      {dot ? (
+        <i className={`h-2 w-2 rounded-full ${dot}`} />
+      ) : (
+        <Spin size={12} />
+      )}
+      {word}
+    </span>
+  );
+}
+
+export const workingOn = (client: Client) =>
+  [...client.threads.values()].filter(
+    (t) => t.status === 'working' && !t.archived
+  );
+
+const UNDO_MS = 10_000;
+
+export type Links = ReturnType<typeof useLinks>;
+
+/** The links between the machines of this app, and how to change them. */
+export function useLinks(clients: Client[]) {
+  const attempt = useAttempt();
+  const found = linksOf(clients);
+  const [joining, setJoining] = useState<[Client, Client] | null>(null);
+  const [note, setNote] = useState<ReactNode>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  // The two sides do not say it at the same moment. Only what stays is broken.
+  const broken = found.flatMap((l) => (l.state === 'half' ? l.key : [])).join();
+  const [lasting, setLasting] = useState(broken);
+  useEffect(() => {
+    const wait = setTimeout(() => setLasting(broken), 800);
+    return () => clearTimeout(wait);
+  }, [broken]);
+  const links = found.map(
+    (link): Link =>
+      link.state === 'half' && !lasting.split(',').includes(link.key)
+        ? { ...link, state: 'whole', missing: undefined }
+        : link
+  );
+
+  const say = (text: ReactNode) => {
+    clearTimeout(timer.current);
+    setNote(text);
+    timer.current = setTimeout(() => setNote(null), UNDO_MS);
+  };
+  const join = async (one: Client, other: Client) => {
+    const pair = [one, other].sort(
+      (a, b) => clients.indexOf(a) - clients.indexOf(b)
+    ) as [Client, Client];
+    setJoining(pair);
+    setNote(null);
+    if (await attempt(connect(...pair)))
+      say(`${pair[0].name} works with ${pair[1].name}`);
+    setJoining(null);
+  };
+  const part = async ({ a, b, missing }: Link) => {
+    const [by, other] = missing === a || a.state !== 'online' ? [b, a] : [a, b];
+    if (
+      !(await attempt(
+        by.call('DELETE', `peers/${encodeURIComponent(other.name)}`)
+      ))
+    )
+      return;
+    if (missing) return say('The link is removed');
+    if (other.state !== 'online')
+      return say(
+        `Removed on ${by.name}. ${other.name} is away and keeps its side.`
+      );
+    say(
+      <>
+        {a.name} and {b.name} no longer work with each other.{' '}
+        <button
+          type="button"
+          className="text-info-text hover:underline"
+          onClick={() => void join(a, b)}
+        >
+          Undo
+        </button>
+      </>
+    );
+  };
+  return { links, joining, note, join, part };
+}
 
 function Choices({
   others,

@@ -246,6 +246,48 @@ export const Option = ({
   </button>
 );
 
+/** Shows one of a few views. */
+export const Switch = <T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: Record<T, string>;
+  value: T;
+  onChange: (value: T) => void;
+}) => {
+  const keys = Object.keys(options) as T[];
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="segments"
+      onKeyDown={(e) => {
+        const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+        const next = by && keys[keys.indexOf(value) + by];
+        if (!next) return;
+        onChange(next);
+        (e.currentTarget.children[keys.indexOf(next)] as HTMLElement).focus();
+      }}
+    >
+      {keys.map((key) => (
+        <button
+          key={key}
+          type="button"
+          role="radio"
+          aria-checked={key === value}
+          tabIndex={key === value ? 0 : -1}
+          onClick={() => onChange(key)}
+        >
+          {options[key]}
+        </button>
+      ))}
+    </div>
+  );
+};
+
 export function Field({
   label,
   help,

@@ -18,63 +18,80 @@ import {
   X,
 } from 'lucide-react';
 import type { Client } from './client.ts';
-import { useAttempt } from './hooks.ts';
-import { AddMachine, RemoveMachine, WorksWith } from './Machines.tsx';
-import { MachineIcon } from './places.tsx';
-import { ConnectionBanner } from './Service.tsx';
-import { Button, IconButton, MenuItem, WithCode } from './ui.tsx';
+import { useAttempt, useNarrow, useStored } from './hooks.ts';
+import { otherOf, type Link } from './links.ts';
+import { MachineMap } from './MachineMap.tsx';
 import {
-  agentState,
+  AddMachine,
+  RemoveMachine,
+  StateWord,
+  useLinks,
+  workingOn,
+  WorksWith,
+} from './Machines.tsx';
+import { MachineIcon } from './places.tsx';
+import { ProviderRows } from './ProviderMark.tsx';
+import { ConnectionBanner } from './Service.tsx';
+import { Button, IconButton, MenuItem, Switch, WithCode } from './ui.tsx';
+import {
   agentName,
   capital,
+  count,
   dayAndTime,
   listOf,
   soon,
 } from './words.ts';
 
-const STATES = {
-  online: ['bg-success', 'Online'],
-  connecting: ['border-[1.5px] border-muted-foreground', 'Connecting'],
-  offline: ['border-[1.5px] border-muted-foreground', 'Offline'],
-  refused: ['bg-warning', 'Not accepted'],
-  mismatch: ['bg-warning', 'Update needed'],
-} as const;
-
+/** A machine in the list: the same as on the map, in words. */
 function MachineRow({
   client,
   clients,
+  links,
   onConnect,
   onChanged,
 }: {
   client: Client;
   clients: Client[];
+  links: Link[];
   onConnect: () => void;
   onChanged: () => Promise<void>;
 }) {
   const [removing, setRemoving] = useState(false);
-  const { state, machine, name, local, lastSeen } = client;
-  const [dot, word] = STATES[state];
+  const { state, machine, name, local, lastSeen, older } = client;
+  const mine = links.filter((l) => l.a === client || l.b === client);
   const others = clients.length > 1 || Boolean(machine?.peers.length);
-  const worksWith = !machine
-    ? ''
-    : machine.peers.length
-      ? `Works with ${listOf(machine.peers)}`
-      : others && 'Works with no other machine';
-  const about = [
-    local && 'This Mac',
-    state !== 'offline' &&
-      worksWith &&
-      (local ? worksWith.replace('W', 'w') : worksWith),
-    state === 'offline' &&
-      [
-        lastSeen && `Last seen ${dayAndTime(lastSeen)}`,
-        'trying again by itself',
-      ]
-        .filter(Boolean)
-        .join(' · '),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const peers = [
+    ...mine
+      .filter((l) => l.state !== 'half')
+      .map((l) => otherOf(l, client).name),
+    ...(state === 'online' ? machine!.peers : []).filter(
+      (peer) => !clients.some((c) => c.name === peer)
+    ),
+  ];
+  const broken = mine
+    .filter((l) => l.state === 'half')
+    .map((l) => otherOf(l, client).name);
+  const working = workingOn(client).length;
+  const outdated = state === 'mismatch' && older !== 'app' && !local;
+  const about = outdated
+    ? 'Run `agent-kit update --all` on this Mac'
+    : capital(
+        [
+          local && 'This Mac',
+          state === 'offline' &&
+            lastSeen &&
+            `last seen ${dayAndTime(lastSeen)}`,
+          state === 'offline' && 'trying again by itself',
+          peers.length
+            ? `works with ${listOf(peers)}`
+            : state === 'online' && others && 'works with no other machine',
+          state === 'online' &&
+            working > 0 &&
+            `${count(working, 'thread')} ${working > 1 ? 'work' : 'works'}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      );
   return (
     <li className="border-t px-3.5 py-3 first:border-t-0">
       <div className="flex items-center gap-2.5">
@@ -82,13 +99,18 @@ function MachineRow({
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate font-medium">{name}</span>
           {about && (
-            <span className="text-xs text-muted-foreground">{about}</span>
+            <span className="text-xs text-muted-foreground">
+              <WithCode text={about} />
+            </span>
+          )}
+          {broken.length > 0 && (
+            <span className="text-xs text-warning-text">
+              The link with {listOf(broken)} is there on one side only. Choose
+              Works with… to repair it.
+            </span>
           )}
         </div>
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <i className={`h-2 w-2 rounded-full ${dot}`} />
-          {word}
-        </span>
+        <StateWord client={client} />
         {(others || !local) && (
           <DropdownMenu>
             <DropdownMenu.Trigger asChild>
@@ -125,23 +147,13 @@ function MachineRow({
           onClose={() => setRemoving(false)}
         />
       )}
-      {state === 'online' ? (
-        <dl className="pl-[26px] pt-1.5">
-          {machine?.agents.map((agent) => (
-            <div key={agent.kind} className="flex gap-2 py-1">
-              <dt className="w-[92px] shrink-0">{agentName(agent.kind)}</dt>
-              <dd className="min-w-0 flex-1 text-muted-foreground">
-                <WithCode text={agentState(agent)} />
-              </dd>
-            </div>
-          ))}
-        </dl>
-      ) : (
-        (local || state !== 'offline') && (
-          <div className="pt-2.5">
-            <ConnectionBanner client={client} />
-          </div>
-        )
+      <div className="pl-[26px] pt-1.5">
+        <ProviderRows client={client} />
+      </div>
+      {state !== 'online' && (local || state !== 'offline') && !outdated && (
+        <div className="pt-2.5">
+          <ConnectionBanner client={client} />
+        </div>
       )}
     </li>
   );
@@ -335,6 +347,9 @@ const SECTIONS = {
 };
 type Section = keyof typeof SECTIONS;
 
+const VIEWS = { map: 'Map', list: 'List' };
+type View = keyof typeof VIEWS;
+
 /** A panel over the window. What is behind it goes on. */
 export function Settings({
   clients,
@@ -356,6 +371,13 @@ export function Settings({
   const typed = useRef(false);
   const onTyped = useCallback((is: boolean) => void (typed.current = is), []);
   const back = () => setPage(null);
+  const links = useLinks(clients);
+  const narrow = useNarrow();
+  const [stored, setView] = useStored<View | null>('machines-view', null);
+  const view: View =
+    stored && stored in VIEWS ? stored : clients.length > 1 ? 'map' : 'list';
+  const map = section === 'machines' && !page && view === 'map' && !narrow;
+  const escape = useRef<(() => boolean) | null>(null);
 
   // What is used changes all the time, and the service looks only now and then.
   const online = clients.filter((c) => c.state === 'online');
@@ -378,6 +400,7 @@ export function Settings({
         className="panel h-[min(640px,100vh-96px)] w-[min(880px,100vw-64px)] max-w-none bg-background p-0 max-[759px]:h-[min(640px,100vh-64px)] max-[759px]:w-[calc(100vw-32px)]"
         // What was typed is not lost by a click beside the panel.
         onPointerDownOutside={(e) => typed.current && e.preventDefault()}
+        onEscapeKeyDown={(e) => escape.current?.() && e.preventDefault()}
       >
         <Dialog.Title className="panel-title">Settings</Dialog.Title>
         <nav className="panel-nav" aria-label="Settings">
@@ -423,6 +446,14 @@ export function Settings({
               <span className="max-[759px]:sr-only">{title}</span>
             </h2>
           )}
+          {section === 'machines' && !page && !narrow && (
+            <Switch
+              label="View"
+              options={VIEWS}
+              value={view}
+              onChange={setView}
+            />
+          )}
           {section === 'machines' && !page && (
             <Button small kind="second" onClick={() => setPage('add')}>
               <Plus size={14} strokeWidth={1.75} />
@@ -431,7 +462,7 @@ export function Settings({
           )}
           <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
-        <div className="panel-body">
+        <div className="panel-body" data-map={map || undefined}>
           {page === 'add' ? (
             <AddMachine
               clients={clients}
@@ -441,6 +472,15 @@ export function Settings({
             />
           ) : page ? (
             <WorksWith client={page} clients={clients} onClose={back} />
+          ) : map ? (
+            <MachineMap
+              clients={clients}
+              links={links}
+              escape={escape}
+              onAdd={() => setPage('add')}
+              onChanged={onChanged}
+              onLeave={onClose}
+            />
           ) : section === 'machines' ? (
             <ul className="card">
               {clients.map((client) => (
@@ -448,6 +488,7 @@ export function Settings({
                   key={client.connection.id}
                   client={client}
                   clients={clients}
+                  links={links.links}
                   onConnect={() => setPage(client)}
                   onChanged={onChanged}
                 />

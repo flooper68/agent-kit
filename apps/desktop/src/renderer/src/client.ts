@@ -2,6 +2,7 @@ import {
   ALIVE_MS,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
+  type AgentInfo,
   type Attachment,
   type Item,
   type Machine,
@@ -10,6 +11,7 @@ import {
   type Thread,
 } from '@agent-kit/protocol';
 import type { Connection } from '../../shared.ts';
+import { readStored } from './hooks.ts';
 
 /** Something React can watch: it changes, and says so at most 30 times a second. */
 export class Signal {
@@ -36,6 +38,15 @@ export interface Timeline {
   loaded: boolean;
   changed: Signal;
 }
+
+/** What the marks of a provider need to know. */
+export type Reported = Pick<
+  AgentInfo,
+  'kind' | 'installed' | 'signedIn' | 'problem' | 'plan'
+>;
+/** What a machine said about its agents, kept for when it is away. */
+type Seen = { at: number; agents: Reported[] };
+const seenKey = (id: string) => `seen/${id}`;
 
 const SILENCE_MS = ALIVE_MS * 2.5;
 
@@ -79,7 +90,38 @@ export class Client {
     /** Reads the connection again, in case the service was installed anew. */
     private renew: () => Promise<Connection | undefined>
   ) {
+    this.seen = readStored<Seen | null>(seenKey(connection.id), null);
+    this.lastSeen = this.seen?.at ?? null;
     void this.connect();
+  }
+
+  private seen: Seen | null;
+  /** The agents there, or what was last known about them. */
+  get agents(): Reported[] {
+    return this.machine?.agents ?? this.seen?.agents ?? [];
+  }
+  private remember() {
+    if (!this.machine?.agents.length) return;
+    this.seen = {
+      at: Date.now(),
+      agents: this.machine.agents.map(
+        ({ kind, installed, signedIn, problem, plan }) => ({
+          kind,
+          installed,
+          signedIn,
+          problem,
+          plan,
+        })
+      ),
+    };
+    localStorage.setItem(
+      seenKey(this.connection.id),
+      JSON.stringify(this.seen)
+    );
+  }
+  /** The machine was removed from the app. */
+  forget() {
+    localStorage.removeItem(seenKey(this.connection.id));
   }
 
   /** The service on this computer, and not one reached over the network. */
@@ -308,6 +350,7 @@ export class Client {
       }
       case 'machine':
         this.machine = event.machine;
+        this.remember();
         return this.changed.bump();
       case 'thread':
         this.seq = Math.max(this.seq, event.seq);

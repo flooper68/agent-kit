@@ -47,14 +47,15 @@ it('runs a turn and stores what the agent said', async () => {
 });
 
 it('queues messages for a working thread and runs them in order', async () => {
-  const t = await start('wait 60\none');
+  // Long enough for the next messages to come in, also on a busy computer.
+  const t = await start('wait 500\none');
   expect((await say(t.id, 'two')).delivery).toBe('queued');
   expect((await say(t.id, 'three')).delivery).toBe('queued');
   expect((await thread(t.id)).queued).toBe(2);
   await until(t.id, 'idle');
   const list = await items(t.id);
   expect(lines(list)).toEqual([
-    'user:wait 60\none',
+    'user:wait 500\none',
     'text:one',
     'user:two',
     'text:two',

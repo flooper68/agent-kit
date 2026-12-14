@@ -55,11 +55,12 @@ describe('scheduled messages', () => {
     const { id } = await idle();
     const { schedules } = await schedule(id, {
       text: 'say later',
-      when: once(60),
+      when: once(500),
     });
     expect(schedules).toHaveLength(1);
     expect(await came(id)).toEqual([]);
-    await settle(200);
+    await expect.poll(() => came(id), { timeout: 4000 }).toEqual(['say later']);
+    await settle(100);
     expect(await came(id)).toEqual(['say later']);
     expect((await thread(id)).schedules).toEqual([]);
   });
