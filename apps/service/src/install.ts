@@ -12,7 +12,7 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Machine, Thread, ThreadList } from '@agent-kit/protocol';
+import type { Machine, Running, ThreadList } from '@agent-kit/protocol';
 import { message, UserError } from './common.ts';
 import { control } from './control.ts';
 import { daemon } from './daemon.ts';
@@ -86,7 +86,19 @@ const ownNode = async () => {
 };
 
 /** Something runs, or may run, that an update or a restart would end. */
-export class Busy extends Error {}
+export class Busy extends Error {
+  /** Empty when that is not known. */
+  threads: Running[];
+  constructor(message: string, threads: Running[] = []) {
+    super(message);
+    this.threads = threads;
+  }
+}
+const WHY = {
+  works: 'works',
+  waits: 'waits for you in its turn',
+  background: 'runs something in the background',
+};
 
 /** An update or a restart ends what runs, so it waits for a person to say so. */
 export const checkIdle = async () => {
@@ -103,21 +115,28 @@ export const checkIdle = async () => {
       `It is not known what works here: ${message(error)} Try again, or use --force in a terminal.`
     );
   });
-  const busy = threads.filter((t) => t.startedAt !== null || t.background);
+  const busy = threads
+    .filter((t) => t.startedAt !== null || t.background)
+    .map(
+      ({ title, startedAt, status }): Running => ({
+        title,
+        why:
+          startedAt === null
+            ? 'background'
+            : status === 'needs_you'
+              ? 'waits'
+              : 'works',
+      })
+    );
   if (!busy.length) return;
   const one = busy.length === 1;
-  const why = (t: Thread) =>
-    t.startedAt === null
-      ? 'runs something in the background'
-      : t.status === 'needs_you'
-        ? 'waits for you in its turn'
-        : 'works';
   throw new Busy(
     [
       `${one ? 'A thread is' : `${busy.length} threads are`} working here:`,
-      ...busy.map((t) => `  “${t.title}” ${why(t)}`),
+      ...busy.map((t) => `  “${t.title}” ${WHY[t.why]}`),
       `Wait for ${one ? 'it' : 'them'}, or use --force in a terminal to interrupt.`,
-    ].join('\n')
+    ].join('\n'),
+    busy
   );
 };
 

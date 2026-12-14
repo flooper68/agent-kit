@@ -11,6 +11,7 @@ import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
 import { Search } from './Search.tsx';
 import { Settings, type Start } from './Settings.tsx';
+import { forgetFailure } from './Service.tsx';
 import { Setup } from './Setup.tsx';
 import { Sidebar, WIDTH } from './Sidebar.tsx';
 import { Header, ThreadView } from './ThreadView.tsx';
@@ -155,6 +156,9 @@ export function App() {
   const world = { all, open, openLimits, openOverview, openSignIn };
   useReading(current);
   useOutside(all, selected);
+
+  const runsHere = clients.some((c) => c.local && c.state === 'online');
+  useEffect(() => void (runsHere && forgetFailure()), [runsHere]);
 
   // Below 800 px there is room for one of the two.
   const narrow = useRef(window.innerWidth < 800);

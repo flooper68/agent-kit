@@ -4,7 +4,8 @@ import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app } from 'electron';
-import type { Connection } from '../shared.ts';
+import type { Running } from '@agent-kit/protocol';
+import type { Connection, Installed } from '../shared.ts';
 
 const home = process.env.AGENT_KIT_HOME || join(homedir(), '.agent-kit');
 const port = Number(process.env.AGENT_KIT_PORT) || 4780;
@@ -45,24 +46,35 @@ export const localConnection = async (): Promise<Connection | null> =>
       }
     : null;
 
+/** Which threads stood in the way, as the installer says it in a line of its own. */
+const busyIn = (output: string) => {
+  const line = output.split('\n').findLast((l) => l.startsWith('{"busy":'));
+  return line && (JSON.parse(line) as { busy: Running[] }).busy;
+};
+
 /**
  * Runs the installer that comes with the app, with the person's own Node. It
  * refuses while something runs and says what.
  */
 export const installService = () =>
-  new Promise<{ ok: boolean; output: string }>((resolve) => {
+  new Promise<Installed>((resolve) => {
     const program = app.isPackaged
       ? join(process.resourcesPath, 'agent-kit.js')
       : join(app.getAppPath(), '../service/dist/agent-kit.js');
     // A login shell, because an app started from the Dock does not get the PATH.
     execFile(
       process.env.SHELL || '/bin/sh',
-      ['-lic', 'exec node "$0" service install', program],
+      ['-lic', 'exec node "$0" service install --json', program],
       { timeout: 60_000 },
       (error, stdout, stderr) =>
-        resolve({
-          ok: !error,
-          output: `${stdout}${stderr}`.trim() || String(error ?? ''),
-        })
+        resolve(
+          error
+            ? {
+                ok: false,
+                output: `${stdout}${stderr}`.trim() || String(error),
+                busy: busyIn(stdout) || undefined,
+              }
+            : { ok: true }
+        )
     );
   });

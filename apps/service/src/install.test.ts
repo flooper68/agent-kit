@@ -44,6 +44,17 @@ it('counts background work and open questions as work', async () => {
   expect(refused).toContain('2 threads are working here:');
   expect(refused).toContain('“Test run” runs something in the background');
   expect(refused).toContain('“Parser” waits for you in its turn');
+
+  // The app reads the same from the last line.
+  const { text } = await run('service', 'restart', '--json');
+  const busy = [
+    { title: 'Test run', why: 'background' },
+    { title: 'Parser', why: 'waits' },
+  ];
+  const line = text.split('\n').find((l) => l.startsWith('{"busy"'))!;
+  const said = JSON.parse(line) as { busy: typeof busy };
+  expect(said.busy).toHaveLength(2);
+  expect(said.busy).toEqual(expect.arrayContaining(busy));
 });
 
 it('finds nothing to end in idle threads', async () => {
