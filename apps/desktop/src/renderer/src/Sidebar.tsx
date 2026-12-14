@@ -5,9 +5,11 @@ import {
   ChevronRight,
   CircleAlert,
   CircleHelp,
+  Clock,
   PanelLeft,
   Pin,
   Plus,
+  Search,
   Settings,
   SquarePen,
 } from 'lucide-react';
@@ -16,7 +18,14 @@ import type { Client } from './client.ts';
 import { useNow, useStored } from './hooks.ts';
 import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { IconButton, Spin } from './ui.tsx';
-import { agentName, ago, brief, count, threadFolder } from './words.ts';
+import {
+  agentName,
+  ago,
+  brief,
+  count,
+  dayAndTime,
+  threadFolder,
+} from './words.ts';
 import {
   descendants,
   toTree,
@@ -197,6 +206,16 @@ function Row({
           </span>
         )}
         {line && folding}
+        {thread.schedules[0] && !thread.archived && (
+          <span
+            role="img"
+            aria-label="Scheduled"
+            title={`Next message ${dayAndTime(thread.schedules[0].next)}`}
+            className="relative z-[1] shrink-0 text-muted-foreground"
+          >
+            <Clock size={12} strokeWidth={2} />
+          </span>
+        )}
         <span
           className={cn(
             'contents group-focus-within:hidden group-hover:hidden',
@@ -298,7 +317,7 @@ export function Sidebar({
   width: number;
   onResize: (width: number) => void;
   onHide: () => void;
-  onPane: (pane: 'new' | 'needs' | 'settings') => void;
+  onPane: (pane: 'new' | 'search' | 'needs' | 'settings') => void;
 }) {
   const { all, open } = useWorld();
   const [folds, setFolds] = useStored<Record<string, boolean>>('folds', {});
@@ -406,6 +425,19 @@ export function Sidebar({
           New thread
           <kbd className="ml-auto font-sans text-xs font-normal text-muted-foreground">
             ⌘N
+          </kbd>
+        </button>
+        <button
+          type="button"
+          aria-label="Search"
+          aria-current={pane === 'search' ? 'page' : undefined}
+          className="nav"
+          onClick={() => onPane('search')}
+        >
+          <Search size={16} strokeWidth={1.75} />
+          Search
+          <kbd className="ml-auto font-sans text-xs text-muted-foreground">
+            ⌘K
           </kbd>
         </button>
       </div>

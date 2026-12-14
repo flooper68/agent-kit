@@ -285,3 +285,88 @@ test('follows new output until you scroll up', async () => {
   await page.getByRole('button', { name: 'Latest' }).click();
   await expect.poll(distance).toBeLessThan(5);
 });
+
+test('schedules a message and takes it back', async () => {
+  await start('hello');
+  await page
+    .getByRole('button', { name: /^Actions for hello/ })
+    .last()
+    .click();
+  await page.getByRole('menuitem', { name: 'Schedule a message…' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('New message').fill('say good morning');
+  await dialog.getByLabel('How often').click();
+  await page.getByRole('menuitem', { name: 'On days' }).click();
+  await dialog.getByLabel('Time').fill('08:30');
+  await dialog.getByRole('button', { name: 'Friday' }).click();
+  await dialog.getByRole('button', { name: 'Schedule', exact: true }).click();
+  const list = dialog.getByRole('list', { name: 'Scheduled' });
+  await expect(list).toContainText('say good morning');
+  await expect(list).toContainText('Mon, Tue, Wed and Thu at 08:30');
+  await dialog
+    .getByRole('button', { name: 'Close', exact: true })
+    .first()
+    .click();
+  await expect(row('hello').getByLabel('Scheduled')).toBeVisible();
+
+  await page.getByTitle('Scheduled messages').click();
+  await dialog.getByRole('button', { name: /^Remove/ }).click();
+  await expect(list).toBeHidden();
+});
+
+test('shows a scheduled message and one from outside as such', async () => {
+  await start('hello');
+  const [{ id }] = (await threads()) as [Thread];
+  await h.call('POST', `threads/${id}/schedules`, {
+    text: 'say scheduled',
+    when: { kind: 'once', at: Date.now() },
+  });
+  await h.call('POST', 'outside', {
+    client: 'Claude Code',
+    request: {
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'thread_send',
+        arguments: { thread: id, message: 'say outside' },
+      },
+    },
+  });
+  await expect(log()).toContainText('outside Agent Kit');
+  // The service looks every 15 seconds.
+  await expect(log()).toContainText('Scheduled message', { timeout: 20_000 });
+});
+
+test('continues after a limit, when asked or by itself', async () => {
+  await start('limit');
+  await page.getByRole('button', { name: 'Continue then' }).click();
+  await expect(page.getByText(/This thread continues/)).toBeVisible();
+  await page.getByRole('button', { name: 'Do not continue' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Continue then' })
+  ).toBeVisible();
+
+  await list().getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByText('40% used')).toBeVisible();
+  const setting = page.getByRole('switch', { name: /Continue when a limit/ });
+  await setting.click();
+  await expect(setting).toBeChecked();
+  await start('limit 7200000');
+  await expect(page.getByText(/This thread continues/)).toBeVisible();
+});
+
+test('finds a message and opens the thread there', async () => {
+  await start(`say Žluťoučký kůň\n${'say and more\n'.repeat(60)}`);
+  await expect(log().getByText(/^Worked for/)).toBeVisible();
+  await start('another thread');
+  await list().getByRole('button', { name: 'Search' }).click();
+  await page.getByLabel('Search', { exact: true }).last().fill('zlutoucky');
+  const found = page.getByRole('main').getByRole('button');
+  await expect(found).toHaveCount(1);
+  await expect(found.locator('mark').first()).toHaveText('Žluťoučký');
+  // One in the title, which the app knows, and one in the message.
+  await expect(found.locator('mark')).toHaveCount(2);
+  await found.click();
+  await expect(log().locator('.found')).toBeInViewport();
+  await page.getByRole('button', { name: 'Latest' }).click();
+});

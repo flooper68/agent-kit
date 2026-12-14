@@ -7,9 +7,12 @@ import { ArrowDown } from 'lucide-react';
  */
 export function Log({
   follow,
+  goTo,
   children,
 }: {
   follow: number;
+  /** The row to show instead of the end, once it is there. */
+  goTo?: string;
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -32,6 +35,15 @@ export function Log({
     observer.observe(content.current!);
     return () => observer.disconnect();
   }, [follow]);
+
+  useEffect(() => {
+    const row =
+      goTo &&
+      content.current!.querySelector(`[data-key="${CSS.escape(goTo)}"]`);
+    if (!row) return;
+    following.current = false;
+    row.scrollIntoView({ block: 'center' });
+  }, [goTo]);
 
   // Growing content also moves away from the end; only a move up is the person's.
   const last = useRef(0);

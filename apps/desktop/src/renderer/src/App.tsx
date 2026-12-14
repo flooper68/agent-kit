@@ -5,6 +5,7 @@ import { useStored } from './hooks.ts';
 import { AddMachine } from './Machines.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
 import { NewThread } from './NewThread.tsx';
+import { Search } from './Search.tsx';
 import { Settings } from './Settings.tsx';
 import { Setup } from './Setup.tsx';
 import { Sidebar, WIDTH } from './Sidebar.tsx';
@@ -19,7 +20,7 @@ import {
   type Entry,
 } from './world.ts';
 
-type Pane = 'new' | 'needs' | 'settings';
+type Pane = 'new' | 'search' | 'needs' | 'settings';
 
 /** Reading a thread means having it open in the window in front. */
 function useReading(current: Entry | undefined) {
@@ -89,6 +90,9 @@ export function App() {
     window.innerWidth < 800
   );
   const [composing, setComposing] = useState(0);
+  const [query, setQuery] = useState('');
+  /** The message to show, when a search led to it. */
+  const [goTo, setGoTo] = useState<string | undefined>();
   const [adding, setAdding] = useState(false);
 
   const all = clients.flatMap((client) =>
@@ -101,7 +105,13 @@ export function App() {
     )
   );
   const current = all.find(({ key }) => key === selected);
-  const open = useCallback((key: string) => setSelected(key), [setSelected]);
+  const open = useCallback(
+    (key: string, itemId?: string) => {
+      setSelected(key);
+      setGoTo(itemId);
+    },
+    [setSelected]
+  );
   const show = useCallback(
     (next: Pane) => {
       setSelected(null);
@@ -142,6 +152,7 @@ export function App() {
   };
   const commands: Record<MenuCommand, () => void> = {
     'new-thread': () => show('new'),
+    search: () => show('search'),
     settings: () => show('settings'),
     'toggle-sidebar': () => setHidden(!hidden),
     'next-thread': () => step(1),
@@ -159,7 +170,7 @@ export function App() {
     () => window.desktop.onCommand((name) => latestCommands.current[name]()),
     []
   );
-  useEffect(() => window.desktop.onOpenThread(open), [open]);
+  useEffect(() => window.desktop.onOpenThread((key) => open(key)), [open]);
 
   // A machine that never answered has nothing to show but the way to set it up.
   const first = clients[0];
@@ -214,6 +225,7 @@ export function App() {
               key={current.key}
               entry={current}
               before={before}
+              goTo={goTo}
               moreThanOne={clients.length > 1}
             />
           ) : (
@@ -225,6 +237,8 @@ export function App() {
                   onAdd={() => setAdding(true)}
                   onChanged={refresh}
                 />
+              ) : pane === 'search' ? (
+                <Search clients={clients} query={query} onQuery={setQuery} />
               ) : pane === 'needs' ? (
                 <NeedsYou />
               ) : (
