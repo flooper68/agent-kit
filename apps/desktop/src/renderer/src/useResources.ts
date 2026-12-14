@@ -1,11 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Resources } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
+import { withAnswer, type Known } from './resources.ts';
 import { tooOld } from './standing.ts';
 
 // Asks every machine what runs there, as long as somebody can see the answer.
 
 const EVERY_MS = 5000;
+/** The processor needs two measurements, so the second one comes sooner. */
+const FIRST_MS = 2000;
 
 const useVisible = () =>
   useSyncExternalStore(
@@ -16,12 +19,9 @@ const useVisible = () =>
     () => !document.hidden
   );
 
-/**
- * The last answers by machine. `old`: its service does not know the question.
- * Asks at once when `work` changes.
- */
+/** What each machine said last. Asks at once when `work` changes. */
 export function useResources(clients: Client[], work: string) {
-  const [known, setKnown] = useState<Record<string, Resources | 'old'>>({});
+  const [all, setAll] = useState<Record<string, Known>>({});
   const visible = useVisible();
   const online = clients.filter((c) => c.state === 'online' && !tooOld(c));
   const names = online.map((c) => c.connection.id).join();
@@ -30,18 +30,26 @@ export function useResources(clients: Client[], work: string) {
     let open = true;
     const timers = new Map<Client, ReturnType<typeof setTimeout>>();
     const ask = async (client: Client) => {
+      const { id } = client.connection;
       const began = Date.now();
-      const keep = (answer: Resources | 'old') =>
-        open && setKnown((k) => ({ ...k, [client.connection.id]: answer }));
+      const keep = (change: (known: Known | undefined) => Known) =>
+        open && setAll((all) => ({ ...all, [id]: change(all[id]) }));
+      let every = EVERY_MS;
       try {
-        keep(
-          await client.call<Resources>('GET', 'resources', undefined, 10_000)
+        const report = await client.call<Resources>(
+          'GET',
+          'resources',
+          undefined,
+          10_000
         );
+        keep((known) => withAnswer(known, report, Date.now()));
+        if (report.processor === undefined) every = FIRST_MS;
       } catch (error) {
         // A newer service connects again, and is then asked again.
-        if ((error as { status?: number }).status === 404) return keep('old');
+        if ((error as { status?: number }).status === 404)
+          return keep(() => ({ old: true, since: began, points: [] }));
       }
-      const wait = Math.max(0, began + EVERY_MS - Date.now());
+      const wait = Math.max(0, began + every - Date.now());
       if (open)
         timers.set(
           client,
@@ -55,5 +63,5 @@ export function useResources(clients: Client[], work: string) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- again for one that comes back
   }, [visible, names, work]);
-  return known;
+  return all;
 }

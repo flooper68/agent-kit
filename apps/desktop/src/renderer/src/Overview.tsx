@@ -4,6 +4,8 @@ import { X } from 'lucide-react';
 import type { Client } from './client.ts';
 import { useNow } from './hooks.ts';
 import { MachineCard } from './MachineCard.tsx';
+import { waits } from './Meters.tsx';
+import { mostRoom } from './resources.ts';
 import { tooOld } from './standing.ts';
 import { IconButton } from './ui.tsx';
 import { useResources } from './useResources.ts';
@@ -58,6 +60,14 @@ export function Overview({
       .sort()
       .join()
   );
+  const asked = clients.filter(
+    (c) => c.state === 'online' && !tooOld(c) && !known[c.connection.id]?.old
+  );
+  const measuring = asked.some((c) => waits(known[c.connection.id], now));
+  const room = mostRoom(
+    asked.map(({ connection: { id } }) => ({ id, known: known[id] })),
+    now
+  );
   const needs = work.filter((e) => e.thread.status === 'needs_you').length;
   const machines = new Set(work.map((e) => e.client)).size;
   return (
@@ -75,6 +85,11 @@ export function Overview({
           <Dialog.Title className="flex-1 text-[15px] font-semibold leading-5">
             Overview
           </Dialog.Title>
+          {asked.length > 0 && (
+            <span className="mr-1 text-xs text-muted-foreground">
+              {measuring ? 'Measuring' : 'New numbers every 5 seconds'}
+            </span>
+          )}
           <IconButton icon={X} label="Close" onClick={onClose} />
         </header>
         <div className="usage-body">
@@ -98,20 +113,31 @@ export function Overview({
               </>
             )}
             .
+            {room && (
+              <>
+                {' '}
+                Most room:{' '}
+                <b className="font-semibold">
+                  {clients.find((c) => c.connection.id === room)!.name}
+                </b>
+                .
+              </>
+            )}
           </p>
           <div
             className="ov-cards"
             data-one={clients.length === 1 || undefined}
           >
             {inOrder(clients).map((client) => {
-              const answer = known[client.connection.id];
+              const { id } = client.connection;
               return (
                 <MachineCard
-                  key={client.connection.id}
+                  key={id}
                   client={client}
                   entries={all.filter((e) => e.client === client)}
-                  resources={answer === 'old' ? undefined : answer}
-                  old={answer === 'old' || tooOld(client)}
+                  known={known[id]}
+                  old={known[id]?.old || tooOld(client)}
+                  room={id === room}
                   now={now}
                   onOpen={leave(open)}
                   onNew={leave(() => onNew(client))}

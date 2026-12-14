@@ -155,3 +155,48 @@ test('says what it cannot know', async () => {
     .click();
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
 });
+
+const GB = 1024 ** 3;
+
+test('shows the numbers of each machine, and who has most room', async () => {
+  mac.measured({
+    processor: 34,
+    memory: { used: 17.8 * GB, total: 36 * GB },
+    disk: { free: 212e9, total: 994e9 },
+    battery: { percent: 64, charging: false },
+  });
+  linux.measured({
+    processor: 0.4,
+    memory: { used: 3.1 * GB, total: 64 * GB },
+    inWindows: true,
+  });
+  await start(mac, 'Fix the parser', 'wait 60000');
+  await open();
+  await expect(card('studio-mac')).toContainText('This Mac · Battery 64%');
+  await expect(card('studio-mac')).toContainText(
+    /Processor34%.*Memory17.8 of 36 GB.*Disk212 GB free/
+  );
+  // There is nothing to choose from.
+  await expect(overview()).not.toContainText('Most room');
+  await page.keyboard.press('Escape');
+  await connect();
+  await open();
+  await expect(overview()).toContainText('Most room: linux-box.');
+  await expect(card('linux-box')).toContainText('Linux in Windows');
+  await expect(card('linux-box')).toContainText(
+    /Processor<1%.*Memory3.1 of 64 GB.*DiskNot known/
+  );
+  await expect(card('linux-box')).toContainText('Numbers of the Linux part');
+  await expect(overview()).toContainText('New numbers every 5 seconds');
+});
+
+test('says how old its numbers are when no new ones come', async () => {
+  mac.measured({ processor: 34 });
+  await open();
+  await expect(card('studio-mac')).toContainText('34%');
+  await page.route('**/api/v1/resources', (route) => route.abort());
+  await expect(card('studio-mac')).toContainText(
+    /Numbers from 1\d seconds ago/,
+    { timeout: 20_000 }
+  );
+});
