@@ -1,4 +1,5 @@
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useToast } from '@agent-kit/ui';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Signal } from './client.ts';
 
 /** Draws the component again whenever the signal changes. */
@@ -26,4 +27,37 @@ export function useStored<T>(key: string, initial: T) {
     [key]
   );
   return [value, store] as const;
+}
+
+/** The time, again and again while `running`. */
+export function useNow(running: boolean, every = 1000) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    setNow(Date.now());
+    if (!running) return;
+    const timer = setInterval(() => setNow(Date.now()), every);
+    return () => clearInterval(timer);
+  }, [running, every]);
+  return now;
+}
+
+/** Runs something and shows why it did not work. */
+export function useAttempt() {
+  const { addToast } = useToast();
+  return useCallback(
+    async (action: Promise<unknown>) => {
+      try {
+        await action;
+        return true;
+      } catch (error) {
+        addToast({
+          message: (error as Error).message,
+          variant: 'error',
+          duration: 8000,
+        });
+        return false;
+      }
+    },
+    [addToast]
+  );
 }

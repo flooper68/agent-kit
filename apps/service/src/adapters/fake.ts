@@ -95,6 +95,7 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
                 title: 'Run a command',
                 tool: 'Bash',
                 input,
+                callId,
               });
               if (!live()) return;
               if (reply.kind === 'approval' && !reply.approved)
@@ -207,7 +208,10 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
             });
           case '/clear':
             emit({ type: 'session', sessionId: id('fake') });
-            return emit({ type: 'notice', text: 'Conversation cleared' });
+            return emit({
+              type: 'notice',
+              text: 'Conversation cleared. The agent starts without the messages above.',
+            });
           default:
             return say(line, live);
         }

@@ -1,0 +1,278 @@
+import {
+  forwardRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+} from 'react';
+import { cn, Dialog as Base, DropdownMenu } from '@agent-kit/ui';
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  LoaderCircle,
+  type LucideIcon,
+} from 'lucide-react';
+
+// The small parts every screen is made of.
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
+
+export const Spin = ({ size = 14 }: { size?: number }) => (
+  <LoaderCircle
+    size={size}
+    strokeWidth={2}
+    aria-hidden
+    className="animate-spin motion-reduce:animate-none"
+  />
+);
+
+/** Plain words of the service, where a command stands between backticks. */
+export const WithCode = ({ text }: { text: string }) => (
+  <>
+    {text
+      .split('`')
+      .map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}
+  </>
+);
+
+export const IconButton = forwardRef<
+  HTMLButtonElement,
+  ButtonProps & { icon: LucideIcon; label: string; size?: number }
+>(({ icon: Icon, label, size = 16, className, ...props }, ref) => (
+  <button
+    ref={ref}
+    type="button"
+    aria-label={label}
+    title={label}
+    className={cn('icon-button', className)}
+    {...props}
+  >
+    <Icon size={size} strokeWidth={1.75} />
+  </button>
+));
+IconButton.displayName = 'IconButton';
+
+export const Button = forwardRef<
+  HTMLButtonElement,
+  ButtonProps & { kind?: 'second' | 'quiet' | 'danger'; small?: boolean }
+>(({ kind, small, className, ...props }, ref) => (
+  <button
+    ref={ref}
+    type="button"
+    data-kind={kind}
+    data-small={small || undefined}
+    className={cn('button', className)}
+    {...props}
+  />
+));
+Button.displayName = 'Button';
+
+/** Opens a menu. Shows the choice that is made now. */
+export const Pick = forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ children, className, ...props }, ref) => (
+    <button
+      ref={ref}
+      type="button"
+      className={cn('pick', className)}
+      {...props}
+    >
+      {children}
+      <ChevronDown size={12} strokeWidth={1.75} />
+    </button>
+  )
+);
+Pick.displayName = 'Pick';
+
+export function CopyButton({
+  text,
+  label,
+  className,
+}: {
+  text: string;
+  label: string;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <IconButton
+      icon={copied ? Check : Copy}
+      label={copied ? 'Copied' : label}
+      size={14}
+      className={cn('h-[22px] w-[22px] rounded-md', className)}
+      onClick={() =>
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        })
+      }
+    />
+  );
+}
+
+/** One line of a menu, with a second line that explains it. */
+export function MenuItem({
+  icon: Icon,
+  children,
+  about,
+  note,
+  chosen,
+  danger,
+  disabled,
+  onSelect,
+}: {
+  icon?: LucideIcon;
+  children: ReactNode;
+  about?: ReactNode;
+  note?: ReactNode;
+  /** Set on lines of which one is chosen. */
+  chosen?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <DropdownMenu.Item
+      disabled={disabled}
+      onSelect={onSelect}
+      className={cn(
+        'data-[disabled]:opacity-100',
+        about ? 'items-start' : 'items-center'
+      )}
+    >
+      {Icon && (
+        <Icon
+          size={15}
+          strokeWidth={1.75}
+          className={cn('text-muted-foreground', about && 'mt-px')}
+        />
+      )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span
+          className={cn(
+            'truncate',
+            danger && 'text-destructive-text',
+            disabled && 'text-muted-foreground'
+          )}
+        >
+          {children}
+        </span>
+        {about && (
+          <span className="text-xs text-muted-foreground">{about}</span>
+        )}
+      </span>
+      {note && (
+        <span className="max-w-[60%] shrink-0 truncate text-xs text-muted-foreground">
+          {note}
+        </span>
+      )}
+      {chosen && <Check size={15} strokeWidth={1.75} aria-label="Chosen" />}
+    </DropdownMenu.Item>
+  );
+}
+
+/** A dialog with its title, one sentence about it, and its buttons. */
+export function Dialog({
+  title,
+  about,
+  wide,
+  onClose,
+  onSubmit,
+  children,
+  buttons,
+}: {
+  title: string;
+  about?: ReactNode;
+  wide?: boolean;
+  onClose: () => void;
+  onSubmit?: () => void;
+  children?: ReactNode;
+  buttons: ReactNode;
+}) {
+  return (
+    <Base open onOpenChange={(open) => !open && onClose()}>
+      <Base.Content size="sm" className={wide ? 'w-[480px]' : undefined}>
+        <form
+          className="contents"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSubmit?.();
+          }}
+        >
+          <Base.Header>
+            <Base.Title>{title}</Base.Title>
+            {about && <Base.Description>{about}</Base.Description>}
+          </Base.Header>
+          {children}
+          <Base.Footer>{buttons}</Base.Footer>
+        </form>
+      </Base.Content>
+    </Base>
+  );
+}
+
+export function Field({
+  label,
+  help,
+  problem,
+  children,
+}: {
+  label: string;
+  help?: string;
+  problem?: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="font-medium">{label}</span>
+      {children}
+      {(problem || help) && (
+        <span
+          role={problem ? 'alert' : undefined}
+          className={cn(
+            'text-xs',
+            problem ? 'text-destructive-text' : 'text-muted-foreground'
+          )}
+        >
+          {problem || help}
+        </span>
+      )}
+    </label>
+  );
+}
+export const Input = forwardRef<
+  HTMLInputElement,
+  InputHTMLAttributes<HTMLInputElement>
+>(({ className, ...props }, ref) => (
+  <input ref={ref} className={cn('field', className)} {...props} />
+));
+Input.displayName = 'Input';
+export const TextArea = (
+  props: TextareaHTMLAttributes<HTMLTextAreaElement>
+) => <textarea className="field" {...props} />;
+
+const TONES = {
+  warning: 'text-warning-text',
+  problem: 'text-destructive-text',
+  quiet: 'text-muted-foreground',
+};
+
+/** One line above the composer: what is in the way, and the way out. */
+export const Banner = ({
+  icon: Icon,
+  tone,
+  children,
+  action,
+}: {
+  icon: LucideIcon;
+  tone: keyof typeof TONES;
+  children: ReactNode;
+  action?: ReactNode;
+}) => (
+  <div className="banner" role={tone === 'problem' ? 'alert' : 'status'}>
+    <Icon size={16} strokeWidth={1.75} className={TONES[tone]} />
+    <span className="min-w-0 flex-1 py-1">{children}</span>
+    {action}
+  </div>
+);

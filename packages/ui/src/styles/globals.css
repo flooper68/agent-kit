@@ -150,36 +150,44 @@
 
     /* Light theme */
     --background: 0 0% 100%;
-    --foreground: 0 0% 3.9%;
+    --foreground: 0 0% 9%;
     --card: 0 0% 100%;
-    --card-foreground: 0 0% 3.9%;
+    --card-foreground: 0 0% 9%;
     --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 3.9%;
+    --popover-foreground: 0 0% 9%;
     --primary: 0 0% 9%;
     --primary-foreground: 0 0% 98%;
-    --secondary: 0 0% 96.1%;
+    --secondary: 0 0% 95.5%;
     --secondary-foreground: 0 0% 9%;
-    --muted: 0 0% 96.1%;
-    --muted-foreground: 0 0% 45.1%;
-    --accent: 0 0% 96.1%;
+    --muted: 0 0% 95.5%;
+    --muted-foreground: 0 0% 42%;
+    --accent: 0 0% 93.5%;
     --accent-foreground: 0 0% 9%;
-    --destructive: 0 84.2% 60.2%;
+    --destructive: 0 72% 48%;
     --destructive-foreground: 0 0% 98%;
-    --success: 142 76% 36%;
+    --success: 142 72% 29%;
     --success-foreground: 0 0% 100%;
-    --warning: 38 92% 50%;
+    --warning: 32 95% 44%;
     --warning-foreground: 0 0% 9%;
-    --info: 199 89% 48%;
+    --info: 214 84% 50%;
     --info-foreground: 0 0% 100%;
     --border: 0 0% 89.8%;
     --input: 0 0% 89.8%;
-    --ring: 0 0% 3.9%;
+    --ring: 0 0% 45%;
+    /* For words in a state colour. Readable on every surface. */
+    --destructive-text: 0 72% 42%;
+    --warning-text: 28 90% 33%;
+    --info-text: 214 84% 42%;
+    --sidebar: 0 0% 97.3%;
+    --sidebar-border: 0 0% 92%;
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.05), 0 4px 16px rgb(0 0 0 / 0.04);
+    --shadow-pop: 0 0 0 1px rgb(0 0 0 / 0.07), 0 12px 32px rgb(0 0 0 / 0.14);
     --radius: 0.5rem;
 
     /* Code block colors - light theme */
     --code-background: 0 0% 97%;
     --code-foreground: 0 0% 9%;
-    --code-header: 0 0% 94%;
+    --code-header: 0 0% 97%;
     --code-border: 0 0% 89.8%;
     --code-line-number: 0 0% 55%;
     --code-copy-button: 0 0% 45%;
@@ -188,37 +196,45 @@
 
   .dark {
     /* Dark theme */
-    --background: 0 0% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 0 0% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 0 0% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
+    --background: 0 0% 9%;
+    --foreground: 0 0% 93%;
+    --card: 0 0% 13%;
+    --card-foreground: 0 0% 93%;
+    --popover: 0 0% 14.5%;
+    --popover-foreground: 0 0% 93%;
+    --primary: 0 0% 93%;
     --primary-foreground: 0 0% 9%;
-    --secondary: 0 0% 14.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 0 0% 14.9%;
-    --muted-foreground: 0 0% 63.9%;
-    --accent: 0 0% 14.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
+    --secondary: 0 0% 16%;
+    --secondary-foreground: 0 0% 93%;
+    --muted: 0 0% 16%;
+    --muted-foreground: 0 0% 64%;
+    --accent: 0 0% 19%;
+    --accent-foreground: 0 0% 93%;
+    --destructive: 0 62% 45%;
     --destructive-foreground: 0 0% 98%;
-    --success: 142 71% 45%;
+    --success: 142 60% 50%;
     --success-foreground: 0 0% 9%;
-    --warning: 38 92% 50%;
+    --warning: 38 92% 55%;
     --warning-foreground: 0 0% 9%;
-    --info: 199 89% 48%;
+    --info: 212 92% 64%;
     --info-foreground: 0 0% 100%;
-    --border: 0 0% 14.9%;
-    --input: 0 0% 14.9%;
-    --ring: 0 0% 83.1%;
+    --border: 0 0% 20%;
+    --input: 0 0% 20%;
+    --ring: 0 0% 60%;
+    /* For words in a state colour. Readable on every surface. */
+    --destructive-text: 0 84% 72%;
+    --warning-text: 38 90% 64%;
+    --info-text: 212 92% 72%;
+    --sidebar: 0 0% 11.5%;
+    --sidebar-border: 0 0% 16%;
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.1), 0 12px 32px rgb(0 0 0 / 0.5);
 
     /* Code block colors - dark theme */
-    --code-background: 0 0% 7%;
-    --code-foreground: 0 0% 98%;
-    --code-header: 0 0% 11%;
-    --code-border: 0 0% 14.9%;
+    --code-background: 0 0% 12%;
+    --code-foreground: 0 0% 93%;
+    --code-header: 0 0% 12%;
+    --code-border: 0 0% 20%;
     --code-line-number: 0 0% 50%;
     --code-copy-button: 0 0% 63.9%;
     --code-copy-button-hover: 0 0% 98%;

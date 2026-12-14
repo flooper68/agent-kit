@@ -10,6 +10,7 @@ const listen = (channel: string, handle: (value: never) => void) => {
 
 const api: DesktopApi = {
   platform: process.platform,
+  locale: process.argv.find((a) => a.startsWith('--locale='))?.slice(9) || 'en',
   connections: () => ipcRenderer.invoke('connections'),
   installService: () => ipcRenderer.invoke('install-service'),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),

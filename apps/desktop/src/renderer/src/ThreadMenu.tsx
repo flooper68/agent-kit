@@ -1,144 +1,234 @@
-import { useState } from 'react';
-import type { Thread, ThreadChange } from '@agent-kit/protocol';
+import { useRef, useState } from 'react';
+import type { ThreadChange } from '@agent-kit/protocol';
+import { DropdownMenu } from '@agent-kit/ui';
 import {
-  Button,
-  Dialog,
-  DropdownMenu,
-  IconButton,
-  Input,
-  useToast,
-} from '@agent-kit/ui';
-import { MoreHorizontal } from 'lucide-react';
-import type { Client } from './client.ts';
+  Archive,
+  ArchiveRestore,
+  CircleDot,
+  CircleStop,
+  Ellipsis,
+  Eraser,
+  FoldVertical,
+  OctagonX,
+  Pencil,
+  Pin,
+  PinOff,
+  Trash2,
+} from 'lucide-react';
+import { EditAgent } from './AgentDialog.tsx';
+import { useAttempt } from './hooks.ts';
+import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
+import { count } from './words.ts';
+import { findEntry, useWorld, type Entry } from './world.ts';
 
-/** What can be done with a thread. With `conversation`, also compact and clear. */
+/** What can be done with a thread. */
 export function ThreadMenu({
-  client,
-  thread,
-  conversation = false,
+  entry,
+  selected = false,
   className,
+  align = 'end',
+  open,
+  onOpenChange,
+  onRename,
 }: {
-  client: Client;
-  thread: Thread;
-  conversation?: boolean;
+  entry: Entry;
+  /** The thread is open, so it cannot be unread. */
+  selected?: boolean;
   className?: string;
+  align?: 'start' | 'end';
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** The title is changed where it is shown. */
+  onRename: () => void;
 }) {
-  const { addToast } = useToast();
-  const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null);
-  const [title, setTitle] = useState('');
+  const { client, thread } = entry;
+  const { all } = useWorld();
+  const attempt = useAttempt();
+  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
+  const rename = useRef(false);
   const path = `threads/${thread.id}`;
-  const call = async (method: string, to: string, body?: object) => {
-    setDialog(null);
-    try {
-      await client.call(method, to, body);
-    } catch (error) {
-      addToast({ message: (error as Error).message, variant: 'error' });
-    }
-  };
-  const change = (body: ThreadChange) => void call('PATCH', path, body);
-  const say = (text: string) => void call('POST', `${path}/messages`, { text });
+  const call = (method: string, to: string, body?: object) =>
+    void attempt(client.call(method, to, body));
+  const change = (body: ThreadChange) => call('PATCH', path, body);
+  const working = thread.startedAt !== null;
+
+  const below = (id: string): Entry[] =>
+    all
+      .filter(
+        (e) =>
+          e.thread.parent &&
+          findEntry(all, e.thread.parent, e.client)?.key === id
+      )
+      .flatMap((e) => [e, ...below(e.key)]);
+  const children = below(entry.key);
+  const busy = children.filter((e) => e.thread.startedAt !== null).length;
+  const direct = children.filter(
+    (e) => findEntry(all, e.thread.parent!, e.client)?.key === entry.key
+  ).length;
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={open} onOpenChange={onOpenChange}>
         <DropdownMenu.Trigger asChild>
           <IconButton
-            icon={<MoreHorizontal className="h-4 w-4" />}
+            icon={Ellipsis}
             label={`Actions for ${thread.title}`}
-            size="sm"
             className={className}
           />
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="end">
-          <DropdownMenu.Item
-            onSelect={() => {
-              setTitle(thread.title);
-              setDialog('rename');
-            }}
-          >
-            Rename
-          </DropdownMenu.Item>
-          <DropdownMenu.Item
-            onSelect={() => change({ pinned: !thread.pinned })}
-          >
-            {thread.pinned ? 'Unpin' : 'Pin'}
-          </DropdownMenu.Item>
-          <DropdownMenu.Item
+        <DropdownMenu.Content
+          align={align}
+          className="min-w-[208px]"
+          // The title or a dialog takes the focus next, once the menu let go of it.
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (rename.current) onRename();
+            rename.current = false;
+          }}
+        >
+          {thread.name ? (
+            <MenuItem icon={Pencil} onSelect={() => setDialog('edit')}>
+              Edit name and instructions…
+            </MenuItem>
+          ) : (
+            <MenuItem icon={Pencil} onSelect={() => (rename.current = true)}>
+              Rename…
+            </MenuItem>
+          )}
+          {!thread.archived && (
+            <MenuItem
+              icon={thread.pinned ? PinOff : Pin}
+              onSelect={() => change({ pinned: !thread.pinned })}
+            >
+              {thread.pinned ? 'Unpin' : 'Pin'}
+            </MenuItem>
+          )}
+          {!selected && !thread.unread && !thread.archived && (
+            <MenuItem
+              icon={CircleDot}
+              onSelect={() => change({ unread: true })}
+            >
+              Mark as unread
+            </MenuItem>
+          )}
+          <MenuItem
+            icon={thread.archived ? ArchiveRestore : Archive}
             onSelect={() => change({ archived: !thread.archived })}
           >
             {thread.archived ? 'Unarchive' : 'Archive'}
-          </DropdownMenu.Item>
-          {conversation && (
+          </MenuItem>
+          <DropdownMenu.Separator />
+          {(working || busy > 0) && (
             <>
+              <MenuItem
+                icon={CircleStop}
+                note="⌘."
+                disabled={!working}
+                onSelect={() => call('POST', `${path}/stop`)}
+              >
+                Stop
+              </MenuItem>
+              {busy > 0 && (
+                <MenuItem
+                  icon={OctagonX}
+                  note={busy}
+                  onSelect={() =>
+                    call('POST', `${path}/stop`, { children: true })
+                  }
+                >
+                  Stop with all its children
+                </MenuItem>
+              )}
               <DropdownMenu.Separator />
-              <DropdownMenu.Item onSelect={() => say('/compact')}>
-                Compact the conversation
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => say('/clear')}>
-                Clear the conversation
-              </DropdownMenu.Item>
             </>
           )}
+          {(
+            [
+              ['Compact', FoldVertical, '/compact'],
+              ['Clear', Eraser, '/clear'],
+            ] as const
+          ).map(([label, icon, text]) => (
+            <MenuItem
+              key={text}
+              icon={icon}
+              disabled={working || thread.archived}
+              onSelect={() => call('POST', `${path}/messages`, { text })}
+            >
+              {label}
+            </MenuItem>
+          ))}
           <DropdownMenu.Separator />
-          <DropdownMenu.Item
-            variant="destructive"
-            onSelect={() => setDialog('delete')}
-          >
-            Delete
-          </DropdownMenu.Item>
+          <MenuItem icon={Trash2} danger onSelect={() => setDialog('delete')}>
+            Delete…
+          </MenuItem>
         </DropdownMenu.Content>
       </DropdownMenu>
-      <Dialog
-        open={dialog !== null}
-        onOpenChange={(open) => !open && setDialog(null)}
-      >
-        <Dialog.Content size="sm">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (dialog === 'delete') void call('DELETE', path);
-              else if (title.trim()) change({ title });
-            }}
-          >
-            <Dialog.Header>
-              <Dialog.Title>
-                {dialog === 'delete' ? 'Delete this thread?' : 'Rename'}
-              </Dialog.Title>
-              {dialog === 'delete' && (
-                <Dialog.Description>
-                  “{thread.title}” and its messages are deleted. Files in its
-                  folder stay.
-                </Dialog.Description>
-              )}
-            </Dialog.Header>
-            {dialog === 'rename' && (
-              <div className="py-4">
-                <Input
-                  autoFocus
-                  aria-label="Title"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-              </div>
-            )}
-            <Dialog.Footer>
-              <Button
-                variant="ghost"
-                onClick={() => setDialog(null)}
-                type="button"
-              >
+      {dialog === 'edit' && (
+        <EditAgent entry={entry} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'delete' && (
+        <Dialog
+          title={`Delete this ${thread.name ? 'agent' : 'thread'}?`}
+          onClose={() => setDialog(null)}
+          buttons={
+            <>
+              <Button kind="second" autoFocus onClick={() => setDialog(null)}>
                 Cancel
               </Button>
               <Button
-                type="submit"
-                variant={dialog === 'delete' ? 'destructive' : 'primary'}
+                kind="danger"
+                onClick={() => {
+                  setDialog(null);
+                  call('DELETE', path);
+                }}
               >
-                {dialog === 'delete' ? 'Delete' : 'Save'}
+                Delete
               </Button>
-            </Dialog.Footer>
-          </form>
-        </Dialog.Content>
-      </Dialog>
+            </>
+          }
+        >
+          <p>
+            “{thread.title}” and its messages are deleted. Files in its folder
+            stay.
+            {direct > 0 &&
+              ` Its ${count(direct, 'child thread')} ${direct === 1 ? 'stays and moves' : 'stay and move'} to the top level.`}
+          </p>
+        </Dialog>
+      )}
     </>
+  );
+}
+
+/** The title as a field, until ↩ saves it or Esc leaves it. */
+export function TitleField({
+  entry: { client, thread },
+  className,
+  onDone,
+}: {
+  entry: Entry;
+  className?: string;
+  onDone: () => void;
+}) {
+  const attempt = useAttempt();
+  const [title, setTitle] = useState(thread.title);
+  const save = () => {
+    onDone();
+    if (title.trim() && title !== thread.title)
+      void attempt(client.call('PATCH', `threads/${thread.id}`, { title }));
+  };
+  return (
+    <input
+      autoFocus
+      aria-label="Title"
+      value={title}
+      className={`field h-5 rounded-[5px] px-1.5 ${className ?? ''}`}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setTitle(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') save();
+        if (e.key === 'Escape') onDone();
+      }}
+    />
   );
 }

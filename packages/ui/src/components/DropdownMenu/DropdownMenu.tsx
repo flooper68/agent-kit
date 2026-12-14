@@ -40,7 +40,7 @@ const DropdownMenuContent = forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        'z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md',
+        'z-50 min-w-[8rem] overflow-hidden rounded-xl bg-popover p-[5px] text-[13px] leading-[18px] text-popover-foreground shadow-pop',
         'data-[state=open]:animate-fade-in-fast data-[state=closed]:animate-fade-out-fast',
         className
       )}
@@ -82,10 +82,11 @@ const DropdownMenuItem = forwardRef<
     <DropdownMenuPrimitive.Item
       ref={ref}
       className={cn(
-        'relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none',
+        'relative flex cursor-pointer select-none items-center gap-2 min-h-[30px] rounded-[7px] px-2 py-[5px] outline-none',
         'transition-colors focus:bg-accent focus:text-accent-foreground',
         'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
-        variant === 'destructive' && 'text-destructive focus:text-destructive',
+        variant === 'destructive' &&
+          'text-destructive-text focus:text-destructive-text',
         className
       )}
       onClick={handleClick}
@@ -104,7 +105,7 @@ const DropdownMenuSeparator = forwardRef<
 >(({ className, ...props }, ref) => (
   <DropdownMenuPrimitive.Separator
     ref={ref}
-    className={cn('-mx-1 my-1 h-px bg-border', className)}
+    className={cn('mx-2 my-[5px] h-px bg-border', className)}
     {...props}
   />
 ));
@@ -118,7 +119,7 @@ const DropdownMenuLabel = forwardRef<
 >(({ className, ...props }, ref) => (
   <DropdownMenuPrimitive.Label
     ref={ref}
-    className={cn('px-2 py-1.5 text-sm font-semibold', className)}
+    className={cn('px-2 pb-1 pt-1.5 text-xs text-muted-foreground', className)}
     {...props}
   />
 ));
@@ -143,7 +144,7 @@ const DropdownMenuSubTrigger = forwardRef<
   <DropdownMenuPrimitive.SubTrigger
     ref={ref}
     className={cn(
-      'relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none',
+      'relative flex cursor-pointer select-none items-center gap-2 min-h-[30px] rounded-[7px] px-2 py-[5px] outline-none',
       'transition-colors focus:bg-accent focus:text-accent-foreground',
       'data-[state=open]:bg-accent data-[state=open]:text-accent-foreground',
       inset && 'pl-8',

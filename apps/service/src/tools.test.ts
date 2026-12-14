@@ -165,8 +165,8 @@ it('tells the parent about children a restart interrupted', async () => {
   await settle();
   expect(await reports(me.id)).toEqual([
     expect.stringMatching(/^B completed/),
-    'A failed: The service restarted while this was running.',
-    'B failed: The service restarted while this was running.',
+    'A failed: The service restarted during this turn.',
+    'B failed: The service restarted during this turn.',
   ]);
 });
 

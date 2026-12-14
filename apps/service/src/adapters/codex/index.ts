@@ -1,0 +1,551 @@
+import type {
+  AgentInfo,
+  Command,
+  Model as ModelInfo,
+  PermissionLevel,
+  RequestAnswer,
+} from '@agent-kit/protocol';
+import { findProgram, runProgram } from '../../system.ts';
+import { createRecorder } from '../record.ts';
+import { startRpc, type Incoming, type RequestId, type Rpc } from '../rpc.ts';
+import type {
+  AgentAdapter,
+  AgentEvent,
+  AgentSession,
+  SessionConfig,
+  UserInput,
+} from '../types.ts';
+import { changesOf, createCodexMapper, plainCommand, toLimit } from './map.ts';
+import type { InitializeParams } from './protocol/InitializeParams.ts';
+import type { Account } from './protocol/v2/Account.ts';
+import type { CommandExecutionRequestApprovalParams } from './protocol/v2/CommandExecutionRequestApprovalParams.ts';
+import type { FileChangeRequestApprovalParams } from './protocol/v2/FileChangeRequestApprovalParams.ts';
+import type { McpServerElicitationRequestParams } from './protocol/v2/McpServerElicitationRequestParams.ts';
+import type { Model } from './protocol/v2/Model.ts';
+import type { PermissionsRequestApprovalParams } from './protocol/v2/PermissionsRequestApprovalParams.ts';
+import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
+import type { ThreadItem } from './protocol/v2/ThreadItem.ts';
+import type { ThreadResumeParams } from './protocol/v2/ThreadResumeParams.ts';
+import type { ThreadStartParams } from './protocol/v2/ThreadStartParams.ts';
+import type { ToolRequestUserInputQuestion } from './protocol/v2/ToolRequestUserInputQuestion.ts';
+import type { TurnStartParams } from './protocol/v2/TurnStartParams.ts';
+
+/** With no thread open for this long, the Codex process is ended. */
+const IDLE_MS = 5 * 60_000;
+
+const PERMISSIONS: Record<
+  PermissionLevel,
+  Pick<ThreadStartParams, 'approvalPolicy' | 'sandbox' | 'approvalsReviewer'>
+> = {
+  ask: {
+    approvalPolicy: 'untrusted',
+    sandbox: 'workspace-write',
+    approvalsReviewer: 'user',
+  },
+  edits: {
+    approvalPolicy: 'on-request',
+    sandbox: 'workspace-write',
+    approvalsReviewer: 'user',
+  },
+  // Like Claude's: a model decides what needs a person.
+  auto: {
+    approvalPolicy: 'on-request',
+    sandbox: 'workspace-write',
+    approvalsReviewer: 'auto_review',
+  },
+  full: {
+    approvalPolicy: 'never',
+    sandbox: 'danger-full-access',
+    approvalsReviewer: 'user',
+  },
+};
+
+const COMMANDS: Command[] = [
+  { name: 'compact', description: 'Shorten the conversation to free context' },
+];
+
+type Params = Record<string, unknown>;
+interface Server {
+  rpc: Rpc;
+  /** Who listens to which Codex thread. */
+  threads: Map<string, (message: Incoming) => void>;
+  ended: Set<(reason: string) => void>;
+  limits: RateLimitSnapshot | null;
+}
+
+// --- the one process for all Codex threads
+
+let running: Promise<Server> | null = null;
+let idle: NodeJS.Timeout | null = null;
+
+const boot = async (): Promise<Server> => {
+  const path = findProgram('codex');
+  if (!path) throw new Error('Codex is not installed here.');
+  const threads: Server['threads'] = new Map();
+  const ended: Server['ended'] = new Set();
+  const record = createRecorder('codex', 'server');
+  const server: Server = {
+    threads,
+    ended,
+    limits: null,
+    rpc: startRpc(
+      {
+        name: 'Codex',
+        path,
+        args: ['app-server', '-c', 'thread_unload_delay_secs=0'],
+      },
+      (message) => {
+        record(message);
+        if (message.method === 'account/rateLimits/updated')
+          server.limits = {
+            ...server.limits,
+            ...(message.params.rateLimits as RateLimitSnapshot),
+          };
+        const listen = threads.get(message.params.threadId as string);
+        if (listen) listen(message);
+        else if (message.id !== undefined)
+          server.rpc.refuse(message.id, 'Agent Kit cannot answer this.');
+      },
+      (reason) => {
+        running = null;
+        for (const end of [...ended]) end(reason);
+      }
+    ),
+  };
+  const hello: InitializeParams = {
+    clientInfo: { name: 'agent-kit', title: 'Agent Kit', version: '1.0.0' },
+    capabilities: { experimentalApi: true, requestAttestation: false },
+  };
+  await server.rpc.call('initialize', hello);
+  server.rpc.notify('initialized');
+  return server;
+};
+
+const connect = () => {
+  if (idle) clearTimeout(idle);
+  idle = null;
+  running ??= boot().catch((error) => {
+    running = null;
+    throw error;
+  });
+  return running;
+};
+const release = (server: Server) => {
+  if (server.ended.size || idle) return;
+  idle = setTimeout(() => {
+    idle = null;
+    if (!server.ended.size) server.rpc.kill();
+  }, IDLE_MS);
+  idle.unref();
+};
+
+// --- what is installed
+
+const info: Omit<AgentInfo, 'problem'> = {
+  kind: 'codex',
+  name: 'Codex',
+  installed: false,
+  signedIn: false,
+  version: null,
+  plan: null,
+  models: [],
+  permissions: ['ask', 'edits', 'auto', 'full'],
+  commands: COMMANDS,
+};
+
+const modelsOf = async (rpc: Rpc) => {
+  const models: ModelInfo[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: { data: Model[]; nextCursor: string | null } = await rpc.call(
+      'model/list',
+      { cursor }
+    );
+    for (const model of page.data)
+      if (!model.hidden)
+        models.push({
+          id: model.model,
+          name: model.displayName,
+          description: model.description,
+          efforts: model.supportedReasoningEfforts.map(
+            (e) => e.reasoningEffort
+          ),
+        });
+    cursor = page.nextCursor;
+  } while (cursor);
+  return models;
+};
+
+const SIGN_IN =
+  'Codex is not signed in. Run `codex login` in a terminal on this machine.';
+
+/** The account, or null when Codex needs one and has none. */
+const accountOf = async (rpc: Rpc) => {
+  const { account, requiresOpenaiAuth } = await rpc.call<{
+    account: Account | null;
+    requiresOpenaiAuth: boolean;
+  }>('account/read', { refreshToken: false });
+  return account || !requiresOpenaiAuth ? { account } : null;
+};
+
+async function probe(): Promise<AgentInfo> {
+  const path = findProgram('codex');
+  if (!path) return { ...info, problem: 'Codex is not installed here.' };
+  const { output } = await runProgram(path, ['--version']);
+  const found = {
+    ...info,
+    installed: true,
+    version: output.match(/\d+\.\d+\.\d+\S*/)?.[0] ?? null,
+  };
+  try {
+    const server = await connect();
+    const signedIn = await accountOf(server.rpc);
+    release(server);
+    if (!signedIn) return { ...found, problem: SIGN_IN };
+    const { account } = signedIn;
+    return {
+      ...found,
+      signedIn: true,
+      plan: account?.type === 'chatgpt' ? account.planType : null,
+      problem: null,
+      models: await modelsOf(server.rpc),
+    };
+  } catch (error) {
+    return {
+      ...found,
+      problem: `Codex did not start: ${(error as Error).message}`,
+    };
+  }
+}
+
+// --- one thread
+
+const toInput = (input: UserInput): TurnStartParams['input'] => [
+  ...input.images.map(({ path }) => ({ type: 'localImage' as const, path })),
+  ...(input.text
+    ? [{ type: 'text' as const, text: input.text, text_elements: [] }]
+    : []),
+];
+
+async function open(
+  config: SessionConfig,
+  emit: (event: AgentEvent) => void
+): Promise<AgentSession> {
+  const server = await connect();
+  const { rpc, threads, ended } = server;
+  const map = createCodexMapper();
+  const requests = new Map<string, (answer: RequestAnswer) => unknown>();
+  const waiting = new Map<string, RequestId>();
+  const changes = new Map<string, Params>();
+  let turnId: string | null = null;
+  let closed = false;
+
+  /** Also counts helpers, whose notifications carry their own thread's id. */
+  const mine = new Set<string>();
+  const listen = (id: string, parentCall?: string) => {
+    mine.add(id);
+    threads.set(id, (message) => onMessage(message, parentCall));
+  };
+
+  const ask = (
+    message: Incoming,
+    content: Extract<AgentEvent, { type: 'request' }>['content'],
+    answer: (reply: RequestAnswer) => unknown
+  ) => {
+    const requestId = String(message.id);
+    requests.set(requestId, answer);
+    waiting.set(requestId, message.id!);
+    emit({ type: 'request', requestId, content });
+  };
+  const decision = (reply: RequestAnswer) => ({
+    decision:
+      reply.kind === 'approval' && reply.approved ? 'accept' : 'decline',
+  });
+
+  const onRequest = (message: Incoming) => {
+    const { params } = message;
+    switch (message.method) {
+      case 'item/commandExecution/requestApproval': {
+        const p = params as unknown as CommandExecutionRequestApprovalParams;
+        const host = p.networkApprovalContext?.host;
+        return ask(
+          message,
+          {
+            kind: 'approval',
+            title: host ? `Connect to ${host}` : 'Run a command',
+            tool: 'Bash',
+            input: { command: plainCommand(p.command ?? '') },
+            reason: p.reason ?? undefined,
+            callId: p.itemId,
+          },
+          decision
+        );
+      }
+      case 'item/fileChange/requestApproval': {
+        const p = params as unknown as FileChangeRequestApprovalParams;
+        return ask(
+          message,
+          {
+            kind: 'approval',
+            title: 'Change files',
+            tool: 'Edit',
+            input: changes.get(p.itemId) ?? {},
+            reason: p.reason ?? undefined,
+            callId: p.itemId,
+          },
+          decision
+        );
+      }
+      case 'item/permissions/requestApproval': {
+        const p = params as unknown as PermissionsRequestApprovalParams;
+        return ask(
+          message,
+          {
+            kind: 'approval',
+            title: 'Work outside the folder',
+            tool: 'Permissions',
+            input: { ...p.permissions },
+            reason: p.reason ?? undefined,
+          },
+          (reply) => ({
+            permissions:
+              reply.kind === 'approval' && reply.approved
+                ? Object.fromEntries(
+                    Object.entries(p.permissions).filter(([, v]) => v)
+                  )
+                : {},
+            scope: 'turn',
+          })
+        );
+      }
+      case 'item/tool/requestUserInput': {
+        const questions = params.questions as ToolRequestUserInputQuestion[];
+        return ask(
+          message,
+          {
+            kind: 'question',
+            questions: questions.map((q) => ({
+              question: q.question,
+              header: q.header,
+              options: q.options ?? [],
+              multiSelect: false,
+            })),
+          },
+          (reply) => ({
+            answers: Object.fromEntries(
+              questions.map((q) => [
+                q.id,
+                {
+                  answers:
+                    reply.kind === 'question' && reply.answers[q.question]
+                      ? [reply.answers[q.question]]
+                      : [],
+                },
+              ])
+            ),
+          })
+        );
+      }
+      case 'mcpServer/elicitation/request': {
+        const p = params as unknown as McpServerElicitationRequestParams;
+        const empty =
+          p.mode === 'form' &&
+          !Object.keys(p.requestedSchema.properties ?? {}).length;
+        // A form with fields, or a page to sign in on. Agent Kit has neither.
+        if (!empty)
+          return rpc.answer(message.id!, {
+            action: 'decline',
+            content: null,
+            _meta: null,
+          });
+        return ask(
+          message,
+          {
+            kind: 'approval',
+            title: `Use ${p.serverName}`,
+            tool: `mcp__${p.serverName}`,
+            input: {},
+            reason: p.message,
+          },
+          (reply) => ({
+            action:
+              reply.kind === 'approval' && reply.approved
+                ? 'accept'
+                : 'decline',
+            content: {},
+            _meta: null,
+          })
+        );
+      }
+      default:
+        return rpc.refuse(message.id!, 'Agent Kit cannot answer this.');
+    }
+  };
+
+  const onMessage = (message: Incoming, parentCall?: string) => {
+    if (closed) return;
+    const { method, params } = message;
+    if (message.id !== undefined) return onRequest(message);
+    const item = params.item as ThreadItem | undefined;
+    if (item?.type === 'fileChange') changes.set(item.id, changesOf(item));
+    if (item?.type === 'collabAgentToolCall' && item.tool === 'spawnAgent')
+      for (const id of item.receiverThreadIds)
+        if (!mine.has(id)) listen(id, item.id);
+    if (!parentCall) {
+      if (method === 'turn/started') {
+        turnId = (params.turn as { id: string }).id;
+        emit({ type: 'turn_started' });
+      }
+      if (method === 'turn/completed') {
+        turnId = null;
+        changes.clear();
+        const { error } = params.turn as {
+          error: { codexErrorInfo: unknown; message: string } | null;
+        };
+        if (error?.codexErrorInfo === 'usageLimitExceeded')
+          emit({ type: 'limit', limit: toLimit(server.limits, error.message) });
+      }
+    }
+    if (method === 'serverRequest/resolved') {
+      const requestId = String(params.requestId);
+      waiting.delete(requestId);
+      if (requests.delete(requestId))
+        emit({ type: 'request_resolved', requestId });
+      return;
+    }
+    for (const event of map(method, params, parentCall)) emit(event);
+  };
+
+  const onEnded = (reason: string) => {
+    if (closed) return;
+    closed = true;
+    detach();
+    emit({ type: 'closed', error: reason });
+  };
+  const detach = () => {
+    for (const id of mine) threads.delete(id);
+    ended.delete(onEnded);
+    release(server);
+  };
+  ended.add(onEnded);
+
+  const settings: ThreadStartParams = {
+    cwd: config.folder,
+    model: config.model,
+    developerInstructions: config.instructions,
+    ...PERMISSIONS[config.permission],
+    config: {
+      ...(config.effort ? { model_reasoning_effort: config.effort } : {}),
+      ...(config.permission === 'auto'
+        ? { 'sandbox_workspace_write.network_access': true }
+        : {}),
+      ...(config.tools
+        ? {
+            'mcp_servers.agent-kit': {
+              url: config.tools.url,
+              http_headers: { Authorization: `Bearer ${config.tools.token}` },
+              default_tools_approval_mode: 'approve',
+            },
+          }
+        : {}),
+    },
+  };
+
+  const resume = async (threadId: string) => {
+    const params: ThreadResumeParams = {
+      ...settings,
+      threadId,
+      excludeTurns: true,
+    };
+    // Codex needs a moment to let go of a thread that was just closed.
+    for (let attempt = 0; ; attempt++)
+      try {
+        return await rpc.call<{ thread: { id: string } }>(
+          'thread/resume',
+          params
+        );
+      } catch (error) {
+        const { message } = error as Error;
+        if (/no rollout found|not found/i.test(message)) return null;
+        if (attempt === 5) throw error;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+  };
+
+  let id = config.sessionId;
+  try {
+    // Without this Codex tries for a while and then shows a web address.
+    if (!(await accountOf(rpc))) throw new Error(SIGN_IN);
+    if (id) listen(id);
+    const resumed = id ? await resume(id) : null;
+    if (id && !resumed) {
+      threads.delete(id);
+      mine.delete(id);
+      emit({
+        type: 'notice',
+        text: 'Codex no longer has the earlier conversation and starts without it.',
+      });
+    }
+    if (!resumed) {
+      const { thread } = await rpc.call<{ thread: { id: string } }>(
+        'thread/start',
+        settings
+      );
+      id = thread.id;
+      listen(id);
+      emit({ type: 'session', sessionId: id });
+    }
+  } catch (error) {
+    closed = true;
+    detach();
+    throw error;
+  }
+  const threadId = id!;
+
+  return {
+    async send(input, how) {
+      if (how === 'steer') {
+        if (!turnId) throw new Error('No turn is running.');
+        await rpc.call('turn/steer', {
+          threadId,
+          expectedTurnId: turnId,
+          input: toInput(input),
+        });
+        return;
+      }
+      if (input.text.trim() === '/compact') {
+        await rpc.call('thread/compact/start', { threadId });
+        return;
+      }
+      const { turn } = await rpc.call<{ turn: { id: string } }>('turn/start', {
+        threadId,
+        input: toInput(input),
+        summary: 'auto',
+      });
+      turnId ??= turn.id;
+    },
+    async interrupt() {
+      for (const [requestId] of waiting) requests.delete(requestId);
+      waiting.clear();
+      if (turnId) await rpc.call('turn/interrupt', { threadId, turnId });
+    },
+    async answer(requestId, reply) {
+      const rpcId = waiting.get(requestId);
+      const answer = requests.get(requestId);
+      waiting.delete(requestId);
+      requests.delete(requestId);
+      if (rpcId !== undefined && answer) rpc.answer(rpcId, answer(reply));
+    },
+    // Codex takes a new model or permission with the next turn's session.
+    update: async () => {},
+    hasBackgroundWork: () => false,
+    async close() {
+      if (closed) return;
+      closed = true;
+      detach();
+      await rpc.call('thread/unsubscribe', { threadId }).catch(() => {});
+    },
+  };
+}
+
+export const codexAdapter: AgentAdapter = { kind: 'codex', probe, open };

@@ -25,6 +25,15 @@ let tray: Tray | null = null;
 let threads: ThreadSummary[] = [];
 let quitting = false;
 
+/** macOS writes English with the times of another region as `en-US@rg=czzzzz`. */
+function region() {
+  const [language = 'en', chosen] = app.getSystemLocale().split('@rg=');
+  const tag = chosen
+    ? `${language.split(/[-_]/)[0]}-${chosen.slice(0, 2).toUpperCase()}`
+    : language.replace(/@.*/, '').replace(/_/g, '-');
+  return Intl.DateTimeFormat.supportedLocalesOf(tag)[0] ?? 'en';
+}
+
 function createWindow() {
   const created = new BrowserWindow({
     width: 1200,
@@ -37,6 +46,7 @@ function createWindow() {
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,
+      additionalArguments: [`--locale=${region()}`],
       // A hidden window still notices when a thread needs you.
       backgroundThrottling: false,
     },
@@ -128,7 +138,24 @@ function drawStatus() {
 }
 
 const menu: MenuItemConstructorOptions[] = [
-  { role: 'appMenu' },
+  {
+    label: app.name,
+    submenu: [
+      { role: 'about' },
+      { type: 'separator' },
+      {
+        label: 'Settings…',
+        accelerator: 'CmdOrCtrl+,',
+        click: command('settings'),
+      },
+      { type: 'separator' },
+      { role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      { type: 'separator' },
+      { role: 'quit' },
+    ],
+  },
   {
     label: 'Thread',
     submenu: [

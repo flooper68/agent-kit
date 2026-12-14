@@ -26,12 +26,12 @@ const CopyButton = memo(({ content }: CopyButtonProps) => {
     <button
       type="button"
       onClick={handleCopy}
-      className="p-1.5 rounded hover:bg-white/10 transition-colors"
+      className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
       aria-label={copied ? 'Copied!' : 'Copy code'}
     >
       {copied ? (
         <svg
-          className="h-4 w-4 text-green-400"
+          className="h-3.5 w-3.5"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -45,7 +45,7 @@ const CopyButton = memo(({ content }: CopyButtonProps) => {
         </svg>
       ) : (
         <svg
-          className="h-4 w-4 text-gray-400 hover:text-gray-200"
+          className="h-3.5 w-3.5"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -64,6 +64,14 @@ const CopyButton = memo(({ content }: CopyButtonProps) => {
 
 CopyButton.displayName = 'CodeCopyButton';
 
+const WRAP = {
+  fontFamily: 'var(--font-mono)',
+  fontSize: 12,
+  lineHeight: '18px',
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+} as const;
+
 export interface CodeBlockProps {
   children: string;
   language?: string;
@@ -75,32 +83,30 @@ export const CodeBlock = memo(
     const style = isDark ? oneDark : oneLight;
 
     return (
-      <div className="not-prose relative group rounded-lg overflow-hidden my-1.5 w-full">
+      <div className="not-prose group relative w-full overflow-hidden rounded-xl border bg-code">
         {/* Header with language label and copy button */}
-        <div className="flex items-center justify-between px-3 py-1.5 bg-code-header border-b border-code-border">
-          <span className="text-xs font-mono text-muted-foreground">
+        <div className="flex h-[34px] items-center justify-between pl-3 pr-1.5">
+          <span className="text-xs text-muted-foreground">
             {language || 'text'}
           </span>
           <CopyButton content={children} />
         </div>
-        {/* Code content with horizontal scroll */}
-        <div className="overflow-x-auto">
+        {/* Long lines wrap, so that nothing hides at the side */}
+        <div>
           <SyntaxHighlighter
             language={language || 'text'}
             style={style}
             customStyle={{
               margin: 0,
-              padding: '0.75rem',
-              background: 'hsl(var(--code-background))',
-              fontSize: '0.875rem',
-              lineHeight: '1.5',
-              whiteSpace: 'pre',
-              wordBreak: 'normal',
-              overflowWrap: 'normal',
+              padding: '2px 12px 12px',
+              background: 'transparent',
+              ...WRAP,
             }}
             codeTagProps={{
               style: {
-                fontFamily: 'var(--font-mono)',
+                background: 'transparent',
+                textShadow: 'none',
+                ...WRAP,
               },
             }}
           >
