@@ -38,6 +38,11 @@ export const setsOf = ({ state, machine }: Client): SetUp[] =>
         })
       );
 
+/** Its sign-in can be done from here. A key or Google Cloud needs none. */
+export const canSignIn = ({ kind, provider, info }: SetUp) =>
+  Boolean(provider.account && info?.installed) &&
+  (kind !== 'antigravity' || provider.signIn === 'google');
+
 const unset = ({ variables }: Provider) =>
   variables.filter((v) => v.sensitive && !v.set).map((v) => v.name);
 const noValue = (names: string[]) =>

@@ -19,7 +19,7 @@ import { AgentIcon } from './AgentIcon.tsx';
 import { isDefault } from './choices.ts';
 import type { Client } from './client.ts';
 import { useAttempt, useNow } from './hooks.ts';
-import { standing, useCheck, type SetUp } from './standing.ts';
+import { canSignIn, standing, useCheck, type SetUp } from './standing.ts';
 import { providerWords } from './ProviderMark.tsx';
 import { COMPACT_IDLE, SIGN_INS } from './compare.ts';
 import { threadsOf, TurnSwitch } from './TurnSwitch.tsx';
@@ -693,6 +693,67 @@ const HOMES: Partial<
   ],
 };
 
+/** It asks first, because the threads stop with it. */
+function SignOut({ client, kind }: { client: Client; kind: AgentKind }) {
+  const attempt = useAttempt();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const name = agentName(kind);
+  const threads = threadsOf(client, kind);
+  const working = threads.filter((t) => t.startedAt !== null).length;
+  const signOut = () => {
+    setBusy(true);
+    void attempt(client.call('DELETE', `providers/${kind}/account`)).finally(
+      () => {
+        setBusy(false);
+        setAsking(false);
+      }
+    );
+  };
+  return (
+    <>
+      <Button small kind="quiet" onClick={() => setAsking(true)}>
+        Sign out…
+      </Button>
+      {asking && (
+        <Dialog
+          title={`Sign out of ${name} on ${client.name}?`}
+          onClose={() => setAsking(false)}
+          onSubmit={signOut}
+          buttons={
+            <>
+              <Button
+                kind="second"
+                disabled={busy}
+                onClick={() => setAsking(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {busy && <Spin />}
+                Sign out
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {threads.length
+              ? `${count(threads.length, 'thread')} ${threads.length > 1 ? 'use' : 'uses'} this account and can only be read until you sign in again.`
+              : 'No thread works with this account.'}{' '}
+            Other programs on {client.name} that use {name} are signed out too.
+          </p>
+          {working > 0 && (
+            <p className="text-warning-text">
+              {count(working, 'thread')} {working > 1 ? 'work' : 'works'} now
+              and may stop with an error.
+            </p>
+          )}
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 /** `300,000`, `300 000` and `300.000` are the same. Other texts go as they are. */
 const readTokens = (text: string) => {
   if (!text) return null;
@@ -704,12 +765,12 @@ const readTokens = (text: string) => {
 export function ProviderPage({
   client,
   set,
-  onModels,
+  onPage,
   onLeave,
 }: {
   client: Client;
   set: SetUp;
-  onModels: () => void;
+  onPage: (page: 'models' | 'signin') => void;
   onLeave: () => void;
 }) {
   const { kind, provider, info } = set;
@@ -731,6 +792,7 @@ export function ProviderPage({
   const google = kind === 'antigravity';
   const home = HOMES[kind];
   const signedOut = info?.installed && !info.signedIn;
+  const here = canSignIn(set);
   return (
     <>
       <div className="flex items-center gap-3 px-0.5">
@@ -770,13 +832,28 @@ export function ProviderPage({
                 }
                 about={
                   signedOut
-                    ? enabled &&
-                      info.problem && <WithCode text={info.problem} />
+                    ? here
+                      ? 'You sign in from here.'
+                      : enabled &&
+                        info.problem && <WithCode text={info.problem} />
                     : threads.length
                       ? `${count(threads.length, 'thread')} ${threads.length > 1 ? 'use' : 'uses'} this account.`
                       : 'No thread works with it.'
                 }
-              />
+              >
+                {here && (
+                  <div className="flex shrink-0 gap-2">
+                    <Button
+                      small
+                      kind={signedOut ? undefined : 'second'}
+                      onClick={() => onPage('signin')}
+                    >
+                      {signedOut ? 'Sign in' : 'Change account…'}
+                    </Button>
+                    {!signedOut && <SignOut client={client} kind={kind} />}
+                  </div>
+                )}
+              </Row>
             )}
             {google && (
               <PickRow
@@ -962,7 +1039,7 @@ export function ProviderPage({
             />
           )}
           <Row title="Models" about={modelsText(provider)}>
-            <Button small kind="second" onClick={onModels}>
+            <Button small kind="second" onClick={() => onPage('models')}>
               Choose…
             </Button>
           </Row>

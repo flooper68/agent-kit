@@ -273,7 +273,7 @@ const SECTIONS = {
 };
 type Section = keyof typeof SECTIONS;
 /** Where it opens. `add` is the page that adds a machine. */
-export type Start = Section | 'add';
+export type Start = Section | 'add' | Place;
 
 const VIEWS = [
   { key: 'map', text: 'Map' },
@@ -293,7 +293,11 @@ export function Settings({
   onClose: () => void;
 }) {
   const [section, setSection] = useState<Section>(
-    start === 'add' ? 'machines' : start
+    start === 'add'
+      ? 'machines'
+      : typeof start === 'object'
+        ? 'providers'
+        : start
   );
   /** A page inside Machines: adding one, or what this one works with. */
   const [page, setPage] = useState<'add' | Client | null>(
@@ -302,7 +306,9 @@ export function Settings({
   const typed = useRef(false);
   const onTyped = useCallback((is: boolean) => void (typed.current = is), []);
   const back = () => setPage(null);
-  const [place, setPlace] = useState<Place>({ machine: null, kind: null });
+  const [place, setPlace] = useState<Place>(
+    typeof start === 'object' ? start : { machine: null, kind: null }
+  );
   const shown = clientOf(clients, place);
   const sync = useSync(clients, shown, place.kind);
   const openProvider = (client: Client, kind: AgentKind) => {
@@ -342,12 +348,16 @@ export function Settings({
     pageTitle = page === 'add' ? 'Add a machine' : `${page.name} works with`;
   }
   if (section === 'providers' && place.kind) {
-    parents.push([title, () => setPlace({ ...place, kind: null })]);
+    parents.push([
+      title,
+      () => setPlace({ machine: place.machine, kind: null }),
+    ]);
     pageTitle = agentName(place.kind);
     // Models are there only while the machine answers.
-    if (place.models && shown?.state === 'online') {
-      parents.push([pageTitle, () => setPlace({ ...place, models: false })]);
-      pageTitle = 'Models';
+    const models = place.page === 'models' && shown?.state === 'online';
+    if (models || place.page === 'signin') {
+      parents.push([pageTitle, () => setPlace({ ...place, page: undefined })]);
+      pageTitle = models ? 'Models' : `Sign in on ${shown?.name}`;
     }
   }
   return (
@@ -381,7 +391,7 @@ export function Settings({
                 onClick={() => {
                   setSection(key);
                   back();
-                  setPlace({ ...place, kind: null });
+                  setPlace({ machine: place.machine, kind: null });
                 }}
               >
                 <Icon
@@ -431,7 +441,7 @@ export function Settings({
               Add a machine
             </Button>
           )}
-          {section === 'providers' && !place.models && sync.button}
+          {section === 'providers' && !place.page && sync.button}
           <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
         <div className="panel-body" data-map={map || undefined}>

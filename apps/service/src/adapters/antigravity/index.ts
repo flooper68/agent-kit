@@ -4,7 +4,9 @@ import type {
   PermissionLevel,
   RequestAnswer,
 } from '@agent-kit/protocol';
+import { UserError } from '../../common.ts';
 import { findProgram, notFound, runProgram } from '../../system.ts';
+import { runAccount, signInWithLink } from '../login.ts';
 import { createRecorder } from '../record.ts';
 import { RpcError, startRpc, type Incoming, type Rpc } from '../rpc.ts';
 import type {
@@ -439,8 +441,17 @@ async function open(
   };
 }
 
+const account = (setup: Setup, ...args: string[]) => {
+  const path = findProgram('agy', setup.path);
+  if (!path) throw new UserError(notFound('Antigravity', setup.path));
+  return { path, args, env: envOf(setup) };
+};
+
 export const antigravityAdapter: AgentAdapter = {
   kind: 'antigravity',
   probe,
   open,
+  signIn: (setup, on) =>
+    signInWithLink(account(setup, 'login', '--no-browser'), on),
+  signOut: (setup) => runAccount(account(setup, 'logout')),
 };

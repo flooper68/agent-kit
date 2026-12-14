@@ -16,7 +16,7 @@ const USED =
   `InitializeParams RequestId v2/ThreadStartParams v2/ThreadResumeParams
   v2/TurnStartParams v2/TurnSteerParams v2/ThreadItem v2/Turn v2/Model
   v2/ThreadTokenUsage v2/RateLimitSnapshot v2/Account
-  v2/ErrorNotification v2/ToolRequestUserInputQuestion
+  v2/ErrorNotification v2/LoginAccountResponse v2/ToolRequestUserInputQuestion
   v2/CommandExecutionRequestApprovalParams v2/FileChangeRequestApprovalParams
   v2/PermissionsRequestApprovalParams v2/McpServerElicitationRequestParams`.split(
     /\s+/

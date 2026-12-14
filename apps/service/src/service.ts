@@ -20,6 +20,7 @@ import {
   watchShort,
   type Meter,
 } from './resources/index.ts';
+import { createSignIns } from './signins.ts';
 import { socketFile } from './system.ts';
 import { createThreads } from './threads.ts';
 import { createTools } from './tools.ts';
@@ -52,6 +53,9 @@ export interface ServiceOptions {
   meter?: Meter;
   /** How often it looks whether memory or disk get short. */
   watchMs?: number;
+  /** How long a sign-in stays open, and how long without its app. */
+  signInMs?: number;
+  goneMs?: number;
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -97,15 +101,21 @@ export async function startService(options: ServiceOptions) {
    * setup it was started with.
    */
   let codex: Setup | null = null;
+  /** Another account needs another process too. */
+  const accounts = new Map<AgentKind, number>();
+  const wanted = (kind: AgentKind): Setup => ({
+    ...providers.setup(kind),
+    account: accounts.get(kind),
+  });
   const setup = (kind: AgentKind, threadId?: string) => {
-    const now = providers.setup(kind);
+    const now = wanted(kind);
     if (kind !== 'codex') return now;
     if (!codex || !threads.working(kind, threadId)) codex = now;
     return codex;
   };
   const codexWaits = () =>
     Boolean(codex && threads.working('codex')) &&
-    JSON.stringify(codex) !== JSON.stringify(providers.setup('codex'));
+    JSON.stringify(codex) !== JSON.stringify(wanted('codex'));
 
   let { port } = options;
   let address: string | null = null;
@@ -119,13 +129,16 @@ export async function startService(options: ServiceOptions) {
     checkedAt,
     short: short.state(),
     providers: Object.fromEntries(
-      adapters.map(({ kind }) => [
+      adapters.map(({ kind, signIn }) => [
         kind,
-        providers.shown(
-          kind,
-          found.get(kind)?.models ?? [],
-          kind === 'codex' && codexWaits()
-        ),
+        {
+          ...providers.shown(
+            kind,
+            found.get(kind)?.models ?? [],
+            kind === 'codex' && codexWaits()
+          ),
+          account: Boolean(signIn),
+        },
       ])
     ),
     folders: [
@@ -252,6 +265,18 @@ export async function startService(options: ServiceOptions) {
     priceList: options.priceList,
     log,
   });
+  const signIns = createSignIns({
+    adapters,
+    machine: machineName,
+    setup: (kind) => providers.setup(kind),
+    onAccount: async (kind) => {
+      accounts.set(kind, (accounts.get(kind) ?? 0) + 1);
+      threads.restart(kind);
+      await look([kind]);
+      return found.get(kind)?.signedIn ?? false;
+    },
+    openMs: options.signInMs,
+  });
   const meter = options.meter ?? createMeter();
   const short = watchShort({
     check: meter.check,
@@ -267,6 +292,7 @@ export async function startService(options: ServiceOptions) {
     refreshMachine,
     changeSettings,
     providers,
+    signIns,
     usage,
     resources: createResources({
       measure: meter.measure,
@@ -276,6 +302,7 @@ export async function startService(options: ServiceOptions) {
     peers,
     peerInfo,
     log,
+    goneMs: options.goneMs,
   });
 
   threads.recover();
@@ -300,6 +327,7 @@ export async function startService(options: ServiceOptions) {
       clearInterval(timer);
       peers.close();
       usage.close();
+      signIns.close();
       short.close();
       await api.close();
       await threads.close();

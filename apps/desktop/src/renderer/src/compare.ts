@@ -141,6 +141,7 @@ export const shared = ({
   keySet: _keySet,
   found: _found,
   waits: _waits,
+  account: _account,
   variables,
   ...rest
 }: Provider): SharedSettings => ({
