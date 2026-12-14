@@ -277,7 +277,7 @@ test('shows helpers while they run and after, and opens them', async () => {
   await open('Boss');
   await toggle().click();
   const rows = section('In the background').getByRole('listitem');
-  await expect(rows.first()).toContainText('Works for');
+  await expect(rows.first()).toContainText('Working');
   await expect(rows).toHaveText([/Look aroundFinished/, /CountFinished/], {
     timeout: 10_000,
   });
