@@ -130,6 +130,8 @@ export function NewThread({
           client={client}
           clients={clients}
           draftKey="new"
+          folder={folder ?? client.machine?.folders[0]}
+          side="bottom"
           commands={agent?.commands ?? []}
           placeholder="What should the agent do?"
           rows={2}

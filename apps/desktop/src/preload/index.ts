@@ -1,4 +1,9 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import {
+  contextBridge,
+  ipcRenderer,
+  webUtils,
+  type IpcRendererEvent,
+} from 'electron';
 import type { DesktopApi } from '../shared.ts';
 
 const listen = (channel: string, handle: (value: never) => void) => {
@@ -17,6 +22,7 @@ const api: DesktopApi = {
   removeMachine: (id) => ipcRenderer.invoke('remove-machine', id),
   showThreads: (threads) => ipcRenderer.send('show-threads', threads),
   notify: (notice) => ipcRenderer.send('notify', notice),
+  pathOf: (file) => webUtils.getPathForFile(file),
   onCommand: (handle) => listen('command', handle),
   onOpenThread: (handle) => listen('open-thread', handle),
   onWindow: (handle) => listen('window', handle),

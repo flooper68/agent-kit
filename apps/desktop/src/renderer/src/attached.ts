@@ -163,16 +163,21 @@ export function useUploads(
   return { pending, upload };
 }
 
-/** Files that were dropped, without folders, which have no content to read. */
-export function droppedFiles({ items, files }: DataTransfer) {
-  const folders = new Set(
-    [...items].flatMap((item) => {
-      const entry = item.webkitGetAsEntry();
-      return entry?.isDirectory ? [entry.name] : [];
-    })
-  );
-  return {
-    files: [...files].filter((f) => !folders.has(f.name)),
-    folders: [...folders],
-  };
+/**
+ * What was dropped or pasted. A folder comes as a file without content. This
+ * has to be read at once: later it is gone.
+ */
+export function given({ items }: DataTransfer) {
+  const files: File[] = [];
+  const folders: File[] = [];
+  for (const item of items) {
+    const file = item.getAsFile();
+    if (file)
+      (item.webkitGetAsEntry()?.isDirectory ? folders : files).push(file);
+  }
+  return { files, folders };
 }
+
+/** As a person writes it into a message, with a space to go on. */
+export const pathText = (path: string) =>
+  /\s/.test(path) ? `\`${path}\` ` : `${path} `;
