@@ -111,6 +111,8 @@ test('only the app can change them', async () => {
     ['POST', 'providers/fake/variables'],
     ['POST', 'providers/fake/key'],
     ['DELETE', 'providers/fake/key'],
+    // What was used is also only for the app.
+    ['POST', 'usage'],
   ] as const) {
     const body = method === 'DELETE' ? undefined : '{"args":"--ide"}';
     const headers = { 'x-agent-kit-protocol': '4' };

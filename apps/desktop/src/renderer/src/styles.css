@@ -38,6 +38,26 @@ input:focus-visible,
   outline: none;
 }
 
+:root {
+  /* Each provider in a chart. Also told apart without colour, by the order. */
+  --use-claude: #c8603c;
+  --use-codex: #2f6fd0;
+  --use-antigravity: #8b3f8f;
+  --part-1: 0 0% 78%;
+  --part-2: 0 0% 32%;
+  --part-3: 0 0% 60%;
+  --part-4: 0 0% 12%;
+}
+.dark {
+  --use-claude: #dd7a55;
+  --use-codex: #5a92f0;
+  --use-antigravity: #b04fa6;
+  --part-1: 0 0% 34%;
+  --part-2: 0 0% 76%;
+  --part-3: 0 0% 52%;
+  --part-4: 0 0% 96%;
+}
+
 @layer components {
   /* The window has no title bar of its own; these strips move it. */
   .drag {
@@ -430,16 +450,258 @@ input:focus-visible,
   .usage-head .segments button {
     @apply h-[26px] w-auto px-3;
   }
+  .usage-head .use-ranges button {
+    @apply px-[9px];
+  }
+  .usage-body .segments {
+    @apply mr-0;
+  }
+  .use-filters {
+    @apply flex items-center gap-1.5;
+  }
   .usage-body {
     @apply min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-3;
     scrollbar-width: none;
+  }
+  .use-top-part {
+    @apply grid gap-10;
+    grid-template-columns: 232px minmax(0, 1fr);
+  }
+  .use-square {
+    @apply inline-block h-[9px] w-[9px] shrink-0 rounded-[3px];
+  }
+  .use-providers {
+    @apply mt-4;
+  }
+  .use-provider {
+    @apply -mx-2.5 block rounded-[10px] px-2.5 py-[9px] text-left;
+    width: calc(100% + 20px);
+  }
+  button.use-provider:hover,
+  .use-provider[aria-pressed='true'] {
+    background: hsl(var(--accent) / 0.7);
+  }
+  .use-share {
+    @apply mb-[5px] mt-[7px] block h-1 overflow-hidden rounded-sm bg-border;
+  }
+  .use-share i {
+    @apply block h-full rounded-sm;
+  }
+  .use-blocks {
+    @apply mt-7 grid gap-10 border-t pt-5;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .use-blocks h3 {
+    @apply mb-2.5 font-medium;
+  }
+  .use-fact {
+    @apply flex min-h-6 items-center gap-2;
+  }
+  .use-parts {
+    @apply mb-2 flex h-3 gap-0.5;
+  }
+  .use-parts i {
+    @apply min-w-0.5 rounded-sm;
+  }
+  .use-blocks [data-unknown] {
+    background: repeating-linear-gradient(
+      135deg,
+      hsl(var(--muted-foreground)) 0 1.5px,
+      transparent 1.5px 4px
+    );
+    box-shadow: inset 0 0 0 1px hsl(var(--muted-foreground));
+  }
+  .use-table {
+    @apply w-full border-collapse;
+  }
+  .use-table th {
+    @apply pb-[7px] pl-4 text-right text-xs font-normal text-muted-foreground;
+  }
+  .use-table td {
+    @apply whitespace-nowrap border-t py-2 pl-4 text-right tabular-nums;
+  }
+  .use-table :is(th, td):first-child {
+    @apply pl-0 text-left;
+  }
+  .use-model-share {
+    @apply inline-flex w-[150px] items-center justify-end gap-2.5;
+  }
+  .use-model-share .use-share {
+    @apply m-0 w-24;
+  }
+
+  /* The chart is made of columns, so it follows the width. */
+  .segments.use-shapes {
+    @apply ml-3.5 mr-0 rounded-lg;
+  }
+  .use-shapes button {
+    @apply flex h-6 w-7 items-center justify-center rounded-md;
+  }
+  .use-chart {
+    @apply relative mr-11 h-[262px];
+  }
+  .use-line {
+    @apply absolute inset-x-0 h-px;
+    background: hsl(var(--border) / 0.8);
+  }
+  .use-line[data-base] {
+    background: hsl(var(--muted-foreground) / 0.5);
+  }
+  .use-line span {
+    @apply absolute left-full -top-2 whitespace-nowrap pl-2 text-xs tabular-nums text-muted-foreground;
+  }
+  .use-unread {
+    @apply absolute inset-y-0 left-0;
+    background: repeating-linear-gradient(
+      135deg,
+      hsl(var(--muted-foreground) / 0.16) 0 1px,
+      transparent 1px 7px
+    );
+  }
+  .use-unread span {
+    @apply absolute left-2.5 top-2 z-[2] whitespace-nowrap rounded-md bg-background px-[7px] py-0.5 text-xs text-muted-foreground;
+  }
+  .use-since {
+    @apply absolute inset-y-0 border-l border-dashed border-muted-foreground;
+  }
+  .use-since > span {
+    @apply absolute right-2 top-0 whitespace-nowrap text-right text-xs text-muted-foreground;
+  }
+  .use-since[data-right] > span {
+    @apply left-2 right-auto text-left;
+  }
+  .use-columns {
+    @apply absolute inset-0 z-0 flex;
+  }
+  .use-columns li {
+    @apply relative flex h-full min-w-0 flex-1 flex-col items-center justify-end;
+  }
+  .use-columns b {
+    @apply block min-h-0.5 max-w-6;
+    width: calc(100% - 2px);
+  }
+  .use-columns b:first-child {
+    border-radius: 4px 4px 0 0;
+  }
+  .use-columns [data-many] b:first-child {
+    border-radius: 2px 2px 0 0;
+  }
+  .use-columns b + b {
+    margin-top: 2px;
+  }
+  .use-columns [data-now] b {
+    opacity: 0.75;
+  }
+  .use-columns[data-hover] li:not([data-on]) b {
+    opacity: 0.45;
+  }
+  .use-columns [data-on]::before {
+    @apply absolute inset-y-0 -inset-x-px -z-10;
+    content: '';
+    background: hsl(var(--accent) / 0.8);
+  }
+  .use-top {
+    @apply pointer-events-none absolute -translate-x-1/2 whitespace-nowrap text-xs font-medium tabular-nums;
+  }
+  .use-tip {
+    @apply pointer-events-none absolute top-5 z-[5] w-[190px] rounded-[10px] bg-popover px-3 py-2.5 shadow-pop;
+  }
+  .use-tip div {
+    @apply mt-[5px] flex items-center gap-[7px];
+  }
+  .use-tip b {
+    @apply min-w-[52px] font-medium tabular-nums;
+  }
+  .use-days {
+    @apply relative mr-11 mt-2 h-4 text-xs text-muted-foreground;
+  }
+  .use-days span {
+    @apply absolute -translate-x-1/2 whitespace-nowrap;
+  }
+  .use-days [data-end] {
+    @apply -translate-x-full;
+  }
+  .use-curves svg {
+    @apply absolute inset-0 h-full w-full overflow-visible;
+  }
+  .use-curves path {
+    vector-effect: non-scaling-stroke;
+  }
+  .use-curves .fills path {
+    opacity: 0.1;
+  }
+  .dark .use-curves .fills path {
+    opacity: 0.16;
+  }
+  .use-curves .lines path {
+    fill: none;
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .use-curves [data-dashed] {
+    stroke-dasharray: 1 5;
+  }
+  .use-dot {
+    @apply absolute -ml-1 -mt-1 h-2 w-2 rounded-full;
+    background: currentColor;
+    box-shadow: 0 0 0 2px hsl(var(--background));
+  }
+  .use-dot[data-open] {
+    @apply bg-background;
+    border: 2px solid currentColor;
+    box-shadow: none;
+  }
+  .use-cross {
+    @apply absolute inset-y-0 w-px;
+    background: hsl(var(--muted-foreground) / 0.7);
+  }
+  .use-scan {
+    @apply mt-[9px] grid items-center gap-x-3.5 gap-y-[5px];
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .use-scan [role='progressbar'] {
+    @apply h-[5px] overflow-hidden rounded-full bg-border;
+  }
+  .use-scan i {
+    @apply block h-full rounded-full bg-foreground;
   }
   @media (max-width: 799px) {
     .usage-head {
       @apply pl-4;
     }
+    .usage-head > h2 {
+      @apply mr-auto;
+    }
+    .usage-head[data-filters] {
+      @apply h-auto flex-wrap gap-y-2 py-2.5 pr-2.5;
+    }
+    .use-filters {
+      @apply order-1 basis-full;
+    }
+    .use-filters .segments {
+      @apply ml-auto mr-0;
+    }
     .usage-body {
       @apply px-4 pb-5 pt-2;
+    }
+    .use-top-part {
+      @apply gap-5;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .use-providers {
+      @apply grid gap-5;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .use-chart {
+      height: 170px;
+    }
+    .use-blocks {
+      @apply gap-x-8 gap-y-6;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .use-blocks > :first-child {
+      grid-column: 1 / -1;
     }
   }
   .text-link {
@@ -697,13 +959,14 @@ input:focus-visible,
   [role='radio'] > .mark {
     border-radius: 50%;
   }
-  [role='checkbox'] > .mark {
+  :is([role='checkbox'], [role='menuitemcheckbox']) > .mark {
     border-radius: 4px;
   }
   [role='radio'][aria-checked='true'] > .mark {
     border: 5px solid hsl(var(--primary));
   }
-  [role='checkbox'][aria-checked='true'] > .mark {
+  :is([role='checkbox'], [role='menuitemcheckbox'])[aria-checked='true']
+    > .mark {
     @apply border-primary bg-primary text-primary-foreground;
   }
   .queue {

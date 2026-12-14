@@ -115,7 +115,12 @@ test('stays above the composer, and menus close before the card', async () => {
     .getByRole('main')
     .getByLabel(/^Actions for/)
     .click();
-  await expect(page.getByRole('menu')).toBeVisible();
+  // It listens to the keys a moment after it is drawn.
+  await page
+    .getByRole('menu')
+    .evaluate((menu) =>
+      Promise.all(menu.getAnimations().map((a) => a.finished))
+    );
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toBeHidden();
   await expect(panel()).toBeVisible();
