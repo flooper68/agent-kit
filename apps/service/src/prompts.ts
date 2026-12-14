@@ -11,6 +11,14 @@ export const INSTRUCTIONS = `Agent Kit runs you as a thread. You can start other
 - Do not thank a thread or confirm that you got its report. Every message makes it work again. Write only when you need something from it.
 - If threads change files at the same time, give each its own folder, for example a Git worktree.`;
 
+/** For programs that are no thread, such as Claude Code in a terminal. */
+export const INSTRUCTIONS_OUTSIDE = `Agent Kit runs coding agents as threads, on this computer and on others. You can start threads, write to them and read what they answer. The person sees all of them in the Agent Kit app.
+
+- A thread knows nothing about your conversation. Put everything it needs into the message.
+- You are no thread yourself, so nobody can write to you. To get a reply, use thread_read with "wait".
+- A thread that waits for a person goes on only after the person has answered in the app. Tell them.
+- If threads change files at the same time, give each its own folder, for example a Git worktree.`;
+
 const MAX_REPLY = 8_000;
 
 /** Keeps the start and the end of a very long reply. */
@@ -33,6 +41,13 @@ export function toPrompt(
   switch (from.kind) {
     case 'person':
       return text;
+    case 'schedule':
+      // A command works only at the start of a message.
+      return text.startsWith('/')
+        ? text
+        : `[Agent Kit] Scheduled message. The person who wrote it may not be there now.\n\n${text}`;
+    case 'outside':
+      return `[Agent Kit] Message from "${from.title}", a program outside Agent Kit. It can read your reply, but you cannot write to it.\n\n${text}`;
     case 'thread':
       return [
         `[Agent Kit] Message from thread "${from.title}" (${from.ref}). ${

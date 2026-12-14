@@ -15,7 +15,13 @@ import type {
   SessionConfig,
   UserInput,
 } from '../types.ts';
-import { changesOf, createCodexMapper, plainCommand, toLimit } from './map.ts';
+import {
+  changesOf,
+  createCodexMapper,
+  plainCommand,
+  toLimit,
+  toWindows,
+} from './map.ts';
 import type { InitializeParams } from './protocol/InitializeParams.ts';
 import type { Account } from './protocol/v2/Account.ts';
 import type { CommandExecutionRequestApprovalParams } from './protocol/v2/CommandExecutionRequestApprovalParams.ts';
@@ -148,6 +154,7 @@ const info: Omit<AgentInfo, 'problem'> = {
   signedIn: false,
   version: null,
   plan: null,
+  windows: [],
   models: [],
   permissions: ['ask', 'edits', 'auto', 'full'],
   commands: COMMANDS,
@@ -203,11 +210,18 @@ async function probe(): Promise<AgentInfo> {
     release(server);
     if (!signedIn) return { ...found, problem: SIGN_IN };
     const { account } = signedIn;
+    const limits = await server.rpc
+      .call<{ rateLimits: RateLimitSnapshot }>('account/rateLimits/read', {
+        excludeResetCreditDetails: true,
+      })
+      .catch(() => null);
+    if (limits) server.limits = limits.rateLimits;
     return {
       ...found,
       signedIn: true,
       plan: account?.type === 'chatgpt' ? account.planType : null,
       problem: null,
+      windows: toWindows(server.limits),
       models: await modelsOf(server.rpc),
     };
   } catch (error) {

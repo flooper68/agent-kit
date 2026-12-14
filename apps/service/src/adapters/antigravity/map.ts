@@ -1,4 +1,4 @@
-import type { Model, Question } from '@agent-kit/protocol';
+import type { Model, Question, UsageWindow } from '@agent-kit/protocol';
 import type { AgentEvent } from '../types.ts';
 
 // From the Agent Client Protocol's session updates, as Antigravity sends them,
@@ -258,6 +258,39 @@ export const toFormContent = (form: Form, answers: Record<string, string>) => {
 
 const EFFORT = /-(minimal|low|medium|high|xhigh|max)$/;
 const ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+interface Usage {
+  command?: {
+    data?: {
+      groups?: {
+        name: string;
+        buckets?: {
+          window: string;
+          remaining_fraction?: number;
+          reset_time?: string;
+        }[];
+      }[];
+    };
+  };
+}
+
+/** `agy usage --json` tells what is left, for each group of models. */
+export const toWindows = (output: string): UsageWindow[] => {
+  let usage: Usage | null;
+  try {
+    usage = JSON.parse(output) as Usage | null;
+  } catch {
+    return [];
+  }
+  return (usage?.command?.data?.groups ?? []).flatMap(({ name, buckets }) =>
+    (buckets ?? []).map((b) => ({
+      name: `${b.window === 'weekly' ? 'Week' : b.window}, ${name}`,
+      // The output leaves out a zero.
+      percent: Math.round((1 - (b.remaining_fraction ?? 0)) * 100),
+      resetsAt: b.reset_time ? Date.parse(b.reset_time) : null,
+    }))
+  );
+};
 
 /** `agy models` prints one line per model and effort: `id-high<tab>Name (High)`. */
 export const toModels = (output: string): Model[] => {

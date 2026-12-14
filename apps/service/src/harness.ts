@@ -27,6 +27,7 @@ export const boot = async (idleMs?: number) => {
     machineName: 'test',
     adapters: [fake],
     idleMs,
+    tickMs: 20,
   });
   await service.ready;
 };

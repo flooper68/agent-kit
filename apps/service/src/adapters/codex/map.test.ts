@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Incoming } from '../rpc.ts';
 import type { AgentEvent } from '../types.ts';
-import { createCodexMapper, plainCommand, toLimit, toUsage } from './map.ts';
+import {
+  createCodexMapper,
+  plainCommand,
+  toLimit,
+  toUsage,
+  toWindows,
+} from './map.ts';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
 
 // Recorded with codex-cli 0.177.4. See scripts/fixture.ts.
@@ -88,4 +94,21 @@ it('names the window that is used up', () => {
   });
   expect(toLimit(null, 'No more.').resetsAt).toBeNull();
   expect(toUsage({ modelContextWindow: null } as never)).toBeNull();
+});
+
+it('names the windows by their length', () => {
+  const window = (minutes: number) => ({
+    usedPercent: 20,
+    windowDurationMins: minutes,
+    resetsAt: 1_800_000_000,
+  });
+  const limits = {
+    primary: window(300),
+    secondary: window(10_080),
+  } as RateLimitSnapshot;
+  expect(toWindows(limits)).toEqual([
+    { name: '5 hours', percent: 20, resetsAt: 1_800_000_000_000 },
+    { name: 'Week', percent: 20, resetsAt: 1_800_000_000_000 },
+  ]);
+  expect(toWindows(null)).toEqual([]);
 });
