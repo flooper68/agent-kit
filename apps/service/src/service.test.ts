@@ -156,35 +156,100 @@ it('marks a failed turn with the reason and accepts the next message', async () 
   );
 });
 
-it('marks working threads as failed after a restart and re-runs nothing', async () => {
-  const t = await start('wait 5000', { permission: 'ask' });
+it('lets an interrupted thread go on once, and never runs its turn again', async () => {
+  const t = await start('wait 60000', { permission: 'ask' });
   const asking = await start('run x', { permission: 'ask' });
   await until(asking.id, 'needs_you');
   await say(t.id, 'queued');
-  const sessionId = fake.opened.length && (await items(t.id)).length;
-  expect(sessionId).toBe(3);
   await service.close();
   await boot();
-  for (const id of [t.id, asking.id])
-    expect(await thread(id)).toMatchObject({
-      status: 'failed',
-      statusReason: RESTARTED,
-    });
+  for (const id of [t.id, asking.id]) await until(id, 'idle');
   expect(
     (await items(asking.id)).filter((i) => i.state === 'open')
   ).toHaveLength(0);
-  expect(fake.opened).toHaveLength(0);
-  await say(t.id, 'next');
-  await settle();
-  await until(t.id, 'idle');
   // The conversation goes on with the agent's own session.
   expect(fake.opened[0]!.sessionId).toMatch(/^fake-/);
-  expect(lines(await items(t.id)).slice(-4)).toEqual([
+  const list = await items(t.id);
+  expect(lines(list)).toEqual([
+    'user:wait 60000',
+    `error:${RESTARTED}`,
+    expect.stringMatching(/^user:The service restarted and interrupted you\./),
+    expect.stringMatching(/^text:\[Agent Kit\] The service restarted/),
     'user:queued',
     'text:queued',
-    'user:next',
-    'text:next',
   ]);
+  expect(list.find((i) => i.content.kind === 'turn')!.content).toMatchObject({
+    outcome: 'failed',
+  });
+});
+
+/** The next turn takes so long that a restart can interrupt it. */
+const slowly = async () => {
+  await service.close();
+  await boot(undefined, false, undefined, 1_000);
+};
+
+it('waits for a person when the restart interrupts it again', async () => {
+  const t = await start('wait 60000');
+  await settle();
+  await slowly();
+  await until(t.id, 'working');
+  await service.close();
+  await boot();
+  await settle();
+  expect(await thread(t.id)).toMatchObject({
+    status: 'failed',
+    statusReason: RESTARTED,
+    unread: true,
+  });
+  expect(fake.opened).toHaveLength(0);
+  // A new message begins a new turn, which may go on once again.
+  await say(t.id, 'wait 60000');
+  await settle();
+  await service.close();
+  await boot();
+  await until(t.id, 'idle');
+  expect(
+    lines(await items(t.id)).filter((l) => /^user:The s/.test(l))
+  ).toHaveLength(2);
+});
+
+it('does not go on with what a person had stopped', async () => {
+  const t = await start('wait 60000');
+  await settle();
+  // The agent does not react before the service ends.
+  fake.deaf = true;
+  await call('POST', `threads/${t.id}/stop`);
+  expect(await thread(t.id)).toMatchObject({ status: 'working' });
+  await service.close();
+  await boot();
+  await settle();
+  expect(await thread(t.id)).toMatchObject({ status: 'idle' });
+  expect(fake.opened).toHaveLength(0);
+});
+
+it('goes on when only its background work was interrupted', async () => {
+  const t = await start('background');
+  await until(t.id, 'idle');
+  await service.close();
+  await boot();
+  await settle();
+  await until(t.id, 'idle');
+  expect(fake.opened).toHaveLength(1);
+});
+
+it('keeps count of the turns without a person over a restart', async () => {
+  await call('PATCH', 'machine', { maxTurnsAlone: 1 });
+  const t = await start('wait 60000');
+  await settle();
+  await slowly();
+  await until(t.id, 'working');
+  await call('POST', `threads/${t.id}/stop`);
+  await service.close();
+  await boot();
+  expect(
+    JSON.parse(String(service.db.one('SELECT secret FROM threads')!.secret))
+  ).toMatchObject({ alone: 1 });
 });
 
 it('brings a settled thread back with its next message', async () => {

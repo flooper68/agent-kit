@@ -4,6 +4,7 @@ import {
   type Found,
   type Item,
   type ItemContent,
+  type Sender,
   type Thread,
 } from '@agent-kit/protocol';
 
@@ -15,6 +16,12 @@ export interface ThreadSecret {
   asker?: string | null;
   /** The turn ended, but a command the agent started was still running. */
   background?: boolean;
+  /** Who stopped the running turn. */
+  stopped?: Sender | null;
+  /** The turn continues one that a restart interrupted. It happens once. */
+  resumed?: boolean;
+  /** On a top thread: turns in its tree since a person last wrote in it. */
+  alone?: number;
   /** Threads on other machines that will report to this one. */
   awaits?: string[];
   /** A message waits because the agent was turned off. */

@@ -71,6 +71,47 @@ export function startedBy(all: Entry[]) {
 export const descendants = (node: Node): Entry[] =>
   node.children.flatMap((child) => [child.entry, ...descendants(child)]);
 
+/**
+ * A thread that failed and that nobody will wake: it has no parent, nothing
+ * that it started still works, and no message comes by itself.
+ */
+const standsStill = (
+  { key, thread }: Entry,
+  all: Entry[],
+  started: () => Map<string, Entry[]>
+) => {
+  if (thread.status !== 'failed' || thread.schedules.some((s) => s.resume))
+    return false;
+  const { parent } = thread;
+  // A parent on another machine that this app does not know was told.
+  if (
+    parent &&
+    (parent.includes('/') || all.some((e) => e.thread.id === parent))
+  )
+    return false;
+  const works = (key: string, depth = 0): boolean =>
+    depth < 20 &&
+    (started().get(key) ?? []).some(
+      (e) =>
+        e.thread.status === 'working' ||
+        e.thread.status === 'needs_you' ||
+        works(e.key, depth + 1)
+    );
+  return !works(key);
+};
+
+/** The threads that go on only when a person does something. */
+export function waitingForYou(all: Entry[]) {
+  let found: Map<string, Entry[]> | undefined;
+  const started = () => (found ??= startedBy(all));
+  return all.filter(
+    (e) =>
+      e.client.state === 'online' &&
+      !e.thread.archived &&
+      (e.thread.status === 'needs_you' || standsStill(e, all, started))
+  );
+}
+
 /** What every screen may need to know about the other threads. */
 export interface World {
   all: Entry[];
