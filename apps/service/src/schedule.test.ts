@@ -218,6 +218,16 @@ describe('search', () => {
     expect(await search('  ')).toEqual([]);
   });
 
+  it('says when there are more than it gives', async () => {
+    const find = () =>
+      call<{ found: unknown[]; more: boolean }>('GET', 'search?q=haystack');
+    for (let i = 0; i < 50; i++) await idle(`haystack ${i}`);
+    expect(await find()).toMatchObject({ more: false });
+    await idle('haystack 50');
+    const { found, more } = await find();
+    expect([found.length, more]).toEqual([50, true]);
+  });
+
   it('shows the place in a long message', async () => {
     await idle(`say ${'before '.repeat(100)}needle${' after'.repeat(100)}`);
     const { text } = (await search('needle'))[0]!;

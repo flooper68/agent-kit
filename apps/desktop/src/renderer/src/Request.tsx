@@ -229,7 +229,7 @@ function Questions({
         <div
           role={question.multiSelect ? 'group' : 'radiogroup'}
           aria-label={question.question}
-          className="flex max-h-[260px] flex-col gap-1.5 overflow-y-auto"
+          className="flex max-h-[260px] min-h-20 flex-col gap-1.5 overflow-y-auto"
         >
           {question.options.map(({ label, description }) => {
             const on =

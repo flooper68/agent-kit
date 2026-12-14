@@ -263,6 +263,7 @@ const main = async () => {
     options: {
       all: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
+      help: { type: 'boolean', short: 'h' },
       // For the app: what runs, when that is why a command refuses.
       json: { type: 'boolean' },
       'skip-offline': { type: 'boolean' },
@@ -289,13 +290,13 @@ const main = async () => {
       );
     })
     .sort((x, y) => y[0].length - x[0].length)[0];
-  if (!found || (found[0] === 'update' && !values.all)) {
+  if (values.help || !found || (found[0] === 'update' && !values.all)) {
     console.log(USAGE);
-    process.exitCode = positionals.length ? 1 : 0;
+    process.exitCode = positionals.length && !values.help ? 1 : 0;
     return;
   }
   const [words, , , run] = found;
-  const { all: _, json: __, force, ...options } = values;
+  const { all: _, json: __, help: ___, force, ...options } = values;
   await run(positionals.slice(words.split(' ').length), force, options);
 };
 
