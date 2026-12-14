@@ -12,7 +12,7 @@ import {
 import { fitting, type Choices } from './choices.ts';
 import type { Client } from './client.ts';
 import { FolderDialog } from './FolderDialog.tsx';
-import { useStored } from './hooks.ts';
+import { readStored, useStored } from './hooks.ts';
 import { MenuItem, Pick } from './ui.tsx';
 import { agentName, clock, folderName, shortPath } from './words.ts';
 
@@ -32,6 +32,14 @@ const FIRST: Place = {
   effort: null,
   permission: 'ask',
 };
+
+/** The next new thread is on this machine. */
+export function choosePlace(machine: string) {
+  const last = readStored<Place>('last-choices', FIRST);
+  if (last.machine === machine) return;
+  const next = { ...last, machine, folder: null };
+  localStorage.setItem('last-choices', JSON.stringify(next));
+}
 
 /** The last choices are the next ones, as far as the machine has them. */
 export function usePlace(clients: Client[]) {

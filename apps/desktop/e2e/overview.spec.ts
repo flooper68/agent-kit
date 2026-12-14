@@ -1,0 +1,157 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Thread } from '@agent-kit/protocol';
+import { addMachine, Harness } from './harness.ts';
+
+// The page that says what runs on each machine.
+
+let mac: Harness;
+let linux: Harness;
+let page: Page;
+
+test.beforeEach(async () => {
+  [mac, linux] = [
+    new Harness('studio-mac', 'all'),
+    new Harness('linux-box', 'all'),
+  ];
+  await Promise.all([mac.startService(), linux.startService()]);
+  ({ page } = await mac.openApp());
+});
+test.afterEach(async () => {
+  linux.wake();
+  await mac.close();
+  await linux.close();
+});
+
+const overview = () => page.getByRole('dialog', { name: 'Overview' });
+const card = (name: string) => overview().getByRole('region', { name });
+const open = async () => {
+  // Before the app is drawn it does not hear the menu bar.
+  await expect(
+    page.getByRole('button', { name: 'Overview', exact: true })
+  ).toBeVisible();
+  await mac.menu('Overview…');
+};
+const title = () => page.getByRole('main').locator('h1');
+
+const start = async (h: Harness, title: string, text: string, more = {}) => {
+  const thread = await h.call<Thread>('POST', 'threads', {
+    agent: 'claude',
+    permission: 'ask',
+    folder: null,
+    message: { text },
+    ...more,
+  });
+  await h.call('PATCH', `threads/${thread.id}`, { title });
+  return thread;
+};
+const connect = async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await addMachine(page, linux, false);
+  await page.keyboard.press('Escape');
+};
+
+test('says what works on each machine, and opens it', async () => {
+  await connect();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(overview()).toContainText('Nothing works now.');
+  await start(mac, 'Fix the parser', 'wait 60000');
+  await start(mac, 'Plan the release', 'run make build');
+  await start(linux, 'Check the links', 'wait 60000', { agent: 'codex' });
+  await expect(overview()).toContainText(
+    '3 threads work on 2 machines, 1 needs you.'
+  );
+  // Who needs you is first.
+  const rows = card('studio-mac').getByRole('listitem');
+  await expect(rows.nth(0)).toContainText(/Plan the release.*Needs you \d+s/);
+  await expect(rows.nth(1)).toContainText(/Fix the parser.*\ds$/);
+  await card('linux-box')
+    .getByRole('button', { name: 'Check the links', exact: true })
+    .click();
+  await expect(overview()).toBeHidden();
+  await expect(title()).toHaveText('Check the links');
+  await open();
+  await overview().getByRole('button', { name: '1 needs you' }).click();
+  await expect(overview()).toBeHidden();
+  await expect(
+    page.getByRole('main').getByText('Run a command?')
+  ).toBeVisible();
+});
+
+test('stops a turn after one question', async () => {
+  await start(mac, 'Fix the parser', 'wait 60000');
+  await open();
+  const stop = overview().getByRole('button', {
+    name: 'Stop the turn of Fix the parser',
+  });
+  const question = overview().getByRole('group', { name: 'Stop this turn?' });
+  await stop.click();
+  await expect(question.getByRole('button', { name: 'Keep' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(stop).toBeFocused();
+  await stop.click();
+  await question.getByRole('button', { name: 'Stop' }).click();
+  await expect(card('studio-mac')).toContainText('Nothing works here');
+  // Its program is still open.
+  await card('studio-mac')
+    .getByRole('button', { name: '1 idle thread holds memory' })
+    .click();
+  await card('studio-mac')
+    .getByRole('button', { name: 'Fix the parser' })
+    .click();
+  await expect(title()).toHaveText('Fix the parser');
+});
+
+test('shows seven threads, and the others after a click', async () => {
+  for (let i = 1; i <= 9; i++)
+    await start(mac, `Number ${i}`, i === 9 ? 'run ls' : 'wait 60000');
+  await open();
+  const rows = card('studio-mac').getByRole('listitem');
+  await expect(rows).toHaveCount(7);
+  await expect(rows.first()).toContainText('Number 9');
+  await card('studio-mac').getByRole('button', { name: 'Show 2 more' }).click();
+  await expect(rows).toHaveCount(9);
+});
+
+test('knows the next message, and starts a thread there', async () => {
+  await connect();
+  const thread = await start(linux, 'Plan the week', 'one');
+  await linux.call('POST', `threads/${thread.id}/schedules`, {
+    text: 'Plan it',
+    when: { kind: 'days', days: [0, 1, 2, 3, 4, 5, 6], time: '08:30' },
+  });
+  await open();
+  await expect(card('linux-box')).toContainText(
+    /Next message .* at .*: Plan the week/
+  );
+  await card('linux-box')
+    .getByRole('button', { name: 'New thread on linux-box' })
+    .click();
+  await expect(overview()).toBeHidden();
+  await expect(
+    page.getByRole('button', { name: 'Machine', exact: true })
+  ).toHaveText('linux-box');
+});
+
+test('says what it cannot know', async () => {
+  // As a service answers that is older than this page.
+  await page.route('**/api/v1/resources', (route) =>
+    route.fulfill({ status: 404, json: { error: 'There is no such thing.' } })
+  );
+  await connect();
+  await start(mac, 'Fix the parser', 'wait 60000');
+  await start(linux, 'Check the links', 'wait 60000');
+  await open();
+  await expect(card('studio-mac')).toContainText('Update needed');
+  await expect(card('studio-mac')).toContainText('Fix the parser');
+  await expect(card('linux-box')).toContainText('Check the links');
+  await linux.stopService('SIGKILL');
+  await expect(card('linux-box')).toContainText(/Offline, last seen today at/);
+  await expect(card('linux-box')).toContainText(
+    '1 thread worked when it was last seen.'
+  );
+  await expect(overview()).toContainText('1 thread works.');
+  await card('studio-mac')
+    .getByRole('button', { name: 'Open Machines' })
+    .click();
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+});
