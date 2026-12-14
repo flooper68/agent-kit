@@ -39,7 +39,10 @@ export function usePlace(clients: Client[]) {
   const last = { ...FIRST, ...stored };
   const client =
     clients.find((c) => c.connection.id === last.machine) ?? clients[0];
-  const agents = client?.machine?.agents ?? [];
+  // One that is off is not offered, as long as there is another.
+  const here = client?.machine?.agents ?? [];
+  const on = here.filter((a) => !a.off);
+  const agents = on.length ? on : here;
   const agent =
     agents.find((a) => a.kind === last.agent) ??
     agents.find((a) => !a.problem) ??

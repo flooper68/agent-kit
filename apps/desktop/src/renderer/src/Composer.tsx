@@ -57,6 +57,7 @@ export function Composer({
   commands,
   working = false,
   off = false,
+  closed = false,
   placeholder,
   rows = 1,
   focus = 0,
@@ -74,6 +75,8 @@ export function Composer({
   working?: boolean;
   /** Writing still works, sending does not. */
   off?: boolean;
+  /** Nothing can be written, but what works can be stopped. */
+  closed?: boolean;
   placeholder: string;
   rows?: number;
   /** Another number puts the cursor into the message. */
@@ -213,7 +216,7 @@ export function Composer({
   // --- images and sending
 
   const attach = async (list: Iterable<File>) => {
-    if (off) return;
+    if (off || closed) return;
     setProblem(null);
     for (const file of list) {
       setLoading((n) => n + 1);
@@ -229,7 +232,7 @@ export function Composer({
   };
 
   const send = async (how: 'queue' | 'steer') => {
-    if (empty || busy || off || loading) return;
+    if (empty || busy || off || closed || loading) return;
     setBusy(true);
     setProblem(null);
     try {
@@ -265,7 +268,7 @@ export function Composer({
       data-drop={dragging || undefined}
       onDragOver={(e) => {
         e.preventDefault();
-        if (!off) setDragging(true);
+        if (!off && !closed) setDragging(true);
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null))
@@ -347,6 +350,7 @@ export function Composer({
           aria-label="Message"
           value={text}
           placeholder={placeholder}
+          disabled={closed}
           className="message-box relative"
           style={
             mentions.length
@@ -393,7 +397,7 @@ export function Composer({
         <IconButton
           icon={Plus}
           label="Attach images"
-          disabled={off}
+          disabled={off || closed}
           onClick={() => files.current?.click()}
         />
         <input
@@ -417,7 +421,7 @@ export function Composer({
               small
               aria-label="Steer"
               title="Give it to the agent now (⌘↩)"
-              disabled={busy || off}
+              disabled={busy || off || closed}
               onClick={() => void send('steer')}
             >
               Steer <span className="font-normal opacity-60">⌘↩</span>
@@ -427,7 +431,7 @@ export function Composer({
               small
               aria-label="Queue"
               title="Send it when this turn ends (↩)"
-              disabled={busy || off}
+              disabled={busy || off || closed}
               onClick={() => void send('queue')}
             >
               Queue <span className="font-normal opacity-70">↩</span>
@@ -451,7 +455,7 @@ export function Composer({
             className="round"
             aria-label="Send"
             title="Send (↩)"
-            disabled={empty || busy || off || loading > 0}
+            disabled={empty || busy || off || closed || loading > 0}
             onClick={() => void send('queue')}
           >
             <ArrowUp size={17} strokeWidth={2.25} />

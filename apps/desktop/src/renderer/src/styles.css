@@ -204,15 +204,26 @@ input:focus-visible,
   .segments button {
     @apply h-6 w-16 rounded-[7px] text-center text-muted-foreground;
   }
-  .segments [aria-checked='true'] {
+  :is(.segments, .machine-tabs) [aria-checked='true'] {
     @apply bg-background font-medium text-foreground;
     box-shadow:
       0 0 0 1px hsl(var(--border)),
       0 1px 2px rgba(0, 0, 0, 0.06);
   }
-  .dark .segments [aria-checked='true'] {
+  .dark :is(.segments, .machine-tabs) [aria-checked='true'] {
     background: hsl(0 0% 30%);
     box-shadow: none;
+  }
+
+  .machine-tabs {
+    @apply grid gap-0.5 rounded-[11px] bg-muted p-[3px];
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  }
+  .machine-tabs button {
+    @apply flex h-8 min-w-0 items-center justify-center gap-[7px] rounded-lg px-2.5 text-muted-foreground;
+  }
+  .machine-tabs button:hover {
+    @apply text-foreground;
   }
 
   /* --- the map of the machines */
@@ -349,13 +360,26 @@ input:focus-visible,
     filter: grayscale(1);
     opacity: 0.5;
   }
+  .provider-mark[data-state='off'] svg {
+    filter: grayscale(1);
+    opacity: 0.7;
+  }
+  .provider-mark[data-state='off']::after {
+    content: '';
+    @apply absolute -inset-x-[3px] h-[1.5px] -rotate-45 rounded-full bg-muted-foreground;
+    top: calc(50% - 0.75px);
+    box-shadow: 0 0 0 1px hsl(var(--behind));
+  }
   .map-details .provider-mark {
     --behind: var(--background);
   }
   .map-machine > [data-state='away'] .provider-mark {
     --behind: var(--sidebar);
   }
-  .map-machine > [data-state='away'] .provider-mark svg {
+  .map-machine
+    > [data-state='away']
+    .provider-mark:not([data-state='off'])
+    svg {
     opacity: 0.5;
   }
   .handle {

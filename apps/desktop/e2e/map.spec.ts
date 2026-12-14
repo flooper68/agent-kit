@@ -2,11 +2,10 @@ import { expect, test, type Page } from '@playwright/test';
 import type {
   AgentInfo,
   Machine,
-  PairingCode,
   ServerEvent,
   Thread,
 } from '@agent-kit/protocol';
-import { Harness } from './harness.ts';
+import { addMachine, Harness } from './harness.ts';
 
 // The map of the machines, with three services that stand for three computers.
 
@@ -41,16 +40,7 @@ const details = (name: string) =>
 const peers = async (h: Harness) =>
   (await h.call<Machine>('GET', 'machine')).peers.sort();
 
-/** Lets the app into a machine, and that into the others if wanted. */
-const add = async (h: Harness, connect: boolean) => {
-  await panel().getByRole('button', { name: 'Add a machine' }).first().click();
-  await panel().getByLabel('Address').fill(h.address);
-  const { code } = await h.call<PairingCode>('POST', 'pairing');
-  await panel().getByLabel('One-time code').fill(code);
-  await button('Add').click();
-  await button(connect ? 'Connect' : 'Not now').click();
-  await expect(panel().getByText(/ is added$/)).toBeHidden();
-};
+const add = (h: Harness, connect: boolean) => addMachine(page, h, connect);
 const settings = () =>
   page.getByRole('button', { name: 'Settings', exact: true }).click();
 

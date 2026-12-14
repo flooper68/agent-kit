@@ -42,7 +42,7 @@ export interface Timeline {
 /** What the marks of a provider need to know. */
 export type Reported = Pick<
   AgentInfo,
-  'kind' | 'installed' | 'signedIn' | 'problem' | 'plan'
+  'kind' | 'installed' | 'signedIn' | 'problem' | 'plan' | 'off'
 >;
 /** What a machine said about its agents, kept for when it is away. */
 type Seen = { at: number; agents: Reported[] };
@@ -105,12 +105,13 @@ export class Client {
     this.seen = {
       at: Date.now(),
       agents: this.machine.agents.map(
-        ({ kind, installed, signedIn, problem, plan }) => ({
+        ({ kind, installed, signedIn, problem, plan, off }) => ({
           kind,
           installed,
           signedIn,
           problem,
           plan,
+          off,
         })
       ),
     };

@@ -4,7 +4,13 @@ import { request } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { _electron, type ElectronApplication } from '@playwright/test';
+import {
+  _electron,
+  expect,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
+import type { PairingCode } from '@agent-kit/protocol';
 
 const root = join(import.meta.dirname, '..');
 
@@ -23,7 +29,11 @@ export class Harness {
   private service: ChildProcess | null = null;
   private app: ElectronApplication | null = null;
 
-  constructor(private name = 'test-mac') {}
+  constructor(
+    private name = 'test-mac',
+    /** `all` has stand-ins for Claude, Codex and Antigravity. */
+    private agents: '1' | 'all' = '1'
+  ) {}
 
   /** Where other services and apps reach this one. */
   get address() {
@@ -39,7 +49,7 @@ export class Harness {
       AGENT_KIT_PORT: port,
       AGENT_KIT_ADDRESS: `http://127.0.0.1:${port}`,
       AGENT_KIT_MACHINE: this.name,
-      AGENT_KIT_FAKE: '1',
+      AGENT_KIT_FAKE: this.agents,
     };
     const service = spawn(
       'node',
@@ -122,4 +132,18 @@ export class Harness {
     await this.stopService();
     rmSync(this.folder, { recursive: true, force: true });
   }
+}
+
+/** Lets the open app into a machine, and that into the others if wanted. */
+export async function addMachine(page: Page, h: Harness, connect: boolean) {
+  const panel = page.getByRole('dialog', { name: 'Settings' });
+  const button = (name: string) =>
+    panel.getByRole('button', { name, exact: true });
+  await button('Add a machine').first().click();
+  await panel.getByLabel('Address').fill(h.address);
+  const { code } = await h.call<PairingCode>('POST', 'pairing');
+  await panel.getByLabel('One-time code').fill(code);
+  await button('Add').click();
+  await button(connect ? 'Connect' : 'Not now').click();
+  await expect(panel.getByText(/ is added$/)).toBeHidden();
 }
