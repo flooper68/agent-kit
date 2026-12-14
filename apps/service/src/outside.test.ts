@@ -114,3 +114,45 @@ describe('a program outside Agent Kit', () => {
     expect(answer.content[0]!.text).toContain('There is no thread');
   });
 });
+
+describe('a command inside a thread', () => {
+  const as = async (thread: string, name: string, args: object) =>
+    (
+      await call<{ answer: Answer }>('POST', 'outside', {
+        client: 'A terminal',
+        thread,
+        folder: '/',
+        request: {
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+      })
+    ).answer.result;
+
+  it('acts as that thread, with its limits', async () => {
+    const { id } = await start('hi', { permission: 'edits' });
+    await until(id, 'idle');
+    const { content } = await as(id, 'thread_start', {
+      message: 'say x',
+      permission: 'full',
+    });
+    expect(content[0]!.text).toContain('You will get a message');
+    const ref = /test\/(t_\w+)/.exec(content[0]!.text)![1]!;
+    expect(await thread(ref)).toMatchObject({
+      parent: id,
+      permission: 'edits',
+      folder: home,
+    });
+    const self = await as(id, 'thread_send', { thread: id, message: 'x' });
+    expect(self.content[0]!.text).toContain('to yourself');
+  });
+
+  it('is like any other program when the thread is not known here', async () => {
+    const { _meta } = await as('t_gone', 'thread_start', { message: 'say x' });
+    expect(await thread(idOf(_meta!['agent-kit'].ref))).toMatchObject({
+      parent: null,
+      permission: 'ask',
+    });
+  });
+});
