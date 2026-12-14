@@ -563,7 +563,7 @@ export function createFakeAdapter(
           waiting.delete(requestId);
         },
         async update(change) {
-          if (adapter.fixed) return false;
+          if (adapter.fixed || setup.env.FAKE_FIXED) return false;
           adapter.changes.push(change);
           if (change.permission) ({ permission } = change);
           return true;

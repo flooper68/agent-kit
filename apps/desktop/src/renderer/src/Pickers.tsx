@@ -31,8 +31,13 @@ export function PermissionPicker({
   disabled,
   side = 'top',
   working,
-}: PickerProps) {
-  const Icon = ICONS[value.permission];
+  next,
+}: PickerProps & {
+  /** It gets less when its turn ends. */
+  next?: PermissionLevel;
+}) {
+  const shown = next ?? value.permission;
+  const Icon = ICONS[shown];
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
@@ -42,7 +47,12 @@ export function PermissionPicker({
           data-warn={value.permission === 'full' || undefined}
         >
           <Icon size={14} strokeWidth={1.75} />
-          {PERMISSIONS[value.permission].label}
+          <span>
+            {PERMISSIONS[shown].label}
+            {next && (
+              <span className="text-muted-foreground"> after this turn</span>
+            )}
+          </span>
         </Pick>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="start" side={side} className="w-[330px]">
@@ -51,7 +61,7 @@ export function PermissionPicker({
             key={level}
             icon={ICONS[level]}
             about={PERMISSIONS[level].about}
-            chosen={level === value.permission}
+            chosen={level === shown}
             onSelect={() => onChange({ permission: level })}
           >
             {PERMISSIONS[level].label}
@@ -59,7 +69,9 @@ export function PermissionPicker({
         ))}
         {working && (
           <p className="mt-1 border-t px-2 pb-1 pt-2 text-xs text-muted-foreground">
-            More permission may count only from the next turn.
+            {next
+              ? `It still works with “${PERMISSIONS[value.permission].label}”. The thread that started it has less now.`
+              : 'More permission may count only from the next turn.'}
           </p>
         )}
       </DropdownMenu.Content>

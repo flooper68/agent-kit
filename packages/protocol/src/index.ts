@@ -24,6 +24,8 @@ export interface Thread {
   model: string | null;
   effort: string | null;
   permission: PermissionLevel;
+  /** The permission it gets when its turn ends, which cannot take less now. */
+  permissionNext?: PermissionLevel;
   folder: string;
   /** The service made the folder because none was chosen. */
   ownFolder: boolean;
@@ -540,7 +542,13 @@ export type ThreadChange = Partial<
     | 'effort'
     | 'permission'
   >
->;
+> & {
+  /**
+   * The thread that started it got this permission. Only less counts, and at
+   * the latest from the end of its turn. An older service does not know it.
+   */
+  withParent?: boolean;
+};
 
 export interface StopThread {
   /** Also stop everything the thread started. */

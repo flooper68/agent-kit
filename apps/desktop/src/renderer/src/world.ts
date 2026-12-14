@@ -72,6 +72,16 @@ export function startedBy(all: Entry[]) {
 export const descendants = (node: Node): Entry[] =>
   node.children.flatMap((child) => [child.entry, ...descendants(child)]);
 
+/** The threads that this one started, and those that they started. */
+export const threadsBelow = (all: Entry[], key: string): Entry[] =>
+  all
+    .filter(
+      (e) =>
+        e.thread.parent &&
+        findEntry(all, e.thread.parent, e.client)?.key === key
+    )
+    .flatMap((e) => [e, ...threadsBelow(all, e.key)]);
+
 /** Whether something goes on there, in a turn or in the background. */
 export const isActive = ({ thread }: Entry) =>
   thread.status === 'working' ||

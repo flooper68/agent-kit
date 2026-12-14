@@ -193,7 +193,8 @@ export function createTools({
     agent: t.agent,
     model: t.model,
     effort: t.effort,
-    permission: t.permission,
+    // What it gets soon is the most that it gives on.
+    permission: t.permissionNext ?? t.permission,
     parent: t.parent && (t.parent.includes('/') ? t.parent : refOf(t.parent)),
     folder: t.folder,
   });
