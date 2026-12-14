@@ -261,13 +261,15 @@ export class Client {
     return (await response.json()) as Attachment;
   }
 
+  async file(id: string) {
+    return (await this.fetch(`files/${id}`)).blob();
+  }
+
   /** An address the page can show. Kept, because images do not change. */
   image(id: string) {
     let url = this.images.get(id);
     if (!url) {
-      url = this.fetch(`files/${id}`)
-        .then((response) => response.blob())
-        .then((blob) => URL.createObjectURL(blob));
+      url = this.file(id).then((blob) => URL.createObjectURL(blob));
       url.catch(() => this.images.delete(id));
       this.images.set(id, url);
     }

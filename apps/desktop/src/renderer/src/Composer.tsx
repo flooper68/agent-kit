@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { Command, SendMessage } from '@agent-kit/protocol';
+import type { Attachment, Command, SendMessage } from '@agent-kit/protocol';
 import { ArrowUp, Image, MessageSquare, Plus, X } from 'lucide-react';
 import type { Client } from './client.ts';
 import {
@@ -16,15 +16,15 @@ import {
   type Draft,
 } from './drafts.ts';
 import { prepareImage } from './images.ts';
-import { inDraft, toSent } from './mentions.tsx';
+import { inDraft, mentionTitle, moved, toSent } from './mentions.tsx';
 import {
   Suggestions,
   useSuggestions,
   type Suggestion,
 } from './Suggestions.tsx';
 import { Button, IconButton, Spin } from './ui.tsx';
-import { agentName, threadFolder } from './words.ts';
-import { refOf, useWorld } from './world.ts';
+import { ago, agentName, listOf, threadFolder } from './words.ts';
+import { refOf, useWorld, type Entry } from './world.ts';
 
 export function StoredImage({
   client,
@@ -51,6 +51,7 @@ export function StoredImage({
 
 export function Composer({
   client,
+  clients = [client],
   draftKey,
   self,
   commands,
@@ -66,6 +67,8 @@ export function Composer({
   onStop = () => {},
 }: {
   client: Client;
+  /** Where the message could go before. Its files may still be there. */
+  clients?: Client[];
   /** Drafts are kept under this name. */
   draftKey: string;
   /** The open thread, which cannot be mentioned in itself. */
@@ -86,6 +89,7 @@ export function Composer({
   onSend: (message: SendMessage) => Promise<void>;
   onStop?: () => void;
 }) {
+  const here = client.connection.id;
   const draft = useDraft(draftKey);
   const change = (part: Partial<Draft>) => changeDraft(draftKey, part);
   const busy = Boolean(draft.sending);
@@ -125,6 +129,12 @@ export function Composer({
     moveTo.current = at;
   };
   const { all } = useWorld();
+  /** Another one in the list has the same title. */
+  const twins = ({ key, thread }: Entry) =>
+    all.some(
+      (e) =>
+        e.key !== key && !e.thread.archived && e.thread.title === thread.title
+    );
   const before = text.slice(0, caret);
   const typed = /^\/(\S*)$/.exec(text)?.[1]?.toLowerCase();
   const asked = /(?:^|\s)@([^\s@]{0,40})$/.exec(before)?.[1]?.toLowerCase();
@@ -170,7 +180,7 @@ export function Composer({
               .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt)
               .slice(0, 30)
               .map((entry) => {
-                const { thread, key } = entry;
+                const { client, thread, key } = entry;
                 return {
                   key,
                   view: (
@@ -184,23 +194,25 @@ export function Composer({
                         {thread.title}
                       </span>
                       <span className="shrink-0 text-xs text-muted-foreground">
-                        {threadFolder(thread)} · {agentName(thread.agent)}
+                        {twins(entry)
+                          ? [
+                              threadFolder(thread),
+                              client.name,
+                              ago(thread.updatedAt, Date.now()),
+                            ].join(' · ')
+                          : `${threadFolder(thread)} · ${agentName(thread.agent)}`}
                       </span>
                     </>
                   ),
                   take: () => {
                     const from = caret - asked.length;
-                    const { title } = thread;
-                    place(
-                      `${text.slice(0, from)}${title} ${text.slice(caret)}`,
-                      from + title.length + 1,
-                      {
-                        mentions: [
-                          ...mentions.filter((m) => m.title !== title),
-                          { title, ref: refOf(entry) },
-                        ],
-                      }
-                    );
+                    const title = mentionTitle(thread.title);
+                    const next = `${text.slice(0, from)}${title} ${text.slice(caret)}`;
+                    const at = from + title.length + 1;
+                    const mention = { title, ref: refOf(entry), at: from - 1 };
+                    place(next, at, {
+                      mentions: [...moved(mentions, text, next, at), mention],
+                    });
                   },
                 };
               })
@@ -210,14 +222,17 @@ export function Composer({
   // --- images and sending
 
   const attach = async (list: Iterable<File>) => {
-    if (off || closed) return;
+    if (off || closed || away) return;
     setProblem(null);
     for (const file of list) {
       setLoading((n) => n + 1);
       try {
         const image = await prepareImage(file);
         const added = await client.upload(image, file.name || 'image.png');
-        change({ attachments: [...draftOf(draftKey).attachments, added] });
+        change({
+          attachments: [...draftOf(draftKey).attachments, added],
+          from: here,
+        });
       } catch (error) {
         setProblem((error as Error).message);
       }
@@ -225,8 +240,52 @@ export function Composer({
     }
   };
 
+  // Another machine was chosen: the files go there too.
+  const away =
+    !off && attachments.length > 0 && (draft.from ?? here) !== here
+      ? draft.from
+      : undefined;
+  useEffect(() => {
+    if (!away) return;
+    let wanted = true;
+    const { attachments } = draftOf(draftKey);
+    const before = clients.find((c) => c.connection.id === away);
+    const move = async (file: Attachment) => {
+      try {
+        if (before?.state !== 'online') throw new Error();
+        const blob = await before.file(file.id);
+        return await client.upload(blob, file.name);
+      } catch {
+        return null;
+      }
+    };
+    setProblem(null);
+    void Promise.all(attachments.map(move)).then((files) => {
+      if (!wanted) return;
+      const there = new Map(attachments.map((a, i) => [a.id, files[i]]));
+      const still = draftOf(draftKey).attachments;
+      change({
+        // One may have been removed meanwhile.
+        attachments: still.flatMap((a) => there.get(a.id) ?? []),
+        from: here,
+      });
+      const lost = still.filter((a) => !there.get(a.id)).map((a) => a.name);
+      if (!lost.length) return;
+      const many = lost.length > 1;
+      setProblem(
+        `${listOf(lost)} ${
+          before?.state === 'online'
+            ? 'could not be copied to this machine'
+            : `${many ? 'are' : 'is'} on ${before?.name ?? away}, which does not answer`
+        }. Attach ${many ? 'them' : 'it'} again.`
+      );
+    });
+    return () => void (wanted = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each place
+  }, [away, here]);
+
   const send = async (how: 'queue' | 'steer') => {
-    if (empty || busy || off || closed || loading) return;
+    if (empty || busy || off || closed || loading || away) return;
     setProblem(null);
     setCaret(0);
     input.current?.focus();
@@ -247,11 +306,13 @@ export function Composer({
   const removeMention = () => {
     const { selectionStart, selectionEnd } = input.current!;
     if (selectionStart !== selectionEnd) return false;
-    const start = text.slice(0, selectionStart);
-    const found = mentions.find(({ title }) => start.endsWith(`@${title}`));
+    const found = mentions.find(
+      ({ at, title }) => at + title.length + 1 === selectionStart
+    );
     if (!found) return false;
-    const from = selectionStart - found.title.length - 1;
-    place(text.slice(0, from) + text.slice(selectionStart), from);
+    const from = found.at;
+    const next = text.slice(0, from) + text.slice(selectionStart);
+    place(next, from, { mentions: moved(mentions, text, next, from) });
     return true;
   };
 
@@ -293,12 +354,18 @@ export function Composer({
         <div className="flex flex-wrap gap-3 px-4 pb-1 pt-4">
           {attachments.map(({ id, name }) => (
             <div key={id} className="relative h-16 w-16" title={name}>
-              <StoredImage
-                client={client}
-                id={id}
-                name={name}
-                className="h-full w-full rounded-[10px] border object-cover"
-              />
+              {(draft.from ?? here) === here ? (
+                <StoredImage
+                  client={client}
+                  id={id}
+                  name={name}
+                  className="h-full w-full rounded-[10px] border object-cover"
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center rounded-[10px] border bg-muted">
+                  <Spin size={18} />
+                </span>
+              )}
               <button
                 type="button"
                 aria-label={`Remove ${name}`}
@@ -351,13 +418,12 @@ export function Composer({
               : undefined
           }
           onChange={(e) => {
+            const { value, selectionStart } = e.target;
             change({
-              text: e.target.value,
-              mentions: mentions.filter((m) =>
-                e.target.value.includes(`@${m.title}`)
-              ),
+              text: value,
+              mentions: moved(mentions, text, value, selectionStart),
             });
-            setCaret(e.target.selectionStart);
+            setCaret(selectionStart);
           }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onPaste={(e) => {
@@ -450,7 +516,9 @@ export function Composer({
             className="round"
             aria-label="Send"
             title="Send (↩)"
-            disabled={empty || busy || off || closed || loading > 0}
+            disabled={
+              empty || busy || off || closed || loading > 0 || Boolean(away)
+            }
             onClick={() => void send('queue')}
           >
             <ArrowUp size={17} strokeWidth={2.25} />

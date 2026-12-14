@@ -1,5 +1,5 @@
 import { mkdirSync, rmdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type {
   AgentKind,
   Attachment,
@@ -1066,10 +1066,15 @@ export function createThreads(deps: Deps) {
     closeSession(t);
     reportWorking();
     publish({ type: 'thread_deleted', seq: db.deleteThread(id), id });
-    // Removes the thread's own folder only when nothing was left in it.
-    if (t.thread.ownFolder)
+    // Removes a folder made for a thread only when nothing was left in it, and
+    // no other thread works there.
+    const { folder } = t.thread;
+    const used = [...live.values()].some(({ thread }) =>
+      `${thread.folder}/`.startsWith(`${folder}/`)
+    );
+    if (dirname(folder) === join(deps.home, 'folders') && !used)
       try {
-        rmdirSync(t.thread.folder);
+        rmdirSync(folder);
       } catch {
         // Not empty: the files stay.
       }

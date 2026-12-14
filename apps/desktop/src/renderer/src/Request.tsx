@@ -12,6 +12,7 @@ import type {
   RequestAnswer,
 } from '@agent-kit/protocol';
 import { CircleHelp } from 'lucide-react';
+import { answerKey, useStored } from './hooks.ts';
 import { requestTitle, toolDetails } from './tools.ts';
 import { Button, Input, Option } from './ui.tsx';
 
@@ -79,6 +80,7 @@ function Approval({
   folder,
   note,
   busy,
+  off,
   early,
   card,
   onAnswer,
@@ -87,6 +89,7 @@ function Approval({
   folder: string;
   note?: string;
   busy: boolean;
+  off: boolean;
   early: boolean;
   card: Card;
   onAnswer: Answer;
@@ -118,14 +121,14 @@ function Approval({
       <div className="flex justify-end gap-2">
         <Button
           kind="second"
-          disabled={busy}
+          disabled={busy || off}
           aria-disabled={early}
           onClick={() => answer(false)}
         >
           Decline
         </Button>
         <Button
-          disabled={busy}
+          disabled={busy || off}
           aria-disabled={early}
           onClick={() => answer(true)}
         >
@@ -147,28 +150,41 @@ const toText = ({ chosen, own }: Reply, { multiSelect }: Question) =>
 
 /** One question after the other, with the choices and a field for own words. */
 function Questions({
+  id,
   content: { questions },
   note,
   busy,
+  off,
   early,
   card,
   onAnswer,
 }: {
+  id: string;
   content: Content<'question'>;
   note?: string;
   busy: boolean;
+  off: boolean;
   early: boolean;
   card: Card;
   onAnswer: Answer;
 }) {
-  const [at, setAt] = useState(0);
-  const [replies, setReplies] = useState<Reply[]>(
-    questions.map(() => ({ chosen: [], own: '' }))
+  // Kept like a draft, until it is sent.
+  const [draft, setDraft] = useStored<{ at: number; replies: Reply[] } | null>(
+    answerKey(id),
+    null
   );
+  const { at, replies } = draft ?? {
+    at: 0,
+    replies: questions.map((): Reply => ({ chosen: [], own: '' })),
+  };
+  const setAt = (at: number) => setDraft({ at, replies });
   const question = questions[at]!;
   const reply = replies[at]!;
   const change = (part: Partial<Reply>) =>
-    setReplies(replies.map((r, i) => (i === at ? { ...r, ...part } : r)));
+    setDraft({
+      at,
+      replies: replies.map((r, i) => (i === at ? { ...r, ...part } : r)),
+    });
   const choose = (label: string) => {
     const on = reply.chosen.includes(label);
     if (!question.multiSelect) return change({ chosen: [label], own: '' });
@@ -179,7 +195,7 @@ function Questions({
     });
   };
   const last = at === questions.length - 1;
-  const ready = Boolean(toText(reply, question)) && !busy;
+  const ready = Boolean(toText(reply, question)) && !busy && !(last && off);
   const next = () => {
     if (!ready) return;
     if (!last) return setAt(at + 1);
@@ -262,10 +278,11 @@ function Questions({
 
 /** What the agent waits for, on top of the composer. */
 export function Request({
-  item: { content },
+  item: { id, content },
   folder,
   note,
   focus,
+  off,
   onAnswer,
 }: {
   item: Item;
@@ -274,22 +291,28 @@ export function Request({
   note?: string;
   /** The one before had the focus. It goes to the card, never to a button. */
   focus: boolean;
-  onAnswer: (answer: RequestAnswer) => Promise<unknown>;
+  /** The machine is away. What was written stays. */
+  off: boolean;
+  onAnswer: (answer: RequestAnswer) => Promise<boolean>;
 }) {
   const [busy, setBusy] = useState(false);
   const common = {
+    off,
     ...useCard(focus),
     folder,
     note,
     busy,
     onAnswer: (answer: RequestAnswer) => {
       setBusy(true);
-      void onAnswer(answer).finally(() => setBusy(false));
+      void onAnswer(answer).then((done) => {
+        setBusy(false);
+        if (done) localStorage.removeItem(answerKey(id));
+      });
     },
   };
   if (content.kind === 'approval')
     return <Approval content={content} {...common} />;
   if (content.kind === 'question')
-    return <Questions content={content} {...common} />;
+    return <Questions id={id} content={content} {...common} />;
   return null;
 }
