@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
+import type { Machine } from '@agent-kit/protocol';
 import { cn } from '@agent-kit/ui';
 import {
+  amountText,
   diskText,
   lineOf,
-  memoryText,
+  totalText,
   percentText,
   SILENT_MS,
   type Known,
@@ -94,10 +96,12 @@ const Soon = () => (
 export function Meters({
   known,
   parts,
+  short,
   now,
 }: {
   known: Known | undefined;
   parts: Parts | null;
+  short: Machine['short'];
   now: number;
 }) {
   const { report, points = [], at = now } = known ?? {};
@@ -137,14 +141,15 @@ export function Meters({
         <Meter
           name="Memory"
           line={lineOf(points, 'memory')}
+          warn={short?.includes('memory')}
           pieces={
             memory && piecesOf(parts, 'memory', memory.used, memory.total)
           }
         >
           {memory ? (
             <>
-              {memoryText(memory.used).replace(/ GB$/, '')}{' '}
-              <Quiet>of {Math.round(memory.total / 1024 ** 3)} GB</Quiet>
+              {amountText(memory.used)}{' '}
+              <Quiet>of {totalText(memory.total)}</Quiet>
             </>
           ) : (
             <NotKnown />
@@ -152,11 +157,12 @@ export function Meters({
         </Meter>
         <Meter
           name="Disk"
+          warn={short?.includes('disk')}
           pieces={
             disk && [
               {
                 share: ((disk.total - disk.free) / disk.total) * 100,
-                color: GREY,
+                color: short?.includes('disk') ? 'hsl(var(--warning))' : GREY,
               },
             ]
           }

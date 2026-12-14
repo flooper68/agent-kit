@@ -11,7 +11,7 @@ import {
   type Page,
 } from '@playwright/test';
 import type { PairingCode } from '@agent-kit/protocol';
-import type { Measured } from '../../service/src/resources/index.ts';
+import type { Invented as Numbers } from '../../service/src/resources/index.ts';
 import {
   antigravityFile,
   type Invented,
@@ -58,7 +58,7 @@ export class Harness {
   }
 
   /** What the service says about the machine. */
-  measured(numbers: Measured) {
+  measured(numbers: Numbers) {
     const path = join(this.folder, 'home', 'resources.json');
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(numbers));

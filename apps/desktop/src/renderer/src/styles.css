@@ -767,6 +767,10 @@ input:focus-visible,
   .ov-pill {
     @apply shrink-0 whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-xs;
   }
+  .ov-scarce {
+    @apply mx-2 mb-2 mt-1 flex gap-2 rounded-lg px-2.5 py-[7px] text-xs leading-[17px];
+    background: hsl(var(--warning) / 0.12);
+  }
   .ov-meters {
     @apply grid gap-5 px-2 pb-3 pt-2;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1090,6 +1094,13 @@ input:focus-visible,
   .tray {
     @apply -mt-4 flex items-center gap-0.5 bg-muted px-2 pb-1.5 pt-[22px];
     border-radius: 0 0 18px 18px;
+    container-type: inline-size;
+  }
+  /* Then only the triangle stays. Its words are its name. */
+  @container (max-width: 419px) {
+    .tray .short-words {
+      display: none;
+    }
   }
   .setup {
     @apply flex min-w-0 flex-col items-start gap-1 rounded-xl border bg-card px-3 py-2.5 text-left;
