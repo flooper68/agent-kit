@@ -33,6 +33,15 @@ it('says what works here before a restart, which --force does anyway', async () 
   expect((await run('service', 'check')).code).toBe(3);
 });
 
+it('explains itself when it is asked to', async () => {
+  for (const words of [['--help'], ['-h'], ['thread', 'start', '--help']]) {
+    const { code, text } = await run(...words);
+    expect(code).toBe(0);
+    expect(text).toMatch(/^Agent Kit\n/);
+  }
+  expect((await run('nonsense')).code).toBe(1);
+});
+
 it('counts background work and open questions as work', async () => {
   const test = await start('background', { title: 'Test run' });
   await expect

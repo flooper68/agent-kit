@@ -490,6 +490,12 @@ export interface SendMessage {
 
 export type NewSchedule = Pick<Schedule, 'text' | 'when' | 'resume'>;
 
+export interface Search {
+  found: Found[];
+  /** There are more threads with the words than these. */
+  more?: boolean;
+}
+
 /** The latest message of a thread that has the words, with the text around them. */
 export interface Found {
   threadId: string;

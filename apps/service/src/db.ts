@@ -1,9 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import {
   fold,
-  type Found,
   type Item,
   type ItemContent,
+  type Search,
   type Sender,
   type Thread,
 } from '@agent-kit/protocol';
@@ -73,6 +73,8 @@ const MIGRATIONS = [
      WHERE instr(fold(data ->> '$.title'), fold(data ->> '$.name')) = 0;
    UPDATE threads SET data = json_remove(data, '$.name');`,
 ];
+
+const MOST_FOUND = 50;
 
 /** About two lines of text with the words in them. */
 const around = (text: string, words: string) => {
@@ -232,10 +234,10 @@ export function openDb(path: string) {
     },
 
     /** The threads in whose messages these words stand, the latest first. */
-    search(words: string): Found[] {
+    search(words: string): Search {
       const wanted = fold(words.trim());
-      if (!wanted) return [];
-      return all(
+      if (!wanted) return { found: [] };
+      const rows = all(
         // With max(), SQLite takes the other columns from that same row.
         `SELECT thread_id, id, max(created_at) AS at, count(*) AS count,
            json_extract(content, '$.text') AS text
@@ -243,15 +245,17 @@ export function openDb(path: string) {
          WHERE kind IN ('user', 'text') AND state != 'queued'
            AND json_extract(content, '$.parentCall') IS NULL
            AND instr(fold(json_extract(content, '$.text')), ?) > 0
-         GROUP BY thread_id ORDER BY at DESC LIMIT 50`,
+         GROUP BY thread_id ORDER BY at DESC LIMIT ${MOST_FOUND + 1}`,
         wanted
-      ).map((row) => ({
+      );
+      const found = rows.slice(0, MOST_FOUND).map((row) => ({
         threadId: row.thread_id as string,
         itemId: row.id as string,
         text: around((row.text as string).normalize('NFC'), wanted),
         createdAt: row.at as number,
         count: row.count as number,
       }));
+      return { found, more: rows.length > MOST_FOUND };
     },
 
     /** Everything stored after change number `after`, oldest first. */
