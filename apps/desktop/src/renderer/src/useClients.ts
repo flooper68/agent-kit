@@ -26,6 +26,7 @@ export function useClients() {
     for (const [id, client] of clients)
       if (!connections.some((c) => c.id === id)) {
         client.close();
+        client.forget();
         clients.delete(id);
       }
     setKnown(true);
