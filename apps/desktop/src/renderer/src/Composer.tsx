@@ -389,6 +389,8 @@ export function Composer({
               return e.preventDefault();
             if (e.key !== 'Enter' || e.shiftKey) return;
             e.preventDefault();
+            // Held since it did something else.
+            if (e.repeat) return;
             void send(working && (e.metaKey || e.ctrlKey) ? 'steer' : 'queue');
           }}
         />
