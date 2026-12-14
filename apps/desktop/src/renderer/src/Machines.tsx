@@ -223,11 +223,14 @@ function useConnections(client: Client | undefined, clients: Client[]) {
 /** A page of the settings: what it is about, its fields and its buttons. */
 const Page = ({
   about,
+  dialog,
   onSubmit,
   children,
   buttons,
 }: {
   about?: ReactNode;
+  /** In a dialog of its own, where the buttons stand at the right. */
+  dialog?: boolean;
   onSubmit: () => void;
   children: ReactNode;
   buttons: ReactNode;
@@ -241,7 +244,7 @@ const Page = ({
   >
     {about && <p>{about}</p>}
     {children}
-    <div className="flex gap-2">{buttons}</div>
+    <div className={`flex gap-2 ${dialog ? 'justify-end' : ''}`}>{buttons}</div>
   </form>
 );
 
@@ -287,11 +290,14 @@ export function WorksWith({
 /** Asks for the address and a code, and then offers to connect the machine. */
 export function AddMachine({
   clients,
+  dialog,
   onAdded,
   onTyped,
   onClose,
 }: {
   clients: Client[];
+  /** In a dialog of its own, for a person who may not have Agent Kit here. */
+  dialog?: boolean;
   onAdded: () => Promise<void>;
   /** Whether the fields hold something that would be lost. */
   onTyped: (typed: boolean) => void;
@@ -325,27 +331,33 @@ export function AddMachine({
     await onAdded();
     setAdded(result.id);
   };
+  const cancel = (
+    <Button kind="second" onClick={onClose}>
+      Cancel
+    </Button>
+  );
   return (
     <Page
       about={
         <>
-          On the other machine, run <code>agent-kit pair</code>. It prints a
-          code that works once, for ten minutes.
+          On the other machine, {dialog && 'where Agent Kit is installed, '}run{' '}
+          <code>agent-kit pair</code>. It prints a code that works once, for ten
+          minutes.
         </>
       }
+      dialog={dialog}
       onSubmit={() => void add()}
       buttons={
         <>
+          {dialog && cancel}
           <Button
             type="submit"
             disabled={busy || !address.trim() || !code.trim()}
           >
             {busy && <Spin />}
-            Add
+            {dialog ? 'Connect' : 'Add'}
           </Button>
-          <Button kind="second" onClick={onClose}>
-            Cancel
-          </Button>
+          {!dialog && cancel}
         </>
       }
     >

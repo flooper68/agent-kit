@@ -109,6 +109,7 @@ export function Setup({
               Connect to another machine
             </Dialog.Title>
             <AddMachine
+              dialog
               clients={clients}
               onAdded={onDone}
               onTyped={() => {}}
