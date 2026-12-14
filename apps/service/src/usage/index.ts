@@ -8,6 +8,7 @@ import type {
 } from '@agent-kit/protocol';
 import type { Setup } from '../adapters/types.ts';
 import { UserError } from '../common.ts';
+import { costOf, openPrices } from './prices.ts';
 import { FORMATS, type Job, type Progress } from './scan.ts';
 import { openStore, type Store } from './store.ts';
 
@@ -42,9 +43,13 @@ export function createUsage(deps: {
   setup: (kind: AgentKind) => Setup;
   homeOf?: (kind: AgentKind) => string;
   read?: ReadHistory;
+  /** Where the public list of prices is. Without it there is no new one. */
+  priceList?: string;
   log: (line: string) => void;
 }) {
   const path = join(deps.home, 'usage.db');
+  const pricesPath = join(deps.home, 'prices.json');
+  const prices = openPrices(pricesPath);
   const kinds = deps.kinds.filter((kind) => FORMATS[kind]);
   let store: Store | null = null;
   const open = () => (store ??= openStore(path));
@@ -62,7 +67,10 @@ export function createUsage(deps: {
     });
     if (!sources.length) return;
     progress.clear();
-    const now = deps.read({ store: path, sources }, (said) =>
+    const list = deps.priceList
+      ? { path: pricesPath, url: deps.priceList }
+      : null;
+    const now = deps.read({ store: path, sources, prices: list }, (said) =>
       progress.set(said.kind, said)
     );
     reading = now;
@@ -124,7 +132,12 @@ export function createUsage(deps: {
             : { since: h.problem, never: h.from === null },
       };
     });
-    const rows = data.rows(on, ask);
+    const { at: pricesFrom, models } = prices();
+    const rows = data.rows(
+      on,
+      ask,
+      pricesFrom === null ? undefined : (total) => costOf(models, total)
+    );
     // A program that never writes to the cache does not say that it does not.
     const writes = new Set(
       rows.filter((r) => r.written > 0).map((r) => r.kind)
@@ -136,6 +149,7 @@ export function createUsage(deps: {
       busy: reading !== null,
       readAt: times.length ? Math.min(...times) : null,
       histories,
+      pricesFrom,
       rows: rows.map((row) => ({
         ...row,
         written:

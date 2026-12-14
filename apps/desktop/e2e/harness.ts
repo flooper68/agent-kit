@@ -42,6 +42,14 @@ export class Harness {
     writeFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
   }
 
+  /** The list of prices, as the service keeps it. */
+  prices(models: Record<string, Record<string, number>>) {
+    const path = join(this.folder, 'home', 'prices.json');
+    mkdirSync(dirname(path), { recursive: true });
+    const at = Date.now();
+    writeFileSync(path, JSON.stringify({ at, triedAt: at, models }));
+  }
+
   /** Where other services and apps reach this one. */
   get address() {
     return `http://127.0.0.1:${this.env.AGENT_KIT_PORT}`;
