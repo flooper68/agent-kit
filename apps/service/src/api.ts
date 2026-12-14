@@ -281,7 +281,7 @@ export function createApi(deps: ApiDeps) {
         return threads.unschedule(id!, part!);
       case 'GET search':
         threads.flush();
-        return { found: db.search(url.searchParams.get('q') ?? '') };
+        return db.search(url.searchParams.get('q') ?? '');
       case 'POST threads/:id/requests/:part':
         await threads.answer(
           id!,

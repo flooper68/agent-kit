@@ -1031,10 +1031,12 @@ input:focus-visible,
     @apply flex min-h-10 items-center gap-2.5 rounded-xl border bg-card py-1.5 pl-3 pr-1.5;
   }
   .request {
-    @apply flex flex-col gap-2.5 rounded-2xl border bg-card p-3.5 shadow-card;
+    @apply flex flex-col gap-2.5 overflow-y-auto rounded-2xl border bg-card p-3.5 shadow-card;
+    /* The title of the thread and the message stay in view. */
+    max-height: max(150px, calc(100vh - 220px));
   }
   .command {
-    @apply max-h-[200px] overflow-y-auto rounded-lg bg-code px-3 py-2;
+    @apply max-h-[200px] min-h-9 overflow-y-auto rounded-lg bg-code px-3 py-2;
   }
   .option {
     @apply flex w-full items-start gap-2.5 rounded-[10px] border px-2.5 py-2 text-left;
