@@ -47,6 +47,8 @@ export type Reported = Pick<
 > & { windows?: AgentInfo['windows'] };
 /** What a machine said about its agents, kept for when it is away. */
 type Seen = { at: number; checkedAt?: number | null; agents: Reported[] };
+/** A large file takes a while. */
+const FILE_MS = 10 * 60_000;
 const seenKey = (id: string) => `seen/${id}`;
 /** What it said last about the history of its programs. */
 export const usageKey = (id: string) => `usage/${id}`;
@@ -249,12 +251,14 @@ export class Client {
     this.call('GET', 'machine?refresh').catch(() => {});
   }
 
-  async upload(image: Blob, name: string) {
+  async upload(file: Blob, name: string, stop?: AbortSignal) {
+    const late = AbortSignal.timeout(FILE_MS);
     const response = await this.fetch('files', {
       method: 'POST',
-      body: image,
+      body: file,
+      signal: stop ? AbortSignal.any([stop, late]) : late,
       headers: {
-        'content-type': image.type,
+        'content-type': file.type || 'application/octet-stream',
         'x-file-name': encodeURIComponent(name),
       },
     });
@@ -262,7 +266,8 @@ export class Client {
   }
 
   async file(id: string) {
-    return (await this.fetch(`files/${id}`)).blob();
+    const signal = AbortSignal.timeout(FILE_MS);
+    return (await this.fetch(`files/${id}`, { signal })).blob();
   }
 
   /** An address the page can show. Kept, because images do not change. */

@@ -49,6 +49,15 @@ export const restartText = (
     .filter(Boolean)
     .join('\n\n');
 
+/** After the text, because a command works only at its start. */
+export const withFiles = (text: string, paths: string[]) =>
+  [
+    text,
+    paths.length && `Attached files:\n${paths.map((p) => `- ${p}`).join('\n')}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
 /** The message as the agent gets it. `hears`: the sender gets the final reply by itself. */
 export function toPrompt(
   { from, text }: Extract<ItemContent, { kind: 'user' }>,

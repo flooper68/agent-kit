@@ -1,0 +1,176 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Thread } from '@agent-kit/protocol';
+import { Harness } from './harness.ts';
+
+// Files that go with a message.
+
+/** An image of one dot. */
+const DOT = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+);
+
+let h: Harness;
+let page: Page;
+
+test.beforeEach(async () => {
+  h = new Harness('studio-mac');
+  await h.startService();
+  ({ page } = await h.openApp());
+  await page.getByRole('button', { name: 'New thread' }).click();
+});
+test.afterEach(() => h.close());
+
+const message = () => page.getByLabel('Message', { exact: true });
+const button = (name: string) =>
+  page.getByRole('button', { name, exact: true });
+const file = (name: string, mimeType = 'text/plain', text = 'One line.\n') => ({
+  name,
+  mimeType,
+  buffer: mimeType === 'image/png' ? DOT : Buffer.from(text),
+});
+const choose = (...files: ReturnType<typeof file>[]) =>
+  page.locator('input[type=file]').setInputFiles(files);
+const chips = (where = page.locator('.attached')) =>
+  where.locator('.file-chip');
+const log = () => page.getByRole('log');
+
+test('attaches files of any kind, and the agent gets their paths', async () => {
+  await choose(
+    file('notes.txt'),
+    file('dot.png', 'image/png'),
+    file('measurements-of-december.csv', 'text/csv'),
+    file('stops.mov', 'video/quicktime'),
+    // It only says that it is an image.
+    file('scan.heic', 'image/heic')
+  );
+  await expect(chips()).toHaveText([
+    'notes.txt1 KB',
+    'measurements…cember.csv1 KB',
+    'stops.mov1 KB',
+    'scan.heic1 KB',
+  ]);
+  await expect(page.getByAltText('dot.png')).toBeVisible();
+  await chips().nth(1).getByText('measurements').hover();
+  await expect(page.getByTestId('tip')).toHaveText(
+    'measurements-of-december.csv'
+  );
+
+  await button('Remove stops.mov').click();
+  await expect(chips()).toHaveCount(3);
+  await expect(message()).toBeFocused();
+
+  await page.keyboard.type('Read them');
+  await message().press('Enter');
+  await expect(chips()).toHaveCount(0);
+  await expect(chips(log())).toHaveText([
+    'notes.txt1 KB',
+    'measurements…cember.csv1 KB',
+    'scan.heic1 KB',
+  ]);
+  await expect(log().getByAltText('dot.png')).toBeVisible();
+  await expect(log()).toContainText('I see 1 image(s).');
+  await expect(log()).toContainText(/attachments\/[\w-]+\/notes\.txt/);
+});
+
+test('sends files without words', async () => {
+  await choose(file('notes.txt'));
+  await expect(chips()).toHaveCount(1);
+  await button('Send').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('notes.txt');
+  await expect(chips(log())).toHaveCount(1);
+  // Nothing to copy.
+  await expect(button('Copy message')).toHaveCount(0);
+});
+
+test('says what cannot be attached, and takes the rest', async () => {
+  const empty = (n: number) => file(`empty-${n}.txt`, 'text/plain', '');
+  await choose(empty(1), file('notes.txt'), ...[2, 3, 4, 5].map(empty));
+  await expect(page.getByRole('alert').locator('p')).toHaveText([
+    'empty-1.txt is empty.',
+    'empty-2.txt is empty.',
+    'empty-3.txt is empty.',
+    'and 2 more files.',
+  ]);
+  await expect(chips()).toHaveText(['notes.txt1 KB']);
+  await message().fill('a');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('shows a file on its way, and lets go of it', async () => {
+  let go = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  await page.route('**/api/v1/files', async (route) => {
+    await held;
+    await route.continue().catch(() => {});
+  });
+  await choose(
+    file('large.zip'),
+    file('notes.txt'),
+    file('dot.png', 'image/png')
+  );
+  await expect(chips()).toHaveText(['large.zip1 KB', 'notes.txt1 KB']);
+  await message().fill('Read them');
+  await expect(button('Send')).toBeDisabled();
+  await button('Remove large.zip').click();
+  await expect(chips()).toHaveText(['notes.txt1 KB']);
+  go();
+  await expect(button('Send')).toBeEnabled();
+  await expect(chips()).toHaveText(['notes.txt1 KB']);
+  await expect(page.getByAltText('dot.png')).toBeVisible();
+});
+
+test('says that an older service takes only images', async () => {
+  await page.route('**/api/v1/files', (route) =>
+    route.fulfill({
+      status: 400,
+      json: {
+        error: 'Only PNG, JPEG, GIF and WebP images can be sent.',
+      },
+    })
+  );
+  await choose(file('notes.txt'));
+  await expect(page.getByRole('alert')).toHaveText(
+    'Update Agent Kit on studio-mac to attach files that are no images.'
+  );
+  await expect(chips()).toHaveCount(0);
+});
+
+test('takes dropped files', async () => {
+  // A page cannot make a drop of a folder.
+  const drop = async (type: string) => {
+    const transfer = await page.evaluateHandle(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['One line.'], 'notes.txt'));
+      return transfer;
+    });
+    await message().dispatchEvent(type, { dataTransfer: transfer });
+  };
+  await drop('dragover');
+  await expect(page.getByText('Drop files here')).toBeVisible();
+  await drop('drop');
+  await expect(page.getByText('Drop files here')).toHaveCount(0);
+  await expect(chips()).toHaveText(['notes.txt1 KB']);
+});
+
+test('keeps the files of a message that waits', async () => {
+  const thread = await h.call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'full',
+    message: { text: 'wait 60000' },
+  });
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /^wait 60000/ })
+    .first()
+    .click();
+  expect(thread.id).toBeTruthy();
+  await choose(file('notes.txt'));
+  await expect(chips()).toHaveCount(1);
+  await button('Queue').click();
+  const line = page.getByLabel('Queued messages').getByRole('listitem');
+  await expect(line).toContainText('notes.txt');
+  await line.hover();
+  await line.getByRole('button', { name: /^Edit/ }).click();
+  await expect(chips()).toHaveText(['notes.txt1 KB']);
+});
