@@ -24,7 +24,7 @@ import { ModelPicker } from './ModelPicker.tsx';
 import { ContextRing, PermissionPicker } from './Pickers.tsx';
 import { EARLY_MS, nothingFocused, Request } from './Request.tsx';
 import { ConnectionBanner } from './Service.tsx';
-import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
+import { onName, ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { Schedules } from './Schedules.tsx';
 import { Timeline } from './Timeline.tsx';
 import { Banner, Button, IconButton } from './ui.tsx';
@@ -308,7 +308,13 @@ export function ThreadView({
                   onDone={() => setRenaming(false)}
                 />
               ) : (
-                <h1 className="truncate font-medium" title={thread.title}>
+                <h1
+                  className="truncate font-medium"
+                  title={thread.title}
+                  onDoubleClick={(e) => {
+                    if (online && onName(e)) setRenaming(true);
+                  }}
+                >
                   {thread.title}
                 </h1>
               )}

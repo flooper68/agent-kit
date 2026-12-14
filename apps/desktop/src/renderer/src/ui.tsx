@@ -145,7 +145,9 @@ export function MenuItem({
       disabled={disabled}
       aria-disabled={Boolean(disabled || why)}
       title={why}
-      onSelect={(e) => (why ? e.preventDefault() : onSelect())}
+      // Without a click there is no choice, and the menu stays.
+      onClickCapture={(e) => why && e.preventDefault()}
+      onSelect={onSelect}
       className={cn(
         'data-[disabled]:opacity-100',
         about ? 'items-start' : 'items-center'
