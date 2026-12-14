@@ -131,7 +131,7 @@ export const runProgram = (
   path: string,
   args: string[],
   timeout = 20_000,
-  env: Record<string, string> = {}
+  env: NodeJS.ProcessEnv = {}
 ): Promise<{ ok: boolean; output: string }> =>
   new Promise((resolve) =>
     execFile(
