@@ -451,6 +451,7 @@ export function createTools({
           const waits = state === 'queued' ? ', still queued' : '';
           switch (content.kind) {
             case 'user': {
+              if (state === 'cancelled') return [];
               return `${nameOf(content.from)}${waits}:\n${shorten(content.text)}`;
             }
             case 'text':

@@ -18,7 +18,7 @@ export const mentionTitle = (title: string) =>
     .slice(0, 80)
     .trim() || 'thread';
 
-const endOf = ({ at, title }: Mention) => at + title.length + 1;
+export const endOf = ({ at, title }: Mention) => at + title.length + 1;
 
 /**
  * The mentions after the text was changed, each still at its own words. One
@@ -70,6 +70,18 @@ export const toSent = (text: string, mentions: Mention[]) =>
   inDraft(text, mentions)
     .map(({ text, mention }) => (mention ? `${text} (${mention.ref})` : text))
     .join('');
+
+/** The opposite, to write a sent text again. */
+export function fromSent(sent: string) {
+  const mentions: Mention[] = [];
+  let text = '';
+  sent.split(WRITTEN).forEach((part, i) => {
+    if (i % 3 === 1) mentions.push({ title: part, ref: '', at: text.length });
+    if (i % 3 === 2) mentions.at(-1)!.ref = part;
+    else text += i % 3 ? `@${part}` : part;
+  });
+  return { text, mentions };
+}
 
 function Chip({ title, reference }: { title: string; reference: string }) {
   const { all, open } = useWorld();

@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 //                  be are marked with data-cut.
 //
 // In a list with data-tips-beside it stands beside the list, and covers no row.
+// In one with data-tips-above it stands above.
 
 /** Reading over a window should not make it blink. */
 const LATE_MS = 400;
@@ -176,7 +177,10 @@ export function Tips() {
         ]
       : [
           (at.left + at.right - width) / 2,
-          below + height > innerHeight - EDGE ? at.top - GAP - height : below,
+          shown.target.closest('[data-tips-above]') ||
+          below + height > innerHeight - EDGE
+            ? at.top - GAP - height
+            : below,
         ];
     own.style.left = `${within(x, EDGE, innerWidth - EDGE - width)}px`;
     own.style.top = `${within(y, EDGE, innerHeight - EDGE - height)}px`;

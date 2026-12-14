@@ -20,22 +20,18 @@ import { Activity, ActivityButton, type ActivityState } from './Activity.tsx';
 import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
 import { useAttempt, useSignal } from './hooks.ts';
-import { inOrder, isKind } from './messages.ts';
+import { addToDraft, type Written } from './drafts.ts';
+import { inOrder, isKind, type Message } from './messages.ts';
 import { ModelPicker } from './ModelPicker.tsx';
 import { ContextRing, PermissionPicker } from './Pickers.tsx';
+import { Queue, writtenOf } from './Queue.tsx';
 import { EARLY_MS, nothingFocused, Request } from './Request.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { onName, ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { Schedules } from './Schedules.tsx';
 import { Timeline } from './Timeline.tsx';
 import { Banner, Button, IconButton } from './ui.tsx';
-import {
-  agentName,
-  capital,
-  dayAndTime,
-  firstLine,
-  threadFolder,
-} from './words.ts';
+import { agentName, capital, dayAndTime, threadFolder } from './words.ts';
 import { findEntry, useWorld, type Entry } from './world.ts';
 
 /** The strip that moves the window, with what the pane is about. */
@@ -56,22 +52,6 @@ export const Header = ({
     {before}
     {children}
   </header>
-);
-
-/** Messages for the next turns, on top of the composer. */
-const Queue = ({ texts }: { texts: string[] }) => (
-  <ul className="queue" aria-label="Queued messages">
-    {texts.map((text, i) => (
-      <li
-        key={i}
-        className="flex h-[30px] items-center gap-2 px-3 text-muted-foreground"
-      >
-        <Clock size={13} strokeWidth={1.75} />
-        Queued
-        <span className="min-w-0 flex-1 truncate text-foreground">{text}</span>
-      </li>
-    ))}
-  </ul>
 );
 
 function ProviderOff({
@@ -181,6 +161,8 @@ export function ThreadView({
   /** The focus was in a request that is answered now. */
   const answered = useRef(false);
   const [toMessage, setToMessage] = useState(0);
+  const toComposer = useCallback(() => setToMessage((n) => n + 1), []);
+  const [taken, setTaken] = useState(0);
   useEffect(() => {
     if (!answered.current) return;
     // The next one may come soon and takes the focus then. And a second Enter
@@ -188,12 +170,12 @@ export function ThreadView({
     const timer = setTimeout(
       () => {
         answered.current = false;
-        if (!requestId && nothingFocused()) setToMessage((n) => n + 1);
+        if (!requestId && nothingFocused()) toComposer();
       },
       requestId ? 0 : EARLY_MS
     );
     return () => clearTimeout(timer);
-  }, [requestId]);
+  }, [requestId, toComposer]);
   /** Somebody came for the request, which may still be on its way. */
   const comes = useRef(false);
   useEffect(() => {
@@ -216,11 +198,22 @@ export function ThreadView({
   const stopped =
     isKind(turn, 'turn') && turn.content.outcome === 'interrupted';
   const behind = thread.tasks;
-  const queued = list.flatMap((i) =>
-    i.state === 'queued' && isKind(i, 'user')
-      ? firstLine(i.content.text) || 'An image'
-      : []
+  const queued = list.filter(
+    (i): i is Message => i.state === 'queued' && isKind(i, 'user')
   );
+  const edit = (written: Written) => {
+    addToDraft(entry.key, written);
+    setTaken((n) => n + 1);
+  };
+  /** Edit had no answer. What the list says later tells how it went. */
+  const unsure = useRef<Message | null>(null);
+  useEffect(() => {
+    const item = unsure.current;
+    const state = item && items.items.get(item.id)?.state;
+    if (!item || state === 'queued') return;
+    unsure.current = null;
+    if (state === 'cancelled') edit(writtenOf(item, client));
+  });
   const parent = thread.parent
     ? findEntry(all, thread.parent, client)
     : undefined;
@@ -502,13 +495,25 @@ export function ThreadView({
               />
             )}
             <div>
-              {queued.length > 0 && <Queue texts={queued} />}
+              <Queue
+                key={thread.id}
+                client={client}
+                path={path}
+                messages={queued}
+                working={working}
+                closed={closed}
+                stands={online && !closed && !working && !top.thread.paused}
+                onEdit={edit}
+                onUnsure={(item) => (unsure.current = item)}
+                onLeave={toComposer}
+              />
               <Composer
                 client={client}
                 draftKey={entry.key}
                 self={entry.key}
                 commands={commands}
                 focus={toMessage}
+                taken={taken}
                 working={working}
                 off={!online}
                 closed={closed}
