@@ -137,7 +137,15 @@ export class Harness {
   async openApp() {
     this.app = await _electron.launch({
       // The tests leave the person's keychain alone.
-      args: ['--use-mock-keychain', root],
+      args:
+        process.platform === 'linux'
+          ? [
+              '--ozone-platform=x11',
+              '--password-store=basic',
+              ...['--require', join(import.meta.dirname, 'no-keyring.cjs')],
+              root,
+            ]
+          : ['--use-mock-keychain', root],
       env: this.env,
     });
     const page = await this.app.firstWindow();

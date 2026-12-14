@@ -22,6 +22,20 @@ inside a package.
 
 Bun installs packages and runs scripts. Node 24 runs the service.
 
+## Developing on Linux
+
+The code is developed on a Linux machine, also in WSL. The Mac only builds and
+installs the app. Needed: Git, Bun, Node 24 and, for the window tests,
+`sudo apt install xvfb`. A shell over SSH may not have them on its path:
+
+```sh
+export PATH="$HOME/.nvm/versions/node/v24.22.1/bin:$HOME/.bun/bin:$PATH"
+```
+
+Everything under Commands works there. An installed service goes on beside it:
+the tests use folders and ports of their own, and `bun run dev` needs them, see
+[below](#service). The window tests open on a display that nobody sees.
+
 ## Service
 
 ```sh
@@ -139,7 +153,24 @@ AGENT_KIT_HOME=$PWD/tmp/home AGENT_KIT_PORT=4790 AGENT_KIT_FAKE=1 bun run dev
 `bun run --cwd apps/desktop test:e2e` builds the app and drives it with
 Playwright against a service with the scripted agent.
 
+On Linux they need no keyring: the tests load a small file before the app that
+lets it store tokens without one. The app itself refuses that, and a packaged
+app cannot load such a file. On a Mac the windows are on the screen and take the
+keyboard, so do not type while they run.
+
 ## Packaging
+
+In a terminal on the Mac, with nothing running on any machine (a thread of Agent
+Kit cannot do it, because it would itself be running):
+
+```sh
+bun run update:mac
+```
+
+It takes what is merged, checks and builds it, updates the services of all
+machines, and then closes, replaces and opens the app. It stops before it changes
+anything when a thread runs something or a machine is offline. The options of
+`agent-kit update --all` work here too. By hand, only the app:
 
 ```sh
 bun run --cwd apps/desktop package
