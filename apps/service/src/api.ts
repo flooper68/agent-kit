@@ -35,12 +35,15 @@ import { newId, UserError } from './common.ts';
 import { listFolders, makeFolder } from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
 import type { Providers } from './providers.ts';
+import type { SignIns } from './signins.ts';
 import type { Usage } from './usage/index.ts';
 import type { Threads } from './threads.ts';
 import type { OutsideCall, PeerCall, Tools } from './tools.ts';
 
 const MAX_JSON = 2_000_000;
 const MAX_FILE = 25_000_000;
+/** An app that lost its connection for this long is gone. */
+const GONE_MS = 10_000;
 
 export interface ApiDeps {
   db: Db;
@@ -51,12 +54,14 @@ export interface ApiDeps {
   refreshMachine: () => Promise<Machine>;
   changeSettings: (change: Partial<Settings>) => Machine;
   providers: Providers;
+  signIns: SignIns;
   usage: Usage;
   resources: () => Promise<Resources>;
   tools: Tools;
   peers: Peers;
   peerInfo: () => PeerInfo;
   log: (line: string) => void;
+  goneMs?: number;
 }
 
 const bearer = (req: IncomingMessage) =>
@@ -163,6 +168,25 @@ export function createApi(deps: ApiDeps) {
         return deps.machine();
       case 'DELETE providers/:id/key':
         deps.providers.setKey(id as AgentKind, null);
+        return deps.machine();
+      case 'POST providers/:id/signin':
+        return deps.signIns.start(
+          id as AgentKind,
+          device.id,
+          (await readJson<{ replace?: unknown }>(req)).replace === true
+        );
+      case 'GET providers/:id/signin/:part':
+        return deps.signIns.get(id as AgentKind, part!);
+      case 'POST providers/:id/signin/:part':
+        return deps.signIns.finish(
+          id as AgentKind,
+          part!,
+          (await readJson<{ code?: unknown }>(req)).code
+        );
+      case 'DELETE providers/:id/signin/:part':
+        return deps.signIns.cancel(id as AgentKind, part!);
+      case 'DELETE providers/:id/account':
+        await deps.signIns.signOut(id as AgentKind);
         return deps.machine();
       case 'GET folders':
         return listFolders(url.searchParams.get('path'), deps.machine().name);
@@ -467,6 +491,10 @@ export function createApi(deps: ApiDeps) {
       clearInterval(ping);
       clearInterval(pulse);
       clients.delete(client);
+      setTimeout(() => {
+        if (![...clients.values()].includes(deviceId))
+          deps.signIns.leave(deviceId);
+      }, deps.goneMs ?? GONE_MS).unref();
     });
   };
 

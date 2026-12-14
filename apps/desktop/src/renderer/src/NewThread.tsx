@@ -9,6 +9,7 @@ import { FolderPicker, MachinePicker, usePlace } from './places.tsx';
 import { latestSetups, QuickSetup } from './QuickSetup.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { ShortHint, shortOf } from './Short.tsx';
+import { canSignIn, setsOf } from './standing.ts';
 import { Banner, Button, Spin, WithCode } from './ui.tsx';
 import { folderName, listOf } from './words.ts';
 import { keyOf, useWorld } from './world.ts';
@@ -20,7 +21,7 @@ export function NewThread({
   clients: Client[];
   onAddMachine?: () => void;
 }) {
-  const { all, open, openOverview } = useWorld();
+  const { all, open, openOverview, openSignIn } = useWorld();
   const attempt = useAttempt();
   const chosen = usePlace(clients);
   const { client, agent, agents, place, change, chooseAgent } = chosen;
@@ -46,6 +47,8 @@ export function NewThread({
     : agents.every((a) => a.problem)
       ? `No agent is ready on ${client.name}. ${agents[0]?.problem ?? ''}`
       : agent?.problem;
+  const set = setsOf(client).find((s) => s.kind === agent?.kind);
+  const signIn = set && !set.info?.signedIn && canSignIn(set);
   const off = !online || Boolean(problem);
   const picker = {
     agent,
@@ -72,7 +75,16 @@ export function NewThread({
               icon={CircleAlert}
               tone="problem"
               action={
-                !allOff && (
+                !allOff &&
+                (signIn ? (
+                  <Button
+                    small
+                    kind="quiet"
+                    onClick={() => openSignIn(client, set.kind)}
+                  >
+                    Sign in
+                  </Button>
+                ) : (
                   <Button
                     small
                     kind="quiet"
@@ -87,7 +99,7 @@ export function NewThread({
                     {checking && <Spin />}
                     Check again
                   </Button>
-                )
+                ))
               }
             >
               <WithCode text={problem} />
