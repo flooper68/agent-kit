@@ -38,9 +38,12 @@ export function NewThread({
     );
   const sharing = working(client, folder);
   const online = client.state === 'online';
-  const problem = agents.every((a) => a.problem)
-    ? `No agent is ready on ${client.name}. ${agents[0]?.problem ?? ''}`
-    : agent?.problem;
+  const allOff = agents.length > 0 && agents.every((a) => a.off);
+  const problem = allOff
+    ? `All providers are off on ${client.name}. Turn one on in Settings, Providers.`
+    : agents.every((a) => a.problem)
+      ? `No agent is ready on ${client.name}. ${agents[0]?.problem ?? ''}`
+      : agent?.problem;
   const off = !online || Boolean(problem);
   const picker = {
     agent,
@@ -67,20 +70,22 @@ export function NewThread({
               icon={CircleAlert}
               tone="problem"
               action={
-                <Button
-                  small
-                  kind="quiet"
-                  disabled={checking}
-                  onClick={() => {
-                    setChecking(true);
-                    void attempt(client.call('GET', 'machine?refresh')).finally(
-                      () => setChecking(false)
-                    );
-                  }}
-                >
-                  {checking && <Spin />}
-                  Check again
-                </Button>
+                !allOff && (
+                  <Button
+                    small
+                    kind="quiet"
+                    disabled={checking}
+                    onClick={() => {
+                      setChecking(true);
+                      void attempt(
+                        client.call('GET', 'machine?refresh')
+                      ).finally(() => setChecking(false));
+                    }}
+                  >
+                    {checking && <Spin />}
+                    Check again
+                  </Button>
+                )
               }
             >
               <WithCode text={problem} />

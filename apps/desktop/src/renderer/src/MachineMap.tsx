@@ -8,6 +8,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
+import type { AgentKind } from '@agent-kit/protocol';
 import { DropdownMenu } from '@agent-kit/ui';
 import {
   AppWindow,
@@ -100,6 +101,7 @@ export function MachineMap({
   escape,
   onAdd,
   onChanged,
+  onProvider,
   onLeave,
 }: {
   clients: Client[];
@@ -109,6 +111,7 @@ export function MachineMap({
   onAdd: () => void;
   onChanged: () => Promise<void>;
   /** Closes the settings, to show a thread. */
+  onProvider: (client: Client, kind: AgentKind) => void;
   onLeave: () => void;
 }) {
   const canvas = useRef<HTMLDivElement>(null);
@@ -498,6 +501,7 @@ export function MachineMap({
           onPart={(gone) => void part(gone)}
           onLink={({ key }) => select({ link: key, from: idOf(machine) })}
           onChanged={onChanged}
+          onProvider={(kind) => onProvider(machine, kind)}
           onLeave={onLeave}
           onClose={() => escape.current?.()}
         />
@@ -678,6 +682,7 @@ function MachineDetails({
   onPart,
   onLink,
   onChanged,
+  onProvider,
   onLeave,
   onClose,
 }: {
@@ -691,6 +696,7 @@ function MachineDetails({
   onPart: (link: Link) => void;
   onLink: (link: Link) => void;
   onChanged: () => Promise<void>;
+  onProvider: (kind: AgentKind) => void;
   onLeave: () => void;
   onClose: () => void;
 }) {
@@ -775,7 +781,7 @@ function MachineDetails({
                 )
             )}
           </dl>
-          <ProviderRows client={client} />
+          <ProviderRows client={client} onOpen={onProvider} />
           {online ? null : state === 'mismatch' && older !== 'app' && !local ? (
             <>
               <p>Run this in a terminal on this Mac:</p>

@@ -5,15 +5,17 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { Command, SendMessage } from '@agent-kit/protocol';
+import type { AgentKind, Command, SendMessage } from '@agent-kit/protocol';
 import {
   ArrowLeft,
   CirclePause,
   Clock,
   CornerLeftUp,
   Gauge,
+  Power,
 } from 'lucide-react';
 import { Activity, ActivityButton, type ActivityState } from './Activity.tsx';
+import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
 import { useAttempt, useSignal } from './hooks.ts';
 import { inOrder, isKind } from './messages.ts';
@@ -66,6 +68,45 @@ const Queue = ({ texts }: { texts: string[] }) => (
     ))}
   </ul>
 );
+
+function ProviderOff({
+  client,
+  kind,
+  working,
+}: {
+  client: Client;
+  kind: AgentKind;
+  working: boolean;
+}) {
+  const attempt = useAttempt();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Banner
+      icon={Power}
+      tone="quiet"
+      action={
+        <Button
+          small
+          kind="second"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void attempt(
+              client.call('PATCH', `providers/${kind}`, { enabled: true })
+            ).finally(() => setBusy(false));
+          }}
+        >
+          Turn on
+        </Button>
+      }
+    >
+      {agentName(kind)} is off on {client.name}.{' '}
+      {working
+        ? 'This turn finishes, then you can only read this thread.'
+        : 'You can read this thread, not continue it.'}
+    </Banner>
+  );
+}
 
 export function ThreadView({
   entry,
@@ -148,10 +189,12 @@ export function ThreadView({
   const { usage, limit, schedules } = thread;
   const resume = schedules.find((s) => s.resume);
   const agent = client.machine?.agents.find((a) => a.kind === thread.agent);
+  /** The owner turned its provider off. A turn that works still finishes. */
+  const closed = online && Boolean(agent?.off);
   const picker = {
     agent,
     value: thread,
-    disabled: !online,
+    disabled: !online || closed,
     onChange: (change: object) => void call('PATCH', path, change),
   };
   const place = { client, folder: thread.folder, onHelper: setHelper };
@@ -283,7 +326,14 @@ export function ThreadView({
           <Timeline items={items} follow={follow} goTo={goTo} {...place} />
           <div className="column col-start-1 row-start-3 flex flex-col gap-2 pb-4">
             <ConnectionBanner client={client} />
-            {online && limit && (
+            {closed && (
+              <ProviderOff
+                client={client}
+                kind={thread.agent}
+                working={working}
+              />
+            )}
+            {online && !closed && limit && (
               <Banner
                 icon={Gauge}
                 tone="warning"
@@ -368,14 +418,17 @@ export function ThreadView({
                 commands={commands}
                 working={working}
                 off={!online}
+                closed={closed}
                 placeholder={
                   !online
                     ? 'You can write now and send later'
-                    : working
-                      ? 'Write a message for the next turn'
-                      : thread.status === 'failed' || top.thread.paused
-                        ? 'Write a message to continue'
-                        : 'Write a message'
+                    : closed
+                      ? `${agentName(thread.agent)} is off`
+                      : working
+                        ? 'Write a message for the next turn'
+                        : thread.status === 'failed' || top.thread.paused
+                          ? 'Write a message to continue'
+                          : 'Write a message'
                 }
                 onSend={send}
                 onStop={() => void call('POST', `${path}/stop`)}
@@ -385,7 +438,7 @@ export function ThreadView({
                     {usage && (
                       <ContextRing
                         usage={usage}
-                        disabled={!online || working}
+                        disabled={!online || closed || working}
                         onSay={(text) =>
                           void call('POST', `${path}/messages`, { text })
                         }
