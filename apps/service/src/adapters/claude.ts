@@ -308,6 +308,9 @@ async function open(
       ? { resume: config.sessionId }
       : { sessionId: randomUUID() }),
   };
+  // Not in the description of the SDK. Without it only the numbers are missing.
+  let pid: number | undefined;
+  Object.assign(options, { onProcessSpawned: (id: number) => (pid = id) });
   const session = query({ prompt: input.stream(), options });
 
   const usage = async () => {
@@ -442,6 +445,7 @@ async function open(
         await session.setPermissionMode(MODES[permission]);
     },
     hasBackgroundWork: () => background > 0,
+    pid: () => pid,
     close,
   };
 }

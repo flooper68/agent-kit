@@ -200,3 +200,54 @@ test('says how old its numbers are when no new ones come', async () => {
     { timeout: 20_000 }
   );
 });
+
+test('divides the numbers among the threads', async () => {
+  const parser = await start(mac, 'Fix the parser', 'wait 60000');
+  const week = await start(mac, 'Plan the week', 'one');
+  const review = { agent: 'codex' };
+  await start(mac, 'Review the list', 'wait 60000', review);
+  const script = await start(mac, 'Tidy the script', 'one', review);
+  mac.measured({
+    processor: 40,
+    memory: { used: 12 * GB, total: 36 * GB },
+    threads: {
+      [parser.id]: { processor: 21, memory: 3.2 * GB },
+      [week.id]: { processor: 0, memory: 0.5 * GB },
+    },
+    codex: { processor: 11, memory: 1.8 * GB },
+  });
+  await open();
+  const row = (name: string | RegExp) =>
+    card('studio-mac').locator('.ov-row').filter({ hasText: name });
+  await expect(row('Fix the parser')).toContainText(/21%3.2 GB$/);
+  await expect(row('Codex, shared by 2 threads')).toContainText(/11%1.8 GB$/);
+  await expect(row('Review the list')).toContainText(/\ds$/);
+  await expect(row('1 idle thread holds memory')).toContainText(/0%510 MB$/);
+  await expect(row('Other programs')).toContainText(/8%6.5 GB$/);
+  await expect(overview()).toContainText('One that left its thread is in');
+  // Without a turn the line of Codex is a quiet one.
+  await mac.call('POST', `threads/${script.id}/messages`, { text: 'two' });
+  const codex = await mac.call<{ threads: Thread[] }>('GET', 'threads');
+  for (const thread of codex.threads.filter((t) => t.agent === 'codex'))
+    await mac.call('POST', `threads/${thread.id}/stop`);
+  await expect(row('Codex, open for 2 idle threads')).toContainText(
+    /11%1.8 GB$/
+  );
+  await expect(row('1 idle thread holds memory')).toBeVisible();
+});
+
+test('can stop a thread with those that it started', async () => {
+  const child = JSON.stringify({ title: 'Child', message: 'wait 60000' });
+  const text = `call thread_start ${child}\nwait 60000`;
+  await start(mac, 'Parent', text, { permission: 'full' });
+  await open();
+  const rows = card('studio-mac').getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  await card('studio-mac')
+    .getByRole('button', { name: 'Stop the turn of Parent' })
+    .click();
+  await page
+    .getByRole('menuitem', { name: 'Stop with all its children' })
+    .click();
+  await expect(card('studio-mac')).toContainText('Nothing works here');
+});
