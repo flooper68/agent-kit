@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { request } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,12 +23,22 @@ export class Harness {
   private service: ChildProcess | null = null;
   private app: ElectronApplication | null = null;
 
+  constructor(private name = 'test-mac') {}
+
+  /** Where other services and apps reach this one. */
+  get address() {
+    return `http://127.0.0.1:${this.env.AGENT_KIT_PORT}`;
+  }
+
   async startService() {
+    const port = this.env.AGENT_KIT_PORT ?? String(await freePort());
     this.env = {
       ...(process.env as Record<string, string>),
       AGENT_KIT_HOME: join(this.folder, 'home'),
       AGENT_KIT_APP_DATA: join(this.folder, 'app'),
-      AGENT_KIT_PORT: this.env.AGENT_KIT_PORT ?? String(await freePort()),
+      AGENT_KIT_PORT: port,
+      AGENT_KIT_ADDRESS: `http://127.0.0.1:${port}`,
+      AGENT_KIT_MACHINE: this.name,
       AGENT_KIT_FAKE: '1',
     };
     const service = spawn(
@@ -56,9 +67,16 @@ export class Harness {
     service.kill(signal);
     await ended;
   }
+  /** Like a computer that falls asleep: connections stay open and silent. */
+  sleep = () => this.service?.kill('SIGSTOP');
+  wake = () => this.service?.kill('SIGCONT');
 
   async openApp() {
-    this.app = await _electron.launch({ args: [root], env: this.env });
+    this.app = await _electron.launch({
+      // The tests leave the person's keychain alone.
+      args: ['--use-mock-keychain', root],
+      env: this.env,
+    });
     const page = await this.app.firstWindow();
     return { app: this.app, page };
   }
@@ -68,18 +86,24 @@ export class Harness {
     this.app = null;
   }
 
-  async call<T>(method: string, path: string, body?: object): Promise<T> {
-    const { AGENT_KIT_HOME, AGENT_KIT_PORT } = this.env;
-    const token = readFileSync(join(AGENT_KIT_HOME!, 'device-token'), 'utf8');
-    const response = await fetch(
-      `http://127.0.0.1:${AGENT_KIT_PORT}/api/v1/${path}`,
-      {
-        method,
-        headers: { authorization: `Bearer ${token}` },
-        ...(body && { body: JSON.stringify(body) }),
-      }
-    );
-    return (await response.json()) as T;
+  /** Through the socket that only this user can open, like the command. */
+  call<T>(method: string, path: string, body?: object): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const call = request(
+        {
+          socketPath: join(this.env.AGENT_KIT_HOME!, 'service.sock'),
+          method,
+          path: `/api/v1/${path}`,
+        },
+        (res) => {
+          let text = '';
+          res.on('data', (part) => (text += part));
+          res.on('end', () => resolve(JSON.parse(text) as T));
+        }
+      );
+      call.on('error', reject);
+      call.end(body && JSON.stringify(body));
+    });
   }
 
   async close() {

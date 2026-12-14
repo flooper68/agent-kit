@@ -1,111 +1,94 @@
 import {
   chmodSync,
   copyFileSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, platform } from 'node:os';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { ThreadList } from '@agent-kit/protocol';
+import { control } from './control.ts';
+import { daemon } from './daemon.ts';
 import {
   agentEnv,
-  logFile,
   nameFile,
   runProgram,
   serviceHome,
+  servicePort,
 } from './system.ts';
+import { publish, unpublish } from './tailscale.ts';
 
-const LABEL = 'me.flooper.agent-kit';
-const plist = join(homedir(), 'Library/LaunchAgents', `${LABEL}.plist`);
-const domain = `gui/${process.getuid?.() ?? 0}`;
 const commandLink = join(homedir(), '.local/bin/agent-kit');
 
 /** Node calls `node:sqlite` experimental at every start. That is known. */
 const QUIET = '--disable-warning=ExperimentalWarning';
 
-const escape = (text: string) =>
-  text.replace(/[<>&]/g, (c) => `&#${c.charCodeAt(0)};`);
-
-/** What `launchd` is told: run at login, start again after a crash. */
-export const launchAgent = (program: string, env: Record<string, string>) =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>${[process.execPath, QUIET, program, 'run']
-    .map((part) => `<string>${escape(part)}</string>`)
-    .join('')}</array>
-  <key>EnvironmentVariables</key>
-  <dict>${Object.entries(env)
-    .map(
-      ([key, value]) =>
-        `<key>${escape(key)}</key><string>${escape(value)}</string>`
-    )
-    .join('')}</dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>1</integer>
-  <key>ProcessType</key><string>Interactive</string>
-  <key>WorkingDirectory</key><string>${escape(homedir())}</string>
-  <key>StandardOutPath</key><string>${escape(logFile())}</string>
-  <key>StandardErrorPath</key><string>${escape(logFile())}</string>
-</dict>
-</plist>
-`;
-
-const launchctl = (...args: string[]) =>
-  runProgram('/bin/launchctl', args, 30_000);
-
-const isLoaded = async () =>
-  (await launchctl('print', `${domain}/${LABEL}`)).ok;
-
-const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
-
-const onlyOnMac = () => {
-  if (platform() !== 'darwin')
-    throw new Error('Installing the service works on macOS only so far.');
-};
-
-export async function start() {
-  onlyOnMac();
-  if (!existsSync(plist))
-    throw new Error(
-      'The service is not installed. Run: agent-kit service install'
-    );
-  if (await isLoaded()) return;
-  // `bootstrap` fails for a moment after `bootout` while the old process ends.
-  for (let attempt = 0; ; attempt++) {
-    const { ok, output } = await launchctl('bootstrap', domain, plist);
-    if (ok) return;
-    if (attempt === 20) throw new Error(output);
-    await pause();
-  }
-}
-
-export async function stop() {
-  onlyOnMac();
-  if (!(await isLoaded())) return;
-  await launchctl('bootout', `${domain}/${LABEL}`);
-  // `bootout` returns before the old process is gone.
-  for (let i = 0; i < 60 && (await isLoaded()); i++) await pause();
-}
-
-/** Copies this program into the service's folder, so that the app can move or go. */
-export async function install(name?: string) {
-  onlyOnMac();
+/** The file this runs from. Only the built one can be installed. */
+export const builtProgram = () => {
   const source = fileURLToPath(import.meta.url);
   if (!source.endsWith('.js'))
     throw new Error('Build first: bun run build, then run dist/agent-kit.js.');
+  return source;
+};
+
+export async function start() {
+  if (!daemon.installed())
+    throw new Error(
+      'The service is not installed. Run: agent-kit service install'
+    );
+  await daemon.start();
+}
+
+export const stop = async () => {
+  if (daemon.installed()) await daemon.stop();
+};
+
+/**
+ * The service keeps its own copy of Node, so that removing or changing the
+ * person's version does not stop it. A Node that cannot be copied is used in place.
+ */
+const ownNode = async () => {
+  const own = join(serviceHome(), 'bin/node');
+  if (process.execPath === own) return own;
+  const copy = `${own}.new`;
+  copyFileSync(process.execPath, copy);
+  chmodSync(copy, 0o755);
+  const { ok, output } = await runProgram(copy, ['--version']);
+  if (ok && output === process.version) {
+    renameSync(copy, own);
+    return own;
+  }
+  rmSync(copy, { force: true });
+  return process.execPath;
+};
+
+/** An update ends what runs, so it waits for a person to say so. */
+const checkIdle = async () => {
+  const { threads } = await control<ThreadList>('GET', 'threads').catch(() => ({
+    threads: [],
+  }));
+  const working = threads.filter((t) => t.startedAt !== null).length;
+  if (working)
+    throw new Error(
+      `${working === 1 ? 'A thread is' : `${working} threads are`} working here. Wait for ${working === 1 ? 'it' : 'them'}, or add --force to interrupt.`
+    );
+};
+
+/** Copies this program into the service's folder, so that the app can move or go. */
+export async function install(name?: string, force = false) {
+  if (Number(process.versions.node.split('.')[0]) < 24)
+    throw new Error(`Node 24 or newer is needed. This is ${process.version}.`);
+  const source = builtProgram();
+  if (!force) await checkIdle();
   const program = join(serviceHome(), 'bin/agent-kit.js');
   mkdirSync(dirname(program), { recursive: true, mode: 0o700 });
-  mkdirSync(dirname(plist), { recursive: true });
+  const node = await ownNode();
   if (name) writeFileSync(nameFile(), name);
   await stop();
   if (source !== program) copyFileSync(source, program);
@@ -113,19 +96,22 @@ export async function install(name?: string) {
   const command = join(serviceHome(), 'bin/agent-kit');
   writeFileSync(
     command,
-    `#!/bin/sh\nexec "${process.execPath}" ${QUIET} "${program}" "$@"\n`
+    `#!/bin/sh\nexec "${node}" ${QUIET} "${program}" "$@"\n`
   );
   chmodSync(command, 0o755);
-  if (existsSync(dirname(commandLink)) && ownsLink(command)) {
+  mkdirSync(dirname(commandLink), { recursive: true });
+  if (ownsLink(command)) {
     rmSync(commandLink, { force: true });
     symlinkSync(command, commandLink);
   }
 
   const env: Record<string, string> = { PATH: agentEnv().PATH! };
   for (const [key, value] of Object.entries(process.env))
-    if (/^AGENT_KIT_(HOME|PORT)$/.test(key) && value) env[key] = value;
-  writeFileSync(plist, launchAgent(program, env));
-  await start();
+    if (/^AGENT_KIT_(HOME|PORT|ADDRESS|FAKE)$/.test(key) && value)
+      env[key] = value;
+  await daemon.write([node, QUIET, program, 'run'], env);
+  if (!env.AGENT_KIT_ADDRESS) await publish(servicePort());
+  await daemon.start();
 }
 
 /** True when the command's place is free or already ours. */
@@ -140,11 +126,12 @@ const ownsLink = (command: string) => {
   }
 };
 
-/** Removes the program. Threads, files and the token stay. */
+/** Removes the program. Threads and files stay. */
 export async function uninstall() {
   await stop();
+  await unpublish(servicePort());
   const command = join(serviceHome(), 'bin/agent-kit');
   if (ownsLink(command)) rmSync(commandLink, { force: true });
-  rmSync(plist, { force: true });
+  await daemon.remove();
   rmSync(join(serviceHome(), 'bin'), { recursive: true, force: true });
 }

@@ -1,0 +1,376 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import {
+  toAddress,
+  type Device,
+  type Item,
+  type Machine,
+  type PairingCode,
+  type Paired,
+  type Thread,
+} from '@agent-kit/protocol';
+import { createFakeAdapter } from './adapters/fake.ts';
+import { startService, type Service } from './service.ts';
+
+// Two services on one computer, each the other one's peer.
+
+type Fake = ReturnType<typeof createFakeAdapter>;
+interface Box {
+  name: string;
+  home: string;
+  port: number;
+  fake: Fake;
+  service: Service;
+}
+let boxes: Box[] = [];
+
+const boot = async (name: string, home: string, port = 0): Promise<Box> => {
+  const fake = createFakeAdapter();
+  const service = await startService({
+    home,
+    port,
+    machineName: name,
+    adapters: [fake],
+    retryMs: [20],
+    findAddress: async (p) => `http://127.0.0.1:${p}`,
+  });
+  await service.ready;
+  const box = { name, home, port: service.port, fake, service };
+  boxes.push(box);
+  return box;
+};
+const add = (name: string) =>
+  boot(name, mkdtempSync(join(tmpdir(), 'agent-kit-')));
+const stop = async (box: Box) => {
+  boxes = boxes.filter((b) => b !== box);
+  await box.service.close();
+};
+const restart = (box: Box) => boot(box.name, box.home, box.port);
+
+const call = async <T>(
+  box: Pick<Box, 'port' | 'service'>,
+  method: string,
+  path: string,
+  body?: object,
+  token: string | null = box.service.auth.localToken
+): Promise<T> => {
+  const res = await fetch(`http://127.0.0.1:${box.port}/api/v1/${path}`, {
+    method,
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    body: body && JSON.stringify(body),
+  });
+  const value = (await res.json()) as T & { error?: string };
+  if (!res.ok) throw new Error(value.error);
+  return value;
+};
+const code = async (box: Box) =>
+  (await call<PairingCode>(box, 'POST', 'pairing')).code;
+const link = async (a: Box, b: Box) =>
+  call(a, 'POST', 'peers', {
+    address: `http://127.0.0.1:${b.port}`,
+    code: await code(b),
+  });
+
+const tool = async (box: Box, id: string, name: string, args: object = {}) => {
+  const open = box.fake.opened.findLast((c) => c.threadId === id)!.tools!;
+  const res = await fetch(open.url, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${open.token}` },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }),
+  });
+  const { result } = (await res.json()) as {
+    result: { content: { text: string }[]; isError: boolean };
+  };
+  const { text } = result.content[0]!;
+  return result.isError ? `error: ${text}` : text;
+};
+const eventually = async <T>(
+  read: () => Promise<T> | T,
+  good: (value: T) => boolean
+) => {
+  for (let i = 0; i < 300; i++) {
+    const value = await read();
+    if (good(value)) return value;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`It never happened: ${JSON.stringify(await read())}`);
+};
+const threads = async (box: Box) =>
+  (await call<{ threads: Thread[] }>(box, 'GET', 'threads')).threads;
+const idle = async (box: Box, extra: object = {}) => {
+  const { id } = await call<Thread>(box, 'POST', 'threads', {
+    agent: 'fake',
+    permission: 'auto',
+    folder: box.home,
+    message: { text: 'hi' },
+    ...extra,
+  });
+  await eventually(
+    () => call<Thread>(box, 'GET', `threads/${id}`),
+    (t) => t.status === 'idle'
+  );
+  return id;
+};
+/** What other threads wrote to this one. */
+const heard = async (box: Box, id: string) =>
+  (
+    await call<{ items: Item[] }>(box, 'GET', `threads/${id}/items`)
+  ).items.flatMap(({ content: c }) =>
+    c.kind === 'user' && c.from.kind !== 'person'
+      ? [`${c.from.kind} ${c.from.ref}: ${c.text}`]
+      : []
+  );
+
+let a: Box;
+let b: Box;
+beforeEach(async () => {
+  [a, b] = [await add('mac'), await add('linux')];
+});
+afterEach(async () => {
+  const homes = [a.home, b.home];
+  for (const box of [...boxes]) await stop(box);
+  for (const home of homes) rmSync(home, { recursive: true, force: true });
+});
+
+it('completes the address a person types', () => {
+  const own = 'https://mac.tail1.ts.net:4780';
+  expect(toAddress('Linux-Box', own)).toBe(
+    'https://linux-box.tail1.ts.net:4780'
+  );
+  expect(toAddress('linux.tail2.ts.net:99', null)).toBe(
+    'https://linux.tail2.ts.net:99'
+  );
+  expect(toAddress('http://127.0.0.1:1/', null)).toBe('http://127.0.0.1:1');
+  expect(toAddress('linux', null)).toBeNull();
+  expect(toAddress('not a name', own)).toBeNull();
+});
+
+it('pairs an app with a code that works once, and revokes it', async () => {
+  const one = await code(a);
+  expect(one).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  const pair = (c: string) =>
+    call<Paired>(a, 'POST', 'pair', { code: c, name: 'Other Mac' }, null);
+  const { token, machine } = await pair(one.toLowerCase().replace('-', ' '));
+  expect(machine).toBe('mac');
+  await expect(pair(one)).rejects.toThrow('wrong, used or older');
+  expect(await call<Machine>(a, 'GET', 'machine', undefined, token)).toEqual(
+    expect.objectContaining({ name: 'mac' })
+  );
+
+  const socket = new WebSocket(`ws://127.0.0.1:${a.port}/api/v1/events`, [
+    'agent-kit',
+    `token.${token}`,
+  ]);
+  await new Promise((resolve) => socket.once('open', resolve));
+  const closed = new Promise((resolve) => socket.once('close', resolve));
+  const { devices } = await call<{ devices: Device[] }>(a, 'GET', 'devices');
+  expect(devices.map((d) => [d.name, d.kind])).toEqual([['Other Mac', 'app']]);
+  await call(a, 'DELETE', `devices/${devices[0]!.id}`);
+  await closed;
+  await expect(call(a, 'GET', 'threads', undefined, token)).rejects.toThrow(
+    'valid token'
+  );
+});
+
+it('forgets every code after too many wrong ones', async () => {
+  const good = await code(a);
+  const pair = (c: string) =>
+    call(a, 'POST', 'pair', { code: c, name: 'x' }, null);
+  for (let i = 0; i < 10; i++)
+    await expect(pair('AAAA-AAAA')).rejects.toThrow();
+  await expect(pair(good)).rejects.toThrow('wrong, used or older');
+});
+
+it('connects two machines in both directions, and separates them', async () => {
+  const peersOf = async (box: Box) =>
+    (await call<Machine>(box, 'GET', 'machine')).peers;
+  await link(a, b);
+  expect([await peersOf(a), await peersOf(b)]).toEqual([['linux'], ['mac']]);
+  // A machine's token opens none of the app's calls.
+  const { token } = a.service.db.one('SELECT token FROM peers')!;
+  await expect(
+    call(b, 'GET', 'threads', undefined, token as string)
+  ).rejects.toThrow();
+  await link(b, a);
+  expect(
+    (await call<{ devices: [] }>(a, 'GET', 'devices')).devices
+  ).toHaveLength(1);
+
+  await call(a, 'DELETE', 'peers/linux');
+  expect([await peersOf(a), await peersOf(b)]).toEqual([[], []]);
+  expect((await call<{ devices: [] }>(b, 'GET', 'devices')).devices).toEqual(
+    []
+  );
+});
+
+it('starts, reads, lists and stops threads on another machine', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  const text = await tool(a, me, 'thread_start', {
+    machine: 'linux',
+    message: 'done',
+    title: 'Far away',
+    permission: 'full',
+  });
+  const ref = /Started (linux\/t_\w+)/.exec(text)![1]!;
+  expect(text).toContain('Its permission is "auto", not "full"');
+  expect(text).toContain('own new folder');
+  const [child] = await threads(b);
+  expect(child).toMatchObject({ parent: `mac/${me}`, ownFolder: true });
+  expect(
+    await eventually(
+      () => heard(a, me),
+      (h) => h.length === 1
+    )
+  ).toEqual([`report ${ref}: done`]);
+
+  expect(await tool(a, me, 'thread_read', { thread: ref })).toContain(
+    'started by you'
+  );
+  expect(
+    await tool(a, me, 'thread_list', { machine: 'linux', children: true })
+  ).toContain('Far away');
+  await tool(a, me, 'thread_send', { thread: ref, message: 'wait 5000' });
+  expect(await tool(a, me, 'thread_stop', { thread: ref })).toBe(
+    'Stopped "Far away".'
+  );
+  expect(await tool(a, me, 'thread_read', { thread: 'moon/x' })).toContain(
+    'not connected with a machine "moon"'
+  );
+  // The parent stopped it itself, so it gets no report.
+  await new Promise((r) => setTimeout(r, 100));
+  expect(await heard(a, me)).toHaveLength(1);
+});
+
+it('lets a child write to a parent on another machine without an endless exchange', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  await tool(a, me, 'thread_start', { machine: 'linux', message: 'one' });
+  await eventually(
+    () => heard(a, me),
+    (h) => h.length === 1
+  );
+  const [child] = await threads(b);
+  expect(
+    await tool(b, child!.id, 'thread_send', {
+      thread: `mac/${me}`,
+      message: 'news',
+    })
+  ).toContain('hears your final reply anyway');
+  await eventually(
+    () => heard(a, me),
+    (h) => h.length === 2
+  );
+  await new Promise((r) => setTimeout(r, 150));
+  expect(await heard(b, child!.id)).toHaveLength(1);
+});
+
+it('keeps a report until the parent’s machine is back, and delivers it once', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  await tool(a, me, 'thread_start', {
+    machine: 'linux',
+    message: 'wait 150',
+  });
+  await stop(a);
+  await eventually(
+    () => b.service.db.all('SELECT * FROM outbox'),
+    (rows) => rows.length === 1
+  );
+  // Also the sending side may restart in between.
+  await stop(b);
+  b = await restart(b);
+  a = await restart(a);
+  await eventually(
+    () => heard(a, me),
+    (h) => h.length === 1
+  );
+  await eventually(
+    () => b.service.db.all('SELECT * FROM outbox'),
+    (rows) => rows.length === 0
+  );
+  expect(await heard(a, me)).toHaveLength(1);
+});
+
+it('lets a message wait for a machine that is away', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  const other = await idle(b, { name: 'Reviewer' });
+  await stop(b);
+  const text = await tool(a, me, 'thread_send', {
+    thread: 'linux/Reviewer',
+    message: 'fine',
+  });
+  expect(text).toContain('waits here');
+  expect(
+    await tool(a, me, 'thread_start', { machine: 'linux', message: 'x' })
+  ).toMatch(/^error: linux does not answer/);
+  await tool(a, me, 'thread_send', { thread: 'linux/nobody', message: 'x' });
+  b = await restart(b);
+  await eventually(
+    () => heard(b, other),
+    (h) => h.length === 1
+  );
+  const all = await eventually(
+    () => heard(a, me),
+    (h) => h.length === 2
+  );
+  expect(all.sort()).toEqual([
+    expect.stringMatching(
+      /^report linux\/nobody: Your message was not delivered. There is no thread "nobody" on linux/
+    ),
+    `report linux/${other}: fine`,
+  ]);
+});
+
+it('delivers a message once although its answer was lost', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  const other = await idle(b);
+  // Passes the calls on, but cuts the first answers off.
+  let cut = 2;
+  const between = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on('data', (part: Buffer) => parts.push(part));
+    req.on('end', () => {
+      void fetch(`http://127.0.0.1:${b.port}${req.url}`, {
+        method: req.method,
+        headers: {
+          authorization: req.headers.authorization!,
+          'x-agent-kit-protocol': String(req.headers['x-agent-kit-protocol']),
+        },
+        body: req.method === 'GET' ? undefined : Buffer.concat(parts),
+      }).then(async (answer) => {
+        if (cut-- > 0) return void req.socket.destroy();
+        res.writeHead(answer.status).end(await answer.text());
+      });
+    });
+  });
+  await new Promise<void>((r) => between.listen(0, '127.0.0.1', r));
+  const { port } = between.address() as { port: number };
+  a.service.db.run('UPDATE peers SET address = ?', `http://127.0.0.1:${port}`);
+  await tool(a, me, 'thread_send', {
+    thread: `linux/${other}`,
+    message: 'once',
+  });
+  await eventually(
+    () => heard(a, me),
+    (h) => h.length === 1
+  );
+  await eventually(
+    () => a.service.db.all('SELECT * FROM outbox'),
+    (rows) => rows.length === 0
+  );
+  expect(await heard(b, other)).toHaveLength(1);
+  between.closeAllConnections();
+  between.close();
+});

@@ -22,7 +22,7 @@ import {
   Pick,
   WithCode,
 } from './ui.tsx';
-import { agentName, capital, folderName, shortPath } from './words.ts';
+import { agentName, capital, clock, folderName, shortPath } from './words.ts';
 
 // Where a new thread works: the machine, the folder and the agent.
 
@@ -192,7 +192,7 @@ export function MachinePicker({
   chosen: Chosen;
   onAdd?: () => void;
 }) {
-  if (!client || clients.length < 2) return null;
+  if (!client || (clients.length < 2 && !onAdd)) return null;
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
@@ -218,7 +218,11 @@ export function MachinePicker({
                     ]
                       .filter(Boolean)
                       .join(' · ')
-                  : 'Offline'
+                  : each.state === 'mismatch'
+                    ? 'Update needed'
+                    : each.lastSeen
+                      ? `Offline since ${clock(each.lastSeen)}`
+                      : 'Offline'
               }
               disabled={!online}
               chosen={each === client}

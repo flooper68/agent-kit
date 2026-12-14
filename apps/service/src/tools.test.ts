@@ -278,7 +278,7 @@ it('reads and lists threads', async () => {
     'There are none.'
   );
   expect(await tool(me.id, 'thread_read', { thread: 'nobody' })).toContain(
-    'error: There is no thread "nobody".'
+    'error: There is no thread "nobody" on test.'
   );
   expect(await tool(me.id, 'thread_read', {})).toContain('error:');
 });

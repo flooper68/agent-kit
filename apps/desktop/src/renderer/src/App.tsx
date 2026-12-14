@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelLeft, SquarePen } from 'lucide-react';
 import type { MenuCommand, ThreadSummary } from '../../shared.ts';
 import { useStored } from './hooks.ts';
+import { AddMachine } from './Machines.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
 import { NewThread } from './NewThread.tsx';
 import { Settings } from './Settings.tsx';
@@ -88,6 +89,7 @@ export function App() {
     window.innerWidth < 800
   );
   const [composing, setComposing] = useState(0);
+  const [adding, setAdding] = useState(false);
 
   const all = clients.flatMap((client) =>
     [...client.threads.values()].map(
@@ -218,15 +220,30 @@ export function App() {
             <>
               <Header before={before} />
               {pane === 'settings' ? (
-                <Settings clients={clients} />
+                <Settings
+                  clients={clients}
+                  onAdd={() => setAdding(true)}
+                  onChanged={refresh}
+                />
               ) : pane === 'needs' ? (
                 <NeedsYou />
               ) : (
-                <NewThread key={composing} clients={clients} />
+                <NewThread
+                  key={composing}
+                  clients={clients}
+                  onAddMachine={() => setAdding(true)}
+                />
               )}
             </>
           )}
         </main>
+        {adding && (
+          <AddMachine
+            clients={clients}
+            onAdded={refresh}
+            onClose={() => setAdding(false)}
+          />
+        )}
       </div>
     </WorldContext.Provider>
   );

@@ -212,6 +212,40 @@ export function Dialog({
   );
 }
 
+/** One of several things to choose from, with a line that explains it. */
+export const Option = ({
+  role,
+  on,
+  about,
+  children,
+  className,
+  ...props
+}: Omit<ButtonProps, 'role'> & {
+  role: 'checkbox' | 'radio';
+  on: boolean;
+  about?: ReactNode;
+}) => (
+  <button
+    type="button"
+    role={role}
+    aria-checked={on}
+    className={cn('option', className)}
+    {...props}
+  >
+    <span className="mark">
+      {role === 'checkbox' && on && <Check size={12} strokeWidth={3} />}
+    </span>
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span className="font-medium">{children}</span>
+      {about && (
+        <span className="text-xs text-muted-foreground">
+          {typeof about === 'string' ? <WithCode text={about} /> : about}
+        </span>
+      )}
+    </span>
+  </button>
+);
+
 export function Field({
   label,
   help,

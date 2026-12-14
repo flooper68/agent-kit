@@ -1,4 +1,5 @@
 import type {
+  AgentInfo,
   AgentKind,
   Machine,
   Model,
@@ -109,6 +110,20 @@ export const listOf = (words: string[]) =>
   words.length < 2
     ? (words[0] ?? '')
     : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+
+/** `Found Claude and Codex, all signed in.` */
+export function foundAgents(agents: Pick<AgentInfo, 'kind' | 'problem'>[]) {
+  const names = (ready: boolean) =>
+    agents.filter((a) => !a.problem === ready).map((a) => agentName(a.kind));
+  const [ready, others] = [names(true), names(false)];
+  if (!agents.length) return 'It is still looking for its agents.';
+  if (!ready.length) return 'No agent is ready there. Settings says why.';
+  if (others.length)
+    return `${listOf(ready)} ${ready.length > 1 ? 'are' : 'is'} ready. ${listOf(others)} ${others.length > 1 ? 'are' : 'is'} not, and Settings says why.`;
+  return ready.length === 1
+    ? `Found ${ready[0]}, signed in.`
+    : `Found ${listOf(ready)}, all signed in.`;
+}
 
 export const modelName = (models: Model[], id: string | null) =>
   id && id !== 'default'

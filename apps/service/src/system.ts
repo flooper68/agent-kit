@@ -2,11 +2,12 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, readdirSync, readFileSync } from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
 import { delimiter, join } from 'node:path';
-
-export const DEFAULT_PORT = 4780;
+import { DEFAULT_PORT } from '@agent-kit/protocol';
 
 export const serviceHome = () =>
   process.env.AGENT_KIT_HOME || join(homedir(), '.agent-kit');
+/** The app and the command on this computer talk to the service through it. */
+export const socketFile = (home: string) => join(home, 'service.sock');
 export const logFile = () => join(serviceHome(), 'service.log');
 export const servicePort = () =>
   Number(process.env.AGENT_KIT_PORT) || DEFAULT_PORT;
@@ -116,13 +117,14 @@ export function findProgram(name: string): string | null {
 export const runProgram = (
   path: string,
   args: string[],
-  timeout = 20_000
+  timeout = 20_000,
+  env: Record<string, string> = {}
 ): Promise<{ ok: boolean; output: string }> =>
   new Promise((resolve) =>
     execFile(
       path,
       args,
-      { env: agentEnv(), timeout, maxBuffer: 10_000_000 },
+      { env: { ...agentEnv(), ...env }, timeout, maxBuffer: 10_000_000 },
       (error, stdout, stderr) =>
         resolve({ ok: !error, output: `${stdout}${stderr}`.trim() })
     )
