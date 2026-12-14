@@ -409,6 +409,25 @@ it('lets a message from less to more wait there, also when it comes late', async
   ]);
 });
 
+it('gives less in a folder of another machine that no person allowed', async () => {
+  await link(a, b);
+  const me = await idle(a, { permission: 'edits' });
+  const began = async (folder?: string) => {
+    await tool(a, me, 'thread_start', {
+      machine: 'linux',
+      title: 'Child',
+      message: 'hi',
+      folder,
+    });
+    const all = (await threads(b)).filter((t) => t.title === 'Child');
+    return all.sort((x, y) => y.createdAt - x.createdAt)[0]!.permission;
+  };
+  expect(await began()).toBe('edits');
+  expect(await began(b.home)).toBe('ask');
+  await idle(b, { permission: 'auto' });
+  expect(await began(b.home)).toBe('edits');
+});
+
 /** Passes the calls of `a` on to `b`, but cuts the first answers off. */
 const losing = async (cut: number) => {
   const between = createServer((req, res) => {

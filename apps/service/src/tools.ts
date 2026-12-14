@@ -12,13 +12,14 @@ import type {
 } from '@agent-kit/protocol';
 import { less, LEVELS, message, UserError } from './common.ts';
 import type { Events } from './events.ts';
-import { fromHome, noFolder } from './folders.ts';
+import { fromHome, noFolder, toHome } from './folders.ts';
 import {
   Unreachable,
   type PeerInfo,
   type PeerMessage,
   type Peers,
 } from './peers.ts';
+import { isInside, isWorktreeOf } from './places.ts';
 import { INSTRUCTIONS, INSTRUCTIONS_OUTSIDE, shorten } from './prompts.ts';
 import type { Threads } from './threads.ts';
 
@@ -62,7 +63,7 @@ const start = z.object({
     .enum(['ask', 'edits', 'auto', 'full'])
     .optional()
     .describe(
-      'What it may do without asking: "ask" read, "edits" also edit files, "auto" also run what looks safe, "full" everything. When it has to ask, it waits for a person, who may be away. Default, and the most you can give: the same as you. Leave it out unless a person wants less'
+      'What it may do without asking: "ask" read, "edits" also edit files, "auto" also run what looks safe, "full" everything. When it has to ask, it waits for a person, who may be away. Default, and the most you can give: the same as you. In a folder that is not yours, not a Git worktree of your repository, and where no person allowed as much, it is "ask". Leave it out unless a person wants less'
     ),
   instructions: z
     .string()
@@ -322,6 +323,18 @@ export function createTools({
     return false;
   };
 
+  /**
+   * A thread gives its level on only where that was given: around its own
+   * folder, in a worktree of its repository, or where a person allowed it.
+   */
+  const mayUse = (me: Caller, folder: string, level: PermissionLevel) =>
+    me.outside ||
+    me.permission === 'full' ||
+    level === 'ask' ||
+    (me.folder !== null &&
+      (isInside(folder, me.folder) || isWorktreeOf(folder, me.folder))) ||
+    threads.isAllowedIn(folder, level);
+
   const tools = {
     thread_start: {
       about: (outside: boolean) =>
@@ -361,9 +374,11 @@ export function createTools({
           throw noFolder(folder, machine().name);
 
         const wanted = input.permission ?? me.permission;
-        const cap = me.outside
-          ? LEVELS.indexOf(wanted)
-          : Math.min(LEVELS.indexOf(wanted), LEVELS.indexOf(me.permission));
+        const given =
+          me.outside || !less(me.permission, wanted) ? wanted : me.permission;
+        const unknown =
+          folder !== null && !mayUse(me, folder, given) ? folder : null;
+        const cap = LEVELS.indexOf(unknown ? 'ask' : given);
         const permission =
           LEVELS.slice(0, cap + 1)
             .reverse()
@@ -397,7 +412,7 @@ export function createTools({
         const text = [
           `Started ${refOf(started.id)}.`,
           permission !== wanted &&
-            `Its permission is "${permission}", not "${wanted}".`,
+            `Its permission is "${permission}", not "${wanted}"${unknown ? `, because no person has allowed more in ${toHome(unknown)}` : ''}.`,
           others.length &&
             `Warning: ${others.map((o) => `"${o.title}" (${refOf(o.id)})`).join(', ')} also ${others.length > 1 ? 'work' : 'works'} in ${folder} right now. If both change files they can overwrite each other.`,
           !folder && `It works in its own new folder, ${started.folder}.`,
