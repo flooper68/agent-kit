@@ -161,6 +161,13 @@ test('the log says once that the profile does not work', async () => {
   expect(logged).toEqual([]);
 });
 
+test('the commands of a thread know which thread it is', async () => {
+  for (const level of ['ask', 'full'] as const) {
+    const { config } = await asked(level, null);
+    expect(config['shell_environment_policy.set.AGENT_KIT_THREAD']).toBe('t');
+  }
+});
+
 test('full access has no profile', async () => {
   const params = await asked('full', null);
   expect(params.sandbox).toBe('danger-full-access');

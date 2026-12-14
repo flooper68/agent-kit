@@ -152,6 +152,8 @@ const DEEPEST = 50;
 export interface OutsideCall {
   /** What the program calls itself. */
   client: string;
+  /** The thread that it runs in. */
+  thread?: string;
   /** Where it runs. */
   folder: string | null;
   request: McpRequest;
@@ -810,8 +812,10 @@ export function createTools({
   const handleThread = (id: string, request: McpRequest) =>
     handle(() => callerOf(threads.get(id)), request);
 
-  const handleOutside = ({ client, folder, request }: OutsideCall) =>
-    handle(
+  const handleOutside = ({ client, thread, folder, request }: OutsideCall) => {
+    const inside = thread && threads.find(thread);
+    if (inside) return handleThread(inside.id, request ?? {});
+    return handle(
       () => ({
         ref: `${machine().name}/`,
         title:
@@ -830,6 +834,7 @@ export function createTools({
       }),
       request ?? {}
     );
+  };
 
   return { handleThread, handleOutside, report, callFrom, receive, lost };
 }

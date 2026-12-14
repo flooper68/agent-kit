@@ -16,7 +16,7 @@ import type {
   RequestAnswer,
 } from '@agent-kit/protocol';
 import { UserError } from '../common.ts';
-import { agentEnv, findProgram, notFound } from '../system.ts';
+import { agentEnv, findProgram, notFound, THREAD_ENV } from '../system.ts';
 import { createClaudeMapper, toCommands, toWindows } from './claude-map.ts';
 import { runAccount, signInWithLink } from './login.ts';
 import { startGuarded } from './guard.ts';
@@ -142,7 +142,11 @@ const envOf = (setup: Setup) => ({
 /** How the owner wants Claude Code to start, for a thread and for a look at it. */
 const launch = (
   setup: Setup,
-  on: { pid?: (pid?: number) => void; error?: (text: string) => void } = {}
+  on: {
+    thread?: string;
+    pid?: (pid?: number) => void;
+    error?: (text: string) => void;
+  } = {}
 ): Options => ({
   // Claude goes on with its turn when its input ends. After a crash of the
   // service nobody would see it, and the thread may be continued meanwhile.
@@ -162,6 +166,7 @@ const launch = (
     // Without it Claude has no tools for a plan. The owner can take it back.
     CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
     ...envOf(setup),
+    ...(on.thread && { [THREAD_ENV]: on.thread }),
   },
   // Before the service's own, which therefore win.
   executableArgs: setup.args,
@@ -308,6 +313,7 @@ async function open(
   let pid: number | undefined;
   const options: Options = {
     ...launch(setup, {
+      thread: config.threadId,
       pid: (id) => (pid = id),
       error: (text) => (errors = `${errors}${text}`.slice(-2_000)),
     }),
