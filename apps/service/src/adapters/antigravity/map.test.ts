@@ -57,6 +57,20 @@ describe('Antigravity updates', () => {
     expect(edit.input.diff).toBe('-a\n+x\n\n-c\n+z');
   });
 
+  it('gives its plan the form of Claude', () => {
+    const plans = of(replay('plan'), 'tool_started').filter(
+      (e) => e.name === 'TodoWrite'
+    );
+    expect(plans).toHaveLength(4);
+    expect(plans[1]!.input).toEqual({
+      todos: [
+        { content: 'Write one.txt with one', status: 'completed' },
+        { content: 'Write two.txt with two', status: 'in_progress' },
+        { content: 'Say done', status: 'pending' },
+      ],
+    });
+  });
+
   it('ends a stopped command once it has started, and every text', () => {
     const events = replay('stop');
     const started = of(events, 'tool_started');

@@ -5,6 +5,7 @@ import {
   FileText,
   GitBranch,
   Globe,
+  ListChecks,
   Search,
   Send,
   SquareTerminal,
@@ -45,6 +46,11 @@ const TOOLS: Record<string, { icon: LucideIcon; verbs: Verbs; arg: string[] }> =
     WebSearch: { icon: Search, verbs: SEARCH, arg: ['query'] },
     ToolSearch: { icon: Search, verbs: SEARCH, arg: ['query'] },
     WebFetch: { icon: Globe, verbs: FETCH, arg: ['url'] },
+    TodoWrite: {
+      icon: ListChecks,
+      verbs: ['Update the plan', 'Updating the plan', 'Updated the plan'],
+      arg: [],
+    },
     thread_start: {
       icon: GitBranch,
       verbs: ['Start', 'Starting', 'Started'],
