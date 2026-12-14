@@ -21,6 +21,7 @@ import {
   descendants,
   keyOf,
   toTree,
+  waitingForYou,
   WorldContext,
   type Entry,
 } from './world.ts';
@@ -48,10 +49,13 @@ function useReading(current: Entry | undefined) {
 
 /** The menu bar, the Dock and notifications. */
 function useOutside(all: Entry[], selected: string | null) {
+  const waiting = new Set(waitingForYou(all));
   const summaries = JSON.stringify(
-    all.flatMap(({ key, client, thread }): ThreadSummary[] => {
+    all.flatMap((entry): ThreadSummary[] => {
+      const { key, client, thread } = entry;
       const { title, status, archived, unread } = thread;
       if (archived) return [];
+      if (waiting.has(entry)) return [{ key, title, state: 'needs_you' }];
       // What a machine that is away did last says nothing about now.
       if (client.state !== 'online' && status !== 'idle') return [];
       if (status !== 'idle' && !(status === 'failed' && !unread))

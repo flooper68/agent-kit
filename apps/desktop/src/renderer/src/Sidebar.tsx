@@ -35,14 +35,12 @@ import {
   descendants,
   toTree,
   useWorld,
+  waitingForYou,
   type Entry,
   type Node,
 } from './world.ts';
 
 export const WIDTH = { usual: 260, least: 200, most: 420 };
-
-const needsYou = ({ client, thread }: Entry) =>
-  client.state === 'online' && thread.status === 'needs_you';
 
 /** The state, or else the time: one thing at the end of a row. */
 export function When({
@@ -285,7 +283,7 @@ function Row({
         {line && clock}
         <span
           className={cn(
-            'contents group-focus-within:hidden group-hover:hidden',
+            'contents group-has-[:focus-visible]:hidden group-hover:hidden',
             menu && 'hidden'
           )}
         >
@@ -299,7 +297,7 @@ function Row({
           onOpenChange={setMenu}
           onRename={() => setRenaming(true)}
           className={cn(
-            'relative z-[1] hidden h-[18px] w-[22px] rounded-[5px] group-focus-within:flex group-hover:flex',
+            'relative z-[1] hidden h-[18px] w-[22px] rounded-[5px] group-has-[:focus-visible]:flex group-hover:flex',
             menu && 'flex',
             renaming && '!hidden'
           )}
@@ -480,7 +478,7 @@ export function Sidebar({
     (client) => client.state !== 'connecting' && !awayAt(client, now)
   );
 
-  const waiting = all.filter((e) => !e.thread.archived && needsYou(e)).length;
+  const waiting = waitingForYou(all).length;
   const settled = all
     .filter((e) => e.thread.archived)
     .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);

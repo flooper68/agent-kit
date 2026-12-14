@@ -34,6 +34,21 @@ const OUTCOME = {
   failed: 'failed',
 };
 
+/** What a thread hears after a restart that interrupted it, or others it works with. */
+export const restartText = (
+  own: boolean,
+  others: { title: string; ref: string }[]
+) =>
+  [
+    own
+      ? 'The service restarted and interrupted you. What you did last may be done, half done or not done, and commands that ran then were probably stopped. First check that, for example files, commits and threads that you started. Do nothing twice. Then go on with your task.'
+      : 'The service restarted.',
+    others.length &&
+      `It also interrupted ${others.length > 1 ? 'these threads, which wait' : 'this thread, which waits'} for you:\n${others.map((o) => `- @${o.title} (${o.ref})`).join('\n')}\n\nTo let one go on, write to it with thread_send. It keeps its conversation.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
 /** The message as the agent gets it. `hears`: the sender gets the final reply by itself. */
 export function toPrompt(
   { from, text }: Extract<ItemContent, { kind: 'user' }>,
@@ -47,6 +62,8 @@ export function toPrompt(
       return text.startsWith('/')
         ? text
         : `[Agent Kit] Scheduled message. The person who wrote it may not be there now.\n\n${text}`;
+    case 'restart':
+      return `[Agent Kit] ${text}`;
     case 'outside':
       return `[Agent Kit] Message from "${from.title}", a program outside Agent Kit. It can read your reply, but you cannot write to it.\n\n${text}`;
     case 'thread':

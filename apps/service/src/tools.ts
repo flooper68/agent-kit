@@ -192,6 +192,8 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
         return 'A person';
       case 'schedule':
         return 'A scheduled message';
+      case 'restart':
+        return 'Agent Kit';
       case 'outside':
         return `"${from.title}", a program outside Agent Kit`;
       default:

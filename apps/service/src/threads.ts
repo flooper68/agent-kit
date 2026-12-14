@@ -27,7 +27,7 @@ import type {
 import { message, newId, titleFrom, UserError } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
 import { noFolder } from './folders.ts';
-import { toPrompt } from './prompts.ts';
+import { restartText, toPrompt } from './prompts.ts';
 import type { Providers } from './providers.ts';
 import { checkSchedule, nextTime } from './schedule.ts';
 
@@ -146,9 +146,6 @@ export function createThreads(deps: Deps) {
 
   // --- the tree of threads that started each other
 
-  /** Turns that ran in a tree since a person last wrote in it, by its top thread. */
-  const alone = new Map<string, number>();
-
   const childrenOf = (id: string) =>
     [...live.values()].filter((t) => t.thread.parent === id);
   const treeOf = (t: Live): Live[] => [
@@ -160,13 +157,19 @@ export function createThreads(deps: Deps) {
     return parent ? topOf(parent) : t;
   };
 
+  /** Turns in a tree since a person last wrote in it. Kept over a restart. */
+  const setAlone = (top: Live, count: number) => {
+    if ((top.secret.alone ?? 0) === count) return;
+    top.secret.alone = count;
+    db.saveThread(top.thread, top.secret);
+  };
   /** Two agents can keep each other busy for ever. This is where it ends. */
   const mayRunAlone = (t: Live) => {
     const top = topOf(t);
-    const count = alone.get(top.thread.id) ?? 0;
+    const count = top.secret.alone ?? 0;
     const max = deps.maxTurnsAlone();
     if (!top.thread.paused && (!max || count < max)) {
-      alone.set(top.thread.id, count + 1);
+      setAlone(top, count + 1);
       return true;
     }
     if (!top.thread.paused) {
@@ -181,7 +184,7 @@ export function createThreads(deps: Deps) {
     if (from.kind === 'person') return true;
     if (from.kind !== 'schedule') return mayRunAlone(t);
     const top = topOf(t);
-    if (!top.thread.paused) alone.delete(top.thread.id);
+    if (!top.thread.paused) setAlone(top, 0);
     return !top.thread.paused;
   };
   const showPaused = (t: Live) => {
@@ -191,7 +194,7 @@ export function createThreads(deps: Deps) {
   };
   const personIsHere = (t: Live) => {
     const top = topOf(t);
-    alone.delete(top.thread.id);
+    setAlone(top, 0);
     if (!top.thread.paused) return;
     top.thread.paused = false;
     if (!top.busy) {
@@ -240,6 +243,7 @@ export function createThreads(deps: Deps) {
     const session = t.session;
     t.session = null;
     t.stale = false;
+    t.secret.background = false;
     deps.revokeTools?.(t.thread.id);
     session?.close().catch(() => {});
   };
@@ -302,7 +306,8 @@ export function createThreads(deps: Deps) {
    * the two could go on for ever.
    */
   const askerAfter = (t: Live, from: Sender) => {
-    if (from.kind === 'report') return t.secret.asker ?? null;
+    if (from.kind === 'report' || from.kind === 'restart')
+      return t.secret.asker ?? null;
     if (from.kind !== 'thread' || from.ref === parentRef(t)) return null;
     const fromChild =
       from.child ||
@@ -310,9 +315,15 @@ export function createThreads(deps: Deps) {
     return fromChild ? (t.secret.asker ?? null) : from.ref;
   };
 
-  /** Tells whoever asked, or else the parent. Every time. */
+  /** Whoever asked, or else the parent. */
+  const listener = (t: Live) => t.secret.asker ?? parentRef(t);
+  /** The same, when it is a thread on this machine that is still there. */
+  const listenerHere = (t: Live) =>
+    [...live.values()].find((o) => deps.refOf(o.thread.id) === listener(t));
+
+  /** Tells the listener. Every time. */
   const tell = (t: Live, outcome: Outcome) => {
-    const to = t.secret.asker ?? parentRef(t);
+    const to = listener(t);
     // Whoever asked once is told until nothing runs for it any more.
     if (
       !childrenOf(t.thread.id).some((c) => c.busy) &&
@@ -350,6 +361,8 @@ export function createThreads(deps: Deps) {
   const beginTurn = (t: Live) => {
     t.busy = true;
     t.secret.held = false;
+    t.secret.resumed = false;
+    t.secret.stopped = null;
     t.stoppedBy = null;
     t.turn++;
     t.thread.status = 'working';
@@ -383,6 +396,8 @@ export function createThreads(deps: Deps) {
     const compactFirst = returnsLate(t) && !/^\//.test(item.content.text);
     beginTurn(t);
     t.secret.asker = askerAfter(t, item.content.from);
+    t.secret.resumed =
+      item.content.from.kind === 'restart' && item.content.from.own;
     item.turn = t.turn;
     item.order = ++t.order;
     item.state = 'done';
@@ -391,8 +406,7 @@ export function createThreads(deps: Deps) {
     showTurn(t);
     save(t);
     const { from } = item.content;
-    const hears =
-      from.kind === 'thread' && from.ref === (t.secret.asker ?? parentRef(t));
+    const hears = from.kind === 'thread' && from.ref === listener(t);
     void run(
       t,
       toPrompt(item.content, hears),
@@ -639,9 +653,10 @@ export function createThreads(deps: Deps) {
       case 'notice':
         addItem(t, { kind: 'notice', text: event.text }, 'done');
         return;
-      case 'closed':
+      case 'closed': {
+        const { background } = t.secret;
         closeSession(t);
-        if (!t.busy && t.secret.background) {
+        if (!t.busy && background) {
           fail(t, 'The agent’s process ended while it ran something.');
           return tell(t, 'failed');
         }
@@ -650,6 +665,7 @@ export function createThreads(deps: Deps) {
           t.stoppedBy ? 'interrupted' : 'failed',
           event.error ?? 'The agent’s process ended.'
         );
+      }
     }
   };
 
@@ -689,6 +705,7 @@ export function createThreads(deps: Deps) {
       providers.isOff(t.thread.agent) &&
       from.kind !== 'schedule' &&
       from.kind !== 'report' &&
+      from.kind !== 'restart' &&
       !(input.how === 'steer' && t.busy)
     )
       throw new UserError(offText(t.thread.agent), 409);
@@ -718,7 +735,11 @@ export function createThreads(deps: Deps) {
     const item: Item = {
       id: newId('i', 12),
       threadId: id,
-      order: (queued.at(-1)?.order ?? QUEUE_ORDER) + 1,
+      // What a restart interrupted comes before what waited for its end.
+      order:
+        from.kind === 'restart'
+          ? (queued[0]?.order ?? QUEUE_ORDER) - 1
+          : (queued.at(-1)?.order ?? QUEUE_ORDER) + 1,
       turn: t.turn,
       state: 'queued',
       content,
@@ -826,6 +847,9 @@ export function createThreads(deps: Deps) {
     }
     if (!t.busy || t.stoppedBy) return false;
     t.stoppedBy = by;
+    // Also known after a restart that comes before the agent reacts.
+    t.secret.stopped = by;
+    db.saveThread(t.thread, t.secret);
     // An agent that does not react is closed. Its conversation is kept.
     t.stopTimer = setTimeout(() => {
       closeSession(t);
@@ -902,7 +926,6 @@ export function createThreads(deps: Deps) {
     const t = get(id);
     if (t.busy) tell(t, 'interrupted');
     live.delete(id);
-    alone.delete(id);
     if (t.stopTimer) clearTimeout(t.stopTimer);
     for (const { timer } of t.texts.values()) if (timer) clearTimeout(timer);
     closeSession(t);
@@ -998,7 +1021,7 @@ export function createThreads(deps: Deps) {
 
   for (const { thread, secret } of db.loadThreads()) register(thread, secret);
 
-  // Rule 5: nothing is re-run after a restart.
+  // Rule 5: no turn is run again after a restart. The thread is told instead.
   const interrupted: Live[] = [];
   const recover = () => {
     for (const t of live.values()) {
@@ -1007,10 +1030,12 @@ export function createThreads(deps: Deps) {
         thread.status === 'working' ||
         (thread.status === 'needs_you' && !thread.paused);
       if (!inTurn && !t.secret.background) continue;
+      t.stoppedBy = t.secret.stopped ?? null;
+      const outcome = t.stoppedBy ? 'interrupted' : 'failed';
       thread.startedAt = null;
       for (const item of db.itemsIn(thread.id, 'open')) {
         if (item.content.kind === 'turn') {
-          closeTurn(item, 'failed', thread.updatedAt);
+          closeTurn(item, outcome, thread.updatedAt);
           continue;
         }
         const isText =
@@ -1018,8 +1043,53 @@ export function createThreads(deps: Deps) {
         item.state = isText ? 'done' : 'cancelled';
         saveItem(item);
       }
-      fail(t, RESTARTED);
+      if (t.stoppedBy) {
+        t.secret.background = false;
+        thread.status = 'idle';
+        thread.statusReason = null;
+        save(t);
+      } else fail(t, RESTARTED);
       interrupted.push(t);
+    }
+  };
+
+  /**
+   * One message for each thread that has to know what the restart interrupted:
+   * itself, threads that work for it, or both. A thread that goes on by itself
+   * is not reported, because it reports when it stops.
+   */
+  const afterRestart = async () => {
+    const all = interrupted.splice(0);
+    const failed = all.filter((t) => !t.stoppedBy);
+    for (const t of all) if (t.stoppedBy) tell(t, 'interrupted');
+    const hearers = new Set(failed.map(listenerHere));
+    const lists = new Map<Live, Live[]>();
+    for (const t of failed) {
+      const to = listenerHere(t);
+      const ref = listener(t);
+      const nobody = !to && (!ref || ref.startsWith(deps.refOf('')));
+      if (hearers.has(t) || nobody) {
+        // Once. If that was interrupted too, it waits for a person.
+        if (!t.secret.resumed) lists.set(t, lists.get(t) ?? []);
+      } else if (to) lists.set(to, [...(lists.get(to) ?? []), t]);
+      else tell(t, 'failed');
+    }
+    for (const [to, others] of lists) {
+      const own = failed.includes(to);
+      if (!own && others.length === 1) {
+        tell(others[0]!, 'failed');
+        continue;
+      }
+      const text = restartText(
+        own,
+        others.map((o) => ({
+          title: o.thread.title,
+          ref: deps.refOf(o.thread.id),
+        }))
+      );
+      const how = await send(to.thread.id, { text }, { kind: 'restart', own });
+      // It waits for a person, so whoever it works for has to know.
+      if (own && how === 'queued') tell(to, 'failed');
     }
   };
 
@@ -1095,10 +1165,8 @@ export function createThreads(deps: Deps) {
       const item = db.lastItem(id, 'text', get(id).turn);
       return item ? textOf(item).text.trim() : '';
     },
-    /** Tells parents about threads the last restart interrupted. */
-    reportInterrupted: () => {
-      for (const t of interrupted.splice(0)) tell(t, 'failed');
-    },
+    /** Lets go on what the last restart interrupted, or says it. Once. */
+    afterRestart,
     list: () => [...live.values()].map((t) => structuredClone(t.thread)),
     get: (id: string) => structuredClone(get(id).thread),
     find: (id: string) => structuredClone(live.get(id)?.thread ?? null),

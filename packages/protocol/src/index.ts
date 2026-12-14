@@ -83,6 +83,8 @@ export interface Schedule {
 export type Sender =
   | { kind: 'person' }
   | { kind: 'schedule'; id: string }
+  /** The service restarted. `own`: that interrupted the thread itself. */
+  | { kind: 'restart'; own: boolean }
   /** A program on the same computer that is no thread. */
   | { kind: 'outside'; title: string }
   /** `child`: it was started by the thread it writes to. */

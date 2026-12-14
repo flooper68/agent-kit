@@ -331,7 +331,7 @@ export async function startService(options: ServiceOptions) {
 
   threads.recover();
   port = await api.listen(options.port, socketFile(home));
-  threads.reportInterrupted();
+  await threads.afterRestart();
 
   const probe = () =>
     refreshMachine()
