@@ -59,12 +59,14 @@ agent-kit thread list
 agent-kit thread send my-mac/t_8f3k2a "Now commit it"
 agent-kit thread read my-mac/t_8f3k2a
 agent-kit thread stop my-mac/t_8f3k2a
+agent-kit thread settle my-mac/t_8f3k2a
 ```
 
 A thread started like this works in the folder you are in and asks before it
 changes anything. `--permission`, `--agent`, `--model`, `--folder` and
 `--machine` choose something else. `--wait` prints the reply when the thread
-stops.
+stops. `settle` takes a finished thread that was started in a terminal out of
+the list, and its next message brings it back.
 
 Programs that speak MCP get the same as tools. For Claude Code:
 

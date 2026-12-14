@@ -104,6 +104,7 @@ const list = z.object({
   machine,
 });
 const stop = z.object({ thread });
+const settle = z.object({ thread });
 
 /** The thread that uses a tool, here or on another machine. */
 export interface Caller {
@@ -136,6 +137,16 @@ interface Answer {
   /** The thread that this was about, for programs that read no English. */
   about?: { ref: string; working: boolean };
 }
+
+/** Where a thread comes from. Only services ask each other for it. */
+interface Origin {
+  parent: string | null;
+  /** The program outside Agent Kit that started it. */
+  program: string | null;
+}
+const ORIGIN = 'thread_origin';
+/** No tree is as deep as this. */
+const DEEPEST = 50;
 
 /** A request from a program on this computer that is no thread. */
 export interface OutsideCall {
@@ -231,6 +242,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
       `"${t.title}"`,
       t.agent,
       t.status === 'needs_you' ? 'waits for a person' : t.status,
+      t.archived && 'settled',
       t.queued && `${t.queued} queued`,
       callerOf(t).parent === me.ref && 'started by you',
       refOf(t.id) === me.ref && 'this is you',
@@ -258,6 +270,39 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
           : `${name}, offline when last tried`;
       })
       .join('. ')}.`;
+  };
+
+  const originOf = (t: Thread): Origin => {
+    const from = t.parent ? null : threads.startedBy(t.id);
+    return {
+      parent: callerOf(t).parent,
+      program: from?.kind === 'outside' ? from.title : null,
+    };
+  };
+  /**
+   * Whether the caller started this thread, or one further up. A program has no
+   * reference, so it is known by its name.
+   */
+  const isBelow = async (t: Thread, me: Caller) => {
+    let origin = originOf(t);
+    for (let i = 0; i < DEEPEST; i++) {
+      const { parent, program } = origin;
+      if (!parent) return me.outside === true && program === me.title;
+      if (parent === me.ref) return true;
+      const peer = machineOf(parent);
+      if (isHere(peer)) {
+        const above = threads.find(idOf(parent));
+        if (!above) return false;
+        origin = originOf(above);
+      } else {
+        if (!peers.has(peer)) return false;
+        origin = await peers.call<Origin>(peer, {
+          name: ORIGIN,
+          input: { thread: idOf(parent) },
+        });
+      }
+    }
+    return false;
   };
 
   const tools = {
@@ -366,21 +411,15 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
           ...(toParent ? { child: true } : {}),
         } as Sender);
         const text = [
-          to.archived
-            ? `"${to.title}" is archived. It gets the message when a person opens it again.`
-            : delivery === 'started'
-              ? `"${to.title}" started to work on it.`
-              : `"${to.title}" is busy and gets it as its next turn.`,
-          to.archived
-            ? ''
-            : toParent
-              ? 'It hears your final reply anyway. You get a message only if it writes to you.'
-              : after(me.outside),
-        ]
-          .filter(Boolean)
-          .join('\n');
-        const about = { ref, working: !to.archived };
-        return toParent || to.archived
+          delivery === 'started'
+            ? `"${to.title}" started to work on it.`
+            : `"${to.title}" is busy and gets it as its next turn.`,
+          toParent
+            ? 'It hears your final reply anyway. You get a message only if it writes to you.'
+            : after(me.outside),
+        ].join('\n');
+        const about = { ref, working: true };
+        return toParent
           ? { text, about }
           : { text, about, reports: { ref, will: true } };
       },
@@ -431,7 +470,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
 
     thread_list: {
       about: () =>
-        `Lists the threads on this machine or another one, the latest first.${
+        `Lists the threads on this machine or another one, the latest first, without the settled ones.${
           peers.list().length
             ? ` Other machines: ${peers.list().join(', ')}.`
             : ''
@@ -470,6 +509,31 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
               reports: { ref: refOf(t.id), will: false },
             }
           : { text: `"${t.title}" was not working.` };
+      },
+    },
+
+    thread_settle: {
+      about: () =>
+        'Settles a thread that you started, or that one of those started: it is finished and leaves the list. Its conversation stays, and a new message brings it back. It must not be working.',
+      schema: settle,
+      run: async (me: Caller, input: z.infer<typeof settle>) => {
+        const t = find(input.thread);
+        if (refOf(t.id) === me.ref)
+          throw new UserError('You cannot settle yourself.');
+        if (!(await isBelow(t, me)))
+          throw new UserError(
+            `"${t.title}" was not started by you or by a thread that you started, so it is not yours to settle.`,
+            403
+          );
+        const { schedules } = t.archived ? t : await threads.settle(t.id);
+        const text = [
+          `Settled "${t.title}".`,
+          schedules[0] &&
+            `A scheduled message brings it back at ${new Date(schedules[0].next).toISOString()}.`,
+        ]
+          .filter(Boolean)
+          .join(' ');
+        return { text };
       },
     },
   };
@@ -568,7 +632,12 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
   };
 
   /** Runs a tool for a thread on another machine. */
-  const callFrom = async (peer: string, ask: PeerCall): Promise<Answer> => {
+  const callFrom = async (
+    peer: string,
+    ask: PeerCall
+  ): Promise<Answer | Origin> => {
+    if (ask.name === ORIGIN)
+      return originOf(find(String((ask.input as { thread?: string })?.thread)));
     if (machineOf(String(ask.caller?.ref)) !== peer)
       throw new UserError('A machine can only speak for its own threads.', 403);
     const input = check(ask.name, ask.input, ask.caller.outside);
@@ -585,7 +654,6 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
     )
       throw new UserError('A machine can only speak for its own threads.', 403);
     const thread = find(to);
-    if (from.kind === 'report' && thread.archived) return;
     if (peers.isNew(id)) await threads.send(thread.id, { text }, from);
   };
 
@@ -672,7 +740,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
       return;
     }
     const to = threads.find(idOf(ref));
-    if (!to || to.archived) return;
+    if (!to) return;
     threads
       .send(to.id, { text }, from)
       .catch((error) => log(`report failed: ${message(error)}`));

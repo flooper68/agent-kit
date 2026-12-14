@@ -79,6 +79,35 @@ describe('a program outside Agent Kit', () => {
     expect(JSON.stringify(tools)).not.toContain('You will get a message');
   });
 
+  it('settles what it started, and nothing of others', async () => {
+    const { _meta } = await use('thread_start', {
+      title: 'Mine',
+      message: 'say x',
+      permission: 'full',
+    });
+    const mine = idOf(_meta!['agent-kit'].ref);
+    const { id } = await until((await start('say one')).id, 'idle');
+    // To write to a thread does not make it one's own.
+    await use('thread_send', { thread: id, message: 'say two' });
+    await until(id, 'idle');
+    const other = await use('thread_settle', { thread: id });
+    expect(other.content[0]!.text).toContain('not yours to settle');
+    await until(mine, 'idle');
+    const answer = await call<{ answer: Answer }>('POST', 'outside', {
+      client: 'Another program',
+      folder: home,
+      request: {
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'thread_settle', arguments: { thread: mine } },
+      },
+    });
+    expect(answer.answer.result.isError).toBe(true);
+    const done = await use('thread_settle', { thread: mine });
+    expect(done.content[0]!.text).toBe('Settled "Mine".');
+    expect((await thread(mine)).archived).toBe(true);
+  });
+
   it('learns what went wrong', async () => {
     const answer = await use('thread_read', { thread: 'nobody' });
     expect(answer.isError).toBe(true);

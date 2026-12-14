@@ -173,7 +173,7 @@ export function Search({
                           threadFolder(thread),
                           agentName(thread.agent),
                           clients.length > 1 && client.name,
-                          thread.archived && 'archived',
+                          thread.archived && 'settled',
                           hit && hit.count > 1 && `${hit.count} messages`,
                         ]
                           .filter(Boolean)

@@ -216,7 +216,7 @@ function Row({
       <AgentIcon kind={thread.agent} size={13} />
     </span>
   );
-  const clock = thread.schedules[0] && !thread.archived && (
+  const clock = thread.schedules[0] && (
     <span
       role="img"
       aria-label="Scheduled"
@@ -476,10 +476,10 @@ export function Sidebar({
   );
 
   const waiting = all.filter((e) => !e.thread.archived && needsYou(e)).length;
-  const archived = all
+  const settled = all
     .filter((e) => e.thread.archived)
     .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);
-  const showArchived = folds.archived === false;
+  const showSettled = folds.settled === false;
 
   return (
     <nav
@@ -560,17 +560,17 @@ export function Sidebar({
             No threads yet
           </p>
         )}
-        {archived.length > 0 && (
+        {settled.length > 0 && (
           <>
             <Section
-              title="Archived"
-              note={`${archived.length}`}
-              folded={!showArchived}
-              onFold={() => toggle('archived', !showArchived)}
+              title="Settled"
+              note={`${settled.length}`}
+              folded={!showSettled}
+              onFold={() => toggle('settled', !showSettled)}
             />
-            {showArchived && (
+            {showSettled && (
               <ul>
-                {archived.map((entry) => (
+                {settled.map((entry) => (
                   <li key={entry.key}>
                     <Row
                       entry={entry}
