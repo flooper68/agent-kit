@@ -5,12 +5,18 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { Attachment, Command, SendMessage } from '@agent-kit/protocol';
+import type { Command, SendMessage } from '@agent-kit/protocol';
 import { ArrowUp, Image, MessageSquare, Plus, X } from 'lucide-react';
 import type { Client } from './client.ts';
-import { useStored } from './hooks.ts';
+import {
+  changeDraft,
+  draftOf,
+  sendDraft,
+  useDraft,
+  type Draft,
+} from './drafts.ts';
 import { prepareImage } from './images.ts';
-import { inDraft, toSent, type Mention } from './mentions.tsx';
+import { inDraft, toSent } from './mentions.tsx';
 import {
   Suggestions,
   useSuggestions,
@@ -19,13 +25,6 @@ import {
 import { Button, IconButton, Spin } from './ui.tsx';
 import { agentName, threadFolder } from './words.ts';
 import { refOf, useWorld } from './world.ts';
-
-interface Draft {
-  text: string;
-  attachments: Attachment[];
-  mentions?: Mention[];
-}
-const EMPTY: Draft = { text: '', attachments: [] };
 
 export function StoredImage({
   client,
@@ -87,14 +86,9 @@ export function Composer({
   onSend: (message: SendMessage) => Promise<void>;
   onStop?: () => void;
 }) {
-  const [draft, setDraft] = useStored<Draft>(`draft:${draftKey}`, EMPTY);
-  const latest = useRef(draft);
-  latest.current = draft;
-  const change = (part: Partial<Draft>) => {
-    latest.current = { ...latest.current, ...part };
-    setDraft(latest.current);
-  };
-  const [busy, setBusy] = useState(false);
+  const draft = useDraft(draftKey);
+  const change = (part: Partial<Draft>) => changeDraft(draftKey, part);
+  const busy = Boolean(draft.sending);
   const [loading, setLoading] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
   const [closedAt, setClosedAt] = useState<string | null>(null);
@@ -223,7 +217,7 @@ export function Composer({
       try {
         const image = await prepareImage(file);
         const added = await client.upload(image, file.name || 'image.png');
-        change({ attachments: [...latest.current.attachments, added] });
+        change({ attachments: [...draftOf(draftKey).attachments, added] });
       } catch (error) {
         setProblem((error as Error).message);
       }
@@ -233,21 +227,20 @@ export function Composer({
 
   const send = async (how: 'queue' | 'steer') => {
     if (empty || busy || off || closed || loading) return;
-    setBusy(true);
     setProblem(null);
+    setCaret(0);
+    input.current?.focus();
     try {
-      await onSend({
-        text: toSent(text, mentions),
-        attachments: attachments.map((a) => a.id),
-        how,
-      });
-      change({ ...EMPTY, mentions: [] });
-      setCaret(0);
+      await sendDraft(draftKey, ({ text, attachments, mentions = [] }) =>
+        onSend({
+          text: toSent(text, mentions),
+          attachments: attachments.map((a) => a.id),
+          how,
+        })
+      );
     } catch (error) {
       setProblem((error as Error).message);
     }
-    setBusy(false);
-    input.current?.focus();
   };
 
   /** A mention is one thing: deleting into it removes all of it. */

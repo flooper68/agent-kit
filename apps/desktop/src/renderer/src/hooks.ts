@@ -62,7 +62,7 @@ export function useAttempt() {
   );
 }
 
-const NARROW = window.matchMedia?.('(max-width: 759px)');
+const NARROW = globalThis.matchMedia?.('(max-width: 759px)');
 
 /** The window has only room for the parts below each other. */
 export const useNarrow = () =>

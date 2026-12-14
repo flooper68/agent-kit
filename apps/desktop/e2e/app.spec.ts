@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type {
   AgentInfo,
+  ItemList,
   Machine,
   ServerEvent,
   Thread,
@@ -528,6 +529,61 @@ test('keeps drafts and choices, lists commands', async () => {
   await expect(page.getByRole('option', { name: '/compact' })).toBeVisible();
   await message().press('Enter');
   await expect(log()).toContainText('The agent keeps a summary.');
+});
+
+test('sends a message once, and keeps what is written meanwhile', async () => {
+  await start('hello');
+  /** The service gets it, but its answer is lost. */
+  const lose = (path: RegExp) =>
+    page.route(
+      path,
+      async (route) => {
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 }
+    );
+  const said = (text: string) => log().getByText(text, { exact: true });
+  await lose(/\/messages$/);
+  await message().fill('only once');
+  await message().press('Enter');
+  await expect(page.getByRole('alert')).toContainText('does not answer');
+  await expect(message()).toHaveValue('only once');
+  await message().press('Enter');
+  await expect(message()).toHaveValue('');
+  await expect(page.getByRole('alert')).toBeHidden();
+
+  // A slow one: the next message is written while it is on its way.
+  await page.route(
+    /\/messages$/,
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await route.continue();
+    },
+    { times: 1 }
+  );
+  await message().fill('slow one');
+  await message().press('Enter');
+  await message().pressSequentially('next one');
+  await expect(said('slow one').first()).toBeVisible();
+  await expect(message()).toHaveValue('next one');
+  await message().fill('');
+  const [{ id }] = (await threads()) as [Thread];
+  const { items } = await h.call<ItemList>('GET', `threads/${id}/items`);
+  expect(
+    items.flatMap(({ content }) =>
+      content.kind === 'user' ? content.text : []
+    )
+  ).toEqual(['hello', 'only once', 'slow one']);
+
+  await page.getByRole('button', { name: 'New thread' }).click();
+  await lose(/\/threads$/);
+  await message().fill('one thread');
+  await message().press('Enter');
+  await expect(page.getByRole('alert')).toContainText('does not answer');
+  await message().press('Enter');
+  await expect(title()).toHaveText('one thread');
+  await expect(row('one thread')).toHaveCount(1);
 });
 
 test('attaches an image', async () => {

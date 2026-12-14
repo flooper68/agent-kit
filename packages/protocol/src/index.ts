@@ -476,10 +476,14 @@ export interface StartThread {
   folder?: string | null;
   title?: string;
   instructions?: string | null;
+  /** The same each time when it is sent again. Then it starts one thread. */
+  id?: string;
 }
 
 export interface SendMessage {
   text: string;
+  /** The same each time when it is sent again. Then it arrives once. */
+  id?: string;
   attachments?: string[];
   how?: 'queue' | 'steer';
 }
