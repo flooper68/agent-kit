@@ -18,8 +18,7 @@ export interface Thread {
   /** `id` on the same machine, `machine/id` on another, null when a person started it. */
   parent: string | null;
   title: string;
-  /** Set on named agents only. */
-  name: string | null;
+  /** Standing instructions from the thread that started it. */
   instructions: string | null;
   agent: AgentKind;
   model: string | null;
@@ -257,7 +256,6 @@ export interface StartThread {
   permission?: PermissionLevel;
   folder?: string | null;
   title?: string;
-  name?: string | null;
   instructions?: string | null;
 }
 
@@ -283,7 +281,6 @@ export type ThreadChange = Partial<
   Pick<
     Thread,
     | 'title'
-    | 'name'
     | 'instructions'
     | 'pinned'
     | 'archived'

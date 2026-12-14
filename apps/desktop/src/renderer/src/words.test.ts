@@ -115,22 +115,20 @@ describe('the tree of threads', () => {
       ])
     ).toEqual([['d'], ['a', 'b', 'c']]);
   });
-  it('lets named agents and orphans stand alone, pinned ones first', () => {
+  it('lets orphans stand alone, pinned ones first', () => {
     expect(
       shape([
         entry('old', { archived: true }),
         entry('orphan', { parent: 'old', updatedAt: 2 }),
-        entry('agent', { parent: 'orphan', name: 'Reviewer', updatedAt: 1 }),
         entry('pinned', { pinned: true }),
       ])
-    ).toEqual([['pinned'], ['orphan'], ['agent']]);
+    ).toEqual([['pinned'], ['orphan']]);
   });
-  it('finds a thread by its reference and an agent by its name', () => {
-    const all = [entry('x'), entry('x', { name: 'Reviewer' }, box)];
+  it('finds a thread by its reference', () => {
+    const all = [entry('x'), entry('x', {}, box)];
     expect(findEntry(all, 'box/x')).toBe(all[1]);
     expect(findEntry(all, 'x', box)).toBe(all[1]);
-    expect(findEntry(all, '@reviewer')).toBe(all[1]);
-    expect(findEntry(all, 'reviewer', mac)).toBeUndefined();
+    expect(findEntry(all, 'y', mac)).toBeUndefined();
   });
 });
 

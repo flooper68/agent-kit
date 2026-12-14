@@ -6,14 +6,14 @@ import {
   CircleAlert,
   CircleHelp,
   Clock,
+  Laptop,
   PanelLeft,
   Pin,
-  Plus,
   Search,
   Settings,
   SquarePen,
 } from 'lucide-react';
-import { NewAgent } from './AgentDialog.tsx';
+import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useNow, useStored } from './hooks.ts';
 import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
@@ -114,26 +114,17 @@ interface RowProps {
   entry: Entry;
   selected: boolean;
   now: number;
-  /** A child, on one line. The machine is named when it differs. */
-  line?: boolean;
+  /** Set on a child, which has one line and names its machine only when it differs. */
   parent?: Entry;
-  /** This machine is not named, because most threads are here. */
-  home?: Client;
+  /** There is more than one machine. */
+  many: boolean;
   onOpen: () => void;
   fold?: { open: boolean; below: Entry[]; count: number; toggle: () => void };
 }
 
-function Row({
-  entry,
-  selected,
-  now,
-  line,
-  parent,
-  home,
-  onOpen,
-  fold,
-}: RowProps) {
+function Row({ entry, selected, now, parent, many, onOpen, fold }: RowProps) {
   const { client, thread } = entry;
+  const line = Boolean(parent);
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const hot =
@@ -141,8 +132,7 @@ function Row({
     thread.status === 'needs_you' ||
     thread.status === 'failed';
   const calm = thread.status !== 'needs_you' && thread.status !== 'failed';
-  const elsewhere =
-    parent && parent.client !== client && calm ? client.name : null;
+  const elsewhere = parent && parent.client !== client ? client.name : null;
   const title = renaming ? (
     <TitleField
       entry={entry}
@@ -152,7 +142,7 @@ function Row({
   ) : (
     <button
       type="button"
-      title={thread.title}
+      title={elsewhere ? `${thread.title} · ${elsewhere}` : thread.title}
       className={cn(
         'row-open min-w-0 flex-1 truncate text-left',
         hot && 'font-medium'
@@ -161,6 +151,29 @@ function Row({
     >
       {thread.title}
     </button>
+  );
+  // Above the button that covers the row, for their tooltips.
+  const mark = (
+    <span
+      role="img"
+      aria-label={agentName(thread.agent)}
+      title={agentName(thread.agent)}
+      className="relative z-[1] shrink-0 text-foreground/75"
+      onClick={onOpen}
+    >
+      <AgentIcon kind={thread.agent} size={13} />
+    </span>
+  );
+  const clock = thread.schedules[0] && !thread.archived && (
+    <span
+      role="img"
+      aria-label="Scheduled"
+      title={`Next message ${dayAndTime(thread.schedules[0].next)}`}
+      className="relative z-[1] shrink-0 text-muted-foreground"
+      onClick={onOpen}
+    >
+      <Clock size={12} strokeWidth={2} />
+    </span>
   );
   const folding = fold && (
     <button
@@ -190,8 +203,14 @@ function Row({
         setMenu(true);
       }}
     >
-      <div className="flex h-[18px] items-center gap-2">
-        {thread.pinned && !thread.name && !line && (
+      <div
+        className={cn(
+          'flex h-[18px] items-center',
+          line ? 'gap-[5px]' : 'gap-2'
+        )}
+      >
+        {line && mark}
+        {thread.pinned && !line && (
           <Pin
             size={12}
             strokeWidth={2}
@@ -200,22 +219,13 @@ function Row({
           />
         )}
         {title}
-        {elsewhere && (
-          <span className="shrink-0 text-xs text-muted-foreground">
+        {elsewhere && calm && (
+          <span className="elsewhere shrink-0 text-xs text-muted-foreground">
             {elsewhere}
           </span>
         )}
         {line && folding}
-        {thread.schedules[0] && !thread.archived && (
-          <span
-            role="img"
-            aria-label="Scheduled"
-            title={`Next message ${dayAndTime(thread.schedules[0].next)}`}
-            className="relative z-[1] shrink-0 text-muted-foreground"
-          >
-            <Clock size={12} strokeWidth={2} />
-          </span>
-        )}
+        {line && clock}
         <span
           className={cn(
             'contents group-focus-within:hidden group-hover:hidden',
@@ -240,16 +250,20 @@ function Row({
       </div>
       {!line && (
         <div className="flex h-4 items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">
-            {[
-              threadFolder(thread),
-              agentName(thread.agent),
-              home && client !== home && client.name,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+          {/* A long folder gets shorter before the machine does. */}
+          <span className="min-w-[22px] shrink-[100000] truncate">
+            {threadFolder(thread)}
           </span>
+          {many && (
+            <span className="flex min-w-0 items-center gap-1">
+              <Laptop size={12} strokeWidth={2} className="shrink-0" />
+              <span className="truncate">{client.name}</span>
+            </span>
+          )}
+          <span className="flex-1" />
+          {clock}
           {folding}
+          {mark}
         </div>
       )}
     </div>
@@ -261,13 +275,11 @@ function Section({
   note,
   folded,
   onFold,
-  action,
 }: {
   title: string;
   note?: string;
   folded?: boolean;
   onFold?: () => void;
-  action?: ReactNode;
 }) {
   return (
     <div className="section">
@@ -289,7 +301,6 @@ function Section({
         <h2>{title}</h2>
       )}
       <span className="ml-auto pr-1 font-normal">{note}</span>
-      {action}
     </div>
   );
 }
@@ -323,7 +334,6 @@ export function Sidebar({
 }) {
   const { all, open } = useWorld();
   const [folds, setFolds] = useStored<Record<string, boolean>>('folds', {});
-  const [adding, setAdding] = useState(false);
   const toggle = (key: string, folded: boolean) =>
     setFolds({ ...folds, [key]: !folded });
   const now = useNow(true, all.some((e) => e.thread.startedAt) ? 1000 : 20_000);
@@ -347,7 +357,7 @@ export function Sidebar({
 
   /** Children stay in sight after their work, until the app starts again. */
   const shown = useRef(new Set<string>());
-  const home = clients.length > 1 ? clients[0] : undefined;
+  const many = clients.length > 1;
   const rows = (list: Node[], parent?: Entry): ReactNode =>
     list.map(({ entry, children, ...node }) => {
       const { key } = entry;
@@ -367,9 +377,8 @@ export function Sidebar({
             entry={entry}
             selected={key === selected}
             now={now}
-            line={Boolean(parent)}
             parent={parent}
-            home={entry.thread.name ? home : undefined}
+            many={many}
             onOpen={() => open(key)}
             fold={
               children.length
@@ -392,8 +401,6 @@ export function Sidebar({
     <p className="px-2 py-0.5 text-xs text-muted-foreground">{text}</p>
   );
 
-  const agents = nodes.filter((n) => n.entry.thread.name);
-  const threads = nodes.filter((n) => !n.entry.thread.name);
   const waiting = all.filter((e) => !e.thread.archived && needsYou(e)).length;
   const archived = all
     .filter((e) => e.thread.archived)
@@ -404,6 +411,7 @@ export function Sidebar({
     <nav
       aria-label="Threads"
       style={{ width }}
+      data-slim={width < 240 || undefined}
       className="relative flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
       onPointerEnter={() => (pointing.current = true)}
       onPointerLeave={() => (pointing.current = false)}
@@ -462,28 +470,14 @@ export function Sidebar({
             </span>
           </button>
         )}
-        <Section
-          title="Agents"
-          action={
-            <IconButton
-              icon={Plus}
-              size={14}
-              label="New agent"
-              className="h-6 w-6"
-              disabled={!clients.some((c) => c.state === 'online')}
-              onClick={() => setAdding(true)}
-            />
-          }
-        />
-        {agents.length ? <ul>{rows(agents)}</ul> : empty('None yet')}
         {clients.map((client) => {
           const key = `machine:${client.connection.id}`;
           const folded = folds[key] === true;
-          const own = threads.filter((n) => n.entry.client === client);
+          const own = nodes.filter((n) => n.entry.client === client);
           const note = STATES[client.state];
           return (
             <div key={key}>
-              {home ? (
+              {many ? (
                 <Section
                   title={client.name}
                   note={note}
@@ -514,7 +508,7 @@ export function Sidebar({
                       entry={entry}
                       selected={entry.key === selected}
                       now={now}
-                      home={home}
+                      many={many}
                       onOpen={() => open(entry.key)}
                     />
                   </li>
@@ -542,9 +536,6 @@ export function Sidebar({
             onResize(Math.min(WIDTH.most, Math.max(WIDTH.least, e.clientX)));
         }}
       />
-      {adding && (
-        <NewAgent clients={clients} onClose={() => setAdding(false)} />
-      )}
     </nav>
   );
 }

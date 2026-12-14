@@ -42,9 +42,8 @@ const machine = z
 const start = z.object({
   message: z
     .string()
-    .optional()
     .describe(
-      'The task. The new thread knows nothing else, so include all it needs. Optional for a named agent.'
+      'The task. The new thread knows nothing else, so include all it needs'
     ),
   title: z.string().optional().describe('A short title people will see'),
   agent: z.enum(['claude', 'codex', 'antigravity', 'fake']).optional(),
@@ -63,12 +62,6 @@ const start = z.object({
     .describe(
       'What it may do without asking: "ask" read, "edits" also edit files, "auto" also run what looks safe, "full" everything. When it has to ask, it waits for a person, who may be away. Default, and the most you can give: the same as you. Leave it out unless a person wants less'
     ),
-  name: z
-    .string()
-    .optional()
-    .describe(
-      'Only for a named agent: one that is kept, and that people and all threads can come back to by this name. Leave it out for a helper with one task and use title'
-    ),
   instructions: z
     .string()
     .optional()
@@ -83,9 +76,7 @@ const startOutside = start.extend({
     'What it may do without asking: "ask" read, "edits" also edit files, "auto" also run what looks safe, "full" everything. When it has to ask, it waits for a person, who answers in the Agent Kit app. Default "ask". Give more only when the person wants it'
   ),
 });
-const thread = z
-  .string()
-  .describe('A reference such as "my-mac/t_8f3k2a", or a named agent’s name');
+const thread = z.string().describe('A reference such as "my-mac/t_8f3k2a"');
 const send = z.object({ thread, message: z.string() });
 const read = z.object({
   thread,
@@ -203,18 +194,16 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
   const isHere = (name: string) =>
     name.toLowerCase() === machine().name.toLowerCase();
 
-  /** Accepts `machine/id`, `id` and the name of a named agent. */
+  /** Accepts `machine/id` and `id`. */
   const find = (reference: string) => {
     const text = reference.trim().replace(/^@/, '');
     const local = isHere(machineOf(text)) ? idOf(text) : text;
-    const found =
-      threads.find(local) ??
-      threads.list().find((t) => t.name?.toLowerCase() === local.toLowerCase());
+    const found = threads.find(local);
     if (!found)
       throw new UserError(
         `There is no thread "${reference}" on ${machine().name}. thread_list shows the threads.${
           peers.list().length && !text.includes('/')
-            ? ` For one on another machine write "machine/name".`
+            ? ` For one on another machine write "machine/id".`
             : ''
         }`,
         404
@@ -236,18 +225,10 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
       );
   };
 
-  const named = () => {
-    const names = threads.list().flatMap((t) => t.name ?? []);
-    return names.length
-      ? ` Named agents you can send to: ${names.join(', ')}.`
-      : '';
-  };
-
   const describe = (t: Thread, me: Caller) =>
     [
       refOf(t.id),
       `"${t.title}"`,
-      t.name && `named ${t.name}`,
       t.agent,
       t.status === 'needs_you' ? 'waits for a person' : t.status,
       t.queued && `${t.queued} queued`,
@@ -285,9 +266,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
         `Starts ${outside ? 'an' : 'another'} agent in its own thread and gives it a task. ${after(outside)}${outside ? '' : ' Anything you leave out is the same as yours.'} Agents here: ${agentsOn(machine())}.${elsewhere()}`,
       schema: start,
       run: async (me: Caller, input: z.infer<typeof start>) => {
-        const name = input.name?.trim() || null;
-        if (!input.message?.trim() && !name)
-          throw new UserError('The message is empty.');
+        if (!input.message.trim()) throw new UserError('The message is empty.');
         const { agents } = machine();
         const kind =
           input.agent ??
@@ -346,38 +325,35 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
             permission,
             folder,
             title: input.title,
-            name,
             instructions: input.instructions,
-            message: input.message?.trim()
-              ? { text: input.message }
-              : undefined,
+            message: { text: input.message },
           },
           senderOf(me),
           me.outside ? null : local ? idOf(me.ref) : me.ref
         );
-        const works = Boolean(input.message?.trim());
         const text = [
-          `Started ${refOf(started.id)}${name ? `, named ${name}` : ''}.`,
+          `Started ${refOf(started.id)}.`,
           permission !== wanted &&
             `Its permission is "${permission}", not "${wanted}".`,
           others.length &&
             `Warning: ${others.map((o) => `"${o.title}" (${refOf(o.id)})`).join(', ')} also ${others.length > 1 ? 'work' : 'works'} in ${folder} right now. If both change files they can overwrite each other.`,
           !folder && `It works in its own new folder, ${started.folder}.`,
-          works && after(me.outside),
+          after(me.outside),
         ]
           .filter(Boolean)
           .join('\n');
         const ref = refOf(started.id);
-        const about = { ref, working: works };
-        return works
-          ? { text, about, reports: { ref, will: true } }
-          : { text, about };
+        return {
+          text,
+          about: { ref, working: true },
+          reports: { ref, will: true },
+        };
       },
     },
 
     thread_send: {
       about: (outside: boolean) =>
-        `Sends a message to a thread. If it is working, the message waits for its next turn. ${after(outside)}${named()}`,
+        `Sends a message to a thread. If it is working, the message waits for its next turn. ${after(outside)}`,
       schema: send,
       run: async (me: Caller, input: z.infer<typeof send>) => {
         const to = find(input.thread);

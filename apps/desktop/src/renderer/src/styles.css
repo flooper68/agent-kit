@@ -224,7 +224,7 @@ input:focus-visible,
     @apply relative flex min-h-[46px] flex-col rounded-lg px-2 py-1.5;
   }
   .row[data-line] {
-    @apply min-h-[30px];
+    @apply min-h-[30px] pl-[5px];
   }
   .row:hover {
     background: hsl(var(--accent) / 0.6);
@@ -246,7 +246,7 @@ input:focus-visible,
     box-shadow: inset 0 0 0 2px hsl(var(--ring));
   }
   .kids {
-    @apply ml-3 border-l pl-2;
+    @apply ml-3 border-l pl-1;
   }
   .when {
     @apply inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground;
@@ -256,6 +256,18 @@ input:focus-visible,
   }
   .when[data-state='failed'] {
     @apply font-medium text-destructive-text;
+  }
+  .row[data-line] .when {
+    @apply gap-[3px];
+  }
+  /* In a narrow sidebar the title of a child needs the room of the words. */
+  [data-slim]
+    .row[data-line]
+    .when:not([data-state='idle'], [data-state='working']) {
+    @apply gap-0 text-[0px];
+  }
+  [data-slim] .elsewhere {
+    @apply hidden;
   }
 
   /* --- conversation */

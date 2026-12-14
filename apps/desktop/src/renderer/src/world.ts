@@ -18,17 +18,12 @@ const machineOf = ({ client }: Entry) =>
 /** How agents write it down: `machine/id`. */
 export const refOf = (entry: Entry) => `${machineOf(entry)}/${entry.thread.id}`;
 
-/** Finds `machine/id`, and `id` or a name on the machine of `near`. */
+/** Finds `machine/id`, and `id` on the machine of `near`. */
 export function findEntry(all: Entry[], ref: string, near?: Client) {
   const text = ref.trim().replace(/^@/, '');
   return (
     all.find((e) => refOf(e) === text) ??
-    all.find((e) => e.client === near && e.thread.id === text) ??
-    all.find(
-      (e) =>
-        (!near || e.client === near) &&
-        e.thread.name?.toLowerCase() === text.toLowerCase()
-    )
+    all.find((e) => e.client === near && e.thread.id === text)
   );
 }
 
@@ -43,7 +38,7 @@ export interface Node {
 
 /**
  * Threads under the threads that started them. A thread stands by itself when
- * its parent is gone or archived, and so does a named agent.
+ * its parent is gone or archived.
  */
 export function toTree(all: Entry[], order = byActivity): Node[] {
   const shown = all.filter((e) => !e.thread.archived).sort(order);
@@ -52,7 +47,7 @@ export function toTree(all: Entry[], order = byActivity): Node[] {
   );
   return [...nodes.values()].filter((node) => {
     const { client, thread } = node.entry;
-    if (!thread.parent || thread.name) return true;
+    if (!thread.parent) return true;
     const parent = findEntry(shown, thread.parent, client);
     if (!parent || parent.key === node.entry.key) return true;
     nodes.get(parent.key)!.children.push(node);

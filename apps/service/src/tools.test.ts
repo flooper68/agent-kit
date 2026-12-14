@@ -207,44 +207,49 @@ it('warns about two threads at work in one folder', async () => {
   );
 });
 
-it('reaches named agents by name, and whoever asked gets the answer', async () => {
+it('gives the answer to whoever asked', async () => {
   const me = await idle();
   await tool(me.id, 'thread_start', {
-    name: 'Reviewer',
+    title: 'Reviewer',
     instructions: 'Be strict.',
+    message: 'hi',
   });
-  const reviewer = (await list()).find((t) => t.name === 'Reviewer')!;
-  expect(reviewer).toMatchObject({ parent: me.id, pinned: true, queued: 0 });
-  expect(
-    await tool(me.id, 'thread_start', { name: 'reviewer', message: 'x' })
-  ).toContain('already a thread named Reviewer');
+  await quiet();
+  const [reviewer] = await childrenOf(me.id);
+  expect(reviewer).toMatchObject({ title: 'Reviewer', pinned: false });
 
   const other = await idle();
   await tool(other.id, 'thread_send', {
-    thread: '@reviewer',
+    thread: `@test/${reviewer!.id}`,
     message: 'wait 40\nLooks good.',
   });
   // Waits in the queue, for someone else.
-  await tool(me.id, 'thread_send', { thread: 'Reviewer', message: 'Mine.' });
+  await tool(me.id, 'thread_send', { thread: reviewer!.id, message: 'Mine.' });
   await quiet();
-  expect(fake.opened.at(-1)!.instructions).toBe('Be strict.');
+  const session = fake.opened.find((o) => o.threadId === reviewer!.id);
+  expect(session!.instructions).toBe('Be strict.');
   expect(await reports(other.id)).toEqual([
     expect.stringMatching(/^Reviewer completed: .*Looks good\.$/s),
   ]);
   expect(await reports(me.id)).toEqual([
+    expect.stringMatching(/^Reviewer completed: /),
     expect.stringMatching(/^Reviewer completed: .*Mine\.$/s),
   ]);
+  // Only a reference finds a thread, not its title.
+  expect(
+    await tool(me.id, 'thread_send', { thread: 'Reviewer', message: 'x' })
+  ).toContain('There is no thread "Reviewer"');
 });
 
 it('tells whoever asked again when the helpers are done', async () => {
   const me = await idle();
-  const agent = await idle({ name: 'Lead' });
+  const lead = await idle();
   await tool(me.id, 'thread_send', {
-    thread: 'Lead',
+    thread: lead.id,
     message: 'call thread_start {"message":"wait 60"}',
   });
   await quiet();
-  expect((await childrenOf(agent.id)).length).toBe(1);
+  expect((await childrenOf(lead.id)).length).toBe(1);
   expect(await reports(me.id)).toHaveLength(2);
 });
 
