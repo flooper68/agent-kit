@@ -4,11 +4,13 @@ import type {
   Command,
   ContextUse,
   Limit,
+  Outcome,
   PermissionLevel,
   Question,
   ProviderSettings,
   RequestAnswer,
   SignIn,
+  Task,
 } from '@agent-kit/protocol';
 
 export interface UserInput {
@@ -77,7 +79,7 @@ export type AgentEvent =
   | { type: 'turn_started' }
   | {
       type: 'turn_ended';
-      outcome: 'completed' | 'interrupted' | 'failed';
+      outcome: Outcome;
       error?: string;
     }
   | { type: 'text_delta'; id: string; text: string; parentCall?: string }
@@ -129,8 +131,13 @@ export type AgentEvent =
   | { type: 'limit'; limit: Limit | null }
   | { type: 'commands'; commands: Command[] }
   | { type: 'notice'; text: string }
-  /** Work outside a turn began or ended. Often a turn of its own follows. */
-  | { type: 'background'; running: boolean }
+  /**
+   * All that runs now without a turn that waits for it. When the last one ends
+   * outside a turn, often a turn of its own follows.
+   */
+  | { type: 'background'; tasks: BackgroundTask[] }
+  /** How one of them ended. Comes before the list without it. */
+  | { type: 'task_ended'; id: string; outcome: Outcome }
   /** The agent's process is gone. The next message opens a new session. */
   | { type: 'closed'; error?: string };
 
@@ -139,12 +146,8 @@ export type SessionChange = Partial<
   Pick<SessionConfig, 'model' | 'effort' | 'permission'>
 >;
 
-/** Work that goes on after the turn that started it. */
-export interface Task {
-  id: string;
-  /** The command, or what a helper does. */
-  title: string;
-}
+/** The service knows when it began. */
+export type BackgroundTask = Omit<Task, 'startedAt'>;
 
 export interface AgentSession {
   send(input: UserInput, how: 'turn' | 'steer'): Promise<void>;
@@ -155,8 +158,8 @@ export interface AgentSession {
    * nothing was changed, and it counts from the next session.
    */
   update(change: SessionChange): Promise<boolean>;
-  /** What the agent runs outside a turn. */
-  background(): Task[];
+  /** Ends one thing that runs in the background. */
+  endTask?(id: string): Promise<void>;
   /** The number of its process, if the agent says it. */
   pid?(): number | undefined;
   close(): Promise<void>;

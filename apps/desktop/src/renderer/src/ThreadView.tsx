@@ -13,6 +13,7 @@ import {
   CornerLeftUp,
   Gauge,
   Power,
+  SquareTerminal,
 } from 'lucide-react';
 import { Activity, ActivityButton, type ActivityState } from './Activity.tsx';
 import type { Client } from './client.ts';
@@ -186,6 +187,10 @@ export function ThreadView({
     );
     return () => clearTimeout(timer);
   }, [requestId]);
+  const turn = list.findLast((i) => isKind(i, 'turn'));
+  const stopped =
+    isKind(turn, 'turn') && turn.content.outcome === 'interrupted';
+  const behind = thread.tasks;
   const queued = list.flatMap((i) =>
     i.state === 'queued' && isKind(i, 'user')
       ? firstLine(i.content.text) || 'An image'
@@ -416,6 +421,28 @@ export function ThreadView({
               >
                 These threads ran {top.client.machine?.settings.maxTurnsAlone}{' '}
                 turns without you. New turns wait until you continue.
+              </Banner>
+            )}
+            {online && stopped && !working && behind && (
+              <Banner
+                icon={SquareTerminal}
+                tone="quiet"
+                action={
+                  <Button
+                    small
+                    kind="second"
+                    onClick={() =>
+                      void call('POST', `${path}/stop`, { background: true })
+                    }
+                  >
+                    {behind.length > 1 ? 'Stop all' : 'Stop it'}
+                  </Button>
+                }
+              >
+                {behind.length > 1
+                  ? `${behind.length} things still run`
+                  : `A ${behind[0]!.kind} still runs`}{' '}
+                in the background.
               </Banner>
             )}
             {request && (

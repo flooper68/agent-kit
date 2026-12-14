@@ -32,6 +32,11 @@ export interface Thread {
   statusReason: string | null;
   /** No turn runs, but a command or a helper that the agent started does. */
   background?: boolean;
+  /**
+   * What goes on beside the conversation, also while a turn runs, the oldest
+   * first. Missing when nothing does, or when the agent does not say it.
+   */
+  tasks?: Task[];
   pinned: boolean;
   /**
    * Settled: finished and out of the list, until its next message. It has the
@@ -51,6 +56,17 @@ export interface Thread {
   /** The last activity. Renaming, pinning or reading a thread does not count. */
   updatedAt: number;
   seq: number;
+}
+
+/** A command or a helper that its turn does not wait for. */
+export interface Task {
+  id: string;
+  kind: 'helper' | 'command';
+  /** What it is for, in the words of the agent. */
+  title: string;
+  startedAt: number;
+  /** The tool call that began it. */
+  callId?: string;
 }
 
 export interface ContextUse {
@@ -148,6 +164,8 @@ export type ItemContent =
       input: Record<string, unknown>;
       output?: string;
       isError?: boolean;
+      /** When a helper ended that its turn did not wait for. */
+      endedAt?: number;
       /** The tool call of the helper agent that made this one. */
       parentCall?: string;
     }
@@ -528,6 +546,8 @@ export interface StopThread {
    * report.
    */
   withParent?: boolean;
+  /** Not the turn, but all that runs in the background. */
+  background?: boolean;
 }
 
 /** What `agent-kit pair` prints: a code that works once. */

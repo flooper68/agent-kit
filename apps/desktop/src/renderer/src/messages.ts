@@ -1,4 +1,4 @@
-import type { Item, ItemContent } from '@agent-kit/protocol';
+import type { Item, ItemContent, Task } from '@agent-kit/protocol';
 import { aboutPlan, changesPlan, toolName } from './tools.ts';
 
 type Of<K extends ItemContent['kind']> = Item & {
@@ -34,12 +34,6 @@ const parentOf = ({ content }: Item) =>
 
 export const inOrder = (items: Iterable<Item>) =>
   [...items].sort((a, b) => a.order - b.order);
-
-const latestTurn = (all: Iterable<Item>) => {
-  const items = inOrder(all).filter((i) => i.state !== 'queued');
-  const at = items.findLastIndex((i) => isKind(i, 'turn'));
-  return at < 0 ? [] : items.slice(at);
-};
 
 export interface Step {
   text: string;
@@ -119,14 +113,82 @@ const isHelper = (item: Of<'tool'>, parents: Set<string | undefined>) =>
   ['Agent', 'Task'].includes(toolName(item.content.name)) ||
   parents.has(item.content.callId);
 
-/** The helper agents of the latest turn, those that still work first. */
-export function lastHelpers(all: Iterable<Item>) {
-  const items = latestTurn(all);
+/** One thing that goes on, or went on, beside the conversation. */
+export interface Beside {
+  id: string;
+  kind: Task['kind'];
+  title: string;
+  startedAt: number;
+  /** It began before the latest turn. */
+  earlier: boolean;
+  state: 'runs' | 'finished' | 'failed' | 'stopped';
+  callId?: string;
+  /** The whole command. */
+  command?: string;
+}
+
+/**
+ * All that still runs, from any turn, the oldest first. Then the helpers that
+ * ended since the latest turn began, or that were part of it.
+ */
+export function besides(all: Iterable<Item>, tasks: Task[] = []): Beside[] {
+  const items = inOrder(all).filter((i) => i.state !== 'queued');
+  const at = items.findLastIndex((i) => isKind(i, 'turn'));
+  const turn = items[at];
   const parents = new Set(items.map(parentOf));
-  return items
-    .filter((i): i is Of<'tool'> => isKind(i, 'tool'))
-    .filter((i) => !parentOf(i) && isHelper(i, parents))
-    .sort((a, b) => Number(b.state === 'open') - Number(a.state === 'open'));
+  const calls = new Map(
+    items.flatMap((i) => (isKind(i, 'tool') ? [[i.content.callId, i]] : []))
+  );
+  const earlier = (startedAt: number) =>
+    Boolean(turn && startedAt < turn.createdAt);
+
+  const running = tasks.map((task): Beside => {
+    const { id, kind, title, startedAt, callId } = task;
+    const command = callId && calls.get(callId)?.content.input.command;
+    return {
+      id,
+      kind,
+      title,
+      startedAt,
+      callId,
+      earlier: earlier(startedAt),
+      state: 'runs',
+      ...(typeof command === 'string' && { command }),
+    };
+  });
+  const listed = new Set(tasks.map((task) => task.callId));
+  const helpers = items.flatMap((item, i): Beside[] => {
+    if (!isKind(item, 'tool') || parentOf(item)) return [];
+    const { id, state, createdAt, content } = item;
+    const { callId, name, input, isError, endedAt = 0 } = content;
+    if (listed.has(callId) || !isHelper(item, parents)) return [];
+    const recent = i >= at || (turn && endedAt >= turn.createdAt);
+    if (state !== 'open' && !recent) return [];
+    return [
+      {
+        id,
+        kind: 'helper',
+        title: String(input.description ?? input.subagent_type ?? name),
+        startedAt: createdAt,
+        callId,
+        earlier: earlier(createdAt),
+        state:
+          state === 'open'
+            ? 'runs'
+            : state === 'cancelled'
+              ? 'stopped'
+              : isError
+                ? 'failed'
+                : 'finished',
+      },
+    ];
+  });
+  return [
+    ...[...running, ...helpers.filter((h) => h.state === 'runs')].sort(
+      (a, b) => a.startedAt - b.startedAt
+    ),
+    ...helpers.filter((h) => h.state !== 'runs'),
+  ];
 }
 
 /** With `within`, only what the helper agent behind that tool call did. */
