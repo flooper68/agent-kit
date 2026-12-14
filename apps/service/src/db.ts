@@ -1,5 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { Item, ItemContent, Thread } from '@agent-kit/protocol';
+import {
+  fold,
+  type Found,
+  type Item,
+  type ItemContent,
+  type Thread,
+} from '@agent-kit/protocol';
 
 /** What the service knows about a thread and the app does not need. */
 export interface ThreadSecret {
@@ -48,6 +54,14 @@ const MIGRATIONS = [
    CREATE TABLE delivered (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL) STRICT;`,
 ];
 
+/** About two lines of text with the words in them. */
+const around = (text: string, words: string) => {
+  const at = fold(text).indexOf(words);
+  const from = at < 60 ? 0 : text.lastIndexOf(' ', at - 40) + 1;
+  const part = text.slice(Math.max(from, at - 60), at + words.length + 140);
+  return `${at < 60 ? '' : '…'}${part}`.replace(/\s+/g, ' ');
+};
+
 type Row = Record<string, string | number | null>;
 
 export type Db = ReturnType<typeof openDb>;
@@ -56,6 +70,9 @@ export function openDb(path: string) {
   const sql = new DatabaseSync(path);
   sql.exec(
     'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;'
+  );
+  sql.function('fold', { deterministic: true }, (text) =>
+    fold(String(text ?? ''))
   );
   const version = Number(
     (sql.prepare('PRAGMA user_version').get() as Row).user_version
@@ -92,7 +109,11 @@ export function openDb(path: string) {
     createdAt: row.created_at as number,
     seq: row.seq as number,
   });
-  const toThread = (row: Row): Thread => JSON.parse(row.data as string);
+  const toThread = (row: Row): Thread => ({
+    // Threads from before there were schedules.
+    schedules: [],
+    ...JSON.parse(row.data as string),
+  });
 
   return {
     one,
@@ -184,6 +205,29 @@ export function openDb(path: string) {
         threadId
       )!;
       return { order: Number(row.ord ?? 0), turn: Number(row.turn ?? 0) };
+    },
+
+    /** The threads in whose messages these words stand, the latest first. */
+    search(words: string): Found[] {
+      const wanted = fold(words.trim());
+      if (!wanted) return [];
+      return all(
+        // With max(), SQLite takes the other columns from that same row.
+        `SELECT thread_id, id, max(created_at) AS at, count(*) AS count,
+           json_extract(content, '$.text') AS text
+         FROM items
+         WHERE kind IN ('user', 'text') AND state != 'queued'
+           AND json_extract(content, '$.parentCall') IS NULL
+           AND instr(fold(json_extract(content, '$.text')), ?) > 0
+         GROUP BY thread_id ORDER BY at DESC LIMIT 50`,
+        wanted
+      ).map((row) => ({
+        threadId: row.thread_id as string,
+        itemId: row.id as string,
+        text: around((row.text as string).normalize('NFC'), wanted),
+        createdAt: row.at as number,
+        count: row.count as number,
+      }));
     },
 
     /** Everything stored after change number `after`, oldest first. */

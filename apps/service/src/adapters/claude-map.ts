@@ -1,5 +1,5 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { Command } from '@agent-kit/protocol';
+import type { Command, UsageWindow } from '@agent-kit/protocol';
 import type { AgentEvent } from './types.ts';
 
 /** Sent by Claude Code 2.1.346 and missing from the SDK's types. */
@@ -22,6 +22,39 @@ interface Block {
   content?: unknown;
   is_error?: boolean;
 }
+
+interface RateWindow {
+  utilization: number | null;
+  resets_at: string | null;
+}
+
+/** The windows that people know from Claude Code's own `/usage`. */
+export const toWindows = (
+  limits:
+    | {
+        five_hour?: RateWindow | null;
+        seven_day?: RateWindow | null;
+        model_scoped?: (RateWindow & { display_name: string })[] | null;
+      }
+    | null
+    | undefined
+): UsageWindow[] =>
+  [
+    { name: '5 hours', window: limits?.five_hour },
+    { name: 'Week', window: limits?.seven_day },
+    ...(limits?.model_scoped ?? []).map((window) => ({
+      name: `Week, ${window.display_name}`,
+      window,
+    })),
+  ].flatMap(({ name, window }) =>
+    typeof window?.utilization === 'number'
+      ? {
+          name,
+          percent: window.utilization,
+          resetsAt: window.resets_at ? Date.parse(window.resets_at) : null,
+        }
+      : []
+  );
 
 export const toCommands = (
   list: { name: string; description: string; argumentHint?: string }[]

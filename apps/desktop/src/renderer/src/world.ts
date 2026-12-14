@@ -9,7 +9,7 @@ export interface Entry {
   thread: Thread;
 }
 
-export const keyOf = (client: Client, thread: Thread) =>
+export const keyOf = (client: Client, thread: Pick<Thread, 'id'>) =>
   `${client.connection.id}/${thread.id}`;
 
 const machineOf = ({ client }: Entry) =>
@@ -66,7 +66,8 @@ export const descendants = (node: Node): Entry[] =>
 /** What every screen may need to know about the other threads. */
 export interface World {
   all: Entry[];
-  open: (key: string) => void;
+  /** With an item, at that place of the conversation. */
+  open: (key: string, itemId?: string) => void;
 }
 export const WorldContext = createContext<World>({ all: [], open: () => {} });
 export const useWorld = () => useContext(WorldContext);

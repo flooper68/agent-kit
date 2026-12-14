@@ -22,7 +22,14 @@ import {
   Pick,
   WithCode,
 } from './ui.tsx';
-import { agentName, capital, clock, folderName, shortPath } from './words.ts';
+import {
+  agentName,
+  capital,
+  clock,
+  folderName,
+  mostUsed,
+  shortPath,
+} from './words.ts';
 
 // Where a new thread works: the machine, the folder and the agent.
 
@@ -268,7 +275,16 @@ export function AgentPicker({
           <MenuItem
             key={each.kind}
             icon={Bot}
-            about={<WithCode text={agentState(each)} />}
+            about={
+              <WithCode
+                text={[
+                  agentState(each),
+                  !each.problem && mostUsed(each.windows),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              />
+            }
             disabled={Boolean(each.problem)}
             chosen={each === agent}
             onSelect={() => chooseAgent(each.kind)}

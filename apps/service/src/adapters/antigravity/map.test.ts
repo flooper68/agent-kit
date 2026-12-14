@@ -8,6 +8,7 @@ import {
   toModels,
   toQuestions,
   toTool,
+  toWindows,
   type Form,
   type Update,
 } from './map.ts';
@@ -177,4 +178,28 @@ it('reads the models and their efforts from `agy models`', () => {
     { id: 'gemini-flash', name: 'Gemini Flash', efforts: [] },
   ]);
   expect(toModels('Error: Please sign in.')).toEqual([]);
+});
+
+it('turns what is left into what is used', () => {
+  const groups = [
+    {
+      name: 'Gemini Models',
+      buckets: [
+        {
+          window: 'weekly',
+          remaining_fraction: 0.62,
+          reset_time: '2026-12-20T10:00:00Z',
+        },
+      ],
+    },
+  ];
+  expect(toWindows(JSON.stringify({ command: { data: { groups } } }))).toEqual([
+    {
+      name: 'Week, Gemini Models',
+      percent: 38,
+      resetsAt: Date.UTC(2026, 11, 20, 10),
+    },
+  ]);
+  expect(toWindows('not signed in')).toEqual([]);
+  expect(toWindows('null')).toEqual([]);
 });

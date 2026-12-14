@@ -20,6 +20,7 @@ import {
   toModels,
   toQuestions,
   toTool,
+  toWindows,
   type Form,
   type ToolCall,
   type Update,
@@ -46,6 +47,7 @@ const info: Omit<AgentInfo, 'problem'> = {
   signedIn: false,
   version: null,
   plan: null,
+  windows: [],
   models: [],
   permissions: ['ask', 'edits', 'auto', 'full'],
   // A session says which others there are.
@@ -60,9 +62,10 @@ const info: Omit<AgentInfo, 'problem'> = {
 async function probe(): Promise<AgentInfo> {
   const path = findProgram('agy');
   if (!path) return { ...info, problem: 'Antigravity is not installed here.' };
-  const [version, listed] = await Promise.all([
+  const [version, listed, usage] = await Promise.all([
     runProgram(path, ['--version']),
     runProgram(path, ['models']),
+    runProgram(path, ['usage', '--json']),
   ]);
   const found = {
     ...info,
@@ -70,7 +73,14 @@ async function probe(): Promise<AgentInfo> {
     version: version.output.match(/\d+\.\d+\.\d+\S*/)?.[0] ?? null,
   };
   const models = toModels(listed.output);
-  if (models.length) return { ...found, signedIn: true, problem: null, models };
+  if (models.length)
+    return {
+      ...found,
+      signedIn: true,
+      problem: null,
+      models,
+      windows: toWindows(usage.output),
+    };
   if (/sign in/i.test(listed.output)) return { ...found, problem: SIGN_IN };
   const reason = listed.output.split('\n').at(-1) || 'it listed no models';
   return { ...found, problem: `Antigravity did not start: ${reason}` };

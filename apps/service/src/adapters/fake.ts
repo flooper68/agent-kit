@@ -13,6 +13,7 @@ export const fakeInfo: AgentInfo = {
   signedIn: true,
   version: '1.0.0',
   plan: null,
+  windows: [{ name: '5 hours', percent: 40, resetsAt: null }],
   problem: null,
   models: [
     { id: 'small', name: 'Small', efforts: ['low', 'high'] },
@@ -191,7 +192,7 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
               type: 'limit',
               limit: {
                 text: 'You have used up your limit.',
-                resetsAt: Date.now() + 3_600_000,
+                resetsAt: Date.now() + (Number(text) || 3_600_000),
               },
             });
             throw new Error('You have used up your limit.');
