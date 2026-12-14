@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { AgentKind } from '@agent-kit/protocol';
+import type { AgentKind, Settings as Values } from '@agent-kit/protocol';
 import { Dialog, DropdownMenu } from '@agent-kit/ui';
 import {
   Blocks,
@@ -169,6 +169,16 @@ function MachineRow({
 
 const notConnected = (names: string[]) =>
   `${listOf(names)} ${names.length > 1 ? 'are' : 'is'} not connected`;
+/**
+ * For every machine, also those that are away. What one refuses, the others do
+ * not get either, so the ones that can answer come first.
+ */
+const setAll = async (clients: Client[], change: Partial<Values>) => {
+  const online = (client: Client) => client.state === 'online';
+  for (const client of clients.filter(online)) await client.set(change);
+  for (const client of clients.filter((c) => !online(c)))
+    await client.set(change);
+};
 const Note = ({ children }: { children: ReactNode }) => (
   <p className="text-xs text-muted-foreground empty:hidden">{children}</p>
 );
@@ -189,8 +199,7 @@ function Turns({
     if (typed === null) return;
     const maxTurnsAlone = Number(typed);
     if (typed.trim() && maxTurnsAlone !== saved)
-      for (const client of online)
-        await attempt(client.call('PATCH', 'machine', { maxTurnsAlone }));
+      await attempt(setAll(clients, { maxTurnsAlone }));
     setTyped(null);
   };
   useEffect(() => {
@@ -238,10 +247,7 @@ function AfterLimit({ clients }: { clients: Client[] }) {
   const change = async () => {
     if (busy.current) return;
     busy.current = true;
-    for (const client of online)
-      await attempt(
-        client.call('PATCH', 'machine', { continueAfterLimit: !on })
-      );
+    await attempt(setAll(clients, { continueAfterLimit: !on }));
     busy.current = false;
   };
   return (
@@ -273,7 +279,7 @@ const SECTIONS = {
   providers: { title: 'Providers', icon: Blocks },
   alone: { title: 'Working alone', icon: Moon },
 };
-type Section = keyof typeof SECTIONS;
+export type Section = keyof typeof SECTIONS;
 /** Where it opens. `add` is the page that adds a machine. */
 export type Start = Section | 'add' | Place;
 
@@ -286,11 +292,14 @@ const VIEWS = [
 export function Settings({
   clients,
   start,
+  onSection,
   onChanged,
   onClose,
 }: {
   clients: Client[];
   start: Start;
+  /** Says which section is open, to begin there the next time. */
+  onSection: (section: Section) => void;
   onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -301,6 +310,7 @@ export function Settings({
         ? 'providers'
         : start
   );
+  useEffect(() => onSection(section), [onSection, section]);
   /** A page inside Machines: adding one, or what this one works with. */
   const [page, setPage] = useState<'add' | Client | null>(
     start === 'add' ? 'add' : null
@@ -513,10 +523,12 @@ export function Settings({
                 <AfterLimit clients={clients} />
               </div>
               <Note>
-                Saved at once
-                {clients.length > 1 && ', on every connected machine'}.
+                {away.length === clients.length
+                  ? `${notConnected(away)}.`
+                  : `Saved at once${clients.length > 1 ? ', on every machine' : ''}.`}
                 {away.length > 0 &&
-                  ` ${notConnected(away)} and ${away.length > 1 ? 'keep' : 'keeps'} the old values.`}
+                  away.length < clients.length &&
+                  ` ${listOf(away)} ${away.length > 1 ? 'get it when they are' : 'gets it when it is'} back.`}
               </Note>
             </div>
           )}

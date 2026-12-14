@@ -65,7 +65,10 @@ test('leads to what happens at a limit, and back', async () => {
 
 test('opens from the menu of the models', async () => {
   await page.getByRole('button', { name: 'Model' }).click();
-  await page.getByTitle('Open Usage, Limits').click();
+  const limits = page.getByTitle('Open Usage, Limits');
+  // Close to its end it still says which plan it is.
+  await expect(limits).toHaveText(/^Max plan · .*% used, resets/);
+  await limits.click();
   await expect(section('Claude')).toBeVisible();
   await close();
 });

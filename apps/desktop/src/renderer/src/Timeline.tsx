@@ -33,6 +33,7 @@ import {
   duration,
   firstLine,
   modelName,
+  noticeText,
   threadFolder,
 } from './words.ts';
 import { findEntry, useWorld } from './world.ts';
@@ -586,7 +587,7 @@ const RowView = memo(
         case 'question':
           return <Answered row={row} />;
         case 'notice':
-          return <p className="notice">{row.text}</p>;
+          return <p className="notice">{noticeText(row.text, row.at)}</p>;
         case 'model':
           return (
             <p className="notice">
@@ -633,6 +634,7 @@ const sameRow = (a: Row, b: Row) =>
 export function Timeline({
   items,
   within,
+  from,
   follow,
   goTo,
   ...place
@@ -640,6 +642,8 @@ export function Timeline({
   items: Items;
   /** Only what the helper behind this tool call did. */
   within?: string;
+  /** The title of the thread that gave the helper its task. */
+  from?: string;
   follow: number;
   /** The message that a search found. */
   goTo?: string;
@@ -663,7 +667,9 @@ export function Timeline({
       {isKind(task, 'tool') &&
         typeof task.content.input.prompt === 'string' && (
           <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13px] leading-5">
-            <p className="mb-0.5 text-xs text-muted-foreground">Its task</p>
+            <p className="mb-0.5 text-xs text-muted-foreground">
+              Task from {from}
+            </p>
             {task.content.input.prompt}
           </div>
         )}

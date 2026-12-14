@@ -101,6 +101,26 @@ test('lists what needs you and opens it', async () => {
   ).toBeVisible();
 });
 
+test('says what waits while the sidebar is hidden', async () => {
+  await start('run make build');
+  await expect(row('run make build')).toContainText('Needs you');
+  const mark = page.getByRole('button', { name: /need(s)? you$/ });
+  await expect(mark).toHaveCount(0);
+  await page.getByRole('button', { name: 'Hide the sidebar' }).click();
+  await expect(mark).toHaveText('1');
+  await h.call('POST', 'threads', {
+    agent: 'fake',
+    permission: 'ask',
+    folder: null,
+    message: { text: 'ask What to drink?' },
+  });
+  await expect(mark).toHaveAccessibleName('2 threads need you');
+  await mark.click();
+  await expect(title()).toHaveText('Needs you');
+  await page.getByRole('button', { name: 'Show the sidebar' }).click();
+  await expect(mark).toHaveCount(0);
+});
+
 test('lists a thread that failed and that nobody wakes', async () => {
   const child = JSON.stringify({ title: 'Worker', message: 'wait 1500' });
   await start(`Boss\ncall thread_start ${child}\nfail No luck`);
@@ -158,6 +178,10 @@ test('finds, makes and chooses a folder', async () => {
   });
   const path = dialog.getByRole('combobox');
   await expect(path).toHaveValue('~/');
+  // Not "Up to home", which sounds like the folder that it is in.
+  await expect(dialog.getByRole('option').first()).toHaveText(
+    /^Up to (\/|the top)/
+  );
   await path.fill(`${at}/`);
   await expect(dialog.getByRole('option')).toHaveText([
     `Up to ${basename(h.folder)}`,
@@ -455,7 +479,7 @@ test('keeps drafts and choices, lists commands', async () => {
   await message().fill('/compact');
   await expect(page.getByRole('option', { name: '/compact' })).toBeVisible();
   await message().press('Enter');
-  await expect(log()).toContainText('Conversation compacted');
+  await expect(log()).toContainText('The agent keeps a summary.');
 });
 
 test('attaches an image', async () => {
@@ -734,11 +758,17 @@ test('shows a scheduled message and one from outside as such', async () => {
 
 test('continues after a limit, when asked or by itself', async () => {
   await start('limit');
-  await page.getByRole('button', { name: 'Continue then' }).click();
-  await expect(page.getByText(/This thread continues/)).toBeVisible();
-  await page.getByRole('button', { name: 'Do not continue' }).click();
+  await page.getByRole('button', { name: 'Continue after the reset' }).click();
   await expect(
-    page.getByRole('button', { name: 'Continue then' })
+    page.getByText(/This thread continues by itself today at/)
+  ).toBeVisible();
+  // The time stands where the list said that it failed.
+  await expect(row('limit')).toContainText(/Continues\d\d:\d\d/);
+  await expect(row('limit')).not.toContainText('Failed');
+  await page.getByRole('button', { name: 'Do not continue' }).click();
+  await expect(row('limit')).toContainText('Failed');
+  await expect(
+    page.getByRole('button', { name: 'Continue after the reset' })
   ).toBeVisible();
 
   await list().getByRole('button', { name: 'Settings' }).click();
@@ -747,6 +777,10 @@ test('continues after a limit, when asked or by itself', async () => {
   const setting = panel.getByRole('switch', { name: /after a limit/ });
   await setting.click();
   await expect(setting).toBeChecked();
+  await page.keyboard.press('Escape');
+  // It opens where it was left, until the app quits.
+  await list().getByRole('button', { name: 'Settings' }).click();
+  await expect(setting).toBeVisible();
   await page.keyboard.press('Escape');
   await start('limit 7200000');
   await expect(page.getByText(/This thread continues/)).toBeVisible();

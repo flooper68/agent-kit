@@ -12,6 +12,10 @@ export class UserError extends Error {
 export const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+/** Adapters do not know the machine's name, and the person may sit elsewhere. */
+export const nameMachine = (text: string, machine: string) =>
+  text.replace('this machine', () => machine);
+
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 export const newId = (prefix: string, length = 8) =>
   `${prefix}_${Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')}`;

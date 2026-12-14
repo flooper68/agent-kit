@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PanelLeft, SquarePen } from 'lucide-react';
+import { CircleHelp, PanelLeft, SquarePen } from 'lucide-react';
 import type { AgentKind } from '@agent-kit/protocol';
 import type { MenuCommand, ThreadSummary } from '../../shared.ts';
 import { useActivity } from './Activity.tsx';
@@ -10,7 +10,7 @@ import { NewThread } from './NewThread.tsx';
 import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
 import { Search } from './Search.tsx';
-import { Settings, type Start } from './Settings.tsx';
+import { Settings, type Section, type Start } from './Settings.tsx';
 import { forgetFailure } from './Service.tsx';
 import { Setup } from './Setup.tsx';
 import { Sidebar, WIDTH } from './Sidebar.tsx';
@@ -18,6 +18,7 @@ import { Header, ThreadView } from './ThreadView.tsx';
 import { IconButton } from './ui.tsx';
 import { Usage } from './Usage.tsx';
 import { useClients } from './useClients.ts';
+import { count } from './words.ts';
 import {
   descendants,
   keyOf,
@@ -49,7 +50,7 @@ function useReading(current: Entry | undefined) {
 }
 
 /** The menu bar, the Dock and notifications. */
-function useOutside(all: Entry[], selected: string | null) {
+function useOutside(clients: Client[], all: Entry[], selected: string | null) {
   const waiting = new Set(waitingForYou(all));
   const summaries = JSON.stringify(
     all.flatMap((entry): ThreadSummary[] => {
@@ -71,7 +72,7 @@ function useOutside(all: Entry[], selected: string | null) {
 
   const selectedNow = useRef(selected);
   selectedNow.current = selected;
-  for (const client of new Set(all.map((e) => e.client)))
+  for (const client of clients)
     client.onStatus = (thread, before) => {
       const { status, title, statusReason, unread, parent } = thread;
       const key = keyOf(client, thread);
@@ -80,9 +81,10 @@ function useOutside(all: Entry[], selected: string | null) {
       // The parent gets a report about a child that ended.
       if (parent && status !== 'needs_you') return;
       if (status === 'idle' && !(unread && before)) return;
+      const where = clients.length > 1 ? ` on ${client.name}` : '';
       const body =
         status === 'needs_you'
-          ? 'Needs you'
+          ? `Needs you${where}${statusReason ? `: ${statusReason}` : ''}`
           : status === 'failed'
             ? `Failed${statusReason ? `: ${statusReason}` : ''}`
             : thread.background
@@ -109,6 +111,12 @@ export function App() {
   const [goTo, setGoTo] = useState<string | undefined>();
   /** The panel over the window, and where it begins. */
   const [settings, setSettings] = useState<Start | null>(null);
+  /** Until the app quits, Settings opens where it was left. */
+  const lastSection = useRef<Section>('machines');
+  const onSection = useCallback(
+    (section: Section) => void (lastSection.current = section),
+    []
+  );
   const [usage, setUsage] = useState<'open' | 'limits' | null>(null);
   const [overview, setOverview] = useState(false);
   const openLimits = useCallback(() => {
@@ -155,7 +163,7 @@ export function App() {
   // Drawn again with every change of a machine, so always current.
   const world = { all, open, openLimits, openOverview, openSignIn };
   useReading(current);
-  useOutside(all, selected);
+  useOutside(clients, all, selected);
 
   const runsHere = clients.some((c) => c.local && c.state === 'online');
   useEffect(() => void (runsHere && forgetFailure()), [runsHere]);
@@ -186,7 +194,7 @@ export function App() {
     settings: () => {
       setUsage(null);
       setOverview(false);
-      setSettings('machines');
+      setSettings(lastSection.current);
     },
     overview: () => {
       setSettings(null);
@@ -229,6 +237,8 @@ export function App() {
   );
   const away =
     known && (!first || ['offline', 'refused'].includes(first.state));
+  const waiting = hidden ? waitingForYou(all).length : 0;
+  const needs = `${count(waiting, 'thread')} ${waiting === 1 ? 'needs' : 'need'} you`;
   const before = useMemo(
     () =>
       hidden ? (
@@ -238,6 +248,19 @@ export function App() {
             label="Show the sidebar"
             onClick={() => setHidden(false)}
           />
+          {waiting > 0 && (
+            <button
+              type="button"
+              aria-label={needs}
+              title={needs}
+              data-warn
+              className="pick h-6 shrink-0 gap-1 px-1.5 text-xs font-medium tabular-nums"
+              onClick={() => show('needs')}
+            >
+              <CircleHelp size={14} strokeWidth={2} />
+              {waiting}
+            </button>
+          )}
           <IconButton
             icon={SquarePen}
             label="New thread"
@@ -245,7 +268,7 @@ export function App() {
           />
         </>
       ) : null,
-    [hidden, setHidden, show]
+    [hidden, waiting, needs, setHidden, show]
   );
 
   if (!ready)
@@ -267,7 +290,7 @@ export function App() {
             onResize={setWidth}
             onHide={() => setHidden(true)}
             onPane={show}
-            onSettings={() => setSettings('machines')}
+            onSettings={() => setSettings(lastSection.current)}
             onOverview={openOverview}
             onUsage={() => setUsage('open')}
           />
@@ -303,6 +326,7 @@ export function App() {
           <Settings
             clients={clients}
             start={settings}
+            onSection={onSection}
             onChanged={refresh}
             onClose={() => setSettings(null)}
           />
