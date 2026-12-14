@@ -30,6 +30,23 @@ it('warns when the limit is full before the reset', () => {
   );
 });
 
+it('gives a difference that fits the two times it shows', () => {
+  const resetsAt = new Date(2026, 11, 14, 14, 26).getTime();
+  const at = (percent: number, hour: number, minute: number) =>
+    paceOf(
+      { name: 'Window', percent, minutes: 300, resetsAt },
+      new Date(2026, 11, 14, hour, minute).getTime()
+    ).warning;
+  expect(at(88, 12, 29)).toBe(
+    'Too fast: at this pace it is full at about 13:00, 1.5 hours before the reset'
+  );
+  expect(at(96, 13, 35)).toBe(
+    'Too fast: at this pace it is full at about 13:50, 36 minutes before the reset'
+  );
+  expect(at(80, 10, 30)).toMatch(/at about 10:50, 4 hours before/);
+  expect(at(70, 11, 0)).toMatch(/at about 11:50, 2.5 hours before/);
+});
+
 it('does not warn at once, nor for a few minutes', () => {
   expect(paceOf(window(40, 300, 4.8), now).warning).toBeNull();
   expect(paceOf(window(62, 300, 2), now).warning).toBeNull();

@@ -249,6 +249,12 @@ export interface AskUsage {
   read?: boolean;
 }
 
+/** What runs on a machine now. Only the app may ask. */
+export interface Resources {
+  /** Threads that do not work and still have a program open. */
+  idle: string[];
+}
+
 /** One limit of a subscription, such as the one for five hours. */
 export interface UsageWindow {
   name: string;

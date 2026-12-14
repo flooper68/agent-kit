@@ -1,0 +1,127 @@
+import { useState } from 'react';
+import { Dialog } from '@agent-kit/ui';
+import { X } from 'lucide-react';
+import type { Client } from './client.ts';
+import { useNow } from './hooks.ts';
+import { MachineCard } from './MachineCard.tsx';
+import { tooOld } from './standing.ts';
+import { IconButton } from './ui.tsx';
+import { useResources } from './useResources.ts';
+import { count } from './words.ts';
+import { useWorld } from './world.ts';
+
+// The page over the window that says what runs on which machine.
+
+/** This Mac, then by name, and those that are away last. Never by load. */
+const inOrder = (clients: Client[]) => {
+  const away = (c: Client) => c.state !== 'online' && c.state !== 'mismatch';
+  return [...clients].sort(
+    (a, b) =>
+      Number(b.local) - Number(a.local) ||
+      Number(away(a)) - Number(away(b)) ||
+      a.name.localeCompare(b.name)
+  );
+};
+
+export function Overview({
+  clients,
+  onNeeds,
+  onNew,
+  onMachines,
+  onClose,
+}: {
+  clients: Client[];
+  onNeeds: () => void;
+  onNew: (client: Client) => void;
+  onMachines: () => void;
+  onClose: () => void;
+}) {
+  const { all, open } = useWorld();
+  const now = useNow(true);
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
+  /** Goes there, and leaves this page. */
+  const leave =
+    <T extends unknown[]>(go: (...to: T) => void) =>
+    (...to: T) => {
+      onClose();
+      go(...to);
+    };
+
+  const work = all.filter(
+    ({ client, thread }) =>
+      client.state === 'online' && thread.startedAt !== null
+  );
+  const known = useResources(
+    clients,
+    work
+      .map((e) => e.key)
+      .sort()
+      .join()
+  );
+  const needs = work.filter((e) => e.thread.status === 'needs_you').length;
+  const machines = new Set(work.map((e) => e.client)).size;
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Content
+        className="flex h-[min(720px,100vh-64px)] w-[min(1040px,100vw-64px)] max-w-none flex-col gap-0 overflow-hidden bg-background p-0 max-[799px]:w-[calc(100vw-32px)]"
+        aria-describedby={undefined}
+        // Back to where the focus was, unless another panel took its place.
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          if (!document.querySelector('[role="dialog"]')) before?.focus();
+        }}
+      >
+        <header className="usage-head">
+          <Dialog.Title className="flex-1 text-[15px] font-semibold leading-5">
+            Overview
+          </Dialog.Title>
+          <IconButton icon={X} label="Close" onClick={onClose} />
+        </header>
+        <div className="usage-body">
+          <p className="mb-4 text-pretty text-[15px] leading-[22px]">
+            <b className="font-semibold">
+              {work.length
+                ? `${count(work.length, 'thread')} ${work.length === 1 ? 'works' : 'work'}`
+                : 'Nothing works now'}
+            </b>
+            {machines > 1 && ` on ${machines} machines`}
+            {needs > 0 && (
+              <>
+                ,{' '}
+                <button
+                  type="button"
+                  className="font-medium text-warning-text hover:underline"
+                  onClick={leave(onNeeds)}
+                >
+                  {needs} {needs === 1 ? 'needs' : 'need'} you
+                </button>
+              </>
+            )}
+            .
+          </p>
+          <div
+            className="ov-cards"
+            data-one={clients.length === 1 || undefined}
+          >
+            {inOrder(clients).map((client) => {
+              const answer = known[client.connection.id];
+              return (
+                <MachineCard
+                  key={client.connection.id}
+                  client={client}
+                  entries={all.filter((e) => e.client === client)}
+                  resources={answer === 'old' ? undefined : answer}
+                  old={answer === 'old' || tooOld(client)}
+                  now={now}
+                  onOpen={leave(open)}
+                  onNew={leave(() => onNew(client))}
+                  onMachines={leave(onMachines)}
+                />
+              );
+            })}
+          </div>
+        </div>
+      </Dialog.Content>
+    </Dialog>
+  );
+}

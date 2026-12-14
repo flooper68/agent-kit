@@ -200,6 +200,11 @@ const menu: MenuItemConstructorOptions[] = [
         click: command('toggle-activity'),
       },
       {
+        label: 'Overview…',
+        accelerator: 'CmdOrCtrl+Shift+U',
+        click: command('overview'),
+      },
+      {
         label: 'Usage…',
         accelerator: 'CmdOrCtrl+U',
         click: command('usage'),

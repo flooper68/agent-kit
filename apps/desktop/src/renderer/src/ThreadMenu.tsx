@@ -21,6 +21,40 @@ import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
 import { count, dayAndTime } from './words.ts';
 import { findEntry, useWorld, type Entry } from './world.ts';
 
+/** Stopping a thread, and the threads that it started. */
+export function useStop(entry: Entry) {
+  const { client, thread } = entry;
+  const { all } = useWorld();
+  const attempt = useAttempt();
+  const path = `threads/${thread.id}/stop`;
+  const below = (id: string): Entry[] =>
+    all
+      .filter(
+        (e) =>
+          e.thread.parent &&
+          findEntry(all, e.thread.parent, e.client)?.key === id
+      )
+      .flatMap((e) => [e, ...below(e.key)]);
+  const children = below(entry.key);
+  return {
+    children,
+    busy: children.filter((e) => e.thread.startedAt !== null).length,
+    stop: () => attempt(client.call('POST', path)),
+    stopAll: () => {
+      // Each service reaches only its own threads.
+      for (const child of children)
+        if (child.client !== client && child.thread.startedAt)
+          void attempt(
+            child.client.call('POST', `threads/${child.thread.id}/stop`, {
+              children: true,
+              withParent: true,
+            })
+          );
+      return attempt(client.call('POST', path, { children: true }));
+    },
+  };
+}
+
 /** What can be done with a thread. */
 export function ThreadMenu({
   entry,
@@ -67,16 +101,7 @@ export function ThreadMenu({
     });
   };
 
-  const below = (id: string): Entry[] =>
-    all
-      .filter(
-        (e) =>
-          e.thread.parent &&
-          findEntry(all, e.thread.parent, e.client)?.key === id
-      )
-      .flatMap((e) => [e, ...below(e.key)]);
-  const children = below(entry.key);
-  const busy = children.filter((e) => e.thread.startedAt !== null).length;
+  const { children, busy, stop, stopAll } = useStop(entry);
   const direct = children.filter(
     (e) => findEntry(all, e.thread.parent!, e.client)?.key === entry.key
   ).length;
@@ -139,7 +164,7 @@ export function ThreadMenu({
                 icon={CircleStop}
                 note="⌘."
                 disabled={!working}
-                onSelect={() => call('POST', `${path}/stop`)}
+                onSelect={() => void stop()}
               >
                 Stop
               </MenuItem>
@@ -147,19 +172,7 @@ export function ThreadMenu({
                 <MenuItem
                   icon={OctagonX}
                   note={busy}
-                  onSelect={() => {
-                    call('POST', `${path}/stop`, { children: true });
-                    // Each service reaches only its own threads.
-                    for (const child of children)
-                      if (child.client !== client && child.thread.startedAt)
-                        void attempt(
-                          child.client.call(
-                            'POST',
-                            `threads/${child.thread.id}/stop`,
-                            { children: true, withParent: true }
-                          )
-                        );
-                  }}
+                  onSelect={() => void stopAll()}
                 >
                   Stop with all its children
                 </MenuItem>
