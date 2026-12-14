@@ -28,6 +28,7 @@ export interface ServiceOptions {
   onWorking?: (count: number) => void;
   log?: (line: string) => void;
   idleMs?: number;
+  tickMs?: number;
   /** Where other computers reach this port. */
   findAddress?: (port: number) => Promise<string | null>;
   retryMs?: number[];
@@ -72,14 +73,17 @@ export async function startService(options: ServiceOptions) {
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({
     maxTurnsAlone: Number(db.getMeta('maxTurnsAlone') ?? MAX_TURNS_ALONE),
+    continueAfterLimit: db.getMeta('continueAfterLimit') === 'true',
   });
   const changeSettings = (change: Partial<Settings>) => {
-    const { maxTurnsAlone: max } = change;
+    const { maxTurnsAlone: max, continueAfterLimit } = change;
     if (max !== undefined) {
       if (!Number.isInteger(max) || max < 0)
         throw new UserError('The number of turns must be 0 or more.');
       db.setMeta('maxTurnsAlone', String(max));
     }
+    if (typeof continueAfterLimit === 'boolean')
+      db.setMeta('continueAfterLimit', String(continueAfterLimit));
     changed();
     return machine();
   };
@@ -121,7 +125,9 @@ export async function startService(options: ServiceOptions) {
     publish: (event) => api.publish(event),
     onWorking: options.onWorking,
     idleMs: options.idleMs,
+    tickMs: options.tickMs,
     maxTurnsAlone: () => settings().maxTurnsAlone,
+    continueAfterLimit: () => settings().continueAfterLimit,
     onStopped: (thread, outcome, to) => tools.report(thread, outcome, to),
     grantTools: (id) => ({
       url: `http://127.0.0.1:${port}/mcp`,

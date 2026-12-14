@@ -125,7 +125,7 @@ const heard = async (box: Box, id: string) =>
   (
     await call<{ items: Item[] }>(box, 'GET', `threads/${id}/items`)
   ).items.flatMap(({ content: c }) =>
-    c.kind === 'user' && c.from.kind !== 'person'
+    c.kind === 'user' && 'ref' in c.from
       ? [`${c.from.kind} ${c.from.ref}: ${c.text}`]
       : []
   );

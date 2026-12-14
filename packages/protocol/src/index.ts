@@ -1,7 +1,7 @@
 // Types shared by the service and the app, and the few lines both need.
 
 /** The service and the app compare this number when they connect. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** WebSocket subprotocol. The token travels as a second one, `token.<token>`. */
 export const WS_PROTOCOL = 'agent-kit';
@@ -41,6 +41,7 @@ export interface Thread {
   startedAt: number | null;
   usage: ContextUse | null;
   limit: Limit | null;
+  schedules: Schedule[];
   createdAt: number;
   /** The last activity. Renaming, pinning or reading a thread does not count. */
   updatedAt: number;
@@ -58,9 +59,29 @@ export interface Limit {
   resetsAt: number | null;
 }
 
+/** A time, on the clock of the thread's machine. */
+export type When =
+  | { kind: 'once'; at: number }
+  | { kind: 'every'; minutes: number }
+  /** `time` is `HH:MM`. Days count from Sunday, 0. */
+  | { kind: 'days'; days: number[]; time: string };
+
+/** A message that the thread gets at set times. */
+export interface Schedule {
+  id: string;
+  text: string;
+  when: When;
+  next: number;
+  /** Continues after a limit. Removed when the thread works again before. */
+  resume?: boolean;
+}
+
 /** Who wrote a message. */
 export type Sender =
   | { kind: 'person' }
+  | { kind: 'schedule'; id: string }
+  /** A program on the same computer that is no thread. */
+  | { kind: 'outside'; title: string }
   /** `child`: it was started by the thread it writes to. */
   | { kind: 'thread'; ref: string; title: string; child?: boolean }
   /** The service tells a parent that a thread it started has stopped. */
@@ -159,6 +180,14 @@ export interface Command {
   argumentHint?: string;
 }
 
+/** One limit of a subscription, such as the one for five hours. */
+export interface UsageWindow {
+  name: string;
+  /** 0 to 100. */
+  percent: number;
+  resetsAt: number | null;
+}
+
 export interface AgentInfo {
   kind: AgentKind;
   name: string;
@@ -169,6 +198,8 @@ export interface AgentInfo {
   plan: string | null;
   /** Why the agent cannot be used, and what to do about it. */
   problem: string | null;
+  /** How much of the subscription is used. Empty when the agent does not say. */
+  windows: UsageWindow[];
   models: Model[];
   permissions: PermissionLevel[];
   commands: Command[];
@@ -193,6 +224,8 @@ export interface Settings {
    * 0 means no end.
    */
   maxTurnsAlone: number;
+  /** A thread that stopped at a limit goes on by itself after the reset. */
+  continueAfterLimit: boolean;
 }
 
 // HTTP bodies, all under /api/v1.
@@ -223,6 +256,18 @@ export interface SendMessage {
   text: string;
   attachments?: string[];
   how?: 'queue' | 'steer';
+}
+
+export type NewSchedule = Pick<Schedule, 'text' | 'when' | 'resume'>;
+
+/** The latest message of a thread that has the words, with the text around them. */
+export interface Found {
+  threadId: string;
+  itemId: string;
+  text: string;
+  createdAt: number;
+  /** How many messages of the thread have them. */
+  count: number;
 }
 
 export type ThreadChange = Partial<
@@ -316,3 +361,7 @@ export function toAddress(typed: string, own: string | null): string | null {
   const name = host.includes('.') ? host : network && `${host}${network}`;
   return name ? `https://${name}:${port ?? DEFAULT_PORT}` : null;
 }
+
+/** Without capitals and accents, for searching. Keeps the length of composed text. */
+export const fold = (text: string) =>
+  text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();

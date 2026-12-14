@@ -1,4 +1,4 @@
-import type { Limit } from '@agent-kit/protocol';
+import type { Limit, UsageWindow } from '@agent-kit/protocol';
 import type { AgentEvent } from '../types.ts';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
 import type { ThreadItem } from './protocol/v2/ThreadItem.ts';
@@ -98,6 +98,28 @@ export const toUsage = (usage: ThreadTokenUsage) =>
   usage.modelContextWindow
     ? { used: usage.last.totalTokens, total: usage.modelContextWindow }
     : null;
+
+const windowName = (minutes: number | null) =>
+  minutes === null
+    ? 'Limit'
+    : minutes % 10_080 === 0
+      ? minutes === 10_080
+        ? 'Week'
+        : `${minutes / 10_080} weeks`
+      : minutes % 1440 === 0
+        ? `${minutes / 1440} days`
+        : `${Math.round(minutes / 60)} hours`;
+
+export const toWindows = (limits: RateLimitSnapshot | null): UsageWindow[] =>
+  [limits?.primary, limits?.secondary].flatMap((w) =>
+    w
+      ? {
+          name: windowName(w.windowDurationMins),
+          percent: w.usedPercent,
+          resetsAt: w.resetsAt && w.resetsAt * 1000,
+        }
+      : []
+  );
 
 /** The window that is used up, or the one that comes nearest to it. */
 export const toLimit = (

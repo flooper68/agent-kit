@@ -15,7 +15,7 @@ import type {
   RequestAnswer,
 } from '@agent-kit/protocol';
 import { agentEnv, findProgram } from '../system.ts';
-import { createClaudeMapper, toCommands } from './claude-map.ts';
+import { createClaudeMapper, toCommands, toWindows } from './claude-map.ts';
 import { createRecorder } from './record.ts';
 import type {
   AgentAdapter,
@@ -123,6 +123,7 @@ const missing: Omit<AgentInfo, 'problem'> = {
   signedIn: false,
   version: null,
   plan: null,
+  windows: [],
   models: [],
   permissions: ['ask', 'edits', 'auto', 'full'],
   commands: [],
@@ -158,10 +159,21 @@ async function probe(): Promise<AgentInfo> {
         account.apiKeySource ||
         (account.apiProvider && account.apiProvider !== 'firstParty')
     );
+    // The SDK may change this call at any time. Without it nothing else is missing.
+    const usage = signedIn
+      ? await within(
+          session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+            skipBehaviors: true,
+          }),
+          10_000,
+          ''
+        ).catch(() => null)
+      : null;
     return {
       ...missing,
       installed: true,
       signedIn,
+      windows: toWindows(usage?.rate_limits),
       version: init.claude_code_version ?? null,
       plan: account.subscriptionType ?? null,
       problem: signedIn
