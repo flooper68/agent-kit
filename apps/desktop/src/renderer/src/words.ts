@@ -202,7 +202,7 @@ export function soon(time: number, now = Date.now()) {
 }
 
 export const count = (n: number, one: string, many = `${one}s`) =>
-  `${n} ${n === 1 ? one : many}`;
+  `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 
 /** `Claude, Codex and Antigravity` */
 export const listOf = (words: string[]) =>
