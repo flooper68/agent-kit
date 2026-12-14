@@ -80,6 +80,7 @@ export interface Deps {
   /** Gives a session its access to the agent tools, and takes it away again. */
   grantTools?: (threadId: string) => SessionConfig['tools'];
   revokeTools?: (threadId: string) => void;
+  log?: (line: string) => void;
   idleMs?: number;
   /** How long it waits for a turn after background work has ended. */
   quietMs?: number;
@@ -314,6 +315,7 @@ export function createThreads(deps: Deps) {
         instructions,
         sessionId: t.secret.sessionId,
         tools: deps.grantTools?.(id) ?? null,
+        log: deps.log,
       },
       deps.setup(t.thread.agent, id),
       (event) => {
