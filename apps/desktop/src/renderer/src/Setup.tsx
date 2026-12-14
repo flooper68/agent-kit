@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { Check, CircleAlert, Monitor } from 'lucide-react';
+import { Dialog } from '@agent-kit/ui';
+import type { Client } from './client.ts';
+import { AddMachine } from './Machines.tsx';
 import { Button, CopyButton, Spin } from './ui.tsx';
 
 const STEPS = [
@@ -8,7 +11,14 @@ const STEPS = [
 ];
 
 /** Shown until the background service on this computer has been set up. */
-export function Setup({ onDone }: { onDone: () => Promise<void> }) {
+export function Setup({
+  clients,
+  onDone,
+}: {
+  clients: Client[];
+  onDone: () => Promise<void>;
+}) {
+  const [adding, setAdding] = useState(false);
   const [step, setStep] = useState<number | null>(null);
   const [output, setOutput] = useState<string | null>(null);
   const failed = output !== null;
@@ -84,7 +94,7 @@ export function Setup({ onDone }: { onDone: () => Promise<void> }) {
             </pre>
           </div>
         )}
-        <div>
+        <div className="flex gap-2">
           <Button disabled={step !== null} onClick={() => void install()}>
             {step !== null && <Spin />}
             {failed
@@ -93,8 +103,28 @@ export function Setup({ onDone }: { onDone: () => Promise<void> }) {
                 ? 'Installing'
                 : 'Install the service'}
           </Button>
+          {step === null && (
+            <Button kind="second" onClick={() => setAdding(true)}>
+              Connect to another machine
+            </Button>
+          )}
         </div>
       </div>
+      {adding && (
+        <Dialog open onOpenChange={setAdding}>
+          <Dialog.Content size="sm" aria-describedby={undefined}>
+            <Dialog.Title className="text-[15px] font-semibold">
+              Connect to another machine
+            </Dialog.Title>
+            <AddMachine
+              clients={clients}
+              onAdded={onDone}
+              onTyped={() => {}}
+              onClose={() => setAdding(false)}
+            />
+          </Dialog.Content>
+        </Dialog>
+      )}
     </div>
   );
 }

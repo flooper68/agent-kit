@@ -235,6 +235,39 @@ test('has one list for all machines, the latest first', async () => {
   await expect.poll(titles).toEqual(['One', 'Five', 'Four', 'Three', 'Two']);
 });
 
+test('connects to another machine without a service on this Mac', async () => {
+  await mac.close();
+  mac = new Harness('no-service');
+  await mac.noService();
+  ({ page } = await mac.openApp());
+  await expect(
+    page.getByRole('heading', { name: 'Set up this Mac' })
+  ).toBeVisible();
+  await button('Connect to another machine').click();
+  const add = dialog('Connect to another machine');
+  await add.getByRole('button', { name: 'Cancel' }).click();
+  await button('Connect to another machine').click();
+  await add.getByLabel('Address').fill(linux.address);
+  const { code } = await linux.call<PairingCode>('POST', 'pairing');
+  await add.getByLabel('One-time code').fill(code);
+  await add.getByRole('button', { name: 'Add', exact: true }).click();
+  // The window is there as soon as the machine answers.
+  await page.getByLabel('Message', { exact: true }).fill('Over there');
+  await page.keyboard.press('Enter');
+  await expect(row('Over there')).toBeVisible();
+  await settings();
+  await expect(panel().getByText('Set up this Mac')).toBeVisible();
+
+  // It stays so after the next start, also while that machine is away.
+  await mac.closeApp();
+  await linux.stopService();
+  ({ page } = await mac.openApp());
+  await expect(button('New thread').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Offline').first()).toBeVisible();
+  await linux.startService();
+  await expect(row('Over there')).toBeVisible({ timeout: 15_000 });
+});
+
 test('names a machine that was away from the start', async () => {
   await addAndConnect();
   await close();

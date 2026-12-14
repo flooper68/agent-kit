@@ -88,7 +88,8 @@ export class Harness {
     return `http://127.0.0.1:${this.env.AGENT_KIT_PORT}`;
   }
 
-  async startService() {
+  /** Only the app, as on a computer where no service was installed. */
+  async noService() {
     const port = this.env.AGENT_KIT_PORT ?? String(await freePort());
     this.env = {
       ...(process.env as Record<string, string>),
@@ -99,6 +100,10 @@ export class Harness {
       AGENT_KIT_MACHINE: this.name,
       AGENT_KIT_FAKE: this.agents,
     };
+  }
+
+  async startService() {
+    await this.noService();
     const service = spawn(
       'node',
       [join(root, '../service/src/cli.ts'), 'run'],
