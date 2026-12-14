@@ -22,13 +22,19 @@ test.afterEach(async () => {
 const dialog = (name: string) => page.getByRole('dialog', { name });
 const button = (name: string) =>
   page.getByRole('button', { name, exact: true });
-const list = () => page.getByRole('navigation');
-const row = (name: string) => list().locator('.row').filter({ hasText: name });
-const settings = () => list().getByRole('button', { name: 'Settings' }).click();
+/** Also while the settings lie over it, which hides it from roles. */
+const row = (name: string) =>
+  page.locator('nav .row').filter({ hasText: name });
+const settings = () => button('Settings').click();
+const panel = () => dialog('Settings');
+const close = async () => {
+  await panel().getByRole('button', { name: 'Close' }).click();
+  await expect(panel()).toBeHidden();
+};
 /** A machine's part of the settings, found by its own name in the first line. */
 const machine = (name: string) =>
   page
-    .getByRole('main')
+    .getByRole('dialog')
     .getByRole('listitem')
     .filter({
       has: page.locator('.font-medium').getByText(name, { exact: true }),
@@ -41,10 +47,10 @@ const until = async (h: Harness, id: string, status: Thread['status']) =>
     .toBe(status);
 
 const fill = async (code: string) => {
-  const add = dialog('Add a machine');
+  const add = panel();
   await add.getByLabel('Address').fill(linux.address);
   await add.getByLabel('One-time code').fill(code);
-  await add.getByRole('button', { name: 'Add' }).click();
+  await add.getByRole('button', { name: 'Add', exact: true }).click();
 };
 const add = async () => {
   await settings();
@@ -53,10 +59,8 @@ const add = async () => {
 };
 const addAndConnect = async () => {
   await add();
-  await dialog('linux-box is added')
-    .getByRole('button', { name: 'Connect' })
-    .click();
-  await expect(dialog('linux-box is added')).toBeHidden();
+  await panel().getByRole('button', { name: 'Connect' }).click();
+  await expect(panel().getByText('linux-box is added')).toBeHidden();
 };
 
 test('adds a machine, works on it, and removes it', async () => {
@@ -65,7 +69,8 @@ test('adds a machine, works on it, and removes it', async () => {
   await fill('AAAA-AAAA');
   await expect(page.getByRole('alert')).toContainText('This code is wrong');
   await fill((await linux.call<PairingCode>('POST', 'pairing')).code);
-  const added = dialog('linux-box is added');
+  const added = panel();
+  await expect(added).toContainText('linux-box is added');
   await expect(added).toContainText('Found Fake, signed in.');
   await expect(
     added.getByRole('checkbox', { name: 'studio-mac' })
@@ -98,7 +103,7 @@ test('adds a machine, works on it, and removes it', async () => {
   await settings();
   await button('Actions for linux-box').click();
   await page.getByRole('menuitem', { name: 'Works with…' }).click();
-  const works = dialog('linux-box works with');
+  const works = panel();
   await works.getByRole('checkbox', { name: 'studio-mac' }).click();
   await works.getByRole('button', { name: 'Save' }).click();
   await expect(machine('linux-box')).toContainText(
@@ -110,6 +115,7 @@ test('adds a machine, works on it, and removes it', async () => {
   await dialog('Remove linux-box?')
     .getByRole('button', { name: 'Remove' })
     .click();
+  await close();
   await expect(row('run make build')).toBeHidden();
   await expect
     .poll(
@@ -153,6 +159,7 @@ test('says that a machine does not accept the app any more', async () => {
 
 test('shows a child on another machine under its parent, and stops both', async () => {
   await addAndConnect();
+  await close();
   const { id } = await mac.call<Thread>('POST', 'threads', {
     agent: 'fake',
     permission: 'full',

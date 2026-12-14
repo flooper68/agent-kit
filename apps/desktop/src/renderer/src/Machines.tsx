@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Machine, PairingCode } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
+import { Check } from 'lucide-react';
 import { Button, Dialog, Field, Input, Option, Spin } from './ui.tsx';
 import { foundAgents } from './words.ts';
 
@@ -117,6 +118,31 @@ function useConnections(client: Client | undefined, clients: Client[]) {
   return { busy, problem, save };
 }
 
+/** A page of the settings: what it is about, its fields and its buttons. */
+const Page = ({
+  about,
+  onSubmit,
+  children,
+  buttons,
+}: {
+  about?: ReactNode;
+  onSubmit: () => void;
+  children: ReactNode;
+  buttons: ReactNode;
+}) => (
+  <form
+    className="flex max-w-[440px] flex-col gap-4"
+    onSubmit={(e) => {
+      e.preventDefault();
+      onSubmit();
+    }}
+  >
+    {about && <p>{about}</p>}
+    {children}
+    <div className="flex gap-2">{buttons}</div>
+  </form>
+);
+
 export function WorksWith({
   client,
   clients,
@@ -129,19 +155,17 @@ export function WorksWith({
   const [chosen, setChosen] = useState(new Set(peersOf(client.machine)));
   const { busy, problem, save } = useConnections(client, clients);
   return (
-    <Dialog
-      title={`${client.name} works with`}
+    <Page
       about="Threads on connected machines can start and message each other."
-      onClose={onClose}
       onSubmit={() => void save(chosen).then((ok) => ok && onClose())}
       buttons={
         <>
-          <Button kind="second" onClick={onClose}>
-            Cancel
-          </Button>
           <Button type="submit" disabled={busy}>
             {busy && <Spin />}
             Save
+          </Button>
+          <Button kind="second" onClick={onClose}>
+            Cancel
           </Button>
         </>
       }
@@ -154,7 +178,7 @@ export function WorksWith({
         onChange={setChosen}
       />
       <Problem>{problem}</Problem>
-    </Dialog>
+    </Page>
   );
 }
 
@@ -162,10 +186,13 @@ export function WorksWith({
 export function AddMachine({
   clients,
   onAdded,
+  onTyped,
   onClose,
 }: {
   clients: Client[];
   onAdded: () => Promise<void>;
+  /** Whether the fields hold something that would be lost. */
+  onTyped: (typed: boolean) => void;
   onClose: () => void;
 }) {
   const [address, setAddress] = useState('');
@@ -173,6 +200,11 @@ export function AddMachine({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Record<string, string>>({});
   const [added, setAdded] = useState<string | null>(null);
+  const typed = !added && Boolean(address || code);
+  useEffect(() => {
+    onTyped(typed);
+    return () => onTyped(false);
+  }, [onTyped, typed]);
   if (added) return <Added id={added} clients={clients} onClose={onClose} />;
 
   const add = async () => {
@@ -192,27 +224,25 @@ export function AddMachine({
     setAdded(result.id);
   };
   return (
-    <Dialog
-      title="Add a machine"
+    <Page
       about={
         <>
           On the other machine, run <code>agent-kit pair</code>. It prints a
           code that works once, for ten minutes.
         </>
       }
-      onClose={onClose}
       onSubmit={() => void add()}
       buttons={
         <>
-          <Button kind="second" onClick={onClose}>
-            Cancel
-          </Button>
           <Button
             type="submit"
             disabled={busy || !address.trim() || !code.trim()}
           >
             {busy && <Spin />}
             Add
+          </Button>
+          <Button kind="second" onClick={onClose}>
+            Cancel
           </Button>
         </>
       }
@@ -245,7 +275,7 @@ export function AddMachine({
           />
         </Field>
       </div>
-    </Dialog>
+    </Page>
   );
 }
 
@@ -282,9 +312,7 @@ function Added({
   const blocked = online && !client.machine!.address;
   const offer = online && !blocked && others.length > 0;
   return (
-    <Dialog
-      title={`${id} is added`}
-      onClose={onClose}
+    <Page
       onSubmit={() => {
         if (!offer || !chosen) return onClose();
         void save(chosen).then((ok) => ok && onClose());
@@ -292,12 +320,12 @@ function Added({
       buttons={
         offer ? (
           <>
-            <Button kind="second" disabled={busy} onClick={onClose}>
-              Not now
-            </Button>
             <Button type="submit" disabled={busy || !chosen?.size}>
               {busy && <Spin />}
               Connect
+            </Button>
+            <Button kind="second" disabled={busy} onClick={onClose}>
+              Not now
             </Button>
           </>
         ) : (
@@ -305,24 +333,30 @@ function Added({
         )
       }
     >
-      <p role="status">
-        {online ? (
-          foundAgents(client.machine!.agents)
-        ) : client?.state === 'mismatch' ? (
-          client.older === 'app' ? (
-            'This app is older than its service. Install the new version of the app to use it.'
-          ) : (
-            <>
-              Its service is older than this app. Run{' '}
-              <code>agent-kit update --all</code> on this Mac.
-            </>
-          )
-        ) : (
-          <span className="flex items-center gap-2 text-muted-foreground">
-            <Spin /> Looking for its agents…
+      <div role="status" className="flex gap-2">
+        <Check size={16} strokeWidth={1.75} className="mt-px shrink-0" />
+        <div className="flex flex-col">
+          <span className="font-medium">{id} is added</span>
+          <span className="text-muted-foreground">
+            {online ? (
+              foundAgents(client.machine!.agents)
+            ) : client?.state === 'mismatch' ? (
+              client.older === 'app' ? (
+                'This app is older than its service. Install the new version of the app to use it.'
+              ) : (
+                <>
+                  Its service is older than this app. Run{' '}
+                  <code>agent-kit update --all</code> on this Mac.
+                </>
+              )
+            ) : (
+              <span className="flex items-center gap-2 text-muted-foreground">
+                <Spin /> Looking for its agents…
+              </span>
+            )}
           </span>
-        )}
-      </p>
+        </div>
+      </div>
       {offer && (
         <div className="flex flex-col gap-2" role="group" aria-label="Connect">
           <p className="font-medium">Let its threads work with</p>
@@ -336,7 +370,7 @@ function Added({
         </div>
       )}
       <Problem>{problem}</Problem>
-    </Dialog>
+    </Page>
   );
 }
 

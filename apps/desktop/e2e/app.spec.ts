@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { Thread } from '@agent-kit/protocol';
+import type { Machine, Thread } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
 let h: Harness;
@@ -230,9 +230,23 @@ test('creates a named agent, edits it and mentions it', async () => {
 
 test('pauses threads that run on alone, until you continue', async () => {
   await list().getByRole('button', { name: 'Settings' }).click();
-  await expect(page.getByRole('main')).toContainText('Signed in');
-  await page.getByLabel('Turns').fill('1');
-  await page.getByLabel('Turns').press('Enter');
+  const panel = page.getByRole('dialog', { name: 'Settings' });
+  await expect(panel).toContainText('Signed in');
+  await panel.getByRole('button', { name: 'Working alone' }).click();
+  await panel.getByLabel('Turns').fill('1');
+  // A click beside the panel saves what was typed, and only the next one closes it.
+  await page.mouse.click(10, 300);
+  await expect(panel).toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        (await h.call<Machine>('GET', 'machine')).settings.maxTurnsAlone
+    )
+    .toBe(1);
+  await expect(async () => {
+    await page.mouse.click(10, 300);
+    await expect(panel).toBeHidden({ timeout: 500 });
+  }).toPass();
   const other = JSON.stringify({ title: 'Worker', message: 'done' });
   await start(`Boss\ncall thread_start ${other}`);
   await expect(
@@ -347,10 +361,14 @@ test('continues after a limit, when asked or by itself', async () => {
   ).toBeVisible();
 
   await list().getByRole('button', { name: 'Settings' }).click();
-  await expect(page.getByText('40% used')).toBeVisible();
-  const setting = page.getByRole('switch', { name: /Continue when a limit/ });
+  const panel = page.getByRole('dialog', { name: 'Settings' });
+  await panel.getByRole('button', { name: 'Limits' }).click();
+  await expect(panel.getByText('40% used')).toBeVisible();
+  await panel.getByRole('button', { name: 'Working alone' }).click();
+  const setting = panel.getByRole('switch', { name: /after a limit/ });
   await setting.click();
   await expect(setting).toBeChecked();
+  await page.keyboard.press('Escape');
   await start('limit 7200000');
   await expect(page.getByText(/This thread continues/)).toBeVisible();
 });

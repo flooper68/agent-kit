@@ -310,6 +310,7 @@ export function Sidebar({
   onResize,
   onHide,
   onPane,
+  onSettings,
 }: {
   clients: Client[];
   selected: string | null;
@@ -317,7 +318,8 @@ export function Sidebar({
   width: number;
   onResize: (width: number) => void;
   onHide: () => void;
-  onPane: (pane: 'new' | 'search' | 'needs' | 'settings') => void;
+  onPane: (pane: 'new' | 'search' | 'needs') => void;
+  onSettings: () => void;
 }) {
   const { all, open } = useWorld();
   const [folds, setFolds] = useStored<Record<string, boolean>>('folds', {});
@@ -523,12 +525,7 @@ export function Sidebar({
         )}
       </div>
       <div className="shrink-0 p-2">
-        <button
-          type="button"
-          aria-current={pane === 'settings' ? 'page' : undefined}
-          className="nav"
-          onClick={() => onPane('settings')}
-        >
+        <button type="button" className="nav" onClick={onSettings}>
           <Settings size={16} strokeWidth={1.75} />
           Settings
         </button>
