@@ -120,6 +120,8 @@ export interface AgentSession {
   }): Promise<void>;
   /** True while the agent has work running outside a turn. */
   hasBackgroundWork(): boolean;
+  /** The number of its process, if the agent says it. */
+  pid?(): number | undefined;
   close(): Promise<void>;
 }
 

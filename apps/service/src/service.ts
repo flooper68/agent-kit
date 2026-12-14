@@ -18,6 +18,7 @@ import {
   createMeter,
   createResources,
   type Measured,
+  type Programs,
 } from './resources/index.ts';
 import { socketFile } from './system.ts';
 import { createThreads } from './threads.ts';
@@ -48,7 +49,7 @@ export interface ServiceOptions {
   /** The folder of a program, when it is not the usual one. Only for tests. */
   homeOf?: (kind: AgentKind) => string;
   /** Invented numbers of the machine, for tests. */
-  measure?: () => Promise<Measured>;
+  measure?: (programs: Programs) => Promise<Measured>;
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -260,7 +261,7 @@ export async function startService(options: ServiceOptions) {
     usage,
     resources: createResources({
       measure: options.measure ?? createMeter(),
-      idle: threads.idle,
+      programs: threads.programs,
     }),
     tools,
     peers,

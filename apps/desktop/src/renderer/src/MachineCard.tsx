@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { DropdownMenu } from '@agent-kit/ui';
 import {
   ChevronDown,
@@ -10,11 +10,18 @@ import {
   Square,
   SquarePen,
 } from 'lucide-react';
+import type { Use } from '@agent-kit/protocol';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { Meters } from './Meters.tsx';
 import { MachineIcon } from './places.tsx';
-import type { Known } from './resources.ts';
+import {
+  memoryText,
+  partsOf,
+  percentText,
+  sumOf,
+  type Known,
+} from './resources.ts';
 import { STATES } from './Sidebar.tsx';
 import { useStop } from './ThreadMenu.tsx';
 import { Button, IconButton, MenuItem, Spin } from './ui.tsx';
@@ -37,13 +44,30 @@ const Agent = ({ entry, size }: { entry: Entry; size: number }) => (
   </span>
 );
 
+/** The two columns of numbers. Empty where nothing is known. */
+const Numbers = ({ use }: { use: Use | undefined }) => (
+  <>
+    <span className="ov-number">
+      {use?.processor !== undefined && percentText(use.processor)}
+    </span>
+    <span className="ov-number">
+      {use?.memory !== undefined && memoryText(use.memory)}
+    </span>
+  </>
+);
+
 /** A thread in a turn. Stop asks first: the thread is not in sight here. */
 function Working({
   entry,
+  use,
+  child,
   now,
   onOpen,
 }: {
   entry: Entry;
+  use: Use | undefined;
+  /** Below the line of Codex, which has the mark and the numbers. */
+  child: boolean;
   now: number;
   onOpen: (key: string) => void;
 }) {
@@ -95,8 +119,8 @@ function Working({
   const needs = status === 'needs_you';
   const time = brief(now - (needs ? updatedAt : startedAt!));
   return (
-    <li className="ov-row" data-open>
-      <Agent entry={entry} size={15} />
+    <li className="ov-row" data-open data-child={child || undefined}>
+      {!child && <Agent entry={entry} size={15} />}
       <button
         type="button"
         title={title}
@@ -123,6 +147,7 @@ function Working({
           {time}
         </span>
       )}
+      <Numbers use={use} />
       {state === 'stopping' ? (
         <span />
       ) : busy ? (
@@ -151,9 +176,13 @@ function Working({
 /** Threads without a turn of which the program is still open. */
 function Idle({
   entries,
+  sum,
+  numbersOf,
   onOpen,
 }: {
   entries: Entry[];
+  sum: Use | undefined;
+  numbersOf: (entry: Entry) => Use | undefined;
   onOpen: (key: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -175,6 +204,8 @@ function Idle({
           {count(entries.length, 'idle thread')}{' '}
           {entries.length === 1 ? 'holds' : 'hold'} memory
         </span>
+        <span />
+        <Numbers use={sum} />
       </button>
       {open &&
         entries.map((entry) => (
@@ -190,6 +221,8 @@ function Idle({
             <span className="truncate text-foreground">
               {entry.thread.title}
             </span>
+            <span />
+            <Numbers use={{ memory: numbersOf(entry)?.memory }} />
           </button>
         ))}
     </>
@@ -280,17 +313,46 @@ export function MachineCard({
 
   const report = known?.report;
   const { battery, inWindows } = report ?? {};
-  const idle = (report?.idle ?? [])
+  const resting = (report?.idle ?? [])
     .flatMap((id) => entries.find((e) => e.thread.id === id) ?? [])
     .filter((e) => e.thread.startedAt === null);
+  const parts =
+    report &&
+    partsOf(
+      report,
+      [...work, ...resting].map(({ thread }) => ({
+        id: thread.id,
+        agent: thread.agent,
+        works: thread.startedAt !== null,
+      }))
+    );
+  const codex = parts?.codex;
+  const numbersOf = ({ thread }: Entry) => parts?.numbersOf(thread);
+  const memory = (entry: Entry) => numbersOf(entry)?.memory ?? 0;
+  const idle = resting
+    .filter((e) => !parts || parts.idle.includes(e.thread.id))
+    .sort((a, b) => memory(b) - memory(a));
   const next = entries
     .filter((e) => online && e.thread.schedules.length)
     .sort((a, b) => a.thread.schedules[0]!.next - b.thread.schedules[0]!.next)
     .at(0);
-  const shown = whole ? work : work.slice(0, FEW);
-  const more = work.length - shown.length;
+  /** A thread by itself, or all that share one Codex. */
+  const blocks: Entry[][] = [];
+  let together: Entry[] | null = null;
+  for (const entry of work)
+    if (!codex || entry.thread.agent !== 'codex') blocks.push([entry]);
+    else if (together) together.push(entry);
+    else blocks.push((together = [entry]));
+  const shown: Entry[][] = [];
+  for (const block of blocks)
+    if (whole || shown.flat().length < FEW) shown.push(block);
+  const hidden = blocks.slice(shown.length);
   return (
-    <section aria-label={name} className="card ov-card">
+    <section
+      aria-label={name}
+      className="card ov-card"
+      data-numbers={parts ? true : undefined}
+    >
       {header(
         old ? (
           <span className="text-warning-text">Update needed</span>
@@ -318,7 +380,9 @@ export function MachineCard({
           It needs a newer version of this app.
         </p>
       )}
-      {!old && online && <Meters known={known} now={now} />}
+      {!old && online && (
+        <Meters known={known} parts={parts ?? null} now={now} />
+      )}
       {work.length > 0 ? (
         <>
           <div className="ov-row" data-head>
@@ -327,18 +391,46 @@ export function MachineCard({
               {count(work.length, 'thread')}{' '}
               {work.length === 1 ? 'works' : 'work'}
             </p>
+            {parts && (
+              <>
+                <span />
+                <span className="ov-number">Proc.</span>
+                <span className="ov-number">Memory</span>
+              </>
+            )}
           </div>
           <ul>
-            {shown.map((entry) => (
-              <Working
-                key={entry.key}
-                entry={entry}
-                now={now}
-                onOpen={onOpen}
-              />
-            ))}
+            {shown.map((block) => {
+              const rows = block.map((entry) => (
+                <Working
+                  key={entry.key}
+                  entry={entry}
+                  use={numbersOf(entry)}
+                  child={block === together}
+                  now={now}
+                  onOpen={onOpen}
+                />
+              ));
+              if (block !== together) return rows;
+              return (
+                <Fragment key="codex">
+                  <li className="ov-row">
+                    <Agent entry={block[0]!} size={15} />
+                    <span
+                      title="One Codex program works for all its threads, so its use cannot be divided"
+                      className="truncate"
+                    >
+                      Codex, shared by {codex!.count} threads
+                    </span>
+                    <span />
+                    <Numbers use={codex!.use} />
+                  </li>
+                  {rows}
+                </Fragment>
+              );
+            })}
           </ul>
-          {(more > 0 || whole) && work.length > FEW && (
+          {(hidden.length > 0 || whole) && (
             <button
               type="button"
               aria-expanded={whole}
@@ -347,7 +439,21 @@ export function MachineCard({
               onClick={() => setWhole(!whole)}
             >
               <span />
-              {whole ? 'Show fewer' : `Show ${more} more`}
+              {whole ? (
+                'Show fewer'
+              ) : (
+                <>
+                  Show {hidden.flat().length} more
+                  <span />
+                  <Numbers
+                    use={sumOf(
+                      hidden.map((block) =>
+                        block === together ? codex!.use : numbersOf(block[0]!)
+                      )
+                    )}
+                  />
+                </>
+              )}
             </button>
           )}
         </>
@@ -359,7 +465,30 @@ export function MachineCard({
         )
       )}
       <div className="ov-quiet">
-        <Idle entries={idle} onOpen={onOpen} />
+        {codex && !codex.works && (
+          <div className="ov-row" data-quiet>
+            <AgentIcon kind="codex" size={13} />
+            <span className="truncate">
+              Codex, open for {codex.count} idle threads
+            </span>
+            <span />
+            <Numbers use={codex.use} />
+          </div>
+        )}
+        <Idle
+          entries={idle}
+          sum={parts?.idleUse}
+          numbersOf={numbersOf}
+          onOpen={onOpen}
+        />
+        {parts && (
+          <div className="ov-row" data-quiet>
+            <span />
+            <span>Other programs</span>
+            <span />
+            <Numbers use={parts.others} />
+          </div>
+        )}
         {next && (
           <button
             type="button"

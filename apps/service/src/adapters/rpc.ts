@@ -106,6 +106,7 @@ export function startRpc(
     answer: (id: RequestId, result: unknown) => write({ id, result }),
     refuse: (id: RequestId, message: string) =>
       write({ id, error: { code: -32601, message } }),
+    pid: () => child.pid,
     kill: () => child.kill(),
   };
 }
