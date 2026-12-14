@@ -1,80 +1,80 @@
-import { useCallback, useEffect, useState } from 'react';
-import type {
-  Command,
-  Item,
-  RequestAnswer,
-  SendMessage,
-  Thread,
-} from '@agent-kit/protocol';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { Command, SendMessage } from '@agent-kit/protocol';
 import {
-  ApprovalPanel,
-  ContextIndicator,
-  QuestionCard,
-  useToast,
-} from '@agent-kit/ui';
-import type { Client } from './client.ts';
+  ArrowLeft,
+  CirclePause,
+  Clock,
+  CornerLeftUp,
+  Gauge,
+} from 'lucide-react';
 import { Composer } from './Composer.tsx';
-import { useSignal } from './hooks.ts';
-import { folderName } from './NewThread.tsx';
-import { Pickers } from './Pickers.tsx';
-import { ThreadMenu } from './ThreadMenu.tsx';
+import { useAttempt, useSignal } from './hooks.ts';
+import { inOrder, isKind } from './messages.ts';
+import { ContextRing, ModelPicker, PermissionPicker } from './Pickers.tsx';
+import { Request } from './Request.tsx';
+import { ConnectionBanner } from './Service.tsx';
+import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { Timeline } from './Timeline.tsx';
+import { Banner, Button, IconButton } from './ui.tsx';
+import { agentName, dayAndTime, firstLine, threadFolder } from './words.ts';
+import { findEntry, useWorld, type Entry } from './world.ts';
 
-function Request({
-  item,
-  onAnswer,
+/** The strip that moves the window, with what the pane is about. */
+export const Header = ({
+  before,
+  children,
 }: {
-  item: Item;
-  onAnswer: (answer: RequestAnswer) => Promise<void>;
-}) {
-  const [sending, setSending] = useState(false);
-  const answer = (reply: RequestAnswer) => {
-    setSending(true);
-    void onAnswer(reply).finally(() => setSending(false));
-  };
-  const { content } = item;
-  if (content.kind === 'question')
-    return (
-      <QuestionCard
-        questions={content.questions}
-        isLoading={sending}
-        onAnswer={(answers) => answer({ kind: 'question', answers })}
-      />
-    );
-  if (content.kind !== 'approval') return null;
-  return (
-    <ApprovalPanel
-      title={content.title}
-      tool={content.tool}
-      input={content.input}
-      reason={content.reason}
-      denyLabel="Decline"
-      isLoading={sending}
-      onApprove={() => answer({ kind: 'approval', approved: true })}
-      onDeny={() => answer({ kind: 'approval', approved: false })}
-    />
-  );
-}
+  /** The sidebar buttons, while the sidebar is hidden. */
+  before: ReactNode;
+  children?: ReactNode;
+}) => (
+  <header
+    className={`drag flex h-12 shrink-0 items-center gap-2 pr-3 ${before ? (window.desktop.platform === 'darwin' ? 'pl-[88px]' : 'pl-3') : 'pl-5'}`}
+  >
+    {before}
+    {children}
+  </header>
+);
+
+/** Messages for the next turns, on top of the composer. */
+const Queue = ({ texts }: { texts: string[] }) => (
+  <ul className="queue" aria-label="Queued messages">
+    {texts.map((text, i) => (
+      <li
+        key={i}
+        className="flex h-[30px] items-center gap-2 px-3 text-muted-foreground"
+      >
+        <Clock size={13} strokeWidth={1.75} />
+        Queued
+        <span className="min-w-0 flex-1 truncate text-foreground">{text}</span>
+      </li>
+    ))}
+  </ul>
+);
 
 export function ThreadView({
-  client,
-  thread,
-  header,
+  entry,
+  before,
+  moreThanOne,
 }: {
-  client: Client;
-  thread: Thread;
-  /** Space for the sidebar button when the sidebar is hidden. */
-  header: React.ReactNode;
+  entry: Entry;
+  before: ReactNode;
+  /** With several machines the header names this one. */
+  moreThanOne: boolean;
 }) {
-  const { addToast } = useToast();
+  const { client, thread } = entry;
+  const { all, open } = useWorld();
+  const attempt = useAttempt();
   const items = client.timeline(thread.id);
   useSignal(items.changed);
   const [follow, setFollow] = useState(0);
   const [commands, setCommands] = useState<Command[]>([]);
+  const [helper, setHelper] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const path = `threads/${thread.id}`;
-  const working = thread.status === 'working' || thread.status === 'needs_you';
-
   const online = client.state === 'online';
+  const working = thread.startedAt !== null;
+
   useEffect(() => {
     if (online)
       client
@@ -82,112 +82,224 @@ export function ThreadView({
         .then(setCommands, () => {});
   }, [client, path, online, working]);
 
-  const attempt = useCallback(
-    async (action: Promise<unknown>) => {
-      try {
-        await action;
-      } catch (error) {
-        addToast({ message: (error as Error).message, variant: 'error' });
-      }
-    },
-    [addToast]
-  );
+  const call = (method: string, to: string, body?: object) =>
+    attempt(client.call(method, to, body));
   const send = async (message: SendMessage) => {
     await client.call('POST', `${path}/messages`, message);
     setFollow((n) => n + 1);
   };
 
-  const all = [...items.items.values()].sort((a, b) => a.order - b.order);
-  const open = all.filter(
-    ({ state, content: { kind } }) =>
-      state === 'open' && (kind === 'approval' || kind === 'question')
+  const list = inOrder(items.items.values());
+  const requests = list.filter(
+    (i) =>
+      i.state === 'open' && (isKind(i, 'approval') || isKind(i, 'question'))
   );
-  const queued = all.filter(({ state }) => state === 'queued');
+  const queued = list.flatMap((i) =>
+    i.state === 'queued' && isKind(i, 'user')
+      ? firstLine(i.content.text) || 'An image'
+      : []
+  );
+  const parent = thread.parent
+    ? findEntry(all, thread.parent, client)
+    : undefined;
+  const helperItem = helper
+    ? list.find((i) => isKind(i, 'tool') && i.content.callId === helper)
+    : undefined;
+  const top = (() => {
+    let at: Entry = entry;
+    for (let i = 0; i < 20 && at.thread.parent; i++)
+      at = findEntry(all, at.thread.parent, at.client) ?? {
+        ...at,
+        thread: { ...at.thread, parent: null },
+      };
+    return at;
+  })();
   const { usage, limit } = thread;
+  const agent = client.machine?.agents.find((a) => a.kind === thread.agent);
+  const picker = {
+    agent,
+    value: thread,
+    disabled: !online,
+    onChange: (change: object) => void call('PATCH', path, change),
+  };
+  const place = { client, folder: thread.folder, onHelper: setHelper };
+  const where = [moreThanOne && client.name, agentName(thread.agent)]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
-    <section className="flex min-w-0 flex-1 flex-col">
-      <header className="drag flex h-12 shrink-0 items-center gap-3 border-b px-3">
-        {header}
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-medium">{thread.title}</h1>
-          <p
-            className="truncate text-xs text-muted-foreground"
-            title={thread.folder}
-          >
-            {thread.ownFolder ? 'No folder' : folderName(thread.folder)}
+    <>
+      {isKind(helperItem, 'tool') && (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <Header before={before}>
+            <IconButton
+              icon={ArrowLeft}
+              label="Back to the thread"
+              className="-ml-2"
+              onClick={() => setHelper(null)}
+            />
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <button
+                type="button"
+                className="min-w-0 truncate text-muted-foreground"
+                onClick={() => setHelper(null)}
+              >
+                {thread.title}
+              </button>
+              <span className="text-muted-foreground">/</span>
+              <h1 className="truncate font-medium">
+                {String(helperItem.content.input.description ?? 'Helper')}
+              </h1>
+            </div>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              Helper ·{' '}
+              {helperItem.state === 'open'
+                ? 'working'
+                : helperItem.content.isError
+                  ? 'failed'
+                  : 'finished'}
+            </span>
+          </Header>
+          <Timeline
+            key={helper}
+            items={items}
+            within={helper!}
+            follow={0}
+            {...place}
+          />
+          <p className="px-4 pb-6 pt-2 text-center text-xs text-muted-foreground">
+            This helper works inside {thread.title}. Write to that thread to
+            change what it does.
           </p>
         </div>
-        {usage && (
-          <ContextIndicator
-            usage={{ ...usage, percentage: (usage.used / usage.total) * 100 }}
-          />
-        )}
-        <ThreadMenu client={client} thread={thread} conversation />
-      </header>
-      <Timeline
-        items={items}
-        client={client}
-        working={thread.status === 'working'}
-        follow={follow}
-      />
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pb-4">
-        {limit && (
-          <p
-            role="status"
-            className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm"
-          >
-            {limit.text}
-            {limit.resetsAt &&
-              ` Resets ${new Date(limit.resetsAt).toLocaleString([], {
-                weekday: 'short',
-                hour: '2-digit',
-                minute: '2-digit',
-              })}.`}
-          </p>
-        )}
-        {open.map((item) => (
-          <Request
-            key={item.id}
-            item={item}
-            onAnswer={(answer) =>
-              attempt(
-                client.call('POST', `${path}/requests/${item.id}`, answer)
-              )
-            }
-          />
-        ))}
-        {queued.map(
-          ({ id, content }) =>
-            content.kind === 'user' && (
-              <p
-                key={id}
-                className="truncate rounded-lg border border-dashed px-3 py-1.5 text-sm text-muted-foreground"
+      )}
+      <div
+        className={`min-h-0 flex-1 flex-col ${helperItem ? 'hidden' : 'flex'}`}
+      >
+        <Header before={before}>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span
+              className="shrink-0 text-muted-foreground"
+              title={thread.folder}
+            >
+              {threadFolder(thread)}
+            </span>
+            <span className="text-muted-foreground">/</span>
+            {renaming ? (
+              <TitleField
+                entry={entry}
+                className="h-6 max-w-[360px] font-medium"
+                onDone={() => setRenaming(false)}
+              />
+            ) : (
+              <h1 className="truncate font-medium" title={thread.title}>
+                {thread.title}
+              </h1>
+            )}
+            {parent && (
+              <button
+                type="button"
+                aria-label={`Back to ${parent.thread.title}`}
+                className="pick ml-1 h-6 shrink text-xs"
+                onClick={() => open(parent.key)}
               >
-                Queued: {content.text || 'an image'}
-              </p>
-            )
-        )}
-        <Composer
-          client={client}
-          draftKey={`${client.connection.id}/${thread.id}`}
-          commands={commands}
-          working={working}
-          placeholder={
-            working ? 'Queue a message, or steer with ⌘↩' : 'Write a message'
-          }
-          onSend={send}
-          onStop={() => void attempt(client.call('POST', `${path}/stop`))}
-        >
-          <Pickers
-            agent={client.machine?.agents.find((a) => a.kind === thread.agent)}
-            value={thread}
-            onChange={(change) =>
-              void attempt(client.call('PATCH', path, change))
-            }
+                <CornerLeftUp size={13} strokeWidth={1.75} />
+                <span className="truncate">{parent.thread.title}</span>
+              </button>
+            )}
+          </div>
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {where}
+          </span>
+          <ThreadMenu
+            entry={entry}
+            selected
+            onRename={() => setRenaming(true)}
           />
-        </Composer>
+        </Header>
+        <Timeline items={items} follow={follow} {...place} />
+        <div className="column flex flex-col gap-2 pb-4">
+          <ConnectionBanner client={client} />
+          {online && limit && (
+            <Banner icon={Gauge} tone="warning">
+              {limit.text.replace(/\.?$/, '.')}
+              {limit.resetsAt && ` It resets ${dayAndTime(limit.resetsAt)}.`}
+            </Banner>
+          )}
+          {online && top.thread.paused && (
+            <Banner
+              icon={CirclePause}
+              tone="warning"
+              action={
+                <Button
+                  small
+                  onClick={() =>
+                    void attempt(
+                      top.client.call(
+                        'POST',
+                        `threads/${top.thread.id}/continue`
+                      )
+                    )
+                  }
+                >
+                  Continue
+                </Button>
+              }
+            >
+              These threads ran {top.client.machine?.settings.maxTurnsAlone}{' '}
+              turns without you. New turns wait until you continue.
+            </Banner>
+          )}
+          {online && requests[0] && (
+            <Request
+              key={requests[0].id}
+              item={requests[0]}
+              folder={thread.folder}
+              note={requests.length > 1 ? `1 of ${requests.length}` : undefined}
+              onAnswer={(answer) =>
+                call('POST', `${path}/requests/${requests[0]!.id}`, answer)
+              }
+            />
+          )}
+          <div>
+            {queued.length > 0 && <Queue texts={queued} />}
+            <Composer
+              client={client}
+              draftKey={entry.key}
+              self={entry.key}
+              commands={commands}
+              working={working}
+              off={!online}
+              placeholder={
+                !online
+                  ? 'You can write now and send later'
+                  : working
+                    ? 'Write a message for the next turn'
+                    : thread.status === 'failed' || top.thread.paused
+                      ? 'Write a message to continue'
+                      : 'Write a message'
+              }
+              onSend={send}
+              onStop={() => void call('POST', `${path}/stop`)}
+              left={<PermissionPicker {...picker} />}
+              right={
+                <>
+                  {usage && (
+                    <ContextRing
+                      usage={usage}
+                      disabled={!online || working}
+                      onSay={(text) =>
+                        void call('POST', `${path}/messages`, { text })
+                      }
+                    />
+                  )}
+                  <ModelPicker {...picker} />
+                </>
+              }
+            />
+          </div>
+        </div>
       </div>
-    </section>
+    </>
   );
 }

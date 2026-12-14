@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import type { Thread } from '@agent-kit/protocol';
+import type { Client } from './client.ts';
+import { inDraft, toSent } from './mentions.tsx';
+import { describeTool, requestTitle, toolDetails } from './tools.ts';
+import { brief, dayAndTime, duration, listOf, pathIn } from './words.ts';
+import { descendants, findEntry, toTree, type Entry } from './world.ts';
+
+it('writes times short', () => {
+  expect([48_900, 134_000, 3_900_000].map(duration)).toEqual([
+    '48s',
+    '2m 14s',
+    '1h 5m',
+  ]);
+  expect([5_000, 125_000, 7_200_000, 90_000_000].map(brief)).toEqual([
+    '5s',
+    '2m',
+    '2h',
+    '1d',
+  ]);
+  const noon = new Date(2026, 5, 10, 12).getTime();
+  const day = 86_400_000;
+  expect(dayAndTime(noon, noon)).toMatch(/^today at /);
+  expect(dayAndTime(noon + day, noon)).toMatch(/^tomorrow at /);
+  expect(dayAndTime(noon + 3 * day, noon)).toMatch(/^on \w+ at /);
+});
+
+it('writes paths and lists the way people do', () => {
+  expect(pathIn('/Users/me/dev/parser', '/Users/me/dev/parser/src/a.ts')).toBe(
+    'src/a.ts'
+  );
+  expect(pathIn('/Users/me/dev/parser', '/home/me/x')).toBe('~/x');
+  expect(listOf(['A', 'B', 'C'])).toBe('A, B and C');
+});
+
+describe('tool calls', () => {
+  const call = (name: string, input: Record<string, unknown>, output = '') =>
+    ({ kind: 'tool', callId: 'c', name, input, output }) as const;
+  it('reads as a verb and what it is about', () => {
+    const edit = call('Edit', { file_path: '/w/src/a.ts' });
+    expect(describeTool(edit, 'open', '/w')).toMatchObject({
+      verb: 'Editing',
+      arg: 'src/a.ts',
+    });
+    expect(
+      describeTool(call('Grep', { pattern: 'x' }, 'Found 1 file'), 'done', '/w')
+    ).toMatchObject({ verb: 'Searched', arg: 'x', note: '1 result' });
+    expect(
+      describeTool(call('mcp__docs__find', { query: 'x' }), 'done', '/w')
+    ).toMatchObject({ verb: 'docs · find', arg: 'x' });
+  });
+  it('shows an edit as old and new text', () => {
+    const input = { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' };
+    expect(toolDetails('Edit', input, '/w').map((d) => d.text)).toEqual([
+      'a',
+      'b',
+    ]);
+    const request = { kind: 'approval', title: 'Edit a file', tool: 'Edit' };
+    expect(requestTitle({ ...request, input } as never, '/w')).toBe(
+      'Edit a.ts?'
+    );
+  });
+});
+
+describe('mentions', () => {
+  const mentions = [
+    { title: 'Re', ref: 'mac/t_1' },
+    { title: 'Reviewer', ref: 'mac/t_2' },
+  ];
+  it('finds them in a draft, the longest title first', () => {
+    expect(
+      inDraft('ask @Reviewer now', mentions).filter((p) => p.mention)
+    ).toEqual([{ text: '@Reviewer', mention: true }]);
+  });
+  it('adds the reference when it is sent', () => {
+    expect(toSent('ask @Reviewer and @Re', mentions)).toBe(
+      'ask @Reviewer (mac/t_2) and @Re (mac/t_1)'
+    );
+  });
+});
+
+describe('the tree of threads', () => {
+  const machine = (name: string) =>
+    ({ machine: { name }, connection: { id: name } }) as unknown as Client;
+  const mac = machine('mac');
+  const box = machine('box');
+  const entry = (id: string, rest: Partial<Thread> = {}, client = mac) =>
+    ({
+      key: `${client.connection.id}/${id}`,
+      client,
+      thread: { id, parent: null, pinned: false, updatedAt: 0, ...rest },
+    }) as Entry;
+  const shape = (all: Entry[]) =>
+    toTree(all).map((node) => [
+      node.entry.thread.id,
+      ...descendants(node).map((e) => e.thread.id),
+    ]);
+
+  it('puts children under their parent, also from another machine', () => {
+    expect(
+      shape([
+        entry('a', { updatedAt: 1 }),
+        entry('b', { parent: 'a', updatedAt: 9 }),
+        entry('c', { parent: 'mac/a', updatedAt: 5 }, box),
+        entry('d', { updatedAt: 3 }),
+      ])
+    ).toEqual([['d'], ['a', 'b', 'c']]);
+  });
+  it('lets named agents and orphans stand alone, pinned ones first', () => {
+    expect(
+      shape([
+        entry('old', { archived: true }),
+        entry('orphan', { parent: 'old', updatedAt: 2 }),
+        entry('agent', { parent: 'orphan', name: 'Reviewer', updatedAt: 1 }),
+        entry('pinned', { pinned: true }),
+      ])
+    ).toEqual([['pinned'], ['orphan'], ['agent']]);
+  });
+  it('finds a thread by its reference and an agent by its name', () => {
+    const all = [entry('x'), entry('x', { name: 'Reviewer' }, box)];
+    expect(findEntry(all, 'box/x')).toBe(all[1]);
+    expect(findEntry(all, 'x', box)).toBe(all[1]);
+    expect(findEntry(all, '@reviewer')).toBe(all[1]);
+    expect(findEntry(all, 'reviewer', mac)).toBeUndefined();
+  });
+});

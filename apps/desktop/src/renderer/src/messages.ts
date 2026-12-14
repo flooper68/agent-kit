@@ -1,146 +1,130 @@
-import type { Item } from '@agent-kit/protocol';
-import type { MessagePart, TaskMessage } from '@agent-kit/ui';
+import type { Item, ItemContent } from '@agent-kit/protocol';
+import { toolName } from './tools.ts';
 
-/** What the chat shows, in order. */
-export type Block =
-  | { kind: 'agent'; id: string; message: TaskMessage }
-  /** A person's message, an answered request, a notice or an error. */
-  | { kind: 'item'; id: string; item: Item };
-
-type ToolItem = Item & { content: { kind: 'tool' } };
-const isTool = (item: Item): item is ToolItem => item.content.kind === 'tool';
-const isAgent = ({ content: { kind } }: Item) =>
-  kind === 'text' || kind === 'reasoning' || kind === 'tool';
-const parentOf = (item: Item) =>
-  'parentCall' in item.content ? item.content.parentCall : undefined;
-
-const describe = (item: Item | undefined) => {
-  if (!item) return undefined;
-  if ('text' in item.content) return item.content.text.slice(-200);
-  if (!isTool(item)) return undefined;
-  const { name, input } = item.content;
-  const detail = input.description ?? input.command ?? input.file_path;
-  return typeof detail === 'string' ? `${name}: ${detail}` : name;
+type Of<K extends ItemContent['kind']> = Item & {
+  content: Extract<ItemContent, { kind: K }>;
 };
+export const isKind = <K extends ItemContent['kind']>(
+  item: Item | undefined,
+  kind: K
+): item is Of<K> => item?.content.kind === kind;
 
-const toParts = (item: Item, helped: Map<string, Item[]>): MessagePart[] => {
-  const { content, id } = item;
-  switch (content.kind) {
-    case 'text':
-      return [{ type: 'text', id, content: content.text }];
-    case 'reasoning':
-      return content.text.trim()
-        ? [{ type: 'reasoning', id, content: content.text }]
-        : [];
-    case 'tool': {
-      const children = helped.get(content.callId);
-      const { callId, input, name } = content;
-      const failed = content.isError || item.state === 'cancelled';
-      const output =
-        content.output ??
-        (item.state === 'cancelled' ? 'Stopped before it finished.' : null);
-      return [
-        {
-          type: 'tool_invocation',
-          id,
-          toolName: name,
-          toolCallId: callId,
-          args: input,
-          state:
-            item.state === 'open' ? 'running' : failed ? 'error' : 'completed',
-          // Whatever the tool is called: a call that others belong to runs a helper.
-          ...(children && {
-            helper: {
-              name: String(input.description ?? input.subagent_type ?? name),
-              latestAction: describe(children.at(-1)),
-            },
-          }),
-        },
-        ...(output !== null
-          ? [
-              {
-                type: 'tool_result' as const,
-                id: `${id}-result`,
-                toolCallId: callId,
-                result: output,
-                isError: failed,
-              },
-            ]
-          : []),
-      ];
-    }
-    default:
-      return [];
-  }
-};
+/** What the conversation shows, one under the other. */
+export type Row = { key: string } & (
+  | { kind: 'user'; item: Of<'user'> }
+  | { kind: 'turn'; item: Of<'turn'> }
+  | { kind: 'text'; item: Of<'text'> }
+  | { kind: 'thinking'; item: Of<'reasoning'>; endedAt: number | null }
+  | { kind: 'tool'; item: Of<'tool'>; approval?: Of<'approval'> }
+  /** A helper agent inside the turn, with the last thing it did. */
+  | { kind: 'helper'; item: Of<'tool'>; last?: Item }
+  /** A thread that this one started, or wrote to. */
+  | { kind: 'thread'; item: Of<'tool'> }
+  | { kind: 'approval'; item: Of<'approval'> }
+  | { kind: 'question'; item: Of<'question'> }
+  | { kind: 'notice'; text: string }
+  | { kind: 'model'; model: string | null }
+  | { kind: 'error'; item: Of<'error'> }
+  /** Under the last thing said in a turn that has ended. */
+  | { kind: 'end'; text: string; at: number }
+);
 
-/** Remembers what it returned, so that unchanged messages are not drawn again. */
-export type BlockCache = Map<string, { items: Item[]; block: Block }>;
+const parentOf = ({ content }: Item) =>
+  'parentCall' in content ? content.parentCall : undefined;
 
-/**
- * Groups a thread's items into messages. With `within`, only what the helper
- * agent behind that tool call did.
- */
-export function toBlocks(
-  all: Iterable<Item>,
-  cache: BlockCache,
-  within?: string
-): Block[] {
-  const items = [...all].sort((a, b) => a.order - b.order);
-  const helped = new Map<string, Item[]>();
+export const inOrder = (items: Iterable<Item>) =>
+  [...items].sort((a, b) => a.order - b.order);
+
+/** With `within`, only what the helper agent behind that tool call did. */
+export function toRows(all: Iterable<Item>, within?: string): Row[] {
+  const items = inOrder(all);
+  const last = new Map<string, Item>();
+  const approvals = new Map<string, Of<'approval'>>();
+  const calls = new Set<string>();
   for (const item of items) {
     const parent = parentOf(item);
-    if (parent) helped.set(parent, [...(helped.get(parent) ?? []), item]);
+    if (parent) last.set(parent, item);
+    if (isKind(item, 'tool')) calls.add(item.content.callId);
+    if (isKind(item, 'approval') && item.content.callId)
+      approvals.set(item.content.callId, item);
   }
-  const descendants = (item: Item): Item[] =>
-    isTool(item)
-      ? (helped.get(item.content.callId) ?? []).flatMap((child) => [
-          child,
-          ...descendants(child),
-        ])
-      : [];
 
-  const groups: Item[][] = [];
-  let agent: Item[] | null = null;
-  for (const item of items) {
-    if (parentOf(item) !== within || item.state === 'queued') continue;
-    if (isAgent(item)) {
-      if (!agent) groups.push((agent = []));
-      agent.push(item);
-      continue;
+  const rows: Row[] = [];
+  let turn: Of<'turn'> | null = null;
+  let reply: Of<'text'> | null = null;
+  const endTurn = () => {
+    const at = turn?.content.endedAt;
+    if (at && reply && turn?.content.outcome === 'completed')
+      rows.push({
+        key: `${turn.id}-end`,
+        kind: 'end',
+        text: reply.content.text,
+        at,
+      });
+    reply = null;
+  };
+  /** Nothing is final until the turn is over: only then comes the copy button. */
+  const shown = items.filter(
+    (item) => parentOf(item) === within && item.state !== 'queued'
+  );
+  shown.forEach((item, i) => {
+    const key = item.id;
+    const { content } = item;
+    if (isKind(item, 'turn')) {
+      endTurn();
+      if (turn && turn.content.model !== item.content.model)
+        // Above the message that started the turn.
+        rows.splice(rows.at(-1)?.kind === 'user' ? -1 : rows.length, 0, {
+          key: `${key}-model`,
+          kind: 'model',
+          model: item.content.model,
+        });
+      turn = item;
+      rows.push({ key, kind: 'turn', item });
+      return;
     }
-    const { kind } = item.content;
-    // Open requests are shown above the composer.
-    if ((kind === 'approval' || kind === 'question') && item.state === 'open')
-      continue;
-    agent = null;
-    groups.push([item]);
-  }
-
-  return groups.map((group) => {
-    const first = group[0]!;
-    const used = group.flatMap((item) => [item, ...descendants(item)]);
-    const known = cache.get(first.id);
-    if (
-      known?.items.length === used.length &&
-      used.every((item, i) => item === known.items[i])
-    )
-      return known.block;
-    const block: Block = isAgent(first)
-      ? agentBlock(group, helped)
-      : { kind: 'item', id: first.id, item: first };
-    cache.set(first.id, { items: used, block });
-    return block;
+    if (isKind(item, 'user')) {
+      if (!item.content.steered) endTurn();
+      rows.push({ key, kind: 'user', item });
+    } else if (isKind(item, 'text')) {
+      if (!item.content.text.trim()) return;
+      if (!within) reply = item;
+      rows.push({ key, kind: 'text', item });
+    } else if (isKind(item, 'reasoning')) {
+      if (!item.content.text.trim()) return;
+      const endedAt =
+        item.state === 'open'
+          ? null
+          : (shown[i + 1]?.createdAt ??
+            turn?.content.endedAt ??
+            item.createdAt);
+      rows.push({ key, kind: 'thinking', item, endedAt });
+    } else if (isKind(item, 'tool')) {
+      const { callId, name } = item.content;
+      const tool = toolName(name);
+      // The question itself is shown instead.
+      if (tool === 'AskUserQuestion') return;
+      if (last.has(callId) || tool === 'Agent' || tool === 'Task')
+        rows.push({ key, kind: 'helper', item, last: last.get(callId) });
+      else if (
+        (tool === 'thread_start' || tool === 'thread_send') &&
+        item.state === 'done' &&
+        !item.content.isError
+      )
+        rows.push({ key, kind: 'thread', item });
+      else
+        rows.push({ key, kind: 'tool', item, approval: approvals.get(callId) });
+    } else if (isKind(item, 'approval')) {
+      // Open ones lie above the composer, answered ones are part of their call.
+      if (item.state === 'open') return;
+      if (item.content.callId && calls.has(item.content.callId)) return;
+      rows.push({ key, kind: 'approval', item });
+    } else if (isKind(item, 'question')) {
+      if (item.state !== 'open') rows.push({ key, kind: 'question', item });
+    } else if (isKind(item, 'error')) rows.push({ key, kind: 'error', item });
+    else if (content.kind === 'notice')
+      rows.push({ key, kind: 'notice', text: content.text });
   });
+  endTurn();
+  return rows;
 }
-
-const agentBlock = (group: Item[], helped: Map<string, Item[]>): Block => ({
-  kind: 'agent',
-  id: group[0]!.id,
-  message: {
-    id: group[0]!.id,
-    role: 'assistant',
-    parts: group.flatMap((item) => toParts(item, helped)),
-    createdAt: new Date(group.at(-1)!.createdAt),
-  },
-});

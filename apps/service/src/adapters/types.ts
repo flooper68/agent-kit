@@ -76,6 +76,7 @@ export type AgentEvent =
             tool: string;
             input: Record<string, unknown>;
             reason?: string;
+            callId?: string;
           }
         | { kind: 'question'; questions: Question[] };
     }

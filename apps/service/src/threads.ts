@@ -28,7 +28,7 @@ const FLUSH_MS = 2_000;
 const STOP_MS = 10_000;
 const MAX_OUTPUT = 100_000;
 const QUEUE_ORDER = 1e9;
-export const RESTARTED = 'The service restarted while this was running.';
+export const RESTARTED = 'The service restarted during this turn.';
 
 export interface Deps {
   db: Db;
@@ -53,6 +53,8 @@ interface Live {
   secret: ThreadSecret;
   turn: number;
   order: number;
+  /** The running turn. */
+  turnItem: Item | null;
   busy: boolean;
   stoppedBy: Sender | null;
   session: AgentSession | null;
@@ -178,6 +180,7 @@ export function createThreads(deps: Deps) {
       secret,
       turn: at.turn,
       order: at.order,
+      turnItem: null,
       busy: false,
       stoppedBy: null,
       session: null,
@@ -297,7 +300,18 @@ export function createThreads(deps: Deps) {
     t.thread.status = 'working';
     t.thread.statusReason = null;
     t.thread.limit = null;
+    t.thread.startedAt = Date.now();
     reportWorking();
+  };
+  const showTurn = (t: Live) => {
+    const { model } = t.thread;
+    t.turnItem = addItem(t, { kind: 'turn', model }, 'open');
+  };
+  const closeTurn = (item: Item, outcome: Outcome, endedAt: number) => {
+    if (item.content.kind !== 'turn') return;
+    Object.assign(item.content, { outcome, endedAt });
+    item.state = 'done';
+    saveItem(item);
   };
 
   /** Rule 2: the next queued message starts the next turn. */
@@ -313,6 +327,7 @@ export function createThreads(deps: Deps) {
     item.state = 'done';
     t.thread.queued--;
     saveItem(item);
+    showTurn(t);
     save(t);
     const { from } = item.content;
     const hears =
@@ -358,7 +373,19 @@ export function createThreads(deps: Deps) {
     const reason = error || 'The agent stopped without saying why.';
     if (outcome === 'failed')
       addItem(t, { kind: 'error', text: reason }, 'done');
+    if (stoppedBy)
+      addItem(
+        t,
+        {
+          kind: 'notice',
+          text: `${stoppedBy.kind === 'person' ? 'You' : stoppedBy.title ? `“${stoppedBy.title}”` : 'The thread that started this'} stopped this turn`,
+        },
+        'done'
+      );
+    if (t.turnItem) closeTurn(t.turnItem, outcome, Date.now());
+    t.turnItem = null;
     t.busy = false;
+    t.thread.startedAt = null;
     t.secret.background = t.session?.hasBackgroundWork() ?? false;
     t.lastActive = Date.now();
     reportWorking();
@@ -447,6 +474,7 @@ export function createThreads(deps: Deps) {
       case 'turn_started':
         if (t.busy) return;
         beginTurn(t);
+        showTurn(t);
         return save(t);
       case 'turn_ended':
         return endTurn(
@@ -582,18 +610,17 @@ export function createThreads(deps: Deps) {
       session &&
       !t.stoppedBy
     ) {
-      await session.send(
-        {
-          text,
-          images: content.attachments.map((a) => ({
-            path: filePath(a.id),
-            mimeType: a.mimeType,
-          })),
-        },
-        'steer'
-      );
-      addItem(t, { ...content, steered: true }, 'done');
-      return 'steered';
+      const images = content.attachments.map((a) => ({
+        path: filePath(a.id),
+        mimeType: a.mimeType,
+      }));
+      try {
+        await session.send({ text, images }, 'steer');
+        addItem(t, { ...content, steered: true }, 'done');
+        return 'steered';
+      } catch {
+        // The turn just ended, or cannot be steered: it becomes the next one.
+      }
     }
     const queued = db.itemsIn(id, 'queued');
     const item: Item = {
@@ -658,6 +685,7 @@ export function createThreads(deps: Deps) {
         unread: false,
         queued: 0,
         paused: false,
+        startedAt: null,
         usage: null,
         limit: null,
         createdAt: now,
@@ -812,7 +840,12 @@ export function createThreads(deps: Deps) {
         thread.status === 'working' ||
         (thread.status === 'needs_you' && !thread.paused);
       if (!inTurn && !t.secret.background) continue;
+      thread.startedAt = null;
       for (const item of db.itemsIn(thread.id, 'open')) {
+        if (item.content.kind === 'turn') {
+          closeTurn(item, 'failed', thread.updatedAt);
+          continue;
+        }
         const isText =
           item.content.kind === 'text' || item.content.kind === 'reasoning';
         item.state = isText ? 'done' : 'cancelled';
@@ -863,6 +896,8 @@ export function createThreads(deps: Deps) {
       for (const t of live.values()) {
         if (t.stopTimer) clearTimeout(t.stopTimer);
         for (const entry of t.texts.values()) flushText(entry);
+        // When its turn ended, for `recover`.
+        if (t.busy) save(t);
         const session = t.session;
         t.session = null;
         await session?.close().catch(() => {});

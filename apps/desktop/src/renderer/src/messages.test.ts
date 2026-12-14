@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Item, ItemContent } from '@agent-kit/protocol';
-import { toBlocks, type BlockCache } from './messages.ts';
+import type { Item, ItemContent, Outcome } from '@agent-kit/protocol';
+import { toRows } from './messages.ts';
 
 let count = 0;
 const item = (content: ItemContent, state: Item['state'] = 'done'): Item => ({
@@ -10,80 +10,122 @@ const item = (content: ItemContent, state: Item['state'] = 'done'): Item => ({
   turn: 1,
   state,
   content,
-  createdAt: count,
+  createdAt: count * 1000,
   seq: count,
 });
-const user = (text: string, state?: Item['state']) =>
+const user = (text: string, state?: Item['state'], steered?: boolean) =>
   item(
-    { kind: 'user', from: { kind: 'person' }, text, attachments: [] },
+    {
+      kind: 'user',
+      from: { kind: 'person' },
+      text,
+      attachments: [],
+      ...(steered && { steered }),
+    },
     state
   );
-const tool = (callId: string, parentCall?: string, state?: Item['state']) =>
+const turn = (
+  model: string | null = null,
+  outcome: Outcome | null = 'completed'
+) =>
   item(
-    { kind: 'tool', callId, name: 'Any', input: { command: 'ls' }, parentCall },
+    { kind: 'turn', model, ...(outcome && { outcome, endedAt: 99_000 }) },
+    outcome ? 'done' : 'open'
+  );
+const text = (words: string, parentCall?: string) =>
+  item({ kind: 'text', text: words, parentCall });
+const tool = (
+  callId: string,
+  name = 'Bash',
+  state?: Item['state'],
+  parentCall?: string
+) =>
+  item(
+    { kind: 'tool', callId, name, input: { command: 'ls' }, parentCall },
     state
   );
+const kinds = (items: Item[], within?: string) =>
+  toRows(items, within).map((r) => r.kind);
 
-describe('toBlocks', () => {
-  it('groups what the agent did between messages', () => {
-    const blocks = toBlocks(
-      [
-        user('hello'),
-        item({ kind: 'text', text: 'hi' }),
-        tool('a'),
-        user('more'),
-        item({ kind: 'text', text: 'ok' }),
-        item({ kind: 'notice', text: 'compacted' }),
-        user('later', 'queued'),
-        item({ kind: 'question', questions: [] }, 'open'),
-      ],
-      new Map()
-    );
-    expect(blocks.map((b) => b.kind)).toEqual([
-      'item',
-      'agent',
-      'item',
-      'agent',
-      'item',
+describe('toRows', () => {
+  it('shows a turn from its message to the copy button', () => {
+    const rows = toRows([
+      user('hello'),
+      turn(),
+      text('first'),
+      tool('a'),
+      text('last'),
+      user('later', 'queued'),
     ]);
+    expect(rows.map((r) => r.kind)).toEqual([
+      'user',
+      'turn',
+      'text',
+      'tool',
+      'text',
+      'end',
+    ]);
+    expect(rows.at(-1)).toMatchObject({ text: 'last', at: 99_000 });
+  });
+
+  it('has no copy button while the turn runs, also after a steered message', () => {
     expect(
-      blocks[1]!.kind === 'agent' && blocks[1]!.message.parts.map((p) => p.type)
-    ).toEqual(['text', 'tool_invocation']);
+      kinds([
+        user('x'),
+        turn(null, null),
+        text('a'),
+        user('left', undefined, true),
+        text('b'),
+      ])
+    ).toEqual(['user', 'turn', 'text', 'user', 'text']);
+  });
+
+  it('says when the model changed, but not for the first turn', () => {
+    expect(kinds([user('x'), turn('small'), user('y'), turn('large')])).toEqual(
+      ['user', 'turn', 'model', 'user', 'turn']
+    );
   });
 
   it('shows a call that others belong to as a helper, and what it did', () => {
     const items = [
-      tool('a', undefined, 'open'),
-      tool('b', 'a'),
-      item({ kind: 'text', text: 'found', parentCall: 'a' }),
+      tool('a', 'Any', 'open'),
+      tool('b', 'Read', 'done', 'a'),
+      text('found', 'a'),
     ];
-    const [block, ...rest] = toBlocks(items, new Map());
-    expect(rest).toEqual([]);
-    expect(block!.kind === 'agent' && block!.message.parts).toMatchObject([
-      { state: 'running', helper: { name: 'Any', latestAction: 'found' } },
+    expect(toRows(items)).toMatchObject([
+      { kind: 'helper', last: { content: { text: 'found' } } },
     ]);
-    const inside = toBlocks(items, new Map(), 'a');
-    expect(
-      inside[0]!.kind === 'agent' && inside[0]!.message.parts
-    ).toHaveLength(2);
+    expect(kinds(items, 'a')).toEqual(['tool', 'text']);
   });
 
-  it('returns the same block until one of its items changes', () => {
-    const cache: BlockCache = new Map();
-    const items = [tool('a'), tool('b', 'a'), user('x'), tool('c')];
-    const before = toBlocks(items, cache);
-    expect(toBlocks(items, cache)[0]).toBe(before[0]);
-    items[1] = { ...items[1]! };
-    const after = toBlocks(items, cache);
-    expect(after[0]).not.toBe(before[0]);
-    expect(after[2]).toBe(before[2]);
+  it('puts an answer to its call and keeps open requests out', () => {
+    const approval = (callId: string | undefined, state: Item['state']) =>
+      item(
+        { kind: 'approval', title: 'Run', tool: 'Bash', input: {}, callId },
+        state
+      );
+    const rows = toRows([
+      tool('a'),
+      approval('a', 'done'),
+      approval('gone', 'cancelled'),
+      approval(undefined, 'open'),
+      item({ kind: 'question', questions: [] }, 'open'),
+    ]);
+    expect(rows).toMatchObject([
+      { kind: 'tool', approval: { content: { callId: 'a' } } },
+      { kind: 'approval' },
+    ]);
   });
 
-  it('marks a call that was cut off', () => {
-    const [block] = toBlocks([tool('a', undefined, 'cancelled')], new Map());
-    expect(block!.kind === 'agent' && block!.message.parts).toMatchObject([
-      { state: 'error' },
-      { isError: true },
-    ]);
+  it('measures thinking until the next thing happens', () => {
+    const thinking = item({ kind: 'reasoning', text: 'hm' });
+    const next = text('so');
+    expect(toRows([thinking, next])[0]).toMatchObject({
+      kind: 'thinking',
+      endedAt: next.createdAt,
+    });
+    expect(toRows([{ ...thinking, state: 'open' }])[0]).toMatchObject({
+      endedAt: null,
+    });
   });
 });

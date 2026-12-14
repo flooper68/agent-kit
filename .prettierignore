@@ -10,3 +10,4 @@ tmp
 apps/site
 .claude/settings.local.json
 out
+apps/service/src/adapters/codex/protocol

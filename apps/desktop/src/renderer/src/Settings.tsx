@@ -1,0 +1,130 @@
+import { useState } from 'react';
+import type { Client } from './client.ts';
+import { useAttempt } from './hooks.ts';
+import { agentState, MachineIcon } from './places.tsx';
+import { ConnectionBanner } from './Service.tsx';
+import { WithCode } from './ui.tsx';
+import { agentName, dayAndTime } from './words.ts';
+
+const STATES = {
+  online: ['bg-success', 'Online'],
+  connecting: ['border-[1.5px] border-muted-foreground', 'Connecting'],
+  offline: ['border-[1.5px] border-muted-foreground', 'Offline'],
+  refused: ['bg-warning', 'Not accepted'],
+  mismatch: ['bg-warning', 'Update needed'],
+} as const;
+
+function MachineRow({ client }: { client: Client }) {
+  const { state, machine, name, local, lastSeen } = client;
+  const [dot, word] = STATES[state];
+  const about = [
+    local && 'This Mac',
+    state === 'offline' &&
+      [
+        lastSeen && `Last seen ${dayAndTime(lastSeen)}`,
+        'trying again by itself',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <li className="border-t px-3.5 py-3 first:border-t-0">
+      <div className="flex items-center gap-2.5">
+        <MachineIcon client={client} size={16} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate font-medium">{name}</span>
+          {about && (
+            <span className="text-xs text-muted-foreground">{about}</span>
+          )}
+        </div>
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <i className={`h-2 w-2 rounded-full ${dot}`} />
+          {word}
+        </span>
+      </div>
+      {state === 'online' ? (
+        <dl className="pl-[26px] pt-1.5">
+          {machine?.agents.map((agent) => (
+            <div key={agent.kind} className="flex gap-2 py-1">
+              <dt className="w-[92px] shrink-0">{agentName(agent.kind)}</dt>
+              <dd className="min-w-0 flex-1 text-muted-foreground">
+                <WithCode text={agentState(agent)} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        (local || state !== 'offline') && (
+          <div className="pt-2.5">
+            <ConnectionBanner client={client} />
+          </div>
+        )
+      )}
+    </li>
+  );
+}
+
+/** How many turns threads may start among themselves before they pause. */
+function WorkingAlone({ clients }: { clients: Client[] }) {
+  const attempt = useAttempt();
+  const online = clients.filter((c) => c.state === 'online');
+  const saved = online[0]?.machine?.settings.maxTurnsAlone;
+  const [typed, setTyped] = useState<string | null>(null);
+  const save = async () => {
+    if (typed === null) return;
+    const maxTurnsAlone = Number(typed);
+    if (typed.trim() && maxTurnsAlone !== saved)
+      for (const client of online)
+        await attempt(client.call('PATCH', 'machine', { maxTurnsAlone }));
+    setTyped(null);
+  };
+  return (
+    <form
+      className="card flex items-center gap-4 px-3.5 py-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span>Pause after this many turns without you</span>
+        <span className="text-xs text-muted-foreground">
+          For threads that start and wake each other. 0 means no end.
+        </span>
+      </div>
+      <input
+        type="number"
+        min={0}
+        step={1}
+        aria-label="Turns"
+        disabled={saved === undefined}
+        value={typed ?? saved ?? ''}
+        className="field w-[72px] text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+        onChange={(e) => setTyped(e.target.value)}
+        onBlur={() => void save()}
+      />
+    </form>
+  );
+}
+
+export function Settings({ clients }: { clients: Client[] }) {
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-[672px] px-4 pb-8 pt-2">
+        <h1 className="mb-5 text-xl font-semibold tracking-[-0.01em]">
+          Settings
+        </h1>
+        <h2 className="mb-2 text-sm font-medium">Machines</h2>
+        <ul className="card">
+          {clients.map((client) => (
+            <MachineRow key={client.connection.id} client={client} />
+          ))}
+        </ul>
+        <h2 className="mb-2 mt-6 text-sm font-medium">Working alone</h2>
+        <WorkingAlone clients={clients} />
+      </div>
+    </div>
+  );
+}

@@ -1,36 +1,387 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import type { Item } from '@agent-kit/protocol';
+import { cn, MarkdownRenderer } from '@agent-kit/ui';
 import {
-  CopyButton,
-  Dialog,
-  Message,
-  MessageItem,
-  MessageList,
-  ThinkingIndicator,
-} from '@agent-kit/ui';
+  Ban,
+  Bot,
+  Brain,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleHelp,
+  CircleStop,
+  CircleX,
+  CornerDownRight,
+  GitBranch,
+  Send,
+} from 'lucide-react';
 import type { Client, Timeline as Items } from './client.ts';
 import { StoredImage } from './Composer.tsx';
-import { useSignal } from './hooks.ts';
-import { toBlocks, type Block, type BlockCache } from './messages.ts';
+import { useNow, useSignal } from './hooks.ts';
+import { Log } from './Log.tsx';
+import { withMentions } from './mentions.tsx';
+import { isKind, toRows, type Row } from './messages.ts';
+import { describeTool, toolDetails, toolName } from './tools.ts';
+import { CopyButton, Spin, WithCode } from './ui.tsx';
+import {
+  agentName,
+  clock,
+  duration,
+  firstLine,
+  modelName,
+  threadFolder,
+} from './words.ts';
+import { findEntry, useWorld } from './world.ts';
 
-const AGENT = { fallback: 'A' };
+type RowOf<K extends Row['kind']> = Extract<Row, { kind: K }>;
+interface Place {
+  client: Client;
+  /** The thread's folder: paths inside it are shown short. */
+  folder: string;
+  onHelper: (callId: string) => void;
+}
 
-function UserMessage({ item, client }: { item: Item; client: Client }) {
-  if (item.content.kind !== 'user') return null;
-  const { from, text, attachments, steered } = item.content;
-  const sender =
-    from.kind === 'thread'
-      ? `From ${from.title}`
-      : from.kind === 'report'
-        ? 'From Agent Kit'
-        : null;
+const small = { size: 14, strokeWidth: 1.75 } as const;
+
+const Fold = ({ open }: { open: boolean }) =>
+  open ? (
+    <ChevronDown size={13} strokeWidth={1.75} />
+  ) : (
+    <ChevronRight size={13} strokeWidth={1.75} />
+  );
+
+function TurnLine({ row: { item } }: { row: RowOf<'turn'> }) {
+  const { endedAt, outcome } = item.content;
+  const now = useNow(!endedAt);
+  const took = duration((endedAt ?? now) - item.createdAt);
+  if (!endedAt)
+    return (
+      <div className="turn-line" role="status">
+        <Spin />
+        Working for {took}
+      </div>
+    );
+  const word =
+    outcome === 'failed'
+      ? 'Failed after'
+      : outcome === 'interrupted'
+        ? 'Stopped after'
+        : 'Worked for';
   return (
-    <Message role="user">
-      {(sender || steered) && (
-        <span className="text-xs text-muted-foreground">
-          {[sender, steered && 'steered'].filter(Boolean).join(' · ')}
+    <div className="turn-line">
+      {word} {took}
+    </div>
+  );
+}
+
+function ToolLine({
+  row: { item, approval },
+  folder,
+}: { row: RowOf<'tool'> } & Place) {
+  const [open, setOpen] = useState(false);
+  const { content, state } = item;
+  const tool = describeTool(content, state, folder);
+  const answer = approval?.content.answer;
+  const declined = answer?.kind === 'approval' && !answer.approved;
+  const asking = approval?.state === 'open';
+  const stopped = state === 'cancelled';
+  const failed = Boolean(content.isError) && !declined;
+  const details = open && [
+    ...toolDetails(
+      toolName(content.name),
+      content.input,
+      folder,
+      state === 'done' && !failed && !declined
+    ),
+    ...(content.output && !declined
+      ? [{ title: 'Output', text: content.output }]
+      : []),
+  ];
+  const Icon = declined
+    ? Ban
+    : stopped
+      ? CircleStop
+      : asking
+        ? CircleHelp
+        : failed
+          ? CircleX
+          : tool.icon;
+  return (
+    <div>
+      <button
+        type="button"
+        className="line"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {state === 'open' && !asking ? (
+          <Spin />
+        ) : (
+          <Icon
+            {...small}
+            className={cn(
+              asking && 'text-warning-text',
+              failed && !stopped && 'text-destructive-text'
+            )}
+          />
+        )}
+        <span className="shrink-0">
+          {declined
+            ? 'Declined'
+            : stopped
+              ? 'Stopped'
+              : asking
+                ? tool.before
+                : tool.verb}
         </span>
+        <code className="truncate">{tool.arg}</code>
+        {asking && (
+          <span className="shrink-0 text-xs text-warning-text">
+            Waiting for you
+          </span>
+        )}
+        {failed && !stopped && (
+          <span className="shrink-0 text-xs text-destructive-text">Failed</span>
+        )}
+        {answer && !declined && !failed && (
+          <span className="shrink-0 text-xs">Approved</span>
+        )}
+        {tool.note && <span className="shrink-0 text-xs">{tool.note}</span>}
+        <Fold open={open} />
+      </button>
+      {details && (
+        <div className="details">
+          {details.map(({ title, text }) => (
+            <div key={title}>
+              <h4>{title}</h4>
+              <pre>{text}</pre>
+            </div>
+          ))}
+          {!details.length && (
+            <div className="text-xs text-muted-foreground">
+              Nothing more to show
+            </div>
+          )}
+        </div>
       )}
+    </div>
+  );
+}
+
+function Thinking({ row: { item, endedAt } }: { row: RowOf<'thinking'> }) {
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? endedAt === null;
+  return (
+    <div>
+      <button
+        type="button"
+        className="line"
+        aria-expanded={open}
+        onClick={() => setChosen(!open)}
+      >
+        <Brain {...small} />
+        <span>
+          {endedAt === null
+            ? 'Thinking'
+            : `Thought for ${duration(Math.max(1000, endedAt - item.createdAt))}`}
+        </span>
+        <Fold open={open} />
+      </button>
+      {open && (
+        <div className="mb-1 ml-[22px] mt-0.5 flex flex-col gap-2 whitespace-pre-wrap text-[13px] leading-5 text-muted-foreground">
+          {item.content.text
+            .trim()
+            .split(/\n{2,}/)
+            .map((paragraph, i) => (
+              <p key={i}>{paragraph}</p>
+            ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One outlined line about another agent or thread. */
+function Event({
+  icon,
+  title,
+  about,
+  note,
+  onOpen,
+}: {
+  icon: ReactNode;
+  title: string;
+  about: string;
+  note?: string;
+  onOpen?: () => void;
+}) {
+  const inside = (
+    <>
+      {icon}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">{title}</span>
+        {about && (
+          <span className="truncate text-xs text-muted-foreground">
+            {about}
+          </span>
+        )}
+      </span>
+      {note && (
+        <span className="shrink-0 text-xs text-muted-foreground">{note}</span>
+      )}
+      {onOpen && <ChevronRight {...small} className="text-muted-foreground" />}
+    </>
+  );
+  return onOpen ? (
+    <button type="button" className="event" onClick={onOpen}>
+      {inside}
+    </button>
+  ) : (
+    <div className="event">{inside}</div>
+  );
+}
+const quiet = {
+  size: 16,
+  strokeWidth: 1.75,
+  className: 'text-muted-foreground',
+} as const;
+
+const lastStep = (last: Item | undefined, folder: string) => {
+  if (!last) return '';
+  if (isKind(last, 'tool')) {
+    const { verb, arg } = describeTool(last.content, last.state, folder);
+    return `${verb} ${arg}`;
+  }
+  return 'text' in last.content ? firstLine(last.content.text) : '';
+};
+
+function Helper({
+  row: { item, last },
+  folder,
+  onHelper,
+}: { row: RowOf<'helper'> } & Place) {
+  const { input, output, isError, callId, name } = item.content;
+  const runs = item.state === 'open';
+  return (
+    <Event
+      icon={
+        runs ? (
+          <Spin size={16} />
+        ) : isError ? (
+          <CircleX {...quiet} className="text-destructive-text" />
+        ) : (
+          <Bot {...quiet} />
+        )
+      }
+      title={String(input.description ?? input.subagent_type ?? name)}
+      about={runs || !output ? lastStep(last, folder) : firstLine(output)}
+      note={
+        runs
+          ? 'Helper'
+          : `Helper · ${isError ? 'failed' : item.state === 'cancelled' ? 'stopped' : 'finished'}`
+      }
+      onOpen={() => onHelper(callId)}
+    />
+  );
+}
+
+/** A thread this one started, or a message it sent to one. */
+function OtherThread({
+  row: { item },
+  client,
+}: { row: RowOf<'thread'> } & Place) {
+  const { all, open } = useWorld();
+  const { input, output = '', name } = item.content;
+  const started = toolName(name) === 'thread_start';
+  const ref = started
+    ? /^Started (\S+?)[.,]?(\s|$)/.exec(output)?.[1]
+    : String(input.thread ?? '');
+  const entry = ref ? findEntry(all, ref, client) : undefined;
+  const message = firstLine(String(input.message ?? ''));
+  const title = String(
+    entry?.thread.title ?? input.title ?? input.name ?? input.thread ?? message
+  );
+  const onOpen = entry && (() => open(entry.key));
+  if (!started)
+    return (
+      <Event
+        icon={<Send {...quiet} />}
+        title={`Sent to ${title}`}
+        about={message}
+        note={clock(item.createdAt)}
+        onOpen={onOpen}
+      />
+    );
+  return (
+    <Event
+      icon={<GitBranch {...quiet} />}
+      title={title}
+      about={
+        entry
+          ? [
+              threadFolder(entry.thread),
+              agentName(entry.thread.agent),
+              entry.client !== client && entry.client.machine?.name,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : message
+      }
+      note="Started"
+      onOpen={onOpen}
+    />
+  );
+}
+
+const OUTCOMES = {
+  completed: { word: 'finished', Icon: CircleCheck, tone: '' },
+  interrupted: { word: 'was stopped', Icon: CircleStop, tone: '' },
+  failed: { word: 'failed', Icon: CircleX, tone: 'text-destructive-text' },
+};
+
+function UserMessage({
+  row: { item },
+  client,
+}: { row: RowOf<'user'> } & Place) {
+  const { all, open } = useWorld();
+  const { from, text, attachments, steered } = item.content;
+  const entry =
+    from.kind === 'person' ? undefined : findEntry(all, from.ref, client);
+  const onOpen = entry && (() => open(entry.key));
+
+  if (from.kind === 'report') {
+    const { word, Icon, tone } = OUTCOMES[from.outcome];
+    return (
+      <Event
+        icon={<Icon {...quiet} className={tone || quiet.className} />}
+        title={`${from.title} ${word}`}
+        about={firstLine(text)}
+        note={clock(item.createdAt)}
+        onOpen={onOpen}
+      />
+    );
+  }
+  if (from.kind === 'thread')
+    return (
+      <div className="card mt-3 rounded-xl px-3.5 py-2.5">
+        <button
+          type="button"
+          disabled={!onOpen}
+          onClick={onOpen}
+          className="meta mb-1 max-w-full hover:underline disabled:no-underline"
+        >
+          <CornerDownRight size={13} strokeWidth={1.75} />
+          From
+          <span className="truncate font-medium text-foreground">
+            {from.title}
+          </span>
+        </button>
+        <MarkdownRenderer className="md" content={text} />
+      </div>
+    );
+  return (
+    <div className="group relative mt-3 flex flex-col items-end gap-1">
       {attachments.length > 0 && (
         <div className="flex flex-wrap justify-end gap-2">
           {attachments.map(({ id, name }) => (
@@ -39,56 +390,37 @@ function UserMessage({ item, client }: { item: Item; client: Client }) {
               client={client}
               id={id}
               name={name}
-              className="max-h-60 max-w-xs rounded-lg border"
+              className="max-h-60 max-w-xs rounded-xl border"
             />
           ))}
         </div>
       )}
-      {text && (
-        <Message.Bubble className="whitespace-pre-wrap break-words py-1.5 text-sm">
-          {text}
-        </Message.Bubble>
-      )}
-      <Message.Actions className="opacity-0 transition-opacity group-hover:opacity-100">
-        <span
-          className="text-xs text-muted-foreground"
-          title={new Date(item.createdAt).toLocaleString()}
-        >
-          {new Date(item.createdAt).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          })}
+      {steered && (
+        <span className="meta">
+          <CornerDownRight size={12} strokeWidth={1.75} />
+          Steered
         </span>
-        <CopyButton content={text} />
-      </Message.Actions>
-    </Message>
+      )}
+      {text && <div className="bubble">{withMentions(text)}</div>}
+      <div className="meta absolute right-0 top-full h-[22px] opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+        <span
+          title={new Date(item.createdAt).toLocaleString(window.desktop.locale)}
+        >
+          {clock(item.createdAt)}
+        </span>
+        <CopyButton text={text} label="Copy message" />
+      </div>
+    </div>
   );
 }
 
-/** A request after it was answered, or after the turn ended without an answer. */
-function OldRequest({ item: { content, state } }: { item: Item }) {
-  if (content.kind === 'approval') {
-    const approved =
-      content.answer?.kind === 'approval' && content.answer.approved;
-    const word =
-      state === 'cancelled'
-        ? 'Not answered'
-        : approved
-          ? 'Approved'
-          : 'Declined';
-    return (
-      <p className="text-xs text-muted-foreground">
-        {word}: {content.title}
-      </p>
-    );
-  }
-  if (content.kind !== 'question') return null;
-  const answers =
-    content.answer?.kind === 'question' ? content.answer.answers : {};
+function Answered({ row: { item } }: { row: RowOf<'question'> }) {
+  const { questions, answer } = item.content;
+  const answers = answer?.kind === 'question' ? answer.answers : {};
   return (
-    <dl className="space-y-1 rounded-lg border px-3 py-2 text-sm">
-      {content.questions.map(({ question }) => (
-        <div key={question}>
+    <dl className="flex flex-col gap-2 rounded-xl border px-3.5 py-2.5 text-[13px] leading-[18px]">
+      {questions.map(({ question }) => (
+        <div key={question} className="flex flex-col gap-0.5">
           <dt className="text-muted-foreground">{question}</dt>
           <dd>{answers[question] ?? 'Not answered'}</dd>
         </div>
@@ -97,153 +429,160 @@ function OldRequest({ item: { content, state } }: { item: Item }) {
   );
 }
 
-const BlockView = memo(function BlockView({
-  block,
-  client,
-  streaming,
-  onOpenHelper,
-}: {
-  block: Block;
-  client: Client;
-  streaming: boolean;
-  onOpenHelper: (callId: string) => void;
-}) {
-  if (block.kind === 'agent')
-    return (
-      <MessageItem
-        message={block.message}
-        isLastMessage={streaming}
-        isSubmitting={streaming}
-        avatar={AGENT}
-        enableRegenerate={false}
-        onOpenSubAgentDialog={onOpenHelper}
-      />
-    );
-  const { content } = block.item;
-  switch (content.kind) {
-    case 'user':
-      return <UserMessage item={block.item} client={client} />;
-    case 'notice':
-      return (
-        <p className="text-center text-xs text-muted-foreground">
-          {content.text}
-        </p>
-      );
-    case 'error':
-      return (
-        <p
-          role="alert"
-          className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-        >
-          {content.text}
-        </p>
-      );
-    default:
-      return <OldRequest item={block.item} />;
-  }
-});
-
-const useBlocks = (items: Items, within?: string) => {
-  const version = useSignal(items.changed);
-  const cache = useRef<BlockCache>(new Map());
-  return useMemo(
-    () => toBlocks(items.items.values(), cache.current, within),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the map changes in place
-    [items, version, within]
-  );
-};
-
-/** What a helper agent did inside its tool call. */
-function HelperDialog({
-  items,
-  client,
-  callId,
-  onOpen,
-  onClose,
-}: {
-  items: Items;
-  client: Client;
-  callId: string;
-  onOpen: (callId: string) => void;
-  onClose: () => void;
-}) {
-  const blocks = useBlocks(items, callId);
-  const call = [...items.items.values()].find(
-    ({ content }) => content.kind === 'tool' && content.callId === callId
-  )?.content;
-  const input = call?.kind === 'tool' ? call.input : {};
+function OldApproval({ row: { item } }: { row: RowOf<'approval'> }) {
+  const { title, answer } = item.content;
+  const approved = answer?.kind === 'approval' && answer.approved;
+  const Icon = approved ? CircleCheck : Ban;
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Content size="viewport">
-        <Dialog.Header>
-          <Dialog.Title>{String(input.description ?? 'Helper')}</Dialog.Title>
-          <Dialog.Description>
-            A helper agent inside this thread
-          </Dialog.Description>
-        </Dialog.Header>
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto py-4">
-          {typeof input.prompt === 'string' && (
-            <p className="whitespace-pre-wrap rounded-lg bg-muted px-3 py-2 text-sm">
-              {input.prompt}
-            </p>
-          )}
-          {blocks.map((block) => (
-            <BlockView
-              key={block.id}
-              block={block}
-              client={client}
-              streaming={false}
-              onOpenHelper={onOpen}
-            />
-          ))}
-        </div>
-      </Dialog.Content>
-    </Dialog>
+    <p className="line">
+      <Icon {...small} />
+      {approved ? 'Approved' : answer ? 'Declined' : 'Not answered'}
+      <span className="truncate">{title}</span>
+    </p>
   );
 }
 
+const Problem = ({ text }: { text: string }) => (
+  <div role="alert" className="problem">
+    <CircleAlert
+      size={16}
+      strokeWidth={1.75}
+      className="text-destructive-text"
+    />
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <p className="whitespace-pre-wrap break-words font-medium text-destructive-text">
+        <WithCode text={text.replace(/\.$/, '')} />
+      </p>
+      <p>
+        The work up to here is kept. Your next message continues the
+        conversation.
+      </p>
+    </div>
+  </div>
+);
+
+/** Lines that follow each other have no gap, outlined rows a small one. */
+const spacing = (row: Row, before: Row | undefined) => {
+  const line = (r?: Row) => r?.kind === 'tool' || r?.kind === 'approval';
+  const event = (r?: Row) =>
+    r?.kind === 'helper' ||
+    r?.kind === 'thread' ||
+    (r?.kind === 'user' && r.item.content.from.kind === 'report');
+  if (line(row) && line(before)) return '-mt-3';
+  if (event(row) && event(before)) return '-mt-1';
+  if (row.kind === 'end') return '-mt-1';
+  return '';
+};
+
+const RowView = memo(
+  function RowView(props: { row: Row; className: string } & Place) {
+    const { row, client, className } = props;
+    const view = () => {
+      switch (row.kind) {
+        case 'user':
+          return <UserMessage {...props} row={row} />;
+        case 'turn':
+          return <TurnLine row={row} />;
+        case 'text':
+          return (
+            <MarkdownRenderer
+              className="md"
+              content={row.item.content.text}
+              data-live={row.item.state === 'open' || undefined}
+            />
+          );
+        case 'thinking':
+          return <Thinking row={row} />;
+        case 'tool':
+          return <ToolLine {...props} row={row} />;
+        case 'helper':
+          return <Helper {...props} row={row} />;
+        case 'thread':
+          return <OtherThread {...props} row={row} />;
+        case 'approval':
+          return <OldApproval row={row} />;
+        case 'question':
+          return <Answered row={row} />;
+        case 'notice':
+          return <p className="notice">{row.text}</p>;
+        case 'model':
+          return (
+            <p className="notice">
+              Model changed to{' '}
+              {modelName(
+                client.machine?.agents.flatMap((a) => a.models) ?? [],
+                row.model
+              )}
+            </p>
+          );
+        case 'error':
+          return <Problem text={row.item.content.text} />;
+        case 'end':
+          return (
+            <div className="meta">
+              <CopyButton
+                text={row.text}
+                label="Copy reply"
+                className="-ml-1"
+              />
+              {clock(row.at)}
+            </div>
+          );
+      }
+    };
+    return <div className={cn('flex flex-col', className)}>{view()}</div>;
+  },
+  (a, b) =>
+    a.className === b.className &&
+    a.client === b.client &&
+    a.folder === b.folder &&
+    sameRow(a.row, b.row)
+);
+
+/** Items are replaced when they change, so the same ones look the same. */
+const sameRow = (a: Row, b: Row) =>
+  Object.entries(a).every(([key, value]) => value === b[key as keyof Row]) &&
+  Object.keys(a).length === Object.keys(b).length;
+
 export function Timeline({
   items,
-  client,
-  working,
+  within,
   follow,
+  ...place
 }: {
   items: Items;
-  client: Client;
-  working: boolean;
+  /** Only what the helper behind this tool call did. */
+  within?: string;
   follow: number;
-}) {
-  const blocks = useBlocks(items);
-  const [atBottom, setAtBottom] = useState(true);
-  const [helper, setHelper] = useState<string | null>(null);
+} & Place) {
+  const version = useSignal(items.changed);
+  const rows = useMemo(
+    () => toRows(items.items.values(), within),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the map changes in place
+    [items, version, within]
+  );
+  const task = within
+    ? [...items.items.values()].find(
+        (i) => isKind(i, 'tool') && i.content.callId === within
+      )
+    : undefined;
   return (
-    <>
-      <MessageList
-        follow={follow}
-        showScrollButton={!atBottom}
-        onScrollPositionChange={setAtBottom}
-      >
-        {blocks.map((block, i) => (
-          <BlockView
-            key={block.id}
-            block={block}
-            client={client}
-            streaming={working && i === blocks.length - 1}
-            onOpenHelper={setHelper}
-          />
-        ))}
-        {working && <ThinkingIndicator status="Working" variant="dots" />}
-      </MessageList>
-      {helper && (
-        <HelperDialog
-          key={helper}
-          items={items}
-          client={client}
-          callId={helper}
-          onOpen={setHelper}
-          onClose={() => setHelper(null)}
+    <Log follow={follow}>
+      {isKind(task, 'tool') &&
+        typeof task.content.input.prompt === 'string' && (
+          <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13px] leading-5">
+            <p className="mb-0.5 text-xs text-muted-foreground">Its task</p>
+            {task.content.input.prompt}
+          </div>
+        )}
+      {rows.map((row, i) => (
+        <RowView
+          key={row.key}
+          row={row}
+          className={spacing(row, rows[i - 1])}
+          {...place}
         />
-      )}
-    </>
+      ))}
+    </Log>
   );
 }

@@ -23,6 +23,7 @@ const config: Config = {
         destructive: {
           DEFAULT: 'hsl(var(--destructive))',
           foreground: 'hsl(var(--destructive-foreground))',
+          text: 'hsl(var(--destructive-text))',
         },
         success: {
           DEFAULT: 'hsl(var(--success))',
@@ -31,10 +32,12 @@ const config: Config = {
         warning: {
           DEFAULT: 'hsl(var(--warning))',
           foreground: 'hsl(var(--warning-foreground))',
+          text: 'hsl(var(--warning-text))',
         },
         info: {
           DEFAULT: 'hsl(var(--info))',
           foreground: 'hsl(var(--info-foreground))',
+          text: 'hsl(var(--info-text))',
         },
         muted: {
           DEFAULT: 'hsl(var(--muted))',
@@ -51,6 +54,10 @@ const config: Config = {
         card: {
           DEFAULT: 'hsl(var(--card))',
           foreground: 'hsl(var(--card-foreground))',
+        },
+        sidebar: {
+          DEFAULT: 'hsl(var(--sidebar))',
+          border: 'hsl(var(--sidebar-border))',
         },
         code: {
           DEFAULT: 'hsl(var(--code-background))',
@@ -255,6 +262,10 @@ const config: Config = {
             fontWeight: 'var(--button-12-weight)',
           },
         ],
+      },
+      boxShadow: {
+        card: 'var(--shadow-card)',
+        pop: 'var(--shadow-pop)',
       },
       borderRadius: {
         lg: 'var(--radius)',

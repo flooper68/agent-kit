@@ -4,7 +4,7 @@ const SENDABLE = /^image\/(png|jpeg|gif|webp)$/;
 /** Images an agent accepts as they are stay so; others are redrawn, smaller. */
 export async function prepareImage(file: File): Promise<Blob> {
   if (!file.type.startsWith('image/'))
-    throw new Error(`${file.name || 'This file'} is not an image.`);
+    throw new Error('Only images can be attached.');
   const image = await createImageBitmap(file).catch(() => {
     throw new Error(`${file.name || 'This image'} cannot be opened.`);
   });

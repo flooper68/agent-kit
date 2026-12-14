@@ -7,6 +7,7 @@ export const INSTRUCTIONS = `Agent Kit runs you as a thread. You can start other
 - A thread you start knows nothing about your conversation. Put everything it needs into the message.
 - When a thread you started or wrote to stops working, you get a message with its last reply, every time. So after starting or messaging threads, end your turn if you have nothing else to do. Do not wait, sleep or read a thread in a loop.
 - Some threads are named agents. When a person mentions an agent by name, that is who they mean: write to it with thread_send.
+- A person points to a thread by writing @ and its title, followed by its reference, such as @Reviewer (my-mac/t_8f3k2a).
 - Do not thank a thread or confirm that you got its report. Every message makes it work again. Write only when you need something from it.
 - If threads change files at the same time, give each its own folder, for example a Git worktree.`;
 
