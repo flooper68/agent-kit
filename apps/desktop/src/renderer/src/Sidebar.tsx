@@ -22,7 +22,7 @@ import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useNow, useStored } from './hooks.ts';
 import { shortOf } from './Short.tsx';
-import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
+import { onName, ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { IconButton, Spin } from './ui.tsx';
 import {
   agentName,
@@ -207,6 +207,8 @@ function Row({
   const { client, thread } = entry;
   const line = Boolean(parent);
   const [menu, setMenu] = useState(false);
+  /** Where the mouse asked for the menu. */
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const resume = resumeOf(thread);
   const calm =
@@ -230,6 +232,9 @@ function Row({
         hot && 'font-medium'
       )}
       onClick={onOpen}
+      onDoubleClick={(e) => {
+        if (client.state === 'online' && onName(e)) setRenaming(true);
+      }}
     >
       {thread.title}
     </button>
@@ -287,6 +292,8 @@ function Row({
       className="row group"
       onContextMenu={(e) => {
         e.preventDefault();
+        // Asked for with a key, it has no place of its own.
+        setAt(e.button < 0 ? null : { x: e.clientX, y: e.clientY });
         setMenu(true);
       }}
     >
@@ -327,7 +334,11 @@ function Row({
           selected={selected}
           align="start"
           open={menu}
-          onOpenChange={setMenu}
+          at={at}
+          onOpenChange={(open) => {
+            if (open) setAt(null);
+            setMenu(open);
+          }}
           onRename={() => setRenaming(true)}
           className={cn(
             'relative z-[1] hidden h-[18px] w-[22px] rounded-[5px] group-has-[:focus-visible]:flex group-hover:flex',

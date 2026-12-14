@@ -356,7 +356,8 @@ test('settles no thread that works, and asks when something runs behind', async 
   await expect(asks).toContainText(
     'This ends what runs in the background:sleep 60000'
   );
-  await asks.getByRole('button', { name: 'Cancel' }).click();
+  await expect(asks.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(asks).toBeHidden();
   const now = () => h.call<Thread>('GET', `threads/${id}`);
   expect(await now()).toMatchObject({ archived: false, background: true });
