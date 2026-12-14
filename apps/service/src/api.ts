@@ -26,6 +26,7 @@ import {
   type StopThread,
   type ThreadChange,
   type Variable,
+  type AskUsage,
 } from '@agent-kit/protocol';
 import type { Auth } from './auth.ts';
 import type { Db } from './db.ts';
@@ -33,6 +34,7 @@ import { newId, UserError } from './common.ts';
 import { listFolders, makeFolder } from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
 import type { Providers } from './providers.ts';
+import type { Usage } from './usage/index.ts';
 import type { Threads } from './threads.ts';
 import type { OutsideCall, PeerCall, Tools } from './tools.ts';
 
@@ -48,6 +50,7 @@ export interface ApiDeps {
   refreshMachine: () => Promise<Machine>;
   changeSettings: (change: Partial<Settings>) => Machine;
   providers: Providers;
+  usage: Usage;
   tools: Tools;
   peers: Peers;
   peerInfo: () => PeerInfo;
@@ -117,7 +120,11 @@ export function createApi(deps: ApiDeps) {
     // `agent-kit`, which agents can use too.
     if (resource === 'providers' && local)
       throw new UserError('Only the app can change these settings.', 403);
+    if (resource === 'usage' && local)
+      throw new UserError('Only the app can ask what was used.', 403);
     switch (key) {
+      case 'POST usage':
+        return deps.usage.report(await readJson<AskUsage>(req));
       case 'GET machine':
         return url.searchParams.has('refresh')
           ? deps.refreshMachine()

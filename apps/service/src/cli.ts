@@ -9,6 +9,7 @@ import { installRemote, updateAll } from './remote.ts';
 import { runService } from './run.ts';
 import { logFile, servicePort } from './system.ts';
 import { publishProblem } from './tailscale.ts';
+import { readHistory } from './usage/process.ts';
 
 const USAGE = `Agent Kit
 
@@ -131,6 +132,8 @@ const commands: [
   ) => Promise<void>,
 ][] = [
   ['run', 0, 0, runService],
+  // Started by the service, beside it.
+  ['read-history', 0, 0, readHistory],
   ['status', 0, 0, status],
   ['logs', 0, 0, logs],
   ['mcp', 0, 0, bridge],
