@@ -10,7 +10,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
-import type { PairingCode } from '@agent-kit/protocol';
+import type { AgentKind, PairingCode } from '@agent-kit/protocol';
 import type { Invented as Numbers } from '../../service/src/resources/index.ts';
 import {
   antigravityFile,
@@ -62,6 +62,17 @@ export class Harness {
     const path = join(this.folder, 'home', 'resources.json');
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(numbers));
+  }
+
+  /** Changes the scripted programs: the newest versions, or one that is gone. */
+  programs(newest: Partial<Record<AgentKind, string>>, gone?: AgentKind) {
+    const folder = join(this.folder, 'home', 'programs');
+    writeFileSync(join(folder, 'newest.json'), JSON.stringify(newest));
+    if (gone) rmSync(join(folder, gone));
+  }
+  /** A program that was installed with npm or the like. */
+  otherWay(kind: AgentKind) {
+    writeFileSync(join(this.folder, 'home', 'programs', `${kind}.other`), '');
   }
 
   /** The list of prices, as the service keeps it. */

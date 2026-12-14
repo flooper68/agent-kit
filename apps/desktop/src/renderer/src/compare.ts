@@ -142,6 +142,7 @@ export const shared = ({
   found: _found,
   waits: _waits,
   account: _account,
+  program: _program,
   variables,
   ...rest
 }: Provider): SharedSettings => ({

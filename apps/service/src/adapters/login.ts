@@ -17,8 +17,11 @@ program=$!
 exec 4<&-
 (trap '' TERM; read -r _ <&3; kill -TERM 0; sleep 3; kill -KILL 0) >/dev/null 2>&1 &
 guard=$!
+trap : TERM
 wait $program
 code=$?
+# The wait ends early when the group is ended. The program may need a moment.
+while kill -0 $program 2>/dev/null; do wait $program; code=$?; done
 kill -KILL $guard
 exit $code
 `;

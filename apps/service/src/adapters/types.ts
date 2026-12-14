@@ -33,8 +33,8 @@ export interface Setup
   args: string[];
   env: Record<string, string>;
   key: string | null;
-  /** Counts the accounts used so far. A program with the old one starts again. */
-  account?: number;
+  /** Counts changes of the account or the version. Both need a new start. */
+  start?: number;
 }
 
 /** Why a sign-in ended. Null: it worked. */

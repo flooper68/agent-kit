@@ -5,7 +5,12 @@ import type {
   Machine,
   Provider,
 } from '@agent-kit/protocol';
-import { CircleAlert, WifiOff, type LucideIcon } from 'lucide-react';
+import {
+  CircleAlert,
+  CircleArrowUp,
+  WifiOff,
+  type LucideIcon,
+} from 'lucide-react';
 import type { Client } from './client.ts';
 import { useAttempt } from './hooks.ts';
 import { providerWords } from './ProviderMark.tsx';
@@ -42,6 +47,29 @@ export const setsOf = ({ state, machine }: Client): SetUp[] =>
 export const canSignIn = ({ kind, provider, info }: SetUp) =>
   Boolean(provider.account && info?.installed) &&
   (kind !== 'antigravity' || provider.signIn === 'google');
+
+const numbers = (version: string) =>
+  version.split(/[.-]/).map((part) => parseInt(part, 10) || 0);
+const isNewer = (version: string, than: string) => {
+  const [a, b] = [numbers(version), numbers(than)];
+  const at = a.findIndex((n, i) => n !== (b[i] ?? 0));
+  return at >= 0 && a[at]! > (b[at] ?? 0);
+};
+/** The version that the program could have. Null when it is up to date. */
+export const updateOf = ({ provider, info }: SetUp) => {
+  const newest = provider.program?.newest;
+  return newest &&
+    info?.installed &&
+    info.version &&
+    isNewer(newest, info.version)
+    ? newest
+    : null;
+};
+/** The service can do it now. Otherwise a person types a command. */
+export const canUpdate = (set: SetUp) =>
+  Boolean(updateOf(set)) &&
+  !set.provider.program?.command &&
+  !set.provider.program?.job;
 
 const unset = ({ variables }: Provider) =>
   variables.filter((v) => v.sensitive && !v.set).map((v) => v.name);
@@ -98,8 +126,15 @@ export function needOf(
   const broken = words(({ info }) => info?.installed && Boolean(info.problem));
   if (broken.length) return amber(`has a problem with ${listOf(broken)}`);
   const missing = about.flatMap((s) => unset(s.provider));
-  return missing.length
-    ? amber(`needs a value for ${listOf([...new Set(missing)])}`)
+  if (missing.length)
+    return amber(`needs a value for ${listOf([...new Set(missing)])}`);
+  const updates = about.filter(updateOf).map((s) => agentName(s.kind));
+  return updates.length
+    ? {
+        icon: CircleArrowUp,
+        warn: false,
+        text: `has an update for ${listOf(updates)}`,
+      }
     : null;
 }
 
