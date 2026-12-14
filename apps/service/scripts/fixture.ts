@@ -16,7 +16,7 @@ const DROP = new Set(
    tool_use_result tool_result_meta subagent_stats request_id requestId
    overageDisabledReason overageStatus output_style
    total_cost_usd apiKeySource permission_suggestions account_uuid
-   args _meta`.split(/\s+/)
+   args _meta credential_expires_at`.split(/\s+/)
 );
 const IGNORED = /^(thinking_tokens|session_state_changed|hook_)/;
 

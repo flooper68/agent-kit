@@ -37,6 +37,7 @@ import {
   UserError,
 } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
+import type { Events, Reasons } from './events.ts';
 import { noFolder } from './folders.ts';
 import { restartText, toPrompt } from './prompts.ts';
 import type { Providers } from './providers.ts';
@@ -68,6 +69,8 @@ export interface Deps {
   refOf: (id: string) => string;
   adapters: AgentAdapter[];
   publish: (event: ServerEvent) => void;
+  /** Something that a person may want to know when all is over. */
+  event: Events['event'];
   /** The one event: a thread stopped, and the thread `to` has to know. */
   onStopped?: (thread: Thread, outcome: Outcome, to: string) => void;
   onWorking?: (count: number) => void;
@@ -546,12 +549,27 @@ export function createThreads(deps: Deps) {
       );
     } catch (error) {
       if (t.busy && t.turn === turn)
-        endTurn(t, 'failed', nameMachine(message(error), deps.machine));
+        endTurn(
+          t,
+          'failed',
+          nameMachine(message(error), deps.machine),
+          'did not start'
+        );
     }
   };
 
-  const endTurn = (t: Live, outcome: Outcome, why?: string) => {
+  const endTurn = (
+    t: Live,
+    outcome: Outcome,
+    why?: string,
+    code: Reasons['turn failed'] = 'agent said so'
+  ) => {
     if (!t.busy) return;
+    if (outcome === 'failed')
+      deps.event('turn failed', {
+        agent: t.thread.agent,
+        code: t.thread.limit ? 'limit' : code,
+      });
     const error = providers.hide(why);
     if (t.stopTimer) clearTimeout(t.stopTimer);
     t.stopTimer = null;
@@ -875,6 +893,9 @@ export function createThreads(deps: Deps) {
       case 'closed': {
         const { background } = t.thread;
         closeSession(t);
+        // Ended by us when a person stopped it and it did not listen.
+        if (!t.stoppedBy)
+          deps.event('program ended', { agent: t.thread.agent });
         if (!t.busy && background) {
           fail(t, 'The agent’s process ended while it ran something.');
           return tell(t, 'failed');
@@ -882,7 +903,8 @@ export function createThreads(deps: Deps) {
         return endTurn(
           t,
           t.stoppedBy ? 'interrupted' : 'failed',
-          event.error ?? 'The agent’s process ended.'
+          event.error ?? 'The agent’s process ended.',
+          'program ended'
         );
       }
     }
