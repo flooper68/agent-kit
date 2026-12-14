@@ -242,6 +242,9 @@ input:focus-visible,
   .option {
     @apply flex w-full items-start gap-2.5 rounded-[10px] border px-2.5 py-2 text-left;
   }
+  .option:disabled {
+    opacity: 0.55;
+  }
   .option:hover:not(:disabled),
   .option[aria-checked='true'] {
     background: hsl(var(--muted) / 0.6);
