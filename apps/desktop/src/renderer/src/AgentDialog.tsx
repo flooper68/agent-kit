@@ -135,8 +135,10 @@ export function NewAgent({
           {...picker}
           agents={agents}
           onAgent={chooseAgent}
-          side="bottom"
+          onOpen={() => client?.refresh()}
           align="start"
+          // Inside the dialog, with the name still in sight.
+          className="h-[280px] w-[432px]"
         />
         <PermissionPicker {...picker} side="bottom" />
       </Group>

@@ -9,19 +9,36 @@ import { UserError } from './common.ts';
 /** A path as people write it: `~` is the home folder. */
 export const fromHome = (path: string) => path.replace(/^~(?=\/|$)/, homedir());
 
-const why = (error: unknown, path: string) => {
+/** And back, for people to read. */
+export const toHome = (path: string) =>
+  path === homedir() || path.startsWith(`${homedir()}/`)
+    ? `~${path.slice(homedir().length)}`
+    : path;
+
+/** `machine` is named, because the person may sit at another one. */
+export const noFolder = (path: string, machine: string) =>
+  new UserError(`There is no folder ${toHome(path)} on ${machine}.`);
+
+const why = (error: unknown, folder: string, machine: string) => {
+  const path = toHome(folder);
   switch ((error as NodeJS.ErrnoException).code) {
     case 'ENOENT':
-      return new UserError(`There is no folder ${path} on this machine.`);
+      return noFolder(folder, machine);
     case 'ENOTDIR':
       return new UserError(`${path} is a file, not a folder.`);
     case 'EEXIST':
       return new UserError(`${path} is there already.`);
-    case 'EACCES':
     case 'EPERM':
+      // The answer of macOS for Documents, Desktop, Downloads and others.
+      if (process.platform === 'darwin')
+        return new UserError(
+          `macOS does not let Agent Kit use ${path} on ${machine}. To allow it, open System Settings there, Privacy & Security, Files and Folders.`
+        );
+    // falls through
+    case 'EACCES':
     case 'EROFS':
       return new UserError(
-        `Agent Kit is not allowed to use ${path} on this machine.`
+        `Agent Kit is not allowed to use ${path} on ${machine}.`
       );
     default:
       return error;
@@ -34,7 +51,10 @@ const isFolder = (path: string) =>
     () => false
   );
 
-export async function listFolders(wanted: string | null): Promise<Folders> {
+export async function listFolders(
+  wanted: string | null,
+  machine: string
+): Promise<Folders> {
   const asked = resolve(homedir(), fromHome(wanted || '~'));
   try {
     const entries = await readdir(asked, { withFileTypes: true });
@@ -57,17 +77,20 @@ export async function listFolders(wanted: string | null): Promise<Folders> {
         .sort((a, b) => a.localeCompare(b, 'en', { numeric: true })),
     };
   } catch (error) {
-    throw why(error, asked);
+    throw why(error, asked, machine);
   }
 }
 
 /** Makes one folder inside a folder that exists. */
-export async function makeFolder(wanted: unknown): Promise<Folders> {
+export async function makeFolder(
+  wanted: unknown,
+  machine: string
+): Promise<Folders> {
   if (typeof wanted !== 'string' || !wanted.trim())
     throw new UserError('The folder needs a name.');
   const path = resolve(homedir(), fromHome(wanted));
   await mkdir(path).catch((error: unknown) => {
-    throw why(error, path);
+    throw why(error, path, machine);
   });
-  return listFolders(path);
+  return listFolders(path, machine);
 }

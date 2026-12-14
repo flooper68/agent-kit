@@ -1,8 +1,10 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { fold, type AgentInfo, type AgentKind } from '@agent-kit/protocol';
 import { cn, Popover } from '@agent-kit/ui';
 import { Check, Search, Star } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
+import { isDefault, sameModel } from './choices.ts';
 import { useStored } from './hooks.ts';
 import type { PickerProps } from './Pickers.tsx';
 import { Pick, WithCode } from './ui.tsx';
@@ -14,10 +16,6 @@ import {
   mostUsed,
 } from './words.ts';
 
-const isDefault = (id: string | null) => !id || id === 'default';
-const same = (a: string | null, b: string | null) =>
-  a === b || (isDefault(a) && isDefault(b));
-
 /** Agents name their newest models first, and Claude has a dozen older ones. */
 const FIRST = 6;
 
@@ -28,12 +26,15 @@ interface Line {
 }
 const keyOf = ({ agent, id }: Line) => `${agent.kind}/${id ?? 'default'}`;
 
-const linesOf = (agent: AgentInfo): Line[] =>
-  agent.problem
+const linesOf = (
+  agent: AgentInfo,
+  { problem, models }: AgentInfo = agent
+): Line[] =>
+  problem
     ? []
     : [
         { agent, id: null, name: 'Default model' },
-        ...agent.models
+        ...models
           .filter((m) => !isDefault(m.id))
           .map(({ id, name }) => ({ agent, id, name })),
       ];
@@ -44,10 +45,14 @@ function moveFocus(e: KeyboardEvent<HTMLElement>) {
     e.key
   ];
   if (!step) return;
-  const at = document.activeElement as HTMLElement;
-  const typing = at instanceof HTMLInputElement;
+  const focused = document.activeElement as HTMLElement;
+  // A star counts as the line it is in.
+  const at =
+    focused.closest('[data-line]')?.querySelector<HTMLElement>('[data-stop]') ??
+    focused;
   const sideways = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
-  if (typing && sideways) return;
+  // In a word that is typed, these move the cursor.
+  if (sideways && at instanceof HTMLInputElement && at.value) return;
   e.preventDefault();
   const columns = [...e.currentTarget.querySelectorAll('[data-column]')].map(
     (column) => [...column.querySelectorAll<HTMLElement>('[data-stop]')]
@@ -56,16 +61,22 @@ function moveFocus(e: KeyboardEvent<HTMLElement>) {
   const column = columns[here] ?? [];
   if (sideways) {
     const next = columns[here + step];
-    (next?.find((el) => el.ariaChecked === 'true') ?? next?.[0])?.focus();
+    const chosen = next?.find(
+      (el) => el.ariaChecked === 'true' || el.ariaPressed === 'true'
+    );
+    (chosen ?? next?.[0])?.focus();
   } else column[column.indexOf(at) + step]?.focus();
 }
 
 function Row({
   on,
+  next,
   children,
   onClick,
 }: {
   on: boolean;
+  /** Enter in the search takes this one. */
+  next?: boolean;
   children: ReactNode;
   onClick: () => void;
 }) {
@@ -75,6 +86,7 @@ function Row({
       role="radio"
       aria-checked={on}
       data-stop
+      data-next={next || undefined}
       className="menu-line"
       onClick={onClick}
     >
@@ -94,22 +106,29 @@ export function ModelPicker({
   value,
   onChange,
   onAgent,
+  onOpen,
   disabled,
   side = 'top',
   align = 'end',
+  className,
 }: PickerProps & {
   /** A thread keeps its agent, so there it is the only one. */
   agents: AgentInfo[];
   onAgent?: (kind: AgentKind, model: string | null) => void;
+  /** Time to ask the agents what they have now. */
+  onOpen: () => void;
   align?: 'start' | 'end';
+  className?: string;
 }) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<AgentKind | 'stars' | null>(null);
   const [more, setMore] = useState(false);
+  /** As they were when the panel opened, so that no line moves under the pointer. */
+  const [held, setHeld] = useState<AgentInfo[]>([]);
   const [stars, setStars] = useStored<string[]>('favourite-models', []);
 
   const models = agent?.models ?? [];
-  const chosen = models.find((m) => same(m.id, value.model));
+  const chosen = models.find((m) => sameModel(m.id, value.model));
   const efforts = (chosen ?? models[0])?.efforts ?? [];
   const name =
     isDefault(value.model) && agent
@@ -117,7 +136,12 @@ export function ModelPicker({
       : modelName(models, value.model);
 
   const words = fold(query.trim());
-  const all = agents.flatMap(linesOf);
+  const nowOf = (agent: AgentInfo) =>
+    linesOf(
+      agent,
+      held.find((a) => a.kind === agent.kind && !a.problem)
+    );
+  const all = agents.flatMap(nowOf);
   const shownTab = tab ?? agent?.kind;
   const shownAgent = agents.find((a) => a.kind === shownTab);
   const lines = words
@@ -127,13 +151,14 @@ export function ModelPicker({
     : shownTab === 'stars'
       ? all.filter((l) => stars.includes(keyOf(l)))
       : shownAgent
-        ? linesOf(shownAgent)
+        ? nowOf(shownAgent)
         : [];
   const shorter = !words && !more && shownAgent && lines.length > FIRST + 1;
   const shown = shorter
     ? lines.filter(
         (l, i) =>
-          i < FIRST || (l.agent.kind === agent?.kind && same(l.id, value.model))
+          i < FIRST ||
+          (l.agent.kind === agent?.kind && sameModel(l.id, value.model))
       )
     : lines;
   const nothing = words
@@ -142,12 +167,18 @@ export function ModelPicker({
       ? 'Press the star beside a model to keep it here.'
       : (shownAgent?.problem ?? '');
 
+  const usage = mostUsed(shownAgent?.windows);
   const choose = ({ agent: { kind, models }, id }: Line) => {
     setTab(shownTab === 'stars' ? 'stars' : kind);
     if (kind !== agent?.kind) return onAgent?.(kind, id);
-    const next = models.find((m) => same(m.id, id)) ?? models[0];
+    const next = models.find((m) => sameModel(m.id, id)) ?? models[0];
     const keeps = !value.effort || next?.efforts.includes(value.effort);
     onChange({ model: id, ...(!keeps && { effort: null }) });
+  };
+  /** The button goes away, so the first new line gets the focus. */
+  const showMore = (lines: HTMLElement) => {
+    flushSync(() => setMore(true));
+    lines.querySelectorAll<HTMLElement>('[role="radio"]')[FIRST]?.focus();
   };
   const star = (line: Line) => {
     const key = keyOf(line);
@@ -170,7 +201,9 @@ export function ModelPicker({
   return (
     <Popover.Root
       modal
-      onOpenChange={() => {
+      onOpenChange={(open) => {
+        if (open) onOpen();
+        setHeld(open ? agents : []);
         setTab(null);
         setMore(false);
         setQuery('');
@@ -194,7 +227,7 @@ export function ModelPicker({
           sideOffset={6}
           collisionPadding={8}
           aria-label="Model and effort"
-          className="model-picker"
+          className={cn('model-picker', className)}
           onKeyDown={moveFocus}
         >
           {agents.length > 1 && (
@@ -245,19 +278,23 @@ export function ModelPicker({
               aria-label="Models"
               className="min-h-0 flex-1 overflow-y-auto p-1.5"
             >
-              {shown.map((line) => {
+              {shown.map((line, i) => {
                 const key = keyOf(line);
                 const on =
-                  line.agent.kind === agent?.kind && same(line.id, value.model);
+                  line.agent.kind === agent?.kind &&
+                  sameModel(line.id, value.model);
                 return (
-                  <div key={key} className="group relative">
-                    <Row on={on} onClick={() => choose(line)}>
+                  <div key={key} data-line className="group relative">
+                    <Row
+                      on={on}
+                      next={Boolean(words) && i === 0}
+                      onClick={() => choose(line)}
+                    >
                       <AgentIcon kind={line.agent.kind} />
                       <span className="min-w-0 truncate">{line.name}</span>
                     </Row>
                     <button
                       type="button"
-                      tabIndex={-1}
                       aria-pressed={stars.includes(key)}
                       aria-label={`Favourite: ${line.name}`}
                       title={
@@ -284,8 +321,8 @@ export function ModelPicker({
                 <button
                   type="button"
                   data-stop
-                  className="menu-line text-muted-foreground"
-                  onClick={() => setMore(true)}
+                  className="menu-line menu-more"
+                  onClick={(e) => showMore(e.currentTarget.parentElement!)}
                 >
                   Show more
                 </button>
@@ -296,11 +333,18 @@ export function ModelPicker({
                 </p>
               )}
             </div>
-            {shownAgent && !words && !shownAgent.problem && (
-              <p className="truncate border-t px-3.5 py-2 text-xs text-muted-foreground">
-                {[agentState(shownAgent), mostUsed(shownAgent.windows)]
-                  .filter(Boolean)
-                  .join(' · ')}
+            {shownAgent && !words && lines.length > 0 && (
+              <p
+                className={cn(
+                  'shrink-0 truncate border-t px-3.5 py-2 text-xs',
+                  usage?.high ? 'text-warning-text' : 'text-muted-foreground'
+                )}
+              >
+                {usage?.high
+                  ? usage.text
+                  : [agentState(shownAgent), usage?.text]
+                      .filter(Boolean)
+                      .join(' · ')}
               </p>
             )}
           </div>

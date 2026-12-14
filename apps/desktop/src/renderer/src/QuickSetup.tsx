@@ -1,6 +1,7 @@
 import { Folder, FolderX } from 'lucide-react';
-import type { Client } from './client.ts';
 import { AgentIcon } from './AgentIcon.tsx';
+import { fitting } from './choices.ts';
+import type { Client } from './client.ts';
 import { MachineIcon, type Place } from './places.tsx';
 import { Spin } from './ui.tsx';
 import {
@@ -21,32 +22,32 @@ export interface Setup {
 
 /**
  * The latest places where a person started a thread, each with the model, the
- * effort and the permission it had last. Only those that work now.
+ * effort and the permission it had last, if they are still there. Only those
+ * that work now.
  */
 export function latestSetups(all: Entry[], most = 4): Setup[] {
   const setups = new Map<string, Setup>();
   const own = all
-    .filter(({ client, thread }) => {
-      const agent = client.machine?.agents.find((a) => a.kind === thread.agent);
-      return (
-        client.state === 'online' &&
-        !thread.parent &&
-        !thread.name &&
-        agent &&
-        !agent.problem
-      );
-    })
+    .filter(
+      ({ client, thread }) =>
+        client.state === 'online' && !thread.parent && !thread.name
+    )
     .sort((a, b) => b.thread.createdAt - a.thread.createdAt);
   for (const { client, thread } of own) {
     const folder = thread.ownFolder ? null : thread.folder;
     const machine = client.connection.id;
     const key = JSON.stringify([machine, folder, thread.agent]);
-    if (setups.has(key)) continue;
-    const { agent, model, effort, permission } = thread;
+    const agent = client.machine?.agents.find((a) => a.kind === thread.agent);
+    if (setups.has(key) || !agent || agent.problem) continue;
     setups.set(key, {
       key,
       client,
-      place: { machine, folder, agent, model, effort, permission },
+      place: {
+        machine,
+        folder,
+        agent: agent.kind,
+        ...fitting(agent, thread),
+      },
     });
     if (setups.size === most) break;
   }

@@ -24,6 +24,7 @@ import type {
 } from './adapters/types.ts';
 import { message, newId, titleFrom, UserError } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
+import { noFolder } from './folders.ts';
 import { toPrompt } from './prompts.ts';
 import { checkSchedule, nextTime } from './schedule.ts';
 
@@ -41,6 +42,8 @@ export const RESTARTED = 'The service restarted during this turn.';
 export interface Deps {
   db: Db;
   home: string;
+  /** The name of this machine, for a person who may sit at another one. */
+  machine: string;
   /** How other threads address this one: `machine/id`. */
   refOf: (id: string) => string;
   adapters: AgentAdapter[];
@@ -230,7 +233,7 @@ export function createThreads(deps: Deps) {
     if (t.session) return t.session;
     const adapter = adapters.get(t.thread.agent);
     if (!adapter)
-      throw new Error(`${t.thread.agent} is not available on this machine.`);
+      throw new Error(`${t.thread.agent} is not available on ${deps.machine}.`);
     const { model, effort, permission, folder, instructions, id } = t.thread;
     t.stale = false;
     // Events from a session that was replaced are ignored.
@@ -693,7 +696,9 @@ export function createThreads(deps: Deps) {
     parent: string | null = null
   ): Promise<Thread> => {
     if (!adapters.has(input.agent))
-      throw new UserError(`${input.agent} is not available on this machine.`);
+      throw new UserError(
+        `${input.agent} is not available on ${deps.machine}.`
+      );
     const id = newId('t');
     const name = checkName(input.name ?? null);
     const folder = input.folder
@@ -701,7 +706,7 @@ export function createThreads(deps: Deps) {
       : join(deps.home, 'folders', id);
     if (!input.folder) mkdirSync(folder, { recursive: true });
     else if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
-      throw new UserError(`There is no folder ${folder} on this machine.`);
+      throw noFolder(folder, deps.machine);
     const now = Date.now();
     const t = register(
       {

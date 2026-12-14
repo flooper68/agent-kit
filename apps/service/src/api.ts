@@ -116,9 +116,12 @@ export function createApi(deps: ApiDeps) {
       case 'PATCH machine':
         return deps.changeSettings(await readJson<Partial<Settings>>(req));
       case 'GET folders':
-        return listFolders(url.searchParams.get('path'));
+        return listFolders(url.searchParams.get('path'), deps.machine().name);
       case 'POST folders':
-        return makeFolder((await readJson<{ path?: unknown }>(req)).path);
+        return makeFolder(
+          (await readJson<{ path?: unknown }>(req)).path,
+          deps.machine().name
+        );
       case 'GET threads':
         return { threads: threads.list(), seq: db.seq() };
       case 'POST threads':

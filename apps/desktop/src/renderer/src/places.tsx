@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { AgentKind } from '@agent-kit/protocol';
 import { DropdownMenu } from '@agent-kit/ui';
 import {
@@ -9,10 +9,10 @@ import {
   Monitor,
   Plus,
 } from 'lucide-react';
+import { fitting, type Choices } from './choices.ts';
 import type { Client } from './client.ts';
 import { FolderDialog } from './FolderDialog.tsx';
 import { useStored } from './hooks.ts';
-import type { Choices } from './Pickers.tsx';
 import { MenuItem, Pick } from './ui.tsx';
 import { agentName, clock, folderName, shortPath } from './words.ts';
 
@@ -33,7 +33,7 @@ const FIRST: Place = {
   permission: 'ask',
 };
 
-/** The last choices are the next ones, as far as this machine has them. */
+/** The last choices are the next ones, as far as the machine has them. */
 export function usePlace(clients: Client[]) {
   const [stored, setPlace] = useStored<Place>('last-choices', FIRST);
   const last = { ...FIRST, ...stored };
@@ -44,27 +44,30 @@ export function usePlace(clients: Client[]) {
     agents.find((a) => a.kind === last.agent) ??
     agents.find((a) => !a.problem) ??
     agents[0];
-  const change = (part: Partial<Place>) => setPlace({ ...last, ...part });
+  const place = { ...last };
+  if (client) {
+    place.machine = client.connection.id;
+    // The folder was on a machine that has been removed.
+    if (last.machine && last.machine !== place.machine) place.folder = null;
+  }
+  if (agent) {
+    if (last.agent && last.agent !== agent.kind)
+      place.model = place.effort = null;
+    Object.assign(place, { agent: agent.kind }, fitting(agent, place));
+  }
+  const change = (part: Partial<Place>) => setPlace({ ...place, ...part });
   return {
     client,
     agents,
     agent,
-    place: last,
+    place,
     change,
     chooseAgent: (kind: AgentKind, model: string | null) => {
       const next = agents.find((a) => a.kind === kind);
-      change({
-        agent: kind,
-        model,
-        effort: null,
-        ...(next &&
-          !next.permissions.includes(last.permission) && {
-            permission: next.permissions[0] ?? 'ask',
-          }),
-      });
+      const choices = { ...place, model, effort: null };
+      change({ agent: kind, ...(next ? fitting(next, choices) : choices) });
     },
-    chooseMachine: (id: string) =>
-      change({ machine: id, folder: null, model: null, effort: null }),
+    chooseMachine: (id: string) => change({ machine: id, folder: null }),
   };
 }
 export type Chosen = ReturnType<typeof usePlace>;
@@ -78,6 +81,7 @@ export function FolderPicker({
   chosen: Chosen;
 }) {
   const [browsing, setBrowsing] = useState(false);
+  const browse = useRef(false);
   const folders = client?.machine?.folders ?? [];
   const { folder } = place;
   const choose = (path: string | null) => change({ folder: path });
@@ -91,7 +95,15 @@ export function FolderPicker({
             <b>{folder ? folderName(folder) : 'No folder'}</b>
           </Pick>
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content {...menu} className="w-[360px]">
+        <DropdownMenu.Content
+          {...menu}
+          className="w-[360px]"
+          // The menu lets go of the focus before the dialog takes it.
+          onCloseAutoFocus={() => {
+            if (browse.current) setBrowsing(true);
+            browse.current = false;
+          }}
+        >
           {folders.length > 0 && (
             <>
               <DropdownMenu.Label>Recent on {client?.name}</DropdownMenu.Label>
@@ -112,7 +124,7 @@ export function FolderPicker({
           <MenuItem
             icon={FolderOpen}
             disabled={!online}
-            onSelect={() => setBrowsing(true)}
+            onSelect={() => (browse.current = true)}
           >
             Choose another folder…
           </MenuItem>

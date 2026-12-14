@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -25,6 +25,14 @@ it('lists the folders in a folder, without its files', async () => {
   });
 });
 
+it('takes every name a folder can have', async () => {
+  for (const name of ['a b', '100%', 'c#', 'x?y&z=1', '%20', 'über', '~']) {
+    const path = join(home, name);
+    await call('POST', 'folders', { path });
+    expect(await list(path)).toMatchObject({ path, folders: [] });
+  }
+});
+
 it('begins in the home folder', async () => {
   expect((await list()).path).toBe(homedir());
   expect((await list('~')).path).toBe(homedir());
@@ -32,8 +40,21 @@ it('begins in the home folder', async () => {
 
 it('says why a folder cannot be shown', async () => {
   writeFileSync(join(home, 'file'), '');
-  await expect(list(join(home, 'none'))).rejects.toThrow('There is no folder');
+  await expect(list(join(home, 'none'))).rejects.toThrow(
+    `There is no folder ${join(home, 'none')} on test.`
+  );
+  await expect(list('~/no such folder')).rejects.toThrow(
+    'There is no folder ~/no such folder on test.'
+  );
   await expect(list(join(home, 'file'))).rejects.toThrow('is a file');
+  const closed = join(home, 'closed');
+  mkdirSync(closed);
+  chmodSync(closed, 0o000);
+  await expect(list(closed)).rejects.toThrow('not allowed');
+  await expect(
+    call('POST', 'folders', { path: join(closed, 'new') })
+  ).rejects.toThrow('not allowed');
+  chmodSync(closed, 0o700);
 });
 
 it('makes a folder', async () => {

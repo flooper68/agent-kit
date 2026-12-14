@@ -132,7 +132,10 @@ const missing: Omit<AgentInfo, 'problem'> = {
 async function probe(): Promise<AgentInfo> {
   const path = findProgram('claude');
   if (!path)
-    return { ...missing, problem: 'Claude Code is not installed here.' };
+    return {
+      ...missing,
+      problem: 'Claude Code is not installed on this machine.',
+    };
   const input = createInput();
   const session = query({
     prompt: input.stream(),

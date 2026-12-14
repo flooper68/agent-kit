@@ -350,7 +350,11 @@ export function ThreadView({
                       }
                     />
                   )}
-                  <ModelPicker {...picker} agents={agent ? [agent] : []} />
+                  <ModelPicker
+                    {...picker}
+                    agents={agent ? [agent] : []}
+                    onOpen={() => client.refresh()}
+                  />
                 </>
               }
             />
