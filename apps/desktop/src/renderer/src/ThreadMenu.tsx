@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { ThreadChange } from '@agent-kit/protocol';
+import type { Task, ThreadChange } from '@agent-kit/protocol';
 import { DropdownMenu, useToast } from '@agent-kit/ui';
 import {
   CircleCheck,
@@ -14,6 +14,7 @@ import {
   Pin,
   PinOff,
   Trash2,
+  Undo2,
 } from 'lucide-react';
 import { useAttempt } from './hooks.ts';
 import { Schedules } from './Schedules.tsx';
@@ -40,6 +41,8 @@ export function useStop(entry: Entry) {
     children,
     busy: children.filter((e) => e.thread.startedAt !== null).length,
     stop: () => attempt(client.call('POST', path)),
+    /** Not the turn, but what runs in the background. */
+    stopBehind: () => attempt(client.call('POST', path, { background: true })),
     stopAll: () => {
       // Each service reaches only its own threads.
       for (const child of children)
@@ -53,6 +56,26 @@ export function useStop(entry: Entry) {
       return attempt(client.call('POST', path, { children: true }));
     },
   };
+}
+
+const MANY = 3;
+
+/** What ends together with something else. */
+export function Ends({ tasks }: { tasks: Task[] | undefined }) {
+  // An older service does not say what it is.
+  if (!tasks?.length) return <p>This ends what runs in the background.</p>;
+  const more = tasks.length - MANY;
+  return (
+    <>
+      <p>This ends what runs in the background:</p>
+      {tasks.slice(0, MANY).map(({ id, title }) => (
+        <pre key={id} className="command">
+          {title}
+        </pre>
+      ))}
+      {more > 0 && <p className="text-muted-foreground">and {more} more</p>}
+    </>
+  );
 }
 
 /** What can be done with a thread. */
@@ -78,7 +101,9 @@ export function ThreadMenu({
   const { client, thread } = entry;
   const { all } = useWorld();
   const attempt = useAttempt();
-  const [dialog, setDialog] = useState<'schedule' | 'delete' | null>(null);
+  const [dialog, setDialog] = useState<'schedule' | 'settle' | 'delete' | null>(
+    null
+  );
   const rename = useRef(false);
   const path = `threads/${thread.id}`;
   const call = (method: string, to: string, body?: object) =>
@@ -152,9 +177,25 @@ export function ThreadMenu({
           >
             Schedule a message…
           </MenuItem>
-          {!thread.archived && (
-            <MenuItem icon={CircleCheck} onSelect={() => void settle()}>
-              Settle
+          {thread.archived ? (
+            <MenuItem icon={Undo2} onSelect={() => change({ archived: false })}>
+              Back to the list
+            </MenuItem>
+          ) : (
+            <MenuItem
+              icon={CircleCheck}
+              why={
+                !working
+                  ? undefined
+                  : thread.status === 'needs_you'
+                    ? 'Waits for your answer. Stop it first.'
+                    : 'Works now. Stop it first.'
+              }
+              onSelect={() =>
+                thread.background ? setDialog('settle') : void settle()
+              }
+            >
+              Settle{thread.background && '…'}
             </MenuItem>
           )}
           <DropdownMenu.Separator />
@@ -203,6 +244,29 @@ export function ThreadMenu({
       </DropdownMenu>
       {dialog === 'schedule' && (
         <Schedules entry={entry} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'settle' && (
+        <Dialog
+          title={`Settle “${thread.title}”?`}
+          onClose={() => setDialog(null)}
+          buttons={
+            <>
+              <Button kind="second" autoFocus onClick={() => setDialog(null)}>
+                Cancel
+              </Button>
+              <Button
+                onClick={() => {
+                  setDialog(null);
+                  void settle();
+                }}
+              >
+                Settle
+              </Button>
+            </>
+          }
+        >
+          <Ends tasks={thread.tasks} />
+        </Dialog>
       )}
       {dialog === 'delete' && (
         <Dialog

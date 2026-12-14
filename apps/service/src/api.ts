@@ -264,9 +264,10 @@ export function createApi(deps: ApiDeps) {
           ),
         };
       case 'POST threads/:id/stop': {
-        const { children, withParent } = readStop(
+        const { children, withParent, background } = readStop(
           await readJson<StopThread>(req)
         );
+        if (background) return { stopped: await threads.endTasks(id!) };
         const by = (withParent && threads.parentOf(id!)) || {
           kind: 'person' as const,
         };

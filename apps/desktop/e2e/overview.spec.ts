@@ -90,7 +90,6 @@ test('shows what still runs after the turn has ended', async () => {
   await expect(overview()).toContainText('1 thread runs in the background.');
   const line = card('studio-mac').getByRole('listitem');
   await expect(line).toContainText(/Test run.*background\d+s/);
-  await expect(line.getByRole('button', { name: /^Stop/ })).toHaveCount(0);
   await expect(overview()).toContainText('Nothing works now.');
   await page.keyboard.press('Escape');
   await expect(row).not.toContainText('Runs something');
@@ -98,6 +97,23 @@ test('shows what still runs after the turn has ended', async () => {
   const log = page.getByRole('log');
   await expect(log).toContainText('still runs something in the background');
   await expect(log).toContainText('Test run finished');
+});
+
+test('stops what runs in the background after one question', async () => {
+  await start(mac, 'Test run', 'background 600000\nwait 60000');
+  await open();
+  const stop = (what: string) =>
+    overview().getByRole('button', { name: `Stop ${what}` });
+  const question = overview().getByRole('group');
+  await stop('the turn of Test run').click();
+  await question.getByRole('button', { name: 'Stop' }).click();
+  await expect(overview()).toContainText('1 thread runs in the background.');
+  await stop('what Test run runs in the background').click();
+  await expect(question).toContainText(
+    'Stop what runs in the background? sleep 600000'
+  );
+  await question.getByRole('button', { name: 'Stop' }).click();
+  await expect(overview()).toContainText('Nothing works now.');
 });
 
 test('has a row for a thread that failed and that nobody will wake', async () => {

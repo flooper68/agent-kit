@@ -84,7 +84,11 @@ export const readChange = (input: ThreadChange): ThreadChange =>
   });
 
 export const readStop = (input: StopThread): StopThread =>
-  only(input, { children: YES_OR_NO, withParent: YES_OR_NO });
+  only(input, {
+    children: YES_OR_NO,
+    withParent: YES_OR_NO,
+    background: YES_OR_NO,
+  });
 
 export const readAnswer = (input: RequestAnswer): RequestAnswer => {
   if (input.kind === 'approval' && typeof input.approved === 'boolean')

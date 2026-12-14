@@ -1,4 +1,7 @@
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  SDKBackgroundTasksChangedMessage,
+  SDKMessage,
+} from '@anthropic-ai/claude-agent-sdk';
 import type { Command, UsageWindow } from '@agent-kit/protocol';
 import type { AgentEvent } from './types.ts';
 
@@ -75,6 +78,12 @@ const toolOutput = (content: unknown): string => {
     .join('\n');
 };
 
+const ENDS = {
+  completed: 'completed',
+  failed: 'failed',
+  stopped: 'interrupted',
+} as const;
+
 const LIMITS: Record<string, string> = {
   five_hour: '5-hour limit',
   seven_day: 'weekly limit',
@@ -98,6 +107,18 @@ export function createClaudeMapper() {
   const waiting = new Set<string>();
   /** The open streamed block per conversation: the main one and each helper. */
   const streams = new Map<string, { message: string; block: string | null }>();
+  /** The tool call that began a task. The list of tasks does not say it. */
+  const calls = new Map<string, string>();
+  let tasks: SDKBackgroundTasksChangedMessage['tasks'] = [];
+  const background = (): AgentEvent => ({
+    type: 'background',
+    tasks: tasks.map((task) => ({
+      id: task.task_id,
+      kind: task.task_type === 'local_agent' ? 'helper' : 'command',
+      title: task.description,
+      callId: calls.get(task.task_id),
+    })),
+  });
 
   const map = (raw: Raw): AgentEvent[] => {
     const out: AgentEvent[] = [];
@@ -155,6 +176,24 @@ export function createClaudeMapper() {
                 text: 'Claude’s servers did not answer. Trying again.',
               });
             retrying = true;
+            break;
+          case 'task_started':
+            if (raw.tool_use_id) calls.set(raw.task_id, raw.tool_use_id);
+            // It may be in the list already.
+            if (tasks.some((task) => task.task_id === raw.task_id))
+              out.push(background());
+            break;
+          case 'task_notification':
+            out.push({
+              type: 'task_ended',
+              id: raw.task_id,
+              outcome: ENDS[raw.status],
+            });
+            break;
+          // Always the whole list, so this alone says what runs.
+          case 'background_tasks_changed':
+            tasks = raw.tasks.filter((task) => !task.ambient);
+            out.push(background());
             break;
           case 'commands_changed':
             out.push({ type: 'commands', commands: toCommands(raw.commands) });
@@ -281,7 +320,8 @@ export function createClaudeMapper() {
             text: raw.result,
           });
         inTurn = false;
-        streams.clear();
+        // Helpers in the background go on writing.
+        streams.delete('');
         waiting.clear();
         if (aborted) out.push({ type: 'turn_ended', outcome: 'interrupted' });
         else if (failed)

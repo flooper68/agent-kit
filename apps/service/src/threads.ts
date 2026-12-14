@@ -15,6 +15,7 @@ import type {
   SendMessage,
   ServerEvent,
   StartThread,
+  Task,
   Thread,
   ThreadChange,
 } from '@agent-kit/protocol';
@@ -22,6 +23,7 @@ import type {
   AgentAdapter,
   AgentEvent,
   AgentSession,
+  BackgroundTask,
   SessionChange,
   SessionConfig,
   Setup,
@@ -119,6 +121,7 @@ interface Live {
   /** Its background work ended, and no turn has begun yet. */
   quietTimer: NodeJS.Timeout | null;
   texts: Map<string, Text>;
+  /** Open tool calls by id. One of a helper is open until the helper ends. */
   tools: Map<string, Item>;
   /** Open request items by id, with the agent's own request id. */
   requests: Map<string, { item: Item; requestId: string }>;
@@ -226,10 +229,7 @@ export function createThreads(deps: Deps) {
     setAlone(top, 0);
     if (!top.thread.paused) return;
     top.thread.paused = false;
-    if (!top.busy) {
-      top.thread.status = 'idle';
-      top.thread.statusReason = null;
-    }
+    if (!top.busy) showStatus(top);
     save(top);
     for (const each of treeOf(top))
       if (each.thread.status === 'idle') startNext(each);
@@ -248,6 +248,8 @@ export function createThreads(deps: Deps) {
     const at = db.position(thread.id);
     if (secret.background) thread.background = true;
     delete secret.background;
+    // Nothing outlives the agent's process.
+    delete thread.tasks;
     const t: Live = {
       thread,
       secret,
@@ -276,6 +278,12 @@ export function createThreads(deps: Deps) {
     const session = t.session;
     t.session = null;
     t.stale = false;
+    setTasks(t, []);
+    if (!t.busy) {
+      const asked = t.requests.size;
+      endOpen(t, 'interrupted', () => true);
+      if (asked) showStatus(t);
+    }
     t.thread.background = false;
     deps.revokeTools?.(t.thread.id);
     session?.close().catch(() => {});
@@ -302,7 +310,7 @@ export function createThreads(deps: Deps) {
       return;
     }
     const lower = less(permission, t.allowed);
-    const tasks = session.background().map((task) => `“${task.title}”`);
+    const tasks = tasksOf(t).map((task) => `“${task.title}”`);
     if (!tasks.length && !(lower && t.busy)) {
       if (lower) closeSession(t);
       return;
@@ -318,7 +326,7 @@ export function createThreads(deps: Deps) {
   };
 
   const openSession = async (t: Live): Promise<AgentSession> => {
-    if (t.session && t.stale && !t.session.background().length) closeSession(t);
+    if (t.session && t.stale && !t.thread.tasks) closeSession(t);
     if (t.session) return t.session;
     const adapter = adapters.get(t.thread.agent);
     if (!adapter)
@@ -430,14 +438,19 @@ export function createThreads(deps: Deps) {
 
   // --- turns
 
-  const updateStatus = (t: Live) => {
+  /** A helper in the background can also ask when no turn runs. */
+  const showStatus = (t: Live) => {
     const asking = [...t.requests.values()][0]?.item.content;
-    t.thread.status = asking ? 'needs_you' : 'working';
+    t.thread.status = asking ? 'needs_you' : t.busy ? 'working' : 'idle';
     t.thread.statusReason = !asking
       ? null
       : asking.kind === 'approval'
         ? asking.title
         : 'Has a question for you';
+    if (!asking && !t.busy && t.thread.paused) showPaused(t);
+  };
+  const updateStatus = (t: Live) => {
+    showStatus(t);
     save(t);
   };
 
@@ -451,8 +464,7 @@ export function createThreads(deps: Deps) {
     if (t.quietTimer) clearTimeout(t.quietTimer);
     t.quietTimer = null;
     t.thread.background = false;
-    t.thread.status = 'working';
-    t.thread.statusReason = null;
+    showStatus(t);
     t.thread.limit = null;
     t.thread.schedules = t.thread.schedules.filter((s) => !s.resume);
     t.thread.startedAt = Date.now();
@@ -543,17 +555,7 @@ export function createThreads(deps: Deps) {
     const error = providers.hide(why);
     if (t.stopTimer) clearTimeout(t.stopTimer);
     t.stopTimer = null;
-    for (const [id, entry] of [...t.texts]) {
-      // Nobody knows how it would have gone on.
-      if (outcome !== 'completed') entry.held = '';
-      endText(t, id);
-    }
-    for (const item of t.tools.values()) {
-      item.state = 'cancelled';
-      saveItem(item);
-    }
-    t.tools.clear();
-    for (const id of [...t.requests.keys()]) cancelRequest(t, id);
+    endOpen(t, outcome, (calls) => !calls.some((id) => helperOf(t, id)));
     const stoppedBy = t.stoppedBy ?? undefined;
     const reason = error || 'The agent stopped without saying why.';
     if (outcome === 'failed')
@@ -571,7 +573,7 @@ export function createThreads(deps: Deps) {
     t.turnItem = null;
     t.busy = false;
     t.thread.startedAt = null;
-    t.thread.background = Boolean(t.session?.background().length);
+    t.thread.background = Boolean(t.thread.tasks);
     t.lastActive = Date.now();
     reportWorking();
     if (outcome === 'completed') {
@@ -584,11 +586,13 @@ export function createThreads(deps: Deps) {
       if (startNext(t)) return;
     }
     // After a stop or a failure the queue waits for the next message.
-    t.thread.status = outcome === 'failed' ? 'failed' : 'idle';
-    t.thread.statusReason = outcome === 'failed' ? reason : null;
+    showStatus(t);
+    if (outcome === 'failed') {
+      t.thread.status = 'failed';
+      t.thread.statusReason = reason;
+    }
     if (outcome === 'failed' && t.thread.limit && deps.continueAfterLimit())
       addSchedule(t, resume(t.thread.limit.resetsAt));
-    if (t.thread.paused && outcome !== 'failed') showPaused(t);
     if (!t.thread.parent && stoppedBy?.kind !== 'person')
       t.thread.unread = true;
     save(t);
@@ -651,6 +655,96 @@ export function createThreads(deps: Deps) {
     t.requests.delete(itemId);
     open.item.state = 'cancelled';
     saveItem(open.item);
+  };
+
+  // --- what runs in the background
+
+  const tasksOf = (t: Live) => t.thread.tasks ?? [];
+  /** The helper in the background that this tool call began. */
+  const helperOf = (t: Live, callId: string) =>
+    tasksOf(t).find((task) => task.kind === 'helper' && task.callId === callId);
+
+  /** Ends what is open, where `over` says so for the tool calls it is part of. */
+  const endOpen = (
+    t: Live,
+    outcome: Outcome,
+    over: (calls: string[]) => boolean
+  ) => {
+    const isOver = (first: string | undefined) => {
+      const calls: string[] = [];
+      for (let id = first; id && !calls.includes(id); ) {
+        calls.push(id);
+        const content = t.tools.get(id)?.content;
+        id = content?.kind === 'tool' ? content.parentCall : undefined;
+      }
+      return over(calls);
+    };
+    const texts = [...t.texts].filter(([, { item }]) =>
+      isOver(textOf(item).parentCall)
+    );
+    const tools = [...t.tools].filter(([id]) => isOver(id));
+    const requests = [...t.requests].filter(
+      ([
+        ,
+        {
+          item: { content },
+        },
+      ]) => isOver(content.kind === 'approval' ? content.callId : undefined)
+    );
+    for (const [id, entry] of texts) {
+      // Nobody knows how it would have gone on.
+      if (outcome !== 'completed') entry.held = '';
+      endText(t, id);
+    }
+    for (const [id, item] of tools) {
+      item.state = 'cancelled';
+      saveItem(item);
+      t.tools.delete(id);
+    }
+    for (const [id] of requests) cancelRequest(t, id);
+  };
+
+  /** The helper is done, so its call is, and nothing that it did goes on. */
+  const endHelper = (t: Live, callId: string, outcome: Outcome) => {
+    const item = t.tools.get(callId);
+    if (item?.content.kind === 'tool') item.content.endedAt = Date.now();
+    if (item?.content.kind === 'tool' && outcome !== 'interrupted') {
+      item.content.isError = outcome === 'failed';
+      item.state = 'done';
+      t.tools.delete(callId);
+      saveItem(item);
+    }
+    const asked = t.requests.size;
+    endOpen(t, outcome, (calls) => calls.includes(callId));
+    if (t.requests.size < asked) updateStatus(t);
+  };
+
+  const setTasks = (t: Live, tasks: BackgroundTask[]) => {
+    const before = tasksOf(t);
+    const now = tasks.map((task): Task => {
+      const old = before.find((b) => b.id === task.id);
+      if (old) return { ...task, startedAt: old.startedAt };
+      const item = task.callId ? t.tools.get(task.callId) : undefined;
+      return { ...task, startedAt: item?.createdAt ?? Date.now() };
+    });
+    const gone = before.filter((b) => !now.some((task) => task.id === b.id));
+    if (now.length)
+      t.thread.tasks = now.sort((a, b) => a.startedAt - b.startedAt);
+    else delete t.thread.tasks;
+    // How it ended is said before, if anybody knows.
+    for (const { kind, callId } of gone)
+      if (kind === 'helper' && callId) endHelper(t, callId, 'interrupted');
+    for (const { kind, callId } of now) {
+      if (kind !== 'helper' || !callId || t.tools.has(callId)) continue;
+      // Its call ended when the helper began, but the helper works.
+      const item = db.toolCall(t.thread.id, callId);
+      if (item?.content.kind !== 'tool') continue;
+      delete item.content.isError;
+      delete item.content.endedAt;
+      item.state = 'open';
+      t.tools.set(callId, item);
+      saveItem(item);
+    }
   };
 
   const onEvent = (t: Live, raw: AgentEvent) => {
@@ -725,7 +819,7 @@ export function createThreads(deps: Deps) {
         }
         if (event.type === 'tool_updated') {
           if (event.input) item.content.input = event.input;
-        } else {
+        } else if (!helperOf(t, event.callId)) {
           item.content.isError = event.isError;
           item.state = 'done';
           t.tools.delete(event.callId);
@@ -741,7 +835,7 @@ export function createThreads(deps: Deps) {
         for (const [id, open] of t.requests)
           if (open.requestId === event.requestId) {
             cancelRequest(t, id);
-            if (t.busy) updateStatus(t);
+            updateStatus(t);
           }
         return;
       }
@@ -754,17 +848,27 @@ export function createThreads(deps: Deps) {
       case 'commands':
         t.secret.commands = event.commands;
         return save(t);
-      case 'background':
+      case 'task_ended': {
+        const task = tasksOf(t).find(({ id }) => id === event.id);
+        if (task?.kind === 'helper' && task.callId)
+          endHelper(t, task.callId, event.outcome);
+        return;
+      }
+      case 'background': {
+        const { background = false } = t.thread;
+        setTasks(t, event.tasks);
         // During a turn its end counts.
-        if (t.busy || t.thread.background === event.running) return;
-        t.thread.background = event.running;
+        const runs = !t.busy && event.tasks.length > 0;
+        if (t.busy || background === runs) return save(t);
+        t.thread.background = runs;
         // A turn that says how it went should follow. If not, this is the end.
-        if (!event.running)
+        if (!runs)
           t.quietTimer = setTimeout(() => {
             t.quietTimer = null;
             if (!t.busy && !t.thread.background) tell(t, 'completed');
           }, deps.quietMs ?? QUIET_MS);
         return save(t);
+      }
       case 'notice':
         addItem(t, { kind: 'notice', text: event.text }, 'done');
         return;
@@ -987,6 +1091,17 @@ export function createThreads(deps: Deps) {
     return true;
   };
 
+  /** Ends all that runs in the background, and nothing else. */
+  const endTasks = async (id: string): Promise<boolean> => {
+    const t = get(id);
+    const tasks = tasksOf(t);
+    // One after the other may already have ended by itself.
+    await Promise.allSettled(
+      tasks.map((task) => t.session?.endTask?.(task.id))
+    );
+    return tasks.length > 0;
+  };
+
   const answer = async (id: string, itemId: string, reply: RequestAnswer) => {
     const t = get(id);
     const open = t.requests.get(itemId);
@@ -1011,6 +1126,11 @@ export function createThreads(deps: Deps) {
     const changed = (Object.keys(chosen) as (keyof typeof chosen)[]).filter(
       (key) => chosen[key] !== thread[key]
     );
+    if (input.archived === true && !wasArchived && t.busy)
+      throw new UserError(
+        `“${thread.title}” ${thread.status === 'needs_you' ? 'waits for an answer' : 'works now'}. Stop it first.`,
+        409
+      );
     // Before anything is stored, because it can be refused.
     if (changed.length && t.session) {
       const { instructions: _, ...rest } = Object.fromEntries(
@@ -1028,12 +1148,9 @@ export function createThreads(deps: Deps) {
     if (thread.archived && !wasArchived) {
       thread.pinned = false;
       t.secret.settled = true;
-      if (t.busy) await stop(id, { kind: 'person' });
-      else {
-        const { background } = thread;
-        closeSession(t);
-        if (background) tell(t, 'interrupted');
-      }
+      const { background } = thread;
+      closeSession(t);
+      if (background) tell(t, 'interrupted');
     }
     save(t, false);
     return structuredClone(thread);
@@ -1151,7 +1268,7 @@ export function createThreads(deps: Deps) {
           t.session &&
           !t.busy &&
           Date.now() - t.lastActive > idleMs &&
-          !t.session.background().length
+          !t.thread.tasks
         )
           closeSession(t);
     },
@@ -1240,6 +1357,7 @@ export function createThreads(deps: Deps) {
     start,
     send,
     stop,
+    endTasks,
     parentOf,
     answer,
     change,
