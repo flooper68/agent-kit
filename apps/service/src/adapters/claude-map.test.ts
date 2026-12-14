@@ -58,6 +58,27 @@ describe('Claude messages', () => {
     );
   });
 
+  // The app follows the plan from these inputs and answers.
+  it('passes on each change of the plan with its number', () => {
+    const events = replay('plan');
+    expect(
+      of(events, 'tool_started').map(({ name, input }) => ({ name, ...input }))
+    ).toMatchObject([
+      { name: 'TaskCreate', subject: 'Alpha' },
+      { name: 'TaskCreate', subject: 'Beta' },
+      { name: 'TaskUpdate', taskId: '1', status: 'in_progress' },
+      { name: 'TaskUpdate', taskId: '2', subject: 'Gamma' },
+      { name: 'TaskUpdate', taskId: '99', status: 'completed' },
+    ]);
+    expect(of(events, 'tool_ended').map((e) => e.output)).toEqual([
+      'Task #1 created successfully: Alpha',
+      'Task #2 created successfully: Beta',
+      'Updated task #1 status',
+      'Updated task #2 subject',
+      'Task not found',
+    ]);
+  });
+
   it('gives streamed pieces and the finished text the same id', () => {
     const events = replay('tools');
     const [ended] = of(events, 'text_ended').filter((e) => e.kind === 'text');
