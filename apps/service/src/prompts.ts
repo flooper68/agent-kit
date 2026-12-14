@@ -8,7 +8,8 @@ export const INSTRUCTIONS = `Agent Kit runs you as a thread. You can start other
 - When a thread you started or wrote to stops working, you get a message with its last reply, every time. So after starting or messaging threads, end your turn if you have nothing else to do. Do not wait, sleep or read a thread in a loop.
 - A person points to a thread by writing @ and its title, followed by its reference, such as @Reviewer (my-mac/t_8f3k2a).
 - Do not thank a thread or confirm that you got its report. Every message makes it work again. Write only when you need something from it.
-- If threads change files at the same time, give each its own folder, for example a Git worktree.`;
+- If threads change files at the same time, give each its own folder, for example a Git worktree.
+- Settle the threads you started with thread_settle once their work is finished and nobody needs them.`;
 
 /** For programs that are no thread, such as Claude Code in a terminal. */
 export const INSTRUCTIONS_OUTSIDE = `Agent Kit runs coding agents as threads, on this computer and on others. You can start threads, write to them and read what they answer. The person sees all of them in the Agent Kit app.
@@ -16,7 +17,8 @@ export const INSTRUCTIONS_OUTSIDE = `Agent Kit runs coding agents as threads, on
 - A thread knows nothing about your conversation. Put everything it needs into the message.
 - You are no thread yourself, so nobody can write to you. To get a reply, use thread_read with "wait".
 - A thread that waits for a person goes on only after the person has answered in the app. Tell them.
-- If threads change files at the same time, give each its own folder, for example a Git worktree.`;
+- If threads change files at the same time, give each its own folder, for example a Git worktree.
+- Settle the threads you started with thread_settle once their work is finished and nobody needs them.`;
 
 const MAX_REPLY = 8_000;
 

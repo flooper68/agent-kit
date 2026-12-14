@@ -536,7 +536,7 @@ function Scheduled({ entry }: { entry: Entry }) {
   const schedules = [...thread.schedules].sort((a, b) => a.next - b.next);
   return (
     <>
-      {schedules.length > 0 && !thread.archived && (
+      {schedules.length > 0 && (
         <Section
           title="Scheduled"
           action={

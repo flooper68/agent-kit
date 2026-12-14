@@ -15,6 +15,8 @@ export interface ToastData {
   message: string;
   variant?: ToastVariant;
   duration?: number;
+  /** Something to do about it. The toast goes away afterwards. */
+  action?: { label: string; onClick: () => void };
 }
 
 interface ToastContextValue {
@@ -153,6 +155,18 @@ function ToastItem({ toast, onRemove }: ToastItemProps) {
         />
       )}
       <span className="text-sm text-foreground">{toast.message}</span>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={() => {
+            toast.action?.onClick();
+            handleClose();
+          }}
+          className="ml-2 flex-shrink-0 rounded-md text-sm font-medium text-foreground hover:underline"
+        >
+          {toast.action.label}
+        </button>
+      )}
       {toast.variant !== 'loading' && (
         <button
           onClick={handleClose}

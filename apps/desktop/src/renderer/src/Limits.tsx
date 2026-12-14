@@ -93,8 +93,8 @@ function Row({
 
 const waitingOn = (client: Client, kind: AgentKind) =>
   [...client.threads.values()].filter(
-    ({ agent, archived, limit, schedules }) =>
-      agent === kind && !archived && limit && schedules.some((s) => s.resume)
+    ({ agent, limit, schedules }) =>
+      agent === kind && limit && schedules.some((s) => s.resume)
   ).length;
 
 /** One sign-in on one machine. */

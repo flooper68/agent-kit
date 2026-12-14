@@ -452,7 +452,7 @@ test('attaches an image', async () => {
   await expect(page.getByAltText('dot.png')).toBeVisible();
 });
 
-test('renames, pins, archives and deletes', async () => {
+test('renames, pins, settles and deletes', async () => {
   await start('one');
   await start('two');
   await menu('one', 'Rename');
@@ -460,10 +460,15 @@ test('renames, pins, archives and deletes', async () => {
   await page.getByLabel('Title').press('Enter');
   await menu('uno', 'Pin');
   await expect(list().locator('.row').first()).toContainText('uno');
-  await menu('two', 'Archive');
+  await menu('two', 'Settle');
   await expect(row('two')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Archived' }).click();
+  await page.getByRole('button', { name: 'Settled' }).click();
   await expect(row('two')).toBeVisible();
+  await expect(page.getByText('brings it back')).toHaveCount(0);
+  await row('two').click();
+  await say('here again');
+  await expect(page.getByText('here again').last()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Settled' })).toHaveCount(0);
   await menu('uno', 'Delete');
   await page
     .getByRole('dialog')
@@ -584,6 +589,41 @@ test('follows new output until you scroll up', async () => {
   await expect.poll(distance).toBeGreaterThan(before);
   await page.getByRole('button', { name: 'Latest' }).click();
   await expect.poll(distance).toBeLessThan(5);
+});
+
+test('says when a settled thread comes back, and can undo it', async () => {
+  await start('Remind me');
+  const { id } = (await threads()).find((t) => t.title === 'Remind me')!;
+  await h.call('PATCH', `threads/${id}`, { pinned: true });
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(8, 30, 0, 0);
+  await h.call('POST', `threads/${id}/schedules`, {
+    text: 'How is it?',
+    when: { kind: 'once', at: tomorrow.getTime() },
+  });
+  await menu('Remind me', 'Settle');
+  await expect(row('Remind me')).toHaveCount(0);
+  await expect(
+    page.getByText(
+      /^Settled\. Its next scheduled message brings it back tomorrow at .*30/
+    )
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Settled' }).click();
+  await expect(
+    row('Remind me').getByRole('img', { name: 'Scheduled' })
+  ).toBeVisible();
+  if (process.env.SHOTS) {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.SHOTS}/settled.png` });
+  }
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('button', { name: 'Settled' })).toHaveCount(0);
+  expect((await threads()).find((t) => t.id === id)).toMatchObject({
+    archived: false,
+    pinned: true,
+  });
+  await h.call('DELETE', `threads/${id}`);
 });
 
 test('schedules a message and takes it back', async () => {

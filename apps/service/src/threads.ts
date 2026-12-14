@@ -726,10 +726,10 @@ export function createThreads(deps: Deps) {
       seq: 0,
     };
     t.thread.queued++;
-    if (t.busy || t.thread.archived) {
+    // Rule 6: any message brings a settled thread back.
+    t.thread.archived = false;
+    if (t.busy) {
       saveItem(item);
-      // Rule 6: an archived thread is never woken.
-      if (t.thread.archived) t.thread.unread = true;
       save(t);
       return 'queued';
     }
@@ -867,6 +867,7 @@ export function createThreads(deps: Deps) {
     Object.assign(thread, pick(input));
     if (thread.archived && !wasArchived) {
       thread.pinned = false;
+      t.secret.settled = true;
       if (t.busy) await stop(id, { kind: 'person' });
       else closeSession(t);
     }
@@ -880,6 +881,21 @@ export function createThreads(deps: Deps) {
         });
     }
     return structuredClone(thread);
+  };
+
+  /** For an agent, which must not end work by this. */
+  const settle = async (id: string) => {
+    const { thread, busy, session, secret } = get(id);
+    const why =
+      thread.status === 'needs_you'
+        ? 'waits for a person.'
+        : busy
+          ? 'is working. If nobody needs its work, stop it first with thread_stop.'
+          : session?.hasBackgroundWork() || secret.background
+            ? 'still runs something in the background.'
+            : null;
+    if (why) throw new UserError(`"${thread.title}" ${why}`, 409);
+    return change(id, { archived: true });
   };
 
   const remove = async (id: string) => {
@@ -935,6 +951,7 @@ export function createThreads(deps: Deps) {
   const sendDue = () => {
     const now = Date.now();
     for (const t of live.values()) {
+      if (t.thread.archived && !t.secret.settled) continue;
       const due = t.thread.schedules.filter((s) => s.next <= now);
       if (!due.length) continue;
       t.thread.schedules = t.thread.schedules
@@ -946,8 +963,8 @@ export function createThreads(deps: Deps) {
               : { ...s, next: nextTime(s.when, now) }
         )
         .sort((a, b) => a.next - b.next);
+      t.thread.archived = false;
       save(t, false);
-      if (t.thread.archived) continue;
       const waiting = db
         .itemsIn(t.thread.id, 'queued')
         .flatMap(({ content: c }) =>
@@ -1015,6 +1032,7 @@ export function createThreads(deps: Deps) {
     parentOf,
     answer,
     change,
+    settle,
     remove,
     awaits,
     workingIn,
@@ -1057,6 +1075,14 @@ export function createThreads(deps: Deps) {
     },
     /** A person lets a paused tree go on. */
     continue: (id: string) => personIsHere(get(id)),
+    /** Who wrote the first message. */
+    startedBy: (id: string): Sender | null => {
+      const [first] = db
+        .items(id, 0)
+        .filter((item) => item.content.kind === 'user')
+        .sort((a, b) => a.createdAt - b.createdAt);
+      return first?.content.kind === 'user' ? first.content.from : null;
+    },
     /** The last thing the agent said in its latest turn. */
     lastReply: (id: string) => {
       const item = db.lastItem(id, 'text', get(id).turn);
