@@ -1,7 +1,10 @@
+import { createReadStream } from 'node:fs';
 import { open, readdir, stat, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createZstdDecompress } from 'node:zlib';
 import type { AgentKind } from '@agent-kit/protocol';
 import { claude } from './claude.ts';
+import { codex } from './codex.ts';
 import { asObject, type Format } from './format.ts';
 import { hash, KEPT_MS, openStore, type Counted, type Store } from './store.ts';
 
@@ -9,11 +12,15 @@ import { hash, KEPT_MS, openStore, type Counted, type Store } from './store.ts';
 // reads there. The newest files come first, and each is read once: later only
 // what was added.
 
-export const FORMATS: Partial<Record<AgentKind, Format>> = { claude };
+export const FORMATS: Partial<Record<AgentKind, Format>> = {
+  claude,
+  codex,
+};
 
 const PIECE = 1_000_000;
+const UNPACKED = 256_000;
 /** No line with numbers is as long as this. It is left out to save memory. */
-const LONGEST = 32 * PIECE;
+const LONGEST = 4 * PIECE;
 const GUARD = 64;
 const NEWLINE = 0x0a;
 
@@ -75,7 +82,9 @@ async function list(folder: string, format: Format, after: number) {
 
 interface State {
   last: Counted | null;
+  memory: Record<string, unknown>;
 }
+const fresh = (): State => ({ last: null, memory: {} });
 
 /** Recognises a file by the bytes before a place. Only their hash is kept. */
 async function guardAt(handle: FileHandle, at: number) {
@@ -106,9 +115,11 @@ async function readFile(store: Store, file: Found, oldest: number) {
   }
   try {
     let at = 0;
-    let state: State = { last: null };
+    let state = fresh();
     let unread: number | null = null;
-    if (known && !anew && known.at <= file.size) {
+    // A packed file is read from its beginning: nothing is counted twice.
+    const packed = path.endsWith('.zst');
+    if (known && !anew && !packed && known.at <= file.size) {
       if ((await guardAt(handle, known.at)).equals(known.guard)) {
         at = known.at;
         state = JSON.parse(known.state) as State;
@@ -126,7 +137,7 @@ async function readFile(store: Store, file: Found, oldest: number) {
         } catch {
           // Counted as unreadable below.
         }
-        const answers = value && format.read(value);
+        const answers = value && format.read(value, state.memory);
         if (!answers) {
           unread ??= file.mtime;
           continue;
@@ -156,11 +167,7 @@ async function readFile(store: Store, file: Found, oldest: number) {
         });
       });
     };
-    while (position < file.size) {
-      const piece = Buffer.allocUnsafe(Math.min(PIECE, file.size - position));
-      const { bytesRead } = await handle.read(piece, 0, piece.length, position);
-      if (!bytesRead) break;
-      const data = piece.subarray(0, bytesRead);
+    const next = async (data: Buffer) => {
       let from = 0;
       for (;;) {
         const end = data.indexOf(NEWLINE, from);
@@ -171,17 +178,37 @@ async function readFile(store: Store, file: Found, oldest: number) {
         rest = [];
         restSize = 0;
         from = end + 1;
-        at = position + from;
+        if (!packed) at = position + from;
       }
       if (from < data.length) {
         restSize += data.length - from;
         if (restSize <= LONGEST) rest.push(data.subarray(from));
         else rest = [];
       }
-      position += bytesRead;
+      position += data.length;
       // The numbers and how far they reach are saved as one step.
       if (lines.length) await save(false);
-    }
+    };
+    if (packed) {
+      // Such a file can have several parts. Node stops after the first.
+      for (let from = 0; from < file.size; ) {
+        const unpack = createZstdDecompress({ chunkSize: UNPACKED });
+        const source = createReadStream(path, { start: from });
+        source.on('error', (error) => unpack.destroy(error));
+        for await (const data of source.pipe(unpack) as AsyncIterable<Buffer>)
+          await next(data);
+        source.destroy();
+        if (!unpack.bytesWritten) break;
+        from += unpack.bytesWritten;
+      }
+    } else
+      while (position < file.size) {
+        const size = Math.min(PIECE, file.size - position);
+        const piece = Buffer.allocUnsafe(size);
+        const { bytesRead } = await handle.read(piece, 0, size, position);
+        if (!bytesRead) break;
+        await next(piece.subarray(0, bytesRead));
+      }
     await save(true);
     return true;
   } catch {
