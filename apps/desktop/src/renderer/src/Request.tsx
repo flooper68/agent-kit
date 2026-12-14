@@ -1,4 +1,10 @@
-import { useState } from 'react';
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent,
+  type RefCallback,
+  type SyntheticEvent,
+} from 'react';
 import type {
   Item,
   ItemContent,
@@ -11,6 +17,50 @@ import { Button, Input, Option } from './ui.tsx';
 
 type Content<K> = Extract<ItemContent, { kind: K }>;
 type Answer = (answer: RequestAnswer) => void;
+
+/** So long a new card takes nothing: it may be meant for the one before. */
+export const EARLY_MS = 500;
+
+/** What had the focus is gone, and nobody chose another place. */
+export const nothingFocused = () => document.activeElement === document.body;
+
+/** What both cards have in common. */
+interface Card {
+  ref: RefCallback<HTMLElement>;
+  tabIndex: number;
+  onClickCapture: (e: SyntheticEvent) => void;
+  onKeyDownCapture: (e: KeyboardEvent) => void;
+  onKeyUpCapture: (e: KeyboardEvent) => void;
+}
+
+function useCard(focus: boolean) {
+  const [early, setEarly] = useState(true);
+  const [atFirst] = useState(focus);
+  useEffect(() => {
+    const timer = setTimeout(() => setEarly(false), EARLY_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const drop = (e: SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const [ref] = useState<RefCallback<HTMLElement>>(
+    () => (card: HTMLElement | null) =>
+      atFirst && nothingFocused() && card?.focus()
+  );
+  const card: Card = {
+    ref,
+    tabIndex: -1,
+    onClickCapture: (e) => early && drop(e),
+    onKeyDownCapture: (e) => {
+      // Enter that is held would press one button after the other.
+      const held = e.repeat && (e.key === 'Enter' || e.key === ' ');
+      if (held || (early && e.key !== 'Tab')) drop(e);
+    },
+    onKeyUpCapture: (e) => early && drop(e),
+  };
+  return { card, early };
+}
 
 const Title = ({ text, note }: { text: string; note?: string }) => (
   <div className="flex items-center gap-2">
@@ -29,12 +79,16 @@ function Approval({
   folder,
   note,
   busy,
+  early,
+  card,
   onAnswer,
 }: {
   content: Content<'approval'>;
   folder: string;
   note?: string;
   busy: boolean;
+  early: boolean;
+  card: Card;
   onAnswer: Answer;
 }) {
   const title = requestTitle(content, folder);
@@ -42,7 +96,7 @@ function Approval({
   const answer = (approved: boolean) =>
     onAnswer({ kind: 'approval', approved });
   return (
-    <section className="request" aria-label={title}>
+    <section {...card} className="request" aria-label={title}>
       <Title text={title} note={note} />
       {details.length === 1 ? (
         <pre className="command">{details[0]!.text}</pre>
@@ -62,10 +116,19 @@ function Approval({
         <p className="text-muted-foreground">{content.reason}</p>
       )}
       <div className="flex justify-end gap-2">
-        <Button kind="second" disabled={busy} onClick={() => answer(false)}>
+        <Button
+          kind="second"
+          disabled={busy}
+          aria-disabled={early}
+          onClick={() => answer(false)}
+        >
           Decline
         </Button>
-        <Button disabled={busy} onClick={() => answer(true)}>
+        <Button
+          disabled={busy}
+          aria-disabled={early}
+          onClick={() => answer(true)}
+        >
           Approve
         </Button>
       </div>
@@ -87,11 +150,15 @@ function Questions({
   content: { questions },
   note,
   busy,
+  early,
+  card,
   onAnswer,
 }: {
   content: Content<'question'>;
   note?: string;
   busy: boolean;
+  early: boolean;
+  card: Card;
   onAnswer: Answer;
 }) {
   const [at, setAt] = useState(0);
@@ -132,6 +199,7 @@ function Questions({
 
   return (
     <form
+      {...card}
       className="request"
       aria-label={question.question}
       onSubmit={(e) => {
@@ -158,6 +226,7 @@ function Questions({
                 on={on}
                 about={description}
                 disabled={busy}
+                aria-disabled={early}
                 className="shrink-0"
                 onClick={() => choose(label)}
               >
@@ -183,7 +252,7 @@ function Questions({
             Back
           </Button>
         )}
-        <Button type="submit" disabled={!ready}>
+        <Button type="submit" disabled={!ready} aria-disabled={early}>
           {last ? 'Answer' : 'Next'}
         </Button>
       </div>
@@ -196,16 +265,20 @@ export function Request({
   item: { content },
   folder,
   note,
+  focus,
   onAnswer,
 }: {
   item: Item;
   folder: string;
   /** `1 of 2` when several wait. */
   note?: string;
+  /** The one before had the focus. It goes to the card, never to a button. */
+  focus: boolean;
   onAnswer: (answer: RequestAnswer) => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
   const common = {
+    ...useCard(focus),
     folder,
     note,
     busy,

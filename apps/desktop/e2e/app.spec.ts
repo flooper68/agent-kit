@@ -86,6 +86,50 @@ test('asks for approval, with the tool and its input', async () => {
   await expect(log()).toContainText('ran make build');
 });
 
+test('answers a request only with a click or key that was meant for it', async () => {
+  await start('run make build\nrun make clean\nrun make again');
+  const card = page.getByRole('region', { name: 'Run a command?' });
+  const focused = () =>
+    page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+  await expect(card).toContainText('make build');
+  // Somebody who writes is not disturbed.
+  expect(await focused()).toBe('Message');
+  await card.getByRole('button', { name: 'Approve' }).click();
+
+  // The second half of a slow double click, right when the next one is there.
+  await page.evaluate(async () => {
+    const next = () =>
+      [...document.querySelectorAll('.request')].find((r) =>
+        r.textContent?.includes('make clean')
+      );
+    while (!next()) await new Promise(requestAnimationFrame);
+    for (const button of next()!.querySelectorAll('button')) button.click();
+  });
+  // The card has the focus, not a button. So Enter does nothing, also later.
+  expect(await focused()).toBe('Run a command?');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(700);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  await expect(card).toContainText('make clean');
+
+  // A key that is held answers once at most.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.down('Enter');
+  await expect(card).toContainText('make again');
+  for (let i = 0; i < 20; i++) {
+    await page.keyboard.down('Enter');
+    await page.waitForTimeout(50);
+  }
+  await page.keyboard.up('Enter');
+  await expect(card).toContainText('make again');
+  await card.getByRole('button', { name: 'Decline' }).click();
+  // Nothing more to answer: back to the message.
+  await expect(card).toBeHidden();
+  await expect.poll(focused).toBe('Message');
+});
+
 test('lists what needs you and opens it', async () => {
   await start('run make build');
   await start('ask What to drink?');
@@ -144,6 +188,7 @@ test('takes an answer in your own words', async () => {
   await start('ask What to drink?');
   await expect(page.getByRole('button', { name: 'Answer' })).toBeDisabled();
   await page.getByLabel('Your own answer').fill('Coffee');
+  await expect(page.getByRole('button', { name: 'Answer' })).toBeEnabled();
   await page.getByLabel('Your own answer').press('Enter');
   await expect(page.getByText('You chose Coffee.')).toBeVisible();
 });
@@ -415,14 +460,17 @@ test('asks the agents again, and the open list stays as it is', async () => {
 });
 
 test('offers an earlier setup without a model that is gone', async () => {
+  const own = (ownModels: string[]) =>
+    h.call('PATCH', 'providers/fake', { ownModels });
+  await own(['retired']);
   await h.call('POST', 'threads', {
     agent: 'fake',
     folder: h.folder,
     model: 'retired',
-    effort: 'high',
     permission: 'edits',
     message: { text: 'long ago' },
   });
+  await own([]);
   // An image that is still on its way stays with the message.
   await page.route(/\/api\/v1\/files$/, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
