@@ -78,6 +78,10 @@ export const isActive = ({ thread }: Entry) =>
   thread.status === 'needs_you' ||
   Boolean(thread.background);
 
+/** The message that lets a thread go on by itself after a limit. */
+export const resumeOf = ({ status, schedules }: Thread) =>
+  status === 'failed' ? schedules.find((s) => s.resume) : undefined;
+
 /** How many threads do what, for a sentence. */
 export const doing = (entries: Entry[], needs: number) => {
   const working = entries.filter((e) => e.thread.status === 'working').length;

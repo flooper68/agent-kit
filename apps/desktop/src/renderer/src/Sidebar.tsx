@@ -30,11 +30,13 @@ import {
   brief,
   count,
   dayAndTime,
+  soon,
   threadFolder,
 } from './words.ts';
 import {
   descendants,
   isActive,
+  resumeOf,
   toTree,
   useWorld,
   waitingForYou,
@@ -53,6 +55,15 @@ export function When({
   now: number;
 }) {
   const { status, startedAt, updatedAt } = thread;
+  const resume = resumeOf(thread);
+  if (resume)
+    return (
+      <span title={`Continues ${dayAndTime(resume.next)}`} className="when">
+        <Clock size={12} strokeWidth={2} />
+        <span className="sr-only">Continues</span>
+        {soon(resume.next, now)}
+      </span>
+    );
   const content = {
     working: (
       <>
@@ -111,7 +122,8 @@ export function When({
 
 /** The strongest state among folded children. */
 function Mark({ below }: { below: Entry[] }) {
-  const has = (status: string) => below.some((e) => e.thread.status === status);
+  const has = (status: string) =>
+    below.some((e) => e.thread.status === status && !resumeOf(e.thread));
   if (has('needs_you'))
     return (
       <CircleHelp
@@ -196,11 +208,10 @@ function Row({
   const line = Boolean(parent);
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const hot =
-    thread.unread ||
-    thread.status === 'needs_you' ||
-    thread.status === 'failed';
-  const calm = thread.status !== 'needs_you' && thread.status !== 'failed';
+  const resume = resumeOf(thread);
+  const calm =
+    thread.status !== 'needs_you' && (thread.status !== 'failed' || resume);
+  const hot = thread.unread || !calm;
   const elsewhere = parent && parent.client !== client ? client.name : null;
   const title = renaming ? (
     <TitleField
@@ -238,7 +249,8 @@ function Row({
       <AgentIcon kind={thread.agent} size={13} />
     </span>
   );
-  const clock = thread.schedules[0] && (
+  // The time that stands in place of the state says it already.
+  const clock = thread.schedules[0] && thread.schedules[0] !== resume && (
     <span
       role="img"
       aria-label="Scheduled"
@@ -534,12 +546,12 @@ export function Sidebar({
           type="button"
           aria-label="Search"
           aria-current={pane === 'search' ? 'page' : undefined}
-          className="nav"
+          className="nav font-medium"
           onClick={() => onPane('search')}
         >
           <Search size={16} strokeWidth={1.75} />
           Search
-          <kbd className="ml-auto font-sans text-xs text-muted-foreground">
+          <kbd className="ml-auto font-sans text-xs font-normal text-muted-foreground">
             ⌘K
           </kbd>
         </button>

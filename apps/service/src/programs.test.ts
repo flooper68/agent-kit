@@ -88,6 +88,11 @@ test('the one program of all Codex threads starts again after it', async () => {
 
 test('installs what is not there', async () => {
   rmSync(file('fake'));
+  // Also a thread says where it is missing.
+  const { id } = await start('hello');
+  expect((await until(id, 'failed')).statusReason).toBe(
+    'Fake is not installed on test.'
+  );
   await offer('1.2.0');
   expect(await state()).toEqual({ version: null, newest: '1.2.0' });
   await go();
