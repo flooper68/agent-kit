@@ -153,7 +153,8 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
               input: { file_path: 'notes.md' },
               parentCall: callId,
             });
-            await sleep(stepMs);
+            // `helper 2000 Look around` takes two seconds.
+            await sleep(Number(/^\d+/.exec(text)?.[0] ?? stepMs));
             emit({ type: 'tool_ended', callId: inner, isError: false });
             emit({
               type: 'text_ended',

@@ -57,23 +57,36 @@ const Line = ({
   </li>
 );
 
-/** The messages that a thread gets at set times, and a new one. */
+/** The messages that a thread gets at set times, and a new one, or only one. */
 export function Schedules({
   entry: { client, thread },
+  change,
   onClose,
 }: {
   entry: Entry;
+  /** Only this one, to change or remove it. */
+  change?: Schedule;
   onClose: () => void;
 }) {
   const attempt = useAttempt();
   const path = `threads/${thread.id}/schedules`;
-  const [text, setText] = useState('');
-  const [kind, setKind] = useState<When['kind']>('once');
-  const [at, setAt] = useState(() => local(nextHour()));
-  const [days, setDays] = useState([1, 2, 3, 4, 5]);
-  const [time, setTime] = useState('08:30');
-  const [every, setEvery] = useState('1');
-  const [unit, setUnit] = useState<'minutes' | 'hours'>('hours');
+  const old = change?.when;
+  const minutes = old?.kind === 'every' ? old.minutes : 60;
+  const [text, setText] = useState(change?.text ?? '');
+  const [kind, setKind] = useState<When['kind']>(old?.kind ?? 'once');
+  const [at, setAt] = useState(() =>
+    local(old?.kind === 'once' ? old.at : nextHour())
+  );
+  const [days, setDays] = useState(
+    old?.kind === 'days' ? old.days : [1, 2, 3, 4, 5]
+  );
+  const [time, setTime] = useState(old?.kind === 'days' ? old.time : '08:30');
+  const [every, setEvery] = useState(
+    String(minutes % 60 ? minutes : minutes / 60)
+  );
+  const [unit, setUnit] = useState<'minutes' | 'hours'>(
+    minutes % 60 ? 'minutes' : 'hours'
+  );
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -82,6 +95,8 @@ export function Schedules({
     if (kind === 'days') return { kind, days, time };
     return { kind, minutes: Number(every) * (unit === 'hours' ? 60 : 1) };
   };
+  const remove = (id: string) =>
+    attempt(client.call('DELETE', `${path}/${id}`));
   const add = () => {
     setBusy(true);
     setProblem(null);
@@ -89,7 +104,11 @@ export function Schedules({
     client
       .call('POST', path, body)
       .then(
-        () => setText(''),
+        async () => {
+          if (!change) return setText('');
+          await remove(change.id);
+          onClose();
+        },
         (error) => setProblem((error as Error).message)
       )
       .finally(() => setBusy(false));
@@ -98,24 +117,35 @@ export function Schedules({
   return (
     <Dialog
       wide
-      title="Scheduled messages"
+      title={change ? 'Change scheduled message' : 'Scheduled messages'}
       about={`“${thread.title}” gets them at their time, also while this app is closed.`}
       onClose={onClose}
       onSubmit={add}
       buttons={
         <>
+          {change && (
+            <Button
+              kind="quiet"
+              className="mr-auto"
+              onClick={() =>
+                void remove(change.id).then((done) => done && onClose())
+              }
+            >
+              Remove
+            </Button>
+          )}
           <Button kind="second" onClick={onClose}>
-            Close
+            {change ? 'Cancel' : 'Close'}
           </Button>
           <Button type="submit" disabled={!text.trim() || busy}>
             {busy && <Spin />}
-            Schedule
+            {change ? 'Save' : 'Schedule'}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3.5">
-        {thread.schedules.length > 0 && (
+        {!change && thread.schedules.length > 0 && (
           <ul
             aria-label="Scheduled"
             className="card max-h-[168px] overflow-y-auto"
@@ -124,14 +154,12 @@ export function Schedules({
               <Line
                 key={schedule.id}
                 schedule={schedule}
-                onRemove={() =>
-                  void attempt(client.call('DELETE', `${path}/${schedule.id}`))
-                }
+                onRemove={() => void remove(schedule.id)}
               />
             ))}
           </ul>
         )}
-        <Field label="New message">
+        <Field label={change ? 'Message' : 'New message'}>
           <TextArea
             autoFocus
             rows={3}

@@ -241,7 +241,10 @@ export function TitleField({
       onBlur={save}
       onKeyDown={(e) => {
         if (e.key === 'Enter') save();
-        if (e.key === 'Escape') onDone();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onDone();
+        }
       }}
     />
   );
