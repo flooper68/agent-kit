@@ -12,9 +12,11 @@ import {
   CircleHelp,
   CircleStop,
   CircleX,
+  Clock,
   CornerDownRight,
   GitBranch,
   Send,
+  SquareTerminal,
 } from 'lucide-react';
 import type { Client, Timeline as Items } from './client.ts';
 import { StoredImage } from './Composer.tsx';
@@ -346,8 +348,7 @@ function UserMessage({
 }: { row: RowOf<'user'> } & Place) {
   const { all, open } = useWorld();
   const { from, text, attachments, steered } = item.content;
-  const entry =
-    from.kind === 'person' ? undefined : findEntry(all, from.ref, client);
+  const entry = 'ref' in from ? findEntry(all, from.ref, client) : undefined;
   const onOpen = entry && (() => open(entry.key));
 
   if (from.kind === 'report') {
@@ -360,6 +361,29 @@ function UserMessage({
         note={clock(item.createdAt)}
         onOpen={onOpen}
       />
+    );
+  }
+  if (from.kind === 'schedule' || from.kind === 'outside') {
+    const Icon = from.kind === 'schedule' ? Clock : SquareTerminal;
+    return (
+      <div className="card mt-3 rounded-xl px-3.5 py-2.5">
+        <div className="meta mb-1">
+          <Icon size={13} strokeWidth={1.75} />
+          {from.kind === 'schedule' ? (
+            'Scheduled message'
+          ) : (
+            <>
+              From
+              <span className="truncate font-medium text-foreground">
+                {from.title}
+              </span>
+              outside Agent Kit
+            </>
+          )}
+          <span className="ml-auto">{clock(item.createdAt)}</span>
+        </div>
+        <MarkdownRenderer className="md" content={text} />
+      </div>
     );
   }
   if (from.kind === 'thread')
@@ -530,7 +554,11 @@ const RowView = memo(
           );
       }
     };
-    return <div className={cn('flex flex-col', className)}>{view()}</div>;
+    return (
+      <div data-key={row.key} className={cn('flex flex-col', className)}>
+        {view()}
+      </div>
+    );
   },
   (a, b) =>
     a.className === b.className &&
@@ -548,12 +576,15 @@ export function Timeline({
   items,
   within,
   follow,
+  goTo,
   ...place
 }: {
   items: Items;
   /** Only what the helper behind this tool call did. */
   within?: string;
   follow: number;
+  /** The message that a search found. */
+  goTo?: string;
 } & Place) {
   const version = useSignal(items.changed);
   const rows = useMemo(
@@ -567,7 +598,10 @@ export function Timeline({
       )
     : undefined;
   return (
-    <Log follow={follow}>
+    <Log
+      follow={follow}
+      goTo={rows.some((row) => row.key === goTo) ? goTo : undefined}
+    >
       {isKind(task, 'tool') &&
         typeof task.content.input.prompt === 'string' && (
           <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13px] leading-5">
@@ -579,7 +613,7 @@ export function Timeline({
         <RowView
           key={row.key}
           row={row}
-          className={spacing(row, rows[i - 1])}
+          className={cn(spacing(row, rows[i - 1]), row.key === goTo && 'found')}
           {...place}
         />
       ))}

@@ -213,7 +213,12 @@ export class Client {
           SILENCE_MS
         );
         this.threads.clear();
-        for (const thread of list.threads) this.threads.set(thread.id, thread);
+        // An older service leaves out what it does not know.
+        for (const thread of list.threads)
+          this.threads.set(thread.id, {
+            ...thread,
+            schedules: thread.schedules ?? [],
+          });
         this.seq = list.seq;
         for (const [id, timeline] of this.timelines)
           void this.loadItems(id, timeline);
