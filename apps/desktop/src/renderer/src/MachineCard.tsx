@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   ChevronDown,
@@ -146,22 +146,31 @@ function Working({
   now: number;
   onOpen: (key: string) => void;
 }) {
-  const { title, status, startedAt, updatedAt } = entry.thread;
-  const { busy, stop, stopAll } = useStop(entry);
+  const { title, status, startedAt, updatedAt, tasks } = entry.thread;
+  const { busy, stop, stopAll, stopBehind } = useStop(entry);
+  const ended = startedAt === null;
   const [state, setState] = useState<'asks' | 'stopping' | null>(null);
   const kept = useRef(false);
+  // What was stopped is over, and another thing may go on.
+  useEffect(() => setState(null), [ended]);
   const end = async (by: () => Promise<boolean>) => {
     setState('stopping');
     if (!(await by())) setState(null);
   };
+  const question = ended
+    ? 'Stop what runs in the background?'
+    : 'Stop this turn?';
   if (state === 'asks')
     return (
-      <li className="ov-ask" role="group" aria-label="Stop this turn?">
+      <li className="ov-ask" role="group" aria-label={question}>
         <Agent entry={entry} size={15} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate font-medium">{title}</span>
           <span className="text-xs text-muted-foreground">
-            Stop this turn? Programs that it started can go on.
+            {question}{' '}
+            {ended
+              ? tasks?.map((task) => task.title).join(', ')
+              : 'Programs that it started can go on.'}
           </span>
         </span>
         <Button
@@ -175,7 +184,11 @@ function Working({
         >
           Keep
         </Button>
-        <Button small kind="danger" onClick={() => void end(stop)}>
+        <Button
+          small
+          kind="danger"
+          onClick={() => void end(ended ? stopBehind : stop)}
+        >
           Stop
         </Button>
       </li>
@@ -184,15 +197,18 @@ function Working({
     <IconButton
       icon={Square}
       size={11}
-      label={`Stop the turn of ${title}`}
-      title="Stop this turn"
+      label={
+        ended
+          ? `Stop what ${title} runs in the background`
+          : `Stop the turn of ${title}`
+      }
+      title={ended ? 'Stop what runs in the background' : 'Stop this turn'}
       className="[&_svg]:fill-current [&_svg]:opacity-70"
       autoFocus={kept.current}
       onClick={busy ? undefined : () => setState('asks')}
     />
   );
   const needs = status === 'needs_you';
-  const ended = startedAt === null;
   const time = brief(now - (needs || ended ? updatedAt : startedAt));
   return (
     <li className="ov-row" data-open data-child={child || undefined}>
@@ -238,9 +254,9 @@ function Working({
         </span>
       )}
       <Numbers use={use} hot={hot} />
-      {state === 'stopping' || ended ? (
+      {state === 'stopping' || (ended && !tasks?.length) ? (
         <span />
-      ) : busy ? (
+      ) : busy && !ended ? (
         <DropdownMenu>
           <DropdownMenu.Trigger asChild>{button}</DropdownMenu.Trigger>
           <DropdownMenu.Content align="end" className="w-[250px]">

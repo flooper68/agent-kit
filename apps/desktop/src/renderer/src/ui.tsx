@@ -125,6 +125,7 @@ export function MenuItem({
   chosen,
   danger,
   disabled,
+  why,
   onSelect,
 }: {
   icon?: LucideIcon;
@@ -135,12 +136,16 @@ export function MenuItem({
   chosen?: boolean;
   danger?: boolean;
   disabled?: boolean;
+  /** Why it cannot be done now. It stays in reach, so that this can be read. */
+  why?: string;
   onSelect: () => void;
 }) {
   return (
     <DropdownMenu.Item
       disabled={disabled}
-      onSelect={onSelect}
+      aria-disabled={Boolean(disabled || why)}
+      title={why}
+      onSelect={(e) => (why ? e.preventDefault() : onSelect())}
       className={cn(
         'data-[disabled]:opacity-100',
         about ? 'items-start' : 'items-center'
@@ -158,7 +163,7 @@ export function MenuItem({
           className={cn(
             'truncate',
             danger && 'text-destructive-text',
-            disabled && 'text-muted-foreground'
+            (disabled || why) && 'text-muted-foreground'
           )}
         >
           {children}

@@ -332,6 +332,144 @@ it('gives a new effort to a session that its background work keeps open', async 
   expect(fake.changes).toEqual([{ model: 'small', effort: 'high' }]);
 });
 
+/** Each tool call, with what became of it. */
+const calls = async (id: string) =>
+  (await items(id)).flatMap(({ state, content: c }) =>
+    c.kind === 'tool'
+      ? [
+          `${c.parentCall ? 'in ' : ''}${c.name} ${c.isError ? 'failed' : state}`,
+        ]
+      : []
+  );
+
+it('keeps a helper in the background over later turns, with its real end', async () => {
+  const t = await start('behind 400 Look around');
+  await until(t.id, 'idle');
+  const [task] = (await thread(t.id)).tasks!;
+  expect(task).toMatchObject({ kind: 'helper', title: 'Look around' });
+  const first = (await items(t.id)).find((i) => i.content.kind === 'tool')!;
+  expect(task!.startedAt).toBe(first.createdAt);
+  expect(await calls(t.id)).toEqual(['Agent open', 'in Read open']);
+  for (const text of ['wait 60\none', 'wait 60\ntwo']) {
+    await say(t.id, text);
+    // Also while a turn runs. The status is only about a turn that has ended.
+    expect(await thread(t.id)).toMatchObject({
+      status: 'working',
+      background: false,
+      tasks: [task],
+    });
+    await until(t.id, 'idle');
+    expect(await thread(t.id)).toMatchObject({ background: true });
+    expect(await calls(t.id)).toEqual(['Agent open', 'in Read open']);
+  }
+  await expect.poll(async () => (await thread(t.id)).tasks).toBeUndefined();
+  expect(await thread(t.id)).toMatchObject({ background: false });
+  expect(await calls(t.id)).toEqual(['Agent done', 'in Read done']);
+  const list = await items(t.id);
+  expect(list.filter((i) => i.state === 'open')).toEqual([]);
+  expect(
+    list.flatMap(({ content: c }) =>
+      c.kind === 'text' && c.parentCall
+        ? c.text
+        : c.kind === 'tool' && c.parentCall
+          ? c.output
+          : []
+    )
+  ).toEqual(['I look around.', 'The notes.']);
+});
+
+it('says when a helper in the background failed, also during a turn', async () => {
+  const t = await start('behind 50 fail Look around\nwait 300');
+  await expect
+    .poll(() => calls(t.id))
+    .toEqual(['Agent failed', 'in Read done']);
+  expect(await thread(t.id)).toMatchObject({ status: 'working' });
+  await until(t.id, 'idle');
+});
+
+it('shows a command in the background also while a turn runs', async () => {
+  const t = await start('background 60000');
+  await until(t.id, 'idle');
+  await say(t.id, 'wait 200');
+  const { status, tasks } = await thread(t.id);
+  expect(status).toBe('working');
+  expect(tasks).toMatchObject([{ kind: 'command', title: 'sleep 60000' }]);
+});
+
+it('stops a turn, and not what runs in the background', async () => {
+  const t = await start('behind 60000 Look around\nrun ls\nwait 60000', {
+    permission: 'ask',
+  });
+  await until(t.id, 'needs_you');
+  await call('POST', `threads/${t.id}/stop`);
+  expect(await until(t.id, 'idle')).toMatchObject({ background: true });
+  expect(await calls(t.id)).toEqual([
+    'Agent open',
+    'in Read open',
+    'Bash cancelled',
+  ]);
+  // That has an order of its own.
+  await call('POST', `threads/${t.id}/stop`, { background: true });
+  const ended = await thread(t.id);
+  expect(ended).toMatchObject({ background: false });
+  expect(ended.tasks).toBeUndefined();
+  expect(await calls(t.id)).toEqual([
+    'Agent cancelled',
+    'in Read cancelled',
+    'Bash cancelled',
+  ]);
+});
+
+it('asks for a helper in the background after the turn, and in the next one', async () => {
+  const t = await start('behind 50 ask Look around');
+  await expect
+    .poll(() => thread(t.id))
+    .toMatchObject({ status: 'needs_you', startedAt: null, background: true });
+  await say(t.id, 'wait 300');
+  expect(await thread(t.id)).toMatchObject({ status: 'needs_you' });
+  await expect.poll(async () => (await thread(t.id)).startedAt).toBeNull();
+  const open = (await items(t.id)).find((i) => i.content.kind === 'approval')!;
+  expect(open.state).toBe('open');
+  await call('POST', `threads/${t.id}/requests/${open.id}`, {
+    kind: 'approval',
+    approved: true,
+  });
+  expect(await thread(t.id)).toMatchObject({ status: 'idle' });
+  await expect.poll(() => calls(t.id)).toEqual(['Agent done', 'in Read done']);
+});
+
+it('ends what ran in the background when the agent’s process ends', async () => {
+  const t = await start('behind 60000 ask Look around');
+  await until(t.id, 'needs_you');
+  await say(t.id, 'crash');
+  const { status, background, tasks } = await until(t.id, 'failed');
+  expect({ status, background, tasks }).toEqual({
+    status: 'failed',
+    background: false,
+  });
+  const list = await items(t.id);
+  expect(list.filter((i) => i.state === 'open')).toEqual([]);
+  expect(await calls(t.id)).toEqual(['Agent cancelled', 'in Read cancelled']);
+});
+
+it('settles no thread that works, and one with background work', async () => {
+  const t = await start('run ls', { permission: 'ask' });
+  await until(t.id, 'needs_you');
+  const settled = () => call('PATCH', `threads/${t.id}`, { archived: true });
+  await expect(settled()).rejects.toThrow(
+    '“run ls” waits for an answer. Stop it first.'
+  );
+  await call('POST', `threads/${t.id}/stop`);
+  await until(t.id, 'idle');
+  await say(t.id, 'wait 100\nbackground');
+  await expect(settled()).rejects.toThrow('“run ls” works now. Stop it first.');
+  await until(t.id, 'idle');
+  await settled();
+  const now = await thread(t.id);
+  expect(now).toMatchObject({ archived: true, background: false });
+  expect(now.tasks).toBeUndefined();
+});
+
 it('refuses what it does not know, with a reason', async () => {
   const t = await start('hi');
   await until(t.id, 'idle');
@@ -416,13 +554,6 @@ it('brings a settled thread back with its next message', async () => {
     'user:psst',
     'text:psst',
   ]);
-});
-
-it('stops a thread that a person settles while it works', async () => {
-  const t = await start('wait 60000');
-  await until(t.id, 'working');
-  await call('PATCH', `threads/${t.id}`, { archived: true });
-  expect(await until(t.id, 'idle')).toMatchObject({ archived: true });
 });
 
 it('opens a new agent session after the model changed', async () => {
