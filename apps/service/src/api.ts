@@ -242,7 +242,9 @@ export function createApi(deps: ApiDeps) {
         const input = readChange(await readJson<ThreadChange>(req));
         const thread = threads.get(id!);
         checkChoices(deps.agent(thread.agent), input, thread);
-        return threads.change(id!, input);
+        return input.withParent
+          ? threads.lower(id!, input.permission)
+          : threads.change(id!, input);
       }
       case 'DELETE threads/:id':
         await threads.remove(id!);

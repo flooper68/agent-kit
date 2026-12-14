@@ -81,6 +81,7 @@ export const readChange = (input: ThreadChange): ThreadChange =>
     pinned: YES_OR_NO,
     archived: YES_OR_NO,
     unread: YES_OR_NO,
+    withParent: YES_OR_NO,
   });
 
 export const readStop = (input: StopThread): StopThread =>

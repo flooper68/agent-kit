@@ -20,7 +20,7 @@ import { useAttempt } from './hooks.ts';
 import { Schedules } from './Schedules.tsx';
 import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
 import { count, dayAndTime } from './words.ts';
-import { findEntry, useWorld, type Entry } from './world.ts';
+import { findEntry, threadsBelow, useWorld, type Entry } from './world.ts';
 
 /** Stopping a thread, and the threads that it started. */
 export function useStop(entry: Entry) {
@@ -28,15 +28,7 @@ export function useStop(entry: Entry) {
   const { all } = useWorld();
   const attempt = useAttempt();
   const path = `threads/${thread.id}/stop`;
-  const below = (id: string): Entry[] =>
-    all
-      .filter(
-        (e) =>
-          e.thread.parent &&
-          findEntry(all, e.thread.parent, e.client)?.key === id
-      )
-      .flatMap((e) => [e, ...below(e.key)]);
-  const children = below(entry.key);
+  const children = threadsBelow(all, entry.key);
   return {
     children,
     busy: children.filter((e) => e.thread.startedAt !== null).length,

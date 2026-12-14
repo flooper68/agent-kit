@@ -538,6 +538,55 @@ test('shows a child on another machine under its parent, and stops both', async 
   expect(items.filter((i) => i.content.kind === 'user')).toHaveLength(1);
 });
 
+test('gives less to a child on another machine, at the latest after its turn', async () => {
+  // As Codex, which cannot take less while a turn runs.
+  await linux.call('POST', 'providers/fake/variables', {
+    name: 'FAKE_FIXED',
+    value: '1',
+  });
+  await addAndConnect();
+  await close();
+  const child = {
+    machine: 'linux-box',
+    title: 'Builder',
+    message: 'wait 60000',
+  };
+  const { id } = await mac.call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'full',
+    folder: mac.folder,
+    title: 'Planner',
+    message: { text: `use thread_start ${JSON.stringify(child)}` },
+  });
+  await until(mac, id, 'idle');
+  await row('Planner').getByRole('button').first().click();
+  const permission = page.getByLabel('Permission');
+  const choose = async (name: string) => {
+    await permission.click();
+    await page.getByRole('menuitem', { name: new RegExp(`^${name}`) }).click();
+  };
+  await expect(permission).toHaveText('Full access');
+  await choose('Edit files');
+  await expect(permission).toHaveText('Edit files');
+  const builder = async () => (await threads(linux))[0]!;
+  await expect
+    .poll(builder)
+    .toMatchObject({ permission: 'full', permissionNext: 'edits' });
+  await page
+    .getByRole('button', { name: /Builder/ })
+    .first()
+    .click();
+  await expect(permission).toHaveText('Edit files after this turn');
+  await permission.click();
+  await expect(page.getByRole('menu')).toContainText(
+    'It still works with “Full access”. The thread that started it has less now.'
+  );
+  await page.keyboard.press('Escape');
+  await button('Stop').click();
+  await expect(permission).toHaveText('Edit files');
+  expect(await builder()).toMatchObject({ permission: 'edits' });
+});
+
 test('names the machine and the agent on the rows of the list', async () => {
   const start = (h: Harness, title: string, folder: string) => {
     mkdirSync(join(h.folder, folder));

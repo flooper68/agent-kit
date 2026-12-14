@@ -31,8 +31,9 @@ import { onName, ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { Schedules } from './Schedules.tsx';
 import { Timeline } from './Timeline.tsx';
 import { Banner, Button, IconButton } from './ui.tsx';
-import { agentName, capital, dayAndTime, threadFolder } from './words.ts';
-import { findEntry, useWorld, type Entry } from './world.ts';
+import { agentName, capital, dayAndTime, less, threadFolder } from './words.ts';
+import { findEntry, threadsBelow, useWorld, type Entry } from './world.ts';
+import type { Choices } from './choices.ts';
 
 /** The strip that moves the window, with what the pane is about. */
 export const Header = ({
@@ -245,12 +246,27 @@ export function ThreadView({
   const agent = client.machine?.agents.find((a) => a.kind === thread.agent);
   /** The owner turned its provider off. A turn that works still finishes. */
   const closed = online && Boolean(agent?.off);
+  const choose = async (change: Partial<Choices>) => {
+    const { permission } = change;
+    const before = thread.permission;
+    if (!(await call('PATCH', path, change))) return;
+    if (!permission || !less(permission, before)) return;
+    // Each service reaches only its own threads.
+    for (const child of threadsBelow(all, entry.key))
+      if (child.client !== client && less(permission, child.thread.permission))
+        void attempt(
+          child.client.call('PATCH', `threads/${child.thread.id}`, {
+            permission,
+            withParent: true,
+          })
+        );
+  };
   const picker = {
     agent,
     value: thread,
     disabled: !online || closed,
     working,
-    onChange: (change: object) => void call('PATCH', path, change),
+    onChange: (change: Partial<Choices>) => void choose(change),
   };
   const place = { client, folder: thread.folder, onHelper: setHelper };
   const where = [moreThanOne && client.name, agentName(thread.agent)]
@@ -546,7 +562,9 @@ export function ThreadView({
                 }
                 onSend={send}
                 onStop={() => void call('POST', `${path}/stop`)}
-                left={<PermissionPicker {...picker} />}
+                left={
+                  <PermissionPicker {...picker} next={thread.permissionNext} />
+                }
                 right={
                   <>
                     {usage && (
