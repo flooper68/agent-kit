@@ -45,6 +45,30 @@ while a thread works, unless you add `--force`. Then:
 `agent-kit` alone lists all commands. They talk to the service through
 `~/.agent-kit/service.sock`, which only your user can open.
 
+## From a terminal and from other programs
+
+```sh
+agent-kit thread start "Run the tests and fix what fails" --wait
+agent-kit thread list
+agent-kit thread send my-mac/t_8f3k2a "Now commit it"
+agent-kit thread read my-mac/t_8f3k2a
+agent-kit thread stop my-mac/t_8f3k2a
+```
+
+A thread started like this works in the folder you are in and asks before it
+changes anything. `--permission`, `--agent`, `--model`, `--folder` and
+`--machine` choose something else. `--wait` prints the reply when the thread
+stops.
+
+Programs that speak MCP get the same as tools. For Claude Code:
+
+```sh
+claude mcp add --scope user agent-kit -- ~/.local/bin/agent-kit mcp
+```
+
+Such a program can start threads with any permission, so let it ask you before
+it calls `thread_start`.
+
 ## More machines
 
 **Install.** From a machine that has the service and SSH access to the other one:
