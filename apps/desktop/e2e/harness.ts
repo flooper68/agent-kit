@@ -184,23 +184,27 @@ export class Harness {
     }, label);
   }
 
-  /** Through the socket that only this user can open, like the command. */
-  call<T>(method: string, path: string, body?: object): Promise<T> {
-    return new Promise((resolve, reject) => {
-      const call = request(
-        {
-          socketPath: join(this.env.AGENT_KIT_HOME!, 'service.sock'),
-          method,
-          path: `/api/v1/${path}`,
-        },
-        (res) => {
-          let text = '';
-          res.on('data', (part) => (text += part));
-          res.on('end', () => resolve(JSON.parse(text) as T));
-        }
-      );
-      call.on('error', reject);
-      call.end(body && JSON.stringify(body));
+  /** As the app on this computer: the socket gives the token for the rest. */
+  async call<T>(method: string, path: string, body?: object): Promise<T> {
+    const { token } = await this.token();
+    const res = await fetch(`${this.address}/api/v1/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}` },
+      body: body && JSON.stringify(body),
+    });
+    return (await res.json()) as T;
+  }
+
+  private token() {
+    return new Promise<{ token: string }>((resolve, reject) => {
+      const socketPath = join(this.env.AGENT_KIT_HOME!, 'service.sock');
+      request({ socketPath, path: '/api/v1/token' }, (res) => {
+        let text = '';
+        res.on('data', (part) => (text += part));
+        res.on('end', () => resolve(JSON.parse(text) as { token: string }));
+      })
+        .on('error', reject)
+        .end();
     });
   }
 

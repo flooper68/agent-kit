@@ -62,7 +62,8 @@ add `--force`. `agent-kit service restart` does the same. Then:
 names the threads and ends with the code 3.
 
 `agent-kit` alone lists all commands. They talk to the service through
-`~/.agent-kit/service.sock`, which only your user can open.
+`~/.agent-kit/service.sock`, which only your user can open. It answers what the
+commands need, and gives the app on this computer its token for the rest.
 
 For the Usage page the service reads the histories that Claude Code, Codex
 and Antigravity write, and keeps totals for 92 days in `~/.agent-kit/usage.db`: numbers, models

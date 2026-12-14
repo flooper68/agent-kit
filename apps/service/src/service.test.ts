@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
@@ -345,6 +346,64 @@ it('rejects every call without a valid token', async () => {
   expect(error.message).toContain('401');
   expect(statSync(socketFile(home)).mode & 0o777).toBe(0o600);
   expect(statSync(home).mode & 0o777).toBe(0o700);
+});
+
+it('answers on the socket only what the command and the app need', async () => {
+  const t = await start('one');
+  await until(t.id, 'idle');
+  const ask = (method: string, path: string, body?: object) =>
+    new Promise<{ status: number; value: Record<string, unknown> }>(
+      (resolve, reject) => {
+        const req = request(
+          { socketPath: socketFile(home), method, path },
+          (res) => {
+            let text = '';
+            res.on('data', (part) => (text += part));
+            res.on('end', () =>
+              resolve({
+                status: res.statusCode!,
+                value: JSON.parse(text) as Record<string, unknown>,
+              })
+            );
+          }
+        );
+        req.on('error', reject).end(body && JSON.stringify(body));
+      }
+    );
+  const api = '/api/v1';
+  expect((await ask('GET', `${api}/token`)).value).toEqual({
+    token: service.auth.localToken,
+  });
+  for (const path of ['machine', 'threads', 'devices'])
+    expect((await ask('GET', `${api}/${path}`)).status).toBe(200);
+  expect((await ask('POST', `${api}/pairing`)).value).toHaveProperty('code');
+  const { id } = service.auth.addDevice('phone', 'app');
+  expect((await ask('DELETE', `${api}/devices/${id}`)).status).toBe(200);
+
+  const before = await thread(t.id);
+  for (const [method, path, body] of [
+    ['POST', `${api}/threads`, { agent: 'fake', permission: 'full' }],
+    ['GET', `${api}/threads/${t.id}`],
+    ['GET', `${api}/threads/${t.id}/items`],
+    ['PATCH', `${api}/threads/${t.id}`, { permission: 'ask' }],
+    ['POST', `${api}/threads/${t.id}/messages`, { text: 'two' }],
+    ['DELETE', `${api}/threads/${t.id}`],
+    ['PATCH', `${api}/machine`, { maxTurnsAlone: 0 }],
+    ['GET', `${api}/folders`],
+    ['GET', `${api}/search?q=one`],
+    ['POST', `${api}/files`],
+    ['POST', `${api}/pair`, { code: 'x' }],
+    ['DELETE', `${api}/device`],
+    ['GET', `${api}/nothing`],
+    ['GET', `${api}//threads/${t.id}`],
+    ['POST', '/mcp', {}],
+    ['GET', '/'],
+  ] as [string, string, object?][])
+    expect(`${method} ${path} ${(await ask(method, path, body)).status}`).toBe(
+      `${method} ${path} 403`
+    );
+  expect(await thread(t.id)).toEqual(before);
+  expect((await call<ThreadList>('GET', 'threads')).threads).toHaveLength(1);
 });
 
 it('streams live and replays what a client missed', async () => {
