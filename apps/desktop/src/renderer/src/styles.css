@@ -274,6 +274,43 @@ input:focus-visible,
     @apply hidden;
   }
 
+  /* --- activity: beside a conversation, or over it without the room */
+  .activity {
+    @apply flex w-[300px] flex-col;
+  }
+  .activity[data-shape='column'] {
+    @apply h-full shrink-0 border-l;
+  }
+  .activity[data-shape='card'] {
+    @apply z-10 col-start-1 row-start-2 mr-3 max-h-[calc(100%-12px)] self-start justify-self-end rounded-xl bg-popover shadow-pop;
+  }
+  .activity .sections {
+    @apply min-h-0 flex-1 overflow-y-auto px-3 pb-4;
+    scrollbar-width: none;
+  }
+  .activity[data-shape='card'] .sections {
+    @apply px-2 pb-3 pt-2;
+  }
+  .activity section + section {
+    @apply mt-2 border-t pt-2;
+  }
+  .activity header {
+    @apply flex h-7 items-center gap-2 pl-2 pr-0.5 text-xs text-muted-foreground;
+  }
+  .activity h2 {
+    @apply flex-1 font-medium;
+  }
+  .activity [data-row] {
+    @apply flex min-h-[30px] w-full min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] leading-[18px];
+  }
+  .activity button[data-row]:hover,
+  .activity [data-on] {
+    background: hsl(var(--accent) / 0.6);
+  }
+  .activity .about {
+    @apply truncate text-xs text-muted-foreground;
+  }
+
   /* --- conversation */
   .column {
     @apply mx-auto w-full max-w-[752px] px-4;

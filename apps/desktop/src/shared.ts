@@ -34,7 +34,8 @@ export type MenuCommand =
   | 'stop'
   | 'next-thread'
   | 'previous-thread'
-  | 'toggle-sidebar';
+  | 'toggle-sidebar'
+  | 'toggle-activity';
 
 export interface DesktopApi {
   platform: string;

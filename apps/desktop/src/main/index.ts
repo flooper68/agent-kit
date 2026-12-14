@@ -194,6 +194,11 @@ const menu: MenuItemConstructorOptions[] = [
         accelerator: 'CmdOrCtrl+B',
         click: command('toggle-sidebar'),
       },
+      {
+        label: 'Toggle Activity',
+        accelerator: 'CmdOrCtrl+Alt+B',
+        click: command('toggle-activity'),
+      },
       { type: 'separator' },
       { role: 'resetZoom' },
       { role: 'zoomIn' },

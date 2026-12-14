@@ -1,4 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Command, SendMessage } from '@agent-kit/protocol';
 import {
   ArrowLeft,
@@ -7,6 +13,7 @@ import {
   CornerLeftUp,
   Gauge,
 } from 'lucide-react';
+import { Activity, ActivityButton, type ActivityState } from './Activity.tsx';
 import { Composer } from './Composer.tsx';
 import { useAttempt, useSignal } from './hooks.ts';
 import { inOrder, isKind } from './messages.ts';
@@ -37,7 +44,7 @@ export const Header = ({
   children?: ReactNode;
 }) => (
   <header
-    className={`drag flex h-12 shrink-0 items-center gap-2 pr-3 ${before ? (window.desktop.platform === 'darwin' ? 'pl-[88px]' : 'pl-3') : 'pl-5'}`}
+    className={`drag col-start-1 row-start-1 flex h-12 shrink-0 items-center gap-2 pr-3 ${before ? (window.desktop.platform === 'darwin' ? 'pl-[88px]' : 'pl-3') : 'pl-5'}`}
   >
     {before}
     {children}
@@ -64,12 +71,14 @@ export function ThreadView({
   entry,
   before,
   goTo,
+  activity,
   moreThanOne,
 }: {
   entry: Entry;
   before: ReactNode;
   /** The message to begin at, instead of the end. */
   goTo?: string;
+  activity: ActivityState;
   /** With several machines the header names this one. */
   moreThanOne: boolean;
 }) {
@@ -83,6 +92,16 @@ export function ThreadView({
   const [helper, setHelper] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [scheduling, setScheduling] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const { shape, closeCard } = activity;
+  const column = shape === 'column';
+  const openHelper = useCallback(
+    (callId: string) => {
+      setHelper(callId);
+      closeCard();
+    },
+    [closeCard]
+  );
   const path = `threads/${thread.id}`;
   const online = client.state === 'online';
   const working = thread.startedAt !== null;
@@ -140,227 +159,252 @@ export function ThreadView({
     .filter(Boolean)
     .join(' · ');
 
+  const toggle = <ActivityButton activity={activity} button={button} />;
+  const panel = shape && (
+    <Activity
+      entry={entry}
+      shape={shape}
+      helper={helperItem ? helper : null}
+      button={button}
+      onHelper={openHelper}
+      onClose={closeCard}
+    />
+  );
+
   return (
-    <>
-      {isKind(helperItem, 'tool') && (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <Header before={before}>
-            <IconButton
-              icon={ArrowLeft}
-              label="Back to the thread"
-              className="-ml-2"
-              onClick={() => setHelper(null)}
-            />
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <button
-                type="button"
-                className="min-w-0 truncate text-muted-foreground"
+    // The button of the panel stands in its corner, whatever else is open.
+    <div className="relative flex min-h-0 flex-1">
+      {/* Header, conversation and composer. A card lies over the conversation. */}
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto]">
+        {isKind(helperItem, 'tool') && (
+          <div className="contents">
+            <Header before={before}>
+              <IconButton
+                icon={ArrowLeft}
+                label="Back to the thread"
+                className="-ml-2"
                 onClick={() => setHelper(null)}
-              >
-                {thread.title}
-              </button>
-              <span className="text-muted-foreground">/</span>
-              <h1 className="truncate font-medium">
-                {String(helperItem.content.input.description ?? 'Helper')}
-              </h1>
-            </div>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              Helper ·{' '}
-              {helperItem.state === 'open'
-                ? 'working'
-                : helperItem.content.isError
-                  ? 'failed'
-                  : 'finished'}
-            </span>
-          </Header>
-          <Timeline
-            key={helper}
-            items={items}
-            within={helper!}
-            follow={0}
-            {...place}
-          />
-          <p className="px-4 pb-6 pt-2 text-center text-xs text-muted-foreground">
-            This helper works inside {thread.title}. Write to that thread to
-            change what it does.
-          </p>
-        </div>
-      )}
-      <div
-        className={`min-h-0 flex-1 flex-col ${helperItem ? 'hidden' : 'flex'}`}
-      >
-        <Header before={before}>
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span
-              className="shrink-0 text-muted-foreground"
-              title={thread.folder}
-            >
-              {threadFolder(thread)}
-            </span>
-            <span className="text-muted-foreground">/</span>
-            {renaming ? (
-              <TitleField
-                entry={entry}
-                className="h-6 max-w-[360px] font-medium"
-                onDone={() => setRenaming(false)}
               />
-            ) : (
-              <h1 className="truncate font-medium" title={thread.title}>
-                {thread.title}
-              </h1>
-            )}
-            {parent && (
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <button
+                  type="button"
+                  className="min-w-0 truncate text-muted-foreground"
+                  onClick={() => setHelper(null)}
+                >
+                  {thread.title}
+                </button>
+                <span className="text-muted-foreground">/</span>
+                <h1 className="truncate font-medium">
+                  {String(helperItem.content.input.description ?? 'Helper')}
+                </h1>
+              </div>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                Helper ·{' '}
+                {helperItem.state === 'open'
+                  ? 'working'
+                  : helperItem.content.isError
+                    ? 'failed'
+                    : 'finished'}
+              </span>
+              {toggle}
+            </Header>
+            <Timeline
+              key={helper}
+              items={items}
+              within={helper!}
+              follow={0}
+              {...place}
+            />
+            <p className="col-start-1 row-start-3 px-4 pb-6 pt-2 text-center text-xs text-muted-foreground">
+              This helper works inside {thread.title}. Write to that thread to
+              change what it does.
+            </p>
+          </div>
+        )}
+        <div className={helperItem ? 'hidden' : 'contents'}>
+          <Header before={before}>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span
+                className="shrink-0 text-muted-foreground"
+                title={thread.folder}
+              >
+                {threadFolder(thread)}
+              </span>
+              <span className="text-muted-foreground">/</span>
+              {renaming ? (
+                <TitleField
+                  entry={entry}
+                  className="h-6 max-w-[360px] font-medium"
+                  onDone={() => setRenaming(false)}
+                />
+              ) : (
+                <h1 className="truncate font-medium" title={thread.title}>
+                  {thread.title}
+                </h1>
+              )}
+              {parent && !column && (
+                <button
+                  type="button"
+                  aria-label={`Back to ${parent.thread.title}`}
+                  className="pick ml-1 h-6 shrink text-xs"
+                  onClick={() => open(parent.key)}
+                >
+                  <CornerLeftUp size={13} strokeWidth={1.75} />
+                  <span className="truncate">{parent.thread.title}</span>
+                </button>
+              )}
+            </div>
+            {schedules[0] && !thread.archived && !column && (
               <button
                 type="button"
-                aria-label={`Back to ${parent.thread.title}`}
-                className="pick ml-1 h-6 shrink text-xs"
-                onClick={() => open(parent.key)}
+                title="Scheduled messages"
+                className="pick h-6 shrink-0 text-xs"
+                onClick={() => setScheduling(true)}
               >
-                <CornerLeftUp size={13} strokeWidth={1.75} />
-                <span className="truncate">{parent.thread.title}</span>
+                <Clock size={13} strokeWidth={1.75} />
+                {capital(dayAndTime(schedules[0].next))}
               </button>
             )}
-          </div>
-          {schedules[0] && !thread.archived && (
-            <button
-              type="button"
-              title="Scheduled messages"
-              className="pick h-6 shrink-0 text-xs"
-              onClick={() => setScheduling(true)}
-            >
-              <Clock size={13} strokeWidth={1.75} />
-              {capital(dayAndTime(schedules[0].next))}
-            </button>
+            {!column && (
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {where}
+              </span>
+            )}
+            <ThreadMenu
+              entry={entry}
+              selected
+              onRename={() => setRenaming(true)}
+            />
+            {!helperItem && toggle}
+          </Header>
+          {scheduling && (
+            <Schedules entry={entry} onClose={() => setScheduling(false)} />
           )}
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {where}
-          </span>
-          <ThreadMenu
-            entry={entry}
-            selected
-            onRename={() => setRenaming(true)}
-          />
-        </Header>
-        {scheduling && (
-          <Schedules entry={entry} onClose={() => setScheduling(false)} />
-        )}
-        <Timeline items={items} follow={follow} goTo={goTo} {...place} />
-        <div className="column flex flex-col gap-2 pb-4">
-          <ConnectionBanner client={client} />
-          {online && limit && (
-            <Banner
-              icon={Gauge}
-              tone="warning"
-              action={
-                resume ? (
-                  <Button
-                    small
-                    kind="second"
-                    onClick={() =>
-                      void call('DELETE', `${path}/schedules/${resume.id}`)
-                    }
-                  >
-                    Do not continue
-                  </Button>
-                ) : (
-                  limit.resetsAt &&
-                  !working && (
+          <Timeline items={items} follow={follow} goTo={goTo} {...place} />
+          <div className="column col-start-1 row-start-3 flex flex-col gap-2 pb-4">
+            <ConnectionBanner client={client} />
+            {online && limit && (
+              <Banner
+                icon={Gauge}
+                tone="warning"
+                action={
+                  resume ? (
                     <Button
                       small
+                      kind="second"
                       onClick={() =>
-                        void call('POST', `${path}/schedules`, { resume: true })
+                        void call('DELETE', `${path}/schedules/${resume.id}`)
                       }
                     >
-                      Continue then
+                      Do not continue
                     </Button>
-                  )
-                )
-              }
-            >
-              {limit.text.replace(/\.?$/, '.')}
-              {resume
-                ? ` This thread continues ${dayAndTime(resume.next)}.`
-                : limit.resetsAt && ` It resets ${dayAndTime(limit.resetsAt)}.`}
-            </Banner>
-          )}
-          {online && top.thread.paused && (
-            <Banner
-              icon={CirclePause}
-              tone="warning"
-              action={
-                <Button
-                  small
-                  onClick={() =>
-                    void attempt(
-                      top.client.call(
-                        'POST',
-                        `threads/${top.thread.id}/continue`
-                      )
+                  ) : (
+                    limit.resetsAt &&
+                    !working && (
+                      <Button
+                        small
+                        onClick={() =>
+                          void call('POST', `${path}/schedules`, {
+                            resume: true,
+                          })
+                        }
+                      >
+                        Continue then
+                      </Button>
                     )
-                  }
-                >
-                  Continue
-                </Button>
-              }
-            >
-              These threads ran {top.client.machine?.settings.maxTurnsAlone}{' '}
-              turns without you. New turns wait until you continue.
-            </Banner>
-          )}
-          {online && requests[0] && (
-            <Request
-              key={requests[0].id}
-              item={requests[0]}
-              folder={thread.folder}
-              note={requests.length > 1 ? `1 of ${requests.length}` : undefined}
-              onAnswer={(answer) =>
-                call('POST', `${path}/requests/${requests[0]!.id}`, answer)
-              }
-            />
-          )}
-          <div>
-            {queued.length > 0 && <Queue texts={queued} />}
-            <Composer
-              client={client}
-              draftKey={entry.key}
-              self={entry.key}
-              commands={commands}
-              working={working}
-              off={!online}
-              placeholder={
-                !online
-                  ? 'You can write now and send later'
-                  : working
-                    ? 'Write a message for the next turn'
-                    : thread.status === 'failed' || top.thread.paused
-                      ? 'Write a message to continue'
-                      : 'Write a message'
-              }
-              onSend={send}
-              onStop={() => void call('POST', `${path}/stop`)}
-              left={<PermissionPicker {...picker} />}
-              right={
-                <>
-                  {usage && (
-                    <ContextRing
-                      usage={usage}
-                      disabled={!online || working}
-                      onSay={(text) =>
-                        void call('POST', `${path}/messages`, { text })
-                      }
+                  )
+                }
+              >
+                {limit.text.replace(/\.?$/, '.')}
+                {resume
+                  ? ` This thread continues ${dayAndTime(resume.next)}.`
+                  : limit.resetsAt &&
+                    ` It resets ${dayAndTime(limit.resetsAt)}.`}
+              </Banner>
+            )}
+            {online && top.thread.paused && (
+              <Banner
+                icon={CirclePause}
+                tone="warning"
+                action={
+                  <Button
+                    small
+                    onClick={() =>
+                      void attempt(
+                        top.client.call(
+                          'POST',
+                          `threads/${top.thread.id}/continue`
+                        )
+                      )
+                    }
+                  >
+                    Continue
+                  </Button>
+                }
+              >
+                These threads ran {top.client.machine?.settings.maxTurnsAlone}{' '}
+                turns without you. New turns wait until you continue.
+              </Banner>
+            )}
+            {online && requests[0] && (
+              <Request
+                key={requests[0].id}
+                item={requests[0]}
+                folder={thread.folder}
+                note={
+                  requests.length > 1 ? `1 of ${requests.length}` : undefined
+                }
+                onAnswer={(answer) =>
+                  call('POST', `${path}/requests/${requests[0]!.id}`, answer)
+                }
+              />
+            )}
+            <div>
+              {queued.length > 0 && <Queue texts={queued} />}
+              <Composer
+                client={client}
+                draftKey={entry.key}
+                self={entry.key}
+                commands={commands}
+                working={working}
+                off={!online}
+                placeholder={
+                  !online
+                    ? 'You can write now and send later'
+                    : working
+                      ? 'Write a message for the next turn'
+                      : thread.status === 'failed' || top.thread.paused
+                        ? 'Write a message to continue'
+                        : 'Write a message'
+                }
+                onSend={send}
+                onStop={() => void call('POST', `${path}/stop`)}
+                left={<PermissionPicker {...picker} />}
+                right={
+                  <>
+                    {usage && (
+                      <ContextRing
+                        usage={usage}
+                        disabled={!online || working}
+                        onSay={(text) =>
+                          void call('POST', `${path}/messages`, { text })
+                        }
+                      />
+                    )}
+                    <ModelPicker
+                      {...picker}
+                      agents={agent ? [agent] : []}
+                      onOpen={() => client.refresh()}
                     />
-                  )}
-                  <ModelPicker
-                    {...picker}
-                    agents={agent ? [agent] : []}
-                    onOpen={() => client.refresh()}
-                  />
-                </>
-              }
-            />
+                  </>
+                }
+              />
+            </div>
           </div>
         </div>
+        {!column && panel}
       </div>
-    </>
+      {column && panel}
+    </div>
   );
 }

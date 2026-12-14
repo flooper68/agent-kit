@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelLeft, SquarePen } from 'lucide-react';
 import type { MenuCommand, ThreadSummary } from '../../shared.ts';
+import { useActivity } from './Activity.tsx';
 import { useStored } from './hooks.ts';
 import { NeedsYou } from './NeedsYou.tsx';
 import { NewThread } from './NewThread.tsx';
@@ -88,6 +89,8 @@ export function App() {
     'sidebar-hidden',
     window.innerWidth < 800
   );
+  const activity = useActivity(hidden ? 0 : width);
+  const { closeCard } = activity;
   const [composing, setComposing] = useState(0);
   const [query, setQuery] = useState('');
   /** The message to show, when a search led to it. */
@@ -109,16 +112,18 @@ export function App() {
     (key: string, itemId?: string) => {
       setSelected(key);
       setGoTo(itemId);
+      closeCard();
     },
-    [setSelected]
+    [setSelected, closeCard]
   );
   const show = useCallback(
     (next: Pane) => {
       setSelected(null);
       setPane(next);
+      closeCard();
       if (next === 'new') setComposing((n) => n + 1);
     },
-    [setSelected]
+    [setSelected, closeCard]
   );
   // Drawn again with every change of a machine, so always current.
   const world = { all, open };
@@ -150,6 +155,7 @@ export function App() {
     search: () => show('search'),
     settings: () => setSettings('open'),
     'toggle-sidebar': () => setHidden(!hidden),
+    'toggle-activity': () => current && activity.toggle(),
     'next-thread': () => step(1),
     'previous-thread': () => step(-1),
     stop: () => {
@@ -222,6 +228,7 @@ export function App() {
               entry={current}
               before={before}
               goTo={goTo}
+              activity={activity}
               moreThanOne={clients.length > 1}
             />
           ) : (
