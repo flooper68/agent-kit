@@ -367,6 +367,28 @@ export interface Provider extends ProviderSettings {
   waits: boolean;
   /** The app can sign in and out. Missing when the service is too old for it. */
   account?: boolean;
+  /** Missing when the service is too old to install and update it. */
+  program?: Program;
+}
+
+/** An install or update that was asked for. */
+export interface ProgramJob {
+  kind: 'install' | 'update';
+  /** `waiting` until no thread of the provider works. */
+  state: 'waiting' | 'running';
+  /** The version that it brings, when that is known. */
+  version?: string;
+}
+
+/** How the program of a provider can be installed and updated on a machine. */
+export interface Program {
+  /** The newest version that its maker offers. */
+  newest?: string;
+  /** It was installed another way, so a person updates it with this. */
+  command?: string;
+  job?: ProgramJob;
+  /** Why the last try did not work. `same`: the version is still the old one. */
+  failed?: 'disk' | 'network' | 'same' | 'other';
 }
 
 /**
