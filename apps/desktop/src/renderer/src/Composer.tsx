@@ -6,7 +6,8 @@ import {
   type ReactNode,
 } from 'react';
 import type { Attachment, Command, SendMessage } from '@agent-kit/protocol';
-import { ArrowUp, Image, MessageSquare, Plus, X } from 'lucide-react';
+import { ArrowUp, MessageSquare, Paperclip, Plus } from 'lucide-react';
+import { droppedFiles, isPicture, useUploads } from './attached.ts';
 import type { Client } from './client.ts';
 import {
   changeDraft,
@@ -15,7 +16,7 @@ import {
   useDraft,
   type Draft,
 } from './drafts.ts';
-import { prepareImage } from './images.ts';
+import { FileChip, SmallPicture, StoredImage } from './FileChip.tsx';
 import { keysOf } from './keys.ts';
 import { endOf, inDraft, mentionTitle, moved, toSent } from './mentions.tsx';
 import {
@@ -24,31 +25,11 @@ import {
   type Suggestion,
 } from './Suggestions.tsx';
 import { Button, IconButton, Spin } from './ui.tsx';
-import { ago, agentName, listOf, threadFolder } from './words.ts';
+import { ago, agentName, count, listOf, threadFolder } from './words.ts';
 import { refOf, useWorld, type Entry } from './world.ts';
 
-export function StoredImage({
-  client,
-  id,
-  name,
-  className,
-}: {
-  client: Client;
-  id: string;
-  name: string;
-  className?: string;
-}) {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    let wanted = true;
-    client.image(id).then(
-      (url) => wanted && setUrl(url),
-      () => {}
-    );
-    return () => void (wanted = false);
-  }, [client, id]);
-  return url ? <img src={url} alt={name} className={className} /> : null;
-}
+/** The rest is only counted. */
+const MOST_PROBLEMS = 3;
 
 export function Composer({
   client,
@@ -97,14 +78,17 @@ export function Composer({
   const draft = useDraft(draftKey);
   const change = (part: Partial<Draft>) => changeDraft(draftKey, part);
   const busy = Boolean(draft.sending);
-  const [loading, setLoading] = useState(0);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problems, setProblems] = useState<string[]>([]);
+  const addProblem = (text: string) =>
+    setProblems((all) => (all.includes(text) ? all : [...all, text]));
   const [closedAt, setClosedAt] = useState<string | null>(null);
   const [caret, setCaret] = useState(draft.text.length);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const { text, attachments, mentions = [] } = draft;
+  const pictures = attachments.filter((a) => isPicture(a.mimeType));
+  const others = attachments.filter((a) => !isPicture(a.mimeType));
   const empty = !text.trim() && !attachments.length;
 
   useEffect(() => input.current?.focus(), [draftKey, focus]);
@@ -233,34 +217,40 @@ export function Composer({
           : [];
   const suggestions = useSuggestions(suggested);
 
-  // --- images and sending
+  // --- files and sending
 
-  const attach = async (list: Iterable<File>) => {
+  const { pending, upload } = useUploads(
+    client,
+    (file) =>
+      change({
+        attachments: [...draftOf(draftKey).attachments, file],
+        from: here,
+      }),
+    addProblem
+  );
+  const attach = (list: Iterable<File>, folders: string[] = []) => {
     if (off || closed || away) return;
-    setProblem(null);
-    for (const file of list) {
-      setLoading((n) => n + 1);
-      try {
-        const image = await prepareImage(file);
-        const added = await client.upload(image, file.name || 'image.png');
-        change({
-          attachments: [...draftOf(draftKey).attachments, added],
-          from: here,
-        });
-      } catch (error) {
-        setProblem((error as Error).message);
-      }
-      setLoading((n) => n - 1);
-    }
+    setProblems(
+      folders.map(
+        (name) =>
+          `${name} is a folder. Write its path into the message instead.`
+      )
+    );
+    void upload([...list]);
+  };
+  const removeFile = (id: string) => {
+    setProblems([]);
+    change({ attachments: attachments.filter((a) => a.id !== id) });
+    input.current?.focus();
   };
 
-  // Another machine was chosen: the files go there too.
+  // Another machine was chosen: the files go there too, when all are stored.
   const away =
     !off && attachments.length > 0 && (draft.from ?? here) !== here
       ? draft.from
       : undefined;
   useEffect(() => {
-    if (!away) return;
+    if (!away || pending.length) return;
     let wanted = true;
     const { attachments } = draftOf(draftKey);
     const before = clients.find((c) => c.connection.id === away);
@@ -273,7 +263,7 @@ export function Composer({
         return null;
       }
     };
-    setProblem(null);
+    setProblems([]);
     void Promise.all(attachments.map(move)).then((files) => {
       if (!wanted) return;
       const there = new Map(attachments.map((a, i) => [a.id, files[i]]));
@@ -286,7 +276,7 @@ export function Composer({
       const lost = still.filter((a) => !there.get(a.id)).map((a) => a.name);
       if (!lost.length) return;
       const many = lost.length > 1;
-      setProblem(
+      addProblem(
         `${listOf(lost)} ${
           before?.state === 'online'
             ? 'could not be copied to this machine'
@@ -296,11 +286,11 @@ export function Composer({
     });
     return () => void (wanted = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each place
-  }, [away, here]);
+  }, [away, here, pending.length]);
 
   const send = async (how: 'queue' | 'steer') => {
-    if (empty || busy || off || closed || loading || away) return;
-    setProblem(null);
+    if (empty || busy || off || closed || pending.length || away) return;
+    setProblems([]);
     setCaret(0);
     input.current?.focus();
     try {
@@ -312,7 +302,7 @@ export function Composer({
         })
       );
     } catch (error) {
-      setProblem((error as Error).message);
+      addProblem((error as Error).message);
     }
   };
 
@@ -343,7 +333,8 @@ export function Composer({
       onDrop={(e) => {
         e.preventDefault();
         setDragging(false);
-        void attach(e.dataTransfer.files);
+        const { files, folders } = droppedFiles(e.dataTransfer);
+        attach(files, folders);
       }}
     >
       <Suggestions
@@ -353,54 +344,77 @@ export function Composer({
       />
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center gap-2 rounded-[17px] bg-card/95 font-medium">
-          <Image size={16} strokeWidth={1.75} />
-          Drop images here
+          <Paperclip size={16} strokeWidth={1.75} />
+          Drop files here
         </div>
       )}
-      {problem && (
-        <p role="alert" className="px-4 pt-3 text-destructive-text">
-          {problem}
-        </p>
+      {problems.length > 0 && (
+        <div
+          role="alert"
+          className="flex flex-col gap-0.5 px-4 pt-3 text-destructive-text"
+        >
+          {problems.slice(0, MOST_PROBLEMS).map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+          {problems.length > MOST_PROBLEMS && (
+            <p>and {count(problems.length - MOST_PROBLEMS, 'more file')}.</p>
+          )}
+        </div>
       )}
-      {(attachments.length > 0 || loading > 0) && (
-        <div className="flex flex-wrap gap-3 px-4 pb-1 pt-4">
-          {attachments.map(({ id, name }) => (
-            <div key={id} className="relative h-16 w-16" data-tip={name}>
-              {(draft.from ?? here) === here ? (
-                <StoredImage
-                  client={client}
-                  id={id}
+      {(attachments.length > 0 || pending.length > 0) && (
+        <div className="attached">
+          {(pictures.length > 0 || pending.some((p) => p.picture)) && (
+            <div className="flex flex-wrap gap-3.5">
+              {pictures.map(({ id, name }) => (
+                <SmallPicture
+                  key={id}
                   name={name}
-                  className="h-full w-full rounded-[10px] border object-cover"
+                  onRemove={() => removeFile(id)}
+                >
+                  {away ? (
+                    <Spin size={18} />
+                  ) : (
+                    <StoredImage
+                      client={client}
+                      id={id}
+                      name={name}
+                      className="h-full w-full rounded-[9px] object-cover"
+                    />
+                  )}
+                </SmallPicture>
+              ))}
+              {pending
+                .filter((p) => p.picture)
+                .map(({ key, name, cancel }) => (
+                  <SmallPicture key={key} name={name} onRemove={cancel}>
+                    <Spin size={18} />
+                  </SmallPicture>
+                ))}
+            </div>
+          )}
+          {(others.length > 0 || pending.some((p) => !p.picture)) && (
+            <div className="flex flex-wrap gap-2">
+              {others.map((file) => (
+                <FileChip
+                  key={file.id}
+                  {...file}
+                  busy={Boolean(away)}
+                  onRemove={() => removeFile(file.id)}
                 />
-              ) : (
-                <span className="flex h-full w-full items-center justify-center rounded-[10px] border bg-muted">
-                  <Spin size={18} />
-                </span>
-              )}
-              <button
-                type="button"
-                aria-label={`Remove ${name}`}
-                data-tip="Remove"
-                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
-                onClick={() =>
-                  change({
-                    attachments: attachments.filter((a) => a.id !== id),
-                  })
-                }
-              >
-                <X size={12} strokeWidth={2.5} />
-              </button>
+              ))}
+              {pending
+                .filter((p) => !p.picture)
+                .map(({ key, name, size, cancel }) => (
+                  <FileChip
+                    key={key}
+                    name={name}
+                    size={size}
+                    busy
+                    onRemove={cancel}
+                  />
+                ))}
             </div>
-          ))}
-          {Array.from({ length: loading }, (_, i) => (
-            <div
-              key={i}
-              className="flex h-16 w-16 items-center justify-center rounded-[10px] border bg-muted"
-            >
-              <Spin size={18} />
-            </div>
-          ))}
+          )}
         </div>
       )}
       <div className="relative">
@@ -432,6 +446,7 @@ export function Composer({
           }
           onChange={(e) => {
             const { value, selectionStart } = e.target;
+            setProblems([]);
             change({
               text: value,
               mentions: moved(mentions, text, value, selectionStart),
@@ -442,7 +457,7 @@ export function Composer({
           onPaste={(e) => {
             if (!e.clipboardData.files.length) return;
             e.preventDefault();
-            void attach([...e.clipboardData.files]);
+            attach(e.clipboardData.files);
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
@@ -477,11 +492,10 @@ export function Composer({
         <input
           ref={files}
           type="file"
-          accept="image/*"
           multiple
           hidden
           onChange={(e) => {
-            void attach([...(e.target.files ?? [])]);
+            attach([...(e.target.files ?? [])]);
             e.target.value = '';
           }}
         />
@@ -534,7 +548,12 @@ export function Composer({
             data-tip="Send"
             data-tip-keys="↩"
             disabled={
-              empty || busy || off || closed || loading > 0 || Boolean(away)
+              empty ||
+              busy ||
+              off ||
+              closed ||
+              pending.length > 0 ||
+              Boolean(away)
             }
             onClick={() => void send('queue')}
           >

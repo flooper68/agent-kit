@@ -344,6 +344,9 @@ async function open(
 
   const settings = {
     cwd: config.folder,
+    ...(config.attachments && {
+      additionalDirectories: [config.attachments],
+    }),
     mcpServers: config.tools
       ? [
           {

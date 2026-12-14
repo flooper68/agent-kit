@@ -1330,6 +1330,30 @@ input:focus-visible,
     border-color: hsl(var(--info));
     box-shadow: 0 0 0 3px hsl(var(--info) / 0.18);
   }
+  .attached {
+    @apply flex max-h-[196px] flex-col gap-3 overflow-y-auto px-4 pb-1 pt-4;
+    scrollbar-width: none;
+  }
+  .file-chip {
+    @apply inline-flex h-8 max-w-[300px] items-center rounded-[10px] border bg-card pr-1 text-[13px] leading-[18px];
+  }
+  .file-chip button {
+    @apply flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none;
+  }
+  .file-chip button:is(:hover, :focus-visible) {
+    @apply text-foreground;
+    background: hsl(var(--foreground) / 0.09);
+  }
+  .small-picture {
+    @apply relative flex h-16 w-16 items-center justify-center rounded-[10px] border bg-muted;
+  }
+  .small-picture > button {
+    @apply absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground outline-none;
+  }
+  .file-chip:has(:focus-visible),
+  .small-picture:has(:focus-visible) {
+    box-shadow: 0 0 0 2px hsl(var(--ring));
+  }
   .message-box {
     @apply block min-h-12 w-full resize-none whitespace-pre-wrap bg-transparent px-4 pb-1 pt-3 text-sm leading-[22px] placeholder:text-muted-foreground;
     overflow-wrap: break-word;
