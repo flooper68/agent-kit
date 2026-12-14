@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { zstdCompressSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { AgentKind } from '@agent-kit/protocol';
 import { createUsage, type ReadHistory } from './index.ts';
@@ -174,6 +175,129 @@ it('keeps speeds and unknown speeds apart, and adds the advice', async () => {
     sum(rows.filter((r) => r.speed === speed && r.model === model));
   expect([of('standard'), of('fast'), of('unknown')]).toEqual([41, 2, 4]);
   expect(of('standard', 'claude-fable-5-1')).toBe(16);
+});
+
+// --- Codex
+
+const codexLine = (type: string, payload: object, hour = 10) => ({
+  timestamp: new Date(at(hour)).toISOString(),
+  type,
+  payload,
+});
+const thread = (id: string, version = '0.177.4', more = {}) =>
+  codexLine('session_meta', { id, cli_version: version, ...more });
+const turn = (model: string, tier: string | null = 'default') => [
+  codexLine('event_msg', {
+    type: 'thread_settings_applied',
+    thread_settings: { model, service_tier: tier },
+  }),
+  codexLine('turn_context', { model }),
+];
+const tokens = (input: number, cached: number, output: number) => ({
+  input_tokens: input,
+  cached_input_tokens: cached,
+  cache_write_input_tokens: 0,
+  output_tokens: output,
+  reasoning_output_tokens: 1,
+  total_tokens: input + output,
+});
+const record = (id: string, output: number, more = {}) =>
+  codexLine('token_usage_record', {
+    response_id: id,
+    usage: tokens(100, 70, output),
+    ...more,
+  });
+const running = (total: number, last = total) =>
+  codexLine('event_msg', {
+    type: 'token_count',
+    info: {
+      total_token_usage: tokens(total * 10, 0, total),
+      last_token_usage: tokens(last * 10, 0, last),
+    },
+  });
+
+it('counts the records of Codex, with their speed', async () => {
+  write('sessions/2026/a.jsonl', [
+    thread('t1'),
+    ...turn('gpt-6.1-sol'),
+    record('r1', 1),
+    // The running total says the same again.
+    running(1),
+    ...turn('gpt-6.1-sol', 'priority'),
+    record('r2', 10),
+    // A check by another model, with and without a record.
+    record('r3', 100, { model: 'codex-auto-review' }),
+    ...['r3', 'r4'].map((id) =>
+      codexLine('event_msg', {
+        type: 'raw_response_completed',
+        response_id: id,
+        guardian: { model: 'codex-auto-review' },
+        token_usage: tokens(100, 70, 100),
+      })
+    ),
+  ]);
+  // A helper begins with a copy of what was before it.
+  write('sessions/2026/b.jsonl', [
+    thread('t2', '0.177.4', { session_id: 't1' }),
+    thread('t1'),
+    running(1),
+    ...turn('gpt-6.1-sol'),
+    record('r1', 1),
+    record('r5', 1000),
+  ]);
+  const { rows, sessions } = await read('codex');
+  expect(
+    rows.map((r) => [r.model, r.speed, r.input, r.cached, r.output])
+  ).toEqual([
+    ['codex-auto-review', 'unknown', 60, 140, 200],
+    ['gpt-6.1-sol', 'fast', 30, 70, 10],
+    ['gpt-6.1-sol', 'standard', 60, 140, 1001],
+  ]);
+  expect(sessions).toBe(1);
+});
+
+it('counts the running totals of an older Codex once', async () => {
+  const before = [
+    thread('t1', '0.150.0'),
+    codexLine('turn_context', { model: 'gpt-5.5' }),
+    running(5),
+    running(5),
+    running(12, 7),
+  ];
+  write('sessions/a.jsonl', before);
+  write('sessions/b.jsonl', [
+    thread('t2', '0.150.0', { forked_from_id: 't1' }),
+    ...before,
+    running(112, 100),
+  ]);
+  const { rows, sessions } = await read('codex');
+  expect(sum(rows)).toBe(112);
+  expect(rows[0]).toMatchObject({ model: 'gpt-5.5', speed: 'unknown' });
+  expect(sessions).toBe(2);
+});
+
+it('reads a file again that Codex packed, and counts it once', async () => {
+  const lines = [thread('t1'), ...turn('gpt-6.1-sol'), record('r1', 5)];
+  const path = write('sessions/a.jsonl', lines);
+  expect(sum((await read('codex')).rows)).toBe(5);
+  rmSync(path);
+  const text = (lines: unknown[]) =>
+    lines.map((l) => `${JSON.stringify(l)}\n`).join('');
+  const packed = join(home, 'archived_sessions/a.jsonl.zst');
+  mkdirSync(dirname(packed));
+  writeFileSync(
+    packed,
+    Buffer.concat([
+      zstdCompressSync(text(lines)),
+      zstdCompressSync(text([record('r2', 50)])),
+    ])
+  );
+  const { rows, history } = await read('codex');
+  expect(sum(rows)).toBe(55);
+  expect(history.problem).toBeNull();
+  // What is not a packed file says so.
+  writeFileSync(packed, 'something else');
+  expect((await read('codex')).history.problem).not.toBeNull();
 });
 
 it('reads only what is new, also in the middle of an answer', async () => {

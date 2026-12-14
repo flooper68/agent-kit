@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addMachine, Harness } from './harness.ts';
-import { claudeAnswer } from './invented.ts';
+import { claudeAnswer, codexAnswer, codexThread } from './invented.ts';
 
-// Tokens on the Usage page, from invented files of Claude.
+// Tokens on the Usage page, from invented files.
 
 const [own, other] = [
   new Harness('studio-mac', 'all'),
@@ -31,6 +31,11 @@ test.beforeAll(async () => {
   other.history('claude', 'projects/y/a.jsonl', [
     claudeAnswer('d-1', daysAgo(1), { size: 3 }),
   ]);
+  other.history(
+    'codex',
+    'sessions/a.jsonl',
+    codexThread('a', codexAnswer('e-1', daysAgo(1), { size: 4 }))
+  );
   await Promise.all([own.startService(), other.startService()]);
   ({ page } = await own.openApp());
 });
@@ -101,7 +106,19 @@ test('adds the machines, and keeps the numbers of one that is away', async () =>
   await addMachine(page, other, false);
   await page.keyboard.press('Escape');
   await open();
-  await total('6.3M');
+  await total('8.3M');
+  await expect(usage()).toContainText(
+    'Only Claude says what it wrote to the cache.'
+  );
+  // Pressing a provider shows only that one, and again all.
+  const codex = usage().getByRole('button', { name: /^Codex/ });
+  await codex.click();
+  await total('2.0M');
+  await expect(
+    usage().getByRole('heading', { name: 'Tokens by type' }).locator('..')
+  ).toContainText('Cache writeNot known');
+  await codex.click();
+  await total('8.3M');
   await usage()
     .getByRole('button', { name: /^Machines:/ })
     .click();
@@ -111,13 +128,13 @@ test('adds the machines, and keeps the numbers of one that is away', async () =>
   await expect(line(/linux-box/)).toBeChecked();
   await expect(line(/All machines/)).not.toBeChecked();
   await page.keyboard.press('Escape');
-  await total('3.2M');
-  await expect(usage()).toContainText('tokens in 1 session');
+  await total('5.2M');
+  await expect(usage()).toContainText('tokens in 2 sessions');
   await other.stopService();
   await expect(usage()).toContainText(
     /linux-box is offline, its numbers are from today at/
   );
-  await total('3.2M');
+  await total('5.2M');
 });
 
 test('names a machine that is too old for this', async () => {
