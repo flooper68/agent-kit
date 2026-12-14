@@ -477,6 +477,14 @@ test('says the name of a thing after a moment, and beside the list', async () =>
   await expect(tip()).toBeVisible();
   await hide.click();
   await expect(tip()).toHaveCount(0);
+  // Now another button is under the pointer, which has not moved.
+  const show = page.getByRole('button', { name: 'Show the sidebar' });
+  const there = (await show.boundingBox())!;
+  await page.waitForTimeout(700);
+  await expect(tip()).toHaveCount(0);
+  await page.mouse.move(there.x + 5, there.y + 5);
+  await page.mouse.move(there.x + 7, there.y + 7);
+  await expect(tip()).toHaveText('Show the sidebar⌘B');
 });
 
 /** Icons without a word beside them and without a tooltip, and slow grey tooltips. */

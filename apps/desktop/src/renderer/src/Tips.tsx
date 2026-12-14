@@ -69,6 +69,10 @@ export function Tips() {
     /** What the pointer is on. After a click it waits until it leaves. */
     let over: Element | null = null;
     let open: Element | null = null;
+    /** It came under a pointer that rests, so it waits until that moves. */
+    let arrived: Element | null = null;
+    let at = { x: -1, y: -1 };
+    const rests = (e: PointerEvent) => e.clientX === at.x && e.clientY === at.y;
     let goneAt = -Infinity;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const hide = () => {
@@ -89,14 +93,23 @@ export function Tips() {
           : { target, tip }
       );
     };
+    const begin = (target: Element) => {
+      const warm = performance.now() - goneAt < WARM_MS;
+      timer = setTimeout(() => show(target), warm ? 0 : LATE_MS);
+    };
     const onOver = (e: PointerEvent) => {
       const target = e.pointerType === 'touch' ? null : askedBy(e.target);
       if (target === over) return;
       hide();
       over = target;
-      if (!target) return;
-      const warm = performance.now() - goneAt < WARM_MS;
-      timer = setTimeout(() => show(target), warm ? 0 : LATE_MS);
+      arrived = rests(e) ? target : null;
+      if (target && !arrived) begin(target);
+    };
+    const onMove = (e: PointerEvent) => {
+      if (rests(e)) return;
+      at = { x: e.clientX, y: e.clientY };
+      if (arrived) begin(arrived);
+      arrived = null;
     };
     const onFocus = (e: FocusEvent) => {
       const target = askedBy(e.target);
@@ -108,11 +121,12 @@ export function Tips() {
     const onScroll = (e: Event) =>
       open && (e.target as Node).contains(open) && hide();
     const onLeave = () => {
-      over = null;
+      over = arrived = null;
       hide();
     };
     const events = {
       pointerover: onOver,
+      pointermove: onMove,
       pointerdown: hide,
       click: hide,
       contextmenu: hide,
