@@ -269,6 +269,7 @@ export async function startService(options: ServiceOptions) {
     maxTurnsAlone: () => settings().maxTurnsAlone,
     continueAfterLimit: () => settings().continueAfterLimit,
     onStopped: (thread, outcome, to) => tools.report(thread, outcome, to),
+    onRemoved: (thread, to) => tools.removed(thread, to),
     grantTools: (id) => ({
       url: `http://127.0.0.1:${port}/mcp`,
       token: auth.grantSession(id),

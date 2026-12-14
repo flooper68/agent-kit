@@ -4,6 +4,7 @@ import {
   type AgentInfo,
   type Pair,
   type Paired,
+  type PermissionLevel,
   type Sender,
 } from '@agent-kit/protocol';
 import type { Auth } from './auth.ts';
@@ -38,6 +39,8 @@ export interface PeerMessage {
   to: string;
   text: string;
   from: Sender;
+  /** What its thread may do. An older service does not say it. */
+  permission?: PermissionLevel;
 }
 
 /** The peer cannot be used now. It may work later. */

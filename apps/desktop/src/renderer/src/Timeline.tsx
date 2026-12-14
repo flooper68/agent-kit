@@ -304,6 +304,7 @@ function OtherThread({
     : String(input.thread ?? '');
   const entry = ref ? findEntry(all, ref, client) : undefined;
   const message = firstLine(String(input.message ?? ''));
+  const waits = / A person has to let your message through\./.test(output);
   // `name`: from when threads could have one.
   const title = String(
     entry?.thread.title ?? input.title ?? input.name ?? input.thread ?? message
@@ -314,7 +315,11 @@ function OtherThread({
       <Event
         icon={<Send {...quiet} />}
         title={`Sent to ${title}`}
-        about={message}
+        about={
+          waits && (!entry || entry.thread.queued)
+            ? 'Waits there until you let it through'
+            : message
+        }
         note={clock(item.createdAt)}
         onOpen={onOpen}
       />
@@ -404,6 +409,16 @@ function UserMessage({
   const entry = 'ref' in from ? findEntry(all, from.ref, client) : undefined;
   const onOpen = entry && (() => open(entry.key));
 
+  if (from.kind === 'report' && from.removed)
+    return (
+      <Event
+        icon={<CircleX {...quiet} />}
+        title={`Not sent to ${from.title}`}
+        about="You removed it there."
+        note={clock(item.createdAt)}
+        onOpen={onOpen}
+      />
+    );
   if (from.kind === 'report') {
     const { word, Icon, tone } =
       from.background && from.outcome === 'completed'

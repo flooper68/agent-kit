@@ -1302,10 +1302,16 @@ input:focus-visible,
   .queued:focus-visible {
     box-shadow: inset 0 0 0 2px hsl(var(--ring));
   }
+  .queued[data-held] {
+    @apply h-12;
+  }
+  .queued[data-held] > svg {
+    @apply mt-2 self-start text-warning-text;
+  }
   .queued-buttons {
     @apply hidden shrink-0 gap-0.5;
   }
-  .queued:is(:hover, :focus-within) .queued-buttons {
+  .queued:is(:hover, :focus-within, [data-held]) .queued-buttons {
     @apply flex;
   }
   .queued-buttons .icon-button {

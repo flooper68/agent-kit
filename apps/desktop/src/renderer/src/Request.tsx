@@ -13,6 +13,7 @@ import type {
 } from '@agent-kit/protocol';
 import { CircleHelp } from 'lucide-react';
 import { answerKey, useStored } from './hooks.ts';
+import { heldBy, type Message } from './messages.ts';
 import { requestTitle, toolDetails } from './tools.ts';
 import { Button, Input, Option } from './ui.tsx';
 
@@ -133,6 +134,59 @@ function Approval({
           onClick={() => answer(true)}
         >
           Approve
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** A message of a thread that may do less, when nothing runs here. */
+export function LetThrough({
+  item,
+  note,
+  focus,
+  off,
+  closed,
+  onAnswer,
+}: {
+  item: Message;
+  note?: string;
+  focus: boolean;
+  off: boolean;
+  /** The provider is off: it cannot be sent. */
+  closed: boolean;
+  onAnswer: (send: boolean) => Promise<unknown>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const { card, early } = useCard(focus);
+  const { name, why } = heldBy(item);
+  const title = `Let a message from ${name} through?`;
+  const answer = (send: boolean) => {
+    setBusy(true);
+    void onAnswer(send).then(() => setBusy(false));
+  };
+  return (
+    <section {...card} className="request" aria-label={title}>
+      <Title text={title} note={note} />
+      <p className="command shrink-0 whitespace-pre-wrap break-words text-sm leading-[22px]">
+        {item.content.text}
+      </p>
+      <p className="text-muted-foreground">{why}</p>
+      <div className="flex justify-end gap-2">
+        <Button
+          kind="second"
+          disabled={busy || off}
+          aria-disabled={early}
+          onClick={() => answer(false)}
+        >
+          Remove
+        </Button>
+        <Button
+          disabled={busy || off || closed}
+          aria-disabled={early}
+          onClick={() => answer(true)}
+        >
+          Send now
         </Button>
       </div>
     </section>
