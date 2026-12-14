@@ -232,6 +232,10 @@ input:focus-visible,
   .row[data-selected] {
     @apply bg-accent;
   }
+  /* Its machine cannot be used now. */
+  .row[data-away] :is(.row-open, .when) {
+    @apply text-muted-foreground;
+  }
   /* The whole row opens the thread; its other buttons lie above. */
   .row-open::after {
     content: '';
@@ -266,7 +270,7 @@ input:focus-visible,
     .when:not([data-state='idle'], [data-state='working']) {
     @apply gap-0 text-[0px];
   }
-  [data-slim] .elsewhere {
+  [data-slim] .roomy {
     @apply hidden;
   }
 
