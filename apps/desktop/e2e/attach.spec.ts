@@ -1,4 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
 import type { Thread } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
@@ -12,11 +17,12 @@ const DOT = Buffer.from(
 
 let h: Harness;
 let page: Page;
+let app: ElectronApplication;
 
 test.beforeEach(async () => {
   h = new Harness('studio-mac');
   await h.startService();
-  ({ page } = await h.openApp());
+  ({ page, app } = await h.openApp());
   await page.getByRole('button', { name: 'New thread' }).click();
 });
 test.afterEach(() => h.close());
@@ -173,4 +179,78 @@ test('keeps the files of a message that waits', async () => {
   await line.hover();
   await line.getByRole('button', { name: /^Edit/ }).click();
   await expect(chips()).toHaveText(['notes.txt1 KB']);
+});
+
+/** As a person does it, from the clipboard of the computer. */
+const paste = async (text: string) => {
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), text);
+  await message().press('ControlOrMeta+v');
+};
+const LOG = 'Something happened here.\n'.repeat(412);
+
+test('makes a file of a long paste, and a text of it again', async () => {
+  await paste('a'.repeat(10_000));
+  await expect(message()).toHaveValue('a'.repeat(10_000));
+  await expect(chips()).toHaveCount(0);
+
+  await message().fill('Why does this stop?');
+  for (let i = 0; i < 'stop?'.length; i++)
+    await page.keyboard.press('ArrowLeft');
+  await paste(LOG);
+  await expect(chips()).toHaveText(['pasted-text.txt412 lines']);
+  await expect(message()).toHaveValue('Why does this stop?');
+  await paste('b'.repeat(10_001));
+  await expect(chips()).toHaveText([
+    'pasted-text.txt412 lines',
+    'pasted-text-2.txt1 line',
+  ]);
+
+  // Also after a restart.
+  await h.closeApp();
+  ({ page, app } = await h.openApp());
+  await page.getByRole('button', { name: 'New thread' }).click();
+  await expect(chips()).toHaveCount(2);
+  await message().press('Home');
+  for (let i = 0; i < 'Why '.length; i++)
+    await page.keyboard.press('ArrowRight');
+  await button('Put pasted-text-2.txt into the message').hover();
+  await expect(page.getByTestId('tip')).toHaveText('Put into the message');
+  await button('Put pasted-text-2.txt into the message').click();
+  await expect(chips()).toHaveText(['pasted-text.txt412 lines']);
+  await expect(message()).toBeFocused();
+  await page.keyboard.type('! ');
+  await expect(message()).toHaveValue(
+    `Why ${'b'.repeat(10_001)}! does this stop?`
+  );
+
+  await message().fill('Why does this stop?');
+  await message().press('Enter');
+  await expect(chips(log())).toHaveText(['pasted-text.txt10 KB']);
+  await expect(log()).toContainText(/attachments\/[\w-]+\/pasted-text\.txt/);
+});
+
+test('keeps a long paste that cannot be stored', async () => {
+  let answer = 'There is no space left on studio-mac.';
+  await page.route('**/api/v1/files', (route) =>
+    route.fulfill({ status: 400, json: { error: answer } })
+  );
+  await message().fill('Look: ');
+  await paste(LOG);
+  await expect(page.getByRole('alert')).toHaveText(answer);
+  await expect(message()).toHaveValue(`Look: ${LOG}`);
+  await expect(chips()).toHaveCount(0);
+
+  // An older service takes only images.
+  answer = 'Only PNG, JPEG, GIF and WebP images can be sent.';
+  await message().fill('Look: ');
+  await paste(LOG);
+  await expect(message()).toHaveValue(`Look: ${LOG}`);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  // Without its machine there is nowhere to store it.
+  await message().fill('Look: ');
+  await h.stopService();
+  await expect(button('Attach')).toBeDisabled({ timeout: 15_000 });
+  await paste(LOG);
+  await expect(message()).toHaveValue(`Look: ${LOG}`);
 });

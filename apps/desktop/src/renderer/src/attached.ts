@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { Attachment } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
+import type { Attached } from './drafts.ts';
 
 // Files on their way to the machine of a thread.
 
@@ -62,6 +62,28 @@ async function prepared(file: File): Promise<{ body: Blob; name: string }> {
   };
 }
 
+/** A longer text becomes a file when it is pasted. */
+const LONGEST_PASTE = 10_000;
+/** A longer one stays a file. */
+const LONGEST_TEXT = 1_000_000;
+const PASTED = /^pasted-text(?:-(\d+))?\.txt$/;
+
+export const isLongPaste = (text: string) => text.length > LONGEST_PASTE;
+export const canBeText = ({ name, size }: Pick<File, 'name' | 'size'>) =>
+  PASTED.test(name) && size <= LONGEST_TEXT;
+
+/** `pasted-text.txt`, then `pasted-text-2.txt` */
+export function pastedName(names: string[]) {
+  const numbers = names.flatMap((name) => {
+    const found = PASTED.exec(name);
+    return found ? [Number(found[1] ?? 1)] : [];
+  });
+  const next = Math.max(0, ...numbers) + 1;
+  return next === 1 ? 'pasted-text.txt' : `pasted-text-${next}.txt`;
+}
+export const linesOf = (text: string) =>
+  text.replace(/\r?\n$/, '').split('\n').length;
+
 /** Each with the reason why it does not work, if there is one. */
 export const problemOf = ({ name, size }: Pick<File, 'name' | 'size'>) =>
   size > LARGEST
@@ -70,24 +92,30 @@ export const problemOf = ({ name, size }: Pick<File, 'name' | 'size'>) =>
       ? null
       : `${name} is empty.`;
 
+/** On its way to the machine. */
 export interface Pending {
   key: string;
   name: string;
   size: number;
   picture: boolean;
+  lines?: number;
   cancel: () => void;
 }
 
 /** Stores files one after the other, and says which are on their way. */
 export function useUploads(
   client: Client,
-  onStored: (file: Attachment) => void,
+  onStored: (file: Attached) => void,
   onProblem: (text: string) => void
 ) {
   const [pending, setPending] = useState<Pending[]>([]);
   const drop = (key: string) =>
     setPending((all) => all.filter((p) => p.key !== key));
-  const upload = async (files: File[]) => {
+  const upload = async (
+    files: File[],
+    /** Only for a pasted text, which must not get lost. */
+    pasted?: { lines: number; onFailed: () => void }
+  ) => {
     const good = files.flatMap((file) => {
       const problem = problemOf(file);
       if (problem) onProblem(problem);
@@ -106,6 +134,7 @@ export function useUploads(
         name: file.name || 'image.png',
         size: file.size,
         picture: isPicture(file.type),
+        lines: pasted?.lines,
         cancel,
       })),
     ]);
@@ -114,15 +143,18 @@ export function useUploads(
       try {
         const { body, name } = await prepared(file);
         const stored = await client.upload(body, name, signal);
-        if (!signal.aborted) onStored(stored);
-      } catch (error) {
-        const { message } = error as Error;
         if (!signal.aborted)
+          onStored(pasted ? { ...stored, lines: pasted.lines } : stored);
+      } catch (error) {
+        if (signal.aborted) continue;
+        const { message } = error as Error;
+        // An older service.
+        const old = message.startsWith('Only PNG, JPEG');
+        pasted?.onFailed();
+        if (!old) onProblem(message);
+        else if (!pasted)
           onProblem(
-            // An older service.
-            message.startsWith('Only PNG, JPEG')
-              ? `Update Agent Kit on ${client.name} to attach files that are no images.`
-              : message
+            `Update Agent Kit on ${client.name} to attach files that are no images.`
           );
       }
       drop(key);

@@ -6,6 +6,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  session,
   shell,
   Tray,
   type MenuItemConstructorOptions,
@@ -29,6 +30,8 @@ let window: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let threads: ThreadSummary[] = [];
 let quitting = false;
+/** Enough for the drafts. Nobody notices it when the app quits. */
+const WRITE_MS = 200;
 
 /** macOS writes English with the times of another region as `en-US@rg=czzzzz`. */
 function region() {
@@ -267,7 +270,13 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', show);
   app.on('activate', show);
-  app.on('before-quit', () => (quitting = true));
+  app.on('before-quit', () => {
+    quitting = true;
+    // Drafts reach the disk late: without this the last words are lost. To hold
+    // back the event instead would also hold back a Mac that is shutting down.
+    session.defaultSession.flushStorageData();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WRITE_MS);
+  });
   // Closing the window leaves the app in the menu bar.
   app.on('window-all-closed', () => {});
 

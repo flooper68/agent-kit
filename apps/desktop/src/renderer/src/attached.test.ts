@@ -1,5 +1,13 @@
 import { expect, test } from 'vitest';
-import { cutName, problemOf, sizeText } from './attached.ts';
+import {
+  canBeText,
+  cutName,
+  isLongPaste,
+  linesOf,
+  pastedName,
+  problemOf,
+  sizeText,
+} from './attached.ts';
 
 test('says how large a file is', () => {
   expect(
@@ -35,4 +43,29 @@ test('says why a file cannot be attached', () => {
   );
   expect(problemOf({ name: 'notes.txt', size: 0 })).toBe('notes.txt is empty.');
   expect(problemOf({ name: 'notes.txt', size: 100_000_000 })).toBeNull();
+});
+
+test('makes a file of a text that is longer than 10,000 signs', () => {
+  expect(isLongPaste('a'.repeat(10_000))).toBe(false);
+  expect(isLongPaste('a'.repeat(10_001))).toBe(true);
+  expect([
+    linesOf('one'),
+    linesOf('one\ntwo'),
+    linesOf('one\r\ntwo\r\n'),
+  ]).toEqual([1, 2, 2]);
+});
+
+test('gives each pasted text a name of its own', () => {
+  expect(pastedName(['notes.txt'])).toBe('pasted-text.txt');
+  expect(pastedName(['pasted-text.txt'])).toBe('pasted-text-2.txt');
+  // The first one was removed.
+  expect(pastedName(['pasted-text-2.txt'])).toBe('pasted-text-3.txt');
+});
+
+test('puts only a pasted text of at most 1 MB back', () => {
+  const can = (name: string, size = 20_000) => canBeText({ name, size });
+  expect(can('pasted-text.txt')).toBe(true);
+  expect(can('pasted-text-12.txt')).toBe(true);
+  expect(can('pasted-text.txt', 1_000_001)).toBe(false);
+  expect(can('notes.txt')).toBe(false);
 });

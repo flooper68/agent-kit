@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Attachment } from '@agent-kit/protocol';
-import { CirclePlay, File, X } from 'lucide-react';
+import { CirclePlay, File, TextCursorInput, X } from 'lucide-react';
 import { cutName, isVideo, sizeText } from './attached.ts';
 import type { Client } from './client.ts';
 import { Spin } from './ui.tsx';
+import { count } from './words.ts';
 
 export function StoredImage({
   client,
@@ -33,12 +34,18 @@ export function FileChip({
   name,
   size,
   mimeType = '',
+  lines,
   busy = false,
+  onPut,
   onRemove,
 }: Pick<Attachment, 'name' | 'size'> & {
   mimeType?: string;
+  /** Of a pasted text, in place of its size. */
+  lines?: number;
   /** It is on its way to the machine. */
   busy?: boolean;
+  /** Makes it a part of the message again. */
+  onPut?: () => void;
   onRemove?: () => void;
 }) {
   const Icon = isVideo(mimeType) ? CirclePlay : File;
@@ -60,9 +67,19 @@ export function FileChip({
         )}
         <span className="truncate">{short}</span>
         <span className="shrink-0 text-xs text-muted-foreground">
-          {sizeText(size)}
+          {lines ? count(lines, 'line') : sizeText(size)}
         </span>
       </span>
+      {onPut && (
+        <button
+          type="button"
+          aria-label={`Put ${name} into the message`}
+          data-tip="Put into the message"
+          onClick={onPut}
+        >
+          <TextCursorInput size={14} strokeWidth={1.75} />
+        </button>
+      )}
       {onRemove && (
         <button
           type="button"
