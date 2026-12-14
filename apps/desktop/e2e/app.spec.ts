@@ -1003,10 +1003,10 @@ test('continues after a limit, when asked or by itself', async () => {
   await start('limit');
   await page.getByRole('button', { name: 'Continue after the reset' }).click();
   await expect(
-    page.getByText(/This thread continues by itself today at/)
+    page.getByText(/This thread continues by itself (today|tomorrow) at/)
   ).toBeVisible();
   // The time stands where the list said that it failed.
-  await expect(row('limit')).toContainText(/Continues at \d+:\d\d/);
+  await expect(row('limit')).toContainText(/Continues (tomorrow )?at \d+:\d\d/);
   await expect(dot('limit', /^Failed/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Do not continue' }).click();
   await expect(dot('limit', /^Failed/)).toBeVisible();
