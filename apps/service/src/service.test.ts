@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { PROTOCOL_VERSION, type ThreadList } from '@agent-kit/protocol';
-import { tokenFile } from './auth.ts';
+import { socketFile } from './system.ts';
 import { titleFrom } from './common.ts';
 import {
   boot,
@@ -259,7 +259,7 @@ it('rejects every call without a valid token', async () => {
   ]);
   const error = await new Promise<Error>((r) => socket.once('error', r));
   expect(error.message).toContain('401');
-  expect(statSync(tokenFile(home)).mode & 0o777).toBe(0o600);
+  expect(statSync(socketFile(home)).mode & 0o777).toBe(0o600);
   expect(statSync(home).mode & 0o777).toBe(0o700);
 });
 

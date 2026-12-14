@@ -9,6 +9,8 @@ export interface ThreadSecret {
   asker?: string | null;
   /** The turn ended, but a command the agent started was still running. */
   background?: boolean;
+  /** Threads on other machines that will report to this one. */
+  awaits?: string[];
 }
 
 const MIGRATIONS = [
@@ -34,6 +36,16 @@ const MIGRATIONS = [
      id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
      token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_seen INTEGER
    ) STRICT;`,
+  // `device_id` is what the peer uses here, `token` what this machine uses there.
+  `DELETE FROM devices;
+   CREATE TABLE peers (
+     name TEXT PRIMARY KEY, address TEXT NOT NULL, token TEXT NOT NULL,
+     device_id TEXT NOT NULL
+   ) STRICT;
+   CREATE TABLE outbox (
+     id TEXT PRIMARY KEY, peer TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL
+   ) STRICT;
+   CREATE TABLE delivered (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL) STRICT;`,
 ];
 
 type Row = Record<string, string | number | null>;

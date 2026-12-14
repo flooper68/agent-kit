@@ -1,16 +1,20 @@
-import { createReadStream } from 'node:fs';
+import { chmodSync, createReadStream, rmSync } from 'node:fs';
 import { stat, writeFile } from 'node:fs/promises';
 import {
   createServer,
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   PROTOCOL_VERSION,
   WS_PROTOCOL,
+  type Device,
   type Machine,
+  type Pair,
+  type Paired,
   type RequestAnswer,
   type SendMessage,
   type ServerEvent,
@@ -22,8 +26,9 @@ import {
 import type { Auth } from './auth.ts';
 import type { Db } from './db.ts';
 import { newId, UserError } from './common.ts';
+import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
 import type { Threads } from './threads.ts';
-import type { Tools } from './tools.ts';
+import type { PeerCall, Tools } from './tools.ts';
 
 const MAX_JSON = 2_000_000;
 const MAX_FILE = 25_000_000;
@@ -37,6 +42,8 @@ export interface ApiDeps {
   refreshMachine: () => Promise<Machine>;
   changeSettings: (change: Partial<Settings>) => Machine;
   tools: Tools;
+  peers: Peers;
+  peerInfo: () => PeerInfo;
   log: (line: string) => void;
 }
 
@@ -76,7 +83,7 @@ export const sendJson = (
 };
 
 export function createApi(deps: ApiDeps) {
-  const { threads, auth, db } = deps;
+  const { threads, auth, db, peers } = deps;
   const clients = new Map<WebSocket, string>();
 
   const publish = (event: ServerEvent) => {
@@ -88,7 +95,8 @@ export function createApi(deps: ApiDeps) {
   const route = async (
     req: IncomingMessage,
     res: ServerResponse,
-    url: URL
+    url: URL,
+    device: Device
   ): Promise<unknown> => {
     const [resource, id, action, part] = url.pathname
       .slice('/api/v1/'.length)
@@ -145,6 +153,26 @@ export function createApi(deps: ApiDeps) {
       case 'POST threads/:id/requests/:part':
         await threads.answer(id!, part!, await readJson<RequestAnswer>(req));
         return {};
+      case 'POST pairing':
+        return auth.newCode();
+      /** This app will not come back. */
+      case 'DELETE device':
+        auth.revoke(device.id);
+        return {};
+      case 'GET devices':
+        return { devices: auth.devices() };
+      case 'DELETE devices/:id':
+        peers.dropDevice(id!);
+        auth.revoke(id!);
+        return {};
+      case 'POST peers': {
+        const { address, code } =
+          await readJson<Record<'address' | 'code', string>>(req);
+        return { name: await peers.add(String(address), String(code)) };
+      }
+      case 'DELETE peers/:id':
+        await peers.remove(id!);
+        return {};
       case 'POST files':
         return upload(req);
       case 'GET files/:id':
@@ -152,6 +180,49 @@ export function createApi(deps: ApiDeps) {
       default:
         throw new UserError('There is nothing at this address.', 404);
     }
+  };
+
+  /** All that another machine can do here. */
+  const peerRoute = async (
+    req: IncomingMessage,
+    path: string,
+    device: Device
+  ): Promise<unknown> => {
+    const version = Number(req.headers['x-agent-kit-protocol']);
+    if (version !== PROTOCOL_VERSION)
+      throw new UserError(
+        `${deps.machine().name} and ${device.name} run different versions of Agent Kit. Update the older one.`,
+        409
+      );
+    const name = peers.nameOf(device.id);
+    if (name) peers.awake(name);
+    switch (`${req.method} ${path}`) {
+      case 'GET peer':
+        return deps.peerInfo();
+      case 'DELETE peer':
+        peers.dropDevice(device.id);
+        return {};
+    }
+    if (!name) throw new UserError('This machine is not connected yet.', 403);
+    switch (`${req.method} ${path}`) {
+      case 'POST peer/tool':
+        return deps.tools.callFrom(name, await readJson<PeerCall>(req));
+      case 'POST peer/message':
+        await deps.tools.receive(name, await readJson<PeerMessage>(req));
+        return {};
+      default:
+        throw new UserError('There is nothing at this address.', 404);
+    }
+  };
+
+  const pair = async (req: IncomingMessage): Promise<Paired> => {
+    const body = await readJson<Pair>(req);
+    auth.useCode(body.code);
+    const name = String(body.name ?? '');
+    const token = body.machine
+      ? await peers.accept({ ...body, name })
+      : auth.addDevice(name, 'app').token;
+    return { token, machine: deps.machine().name };
   };
 
   const upload = async (req: IncomingMessage) => {
@@ -201,7 +272,11 @@ export function createApi(deps: ApiDeps) {
     else res.writeHead(202).end();
   };
 
-  const handle = async (req: IncomingMessage, res: ServerResponse) => {
+  const handle = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    local = false
+  ) => {
     // The app's own origin differs from the service's. The token is what protects.
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader(
@@ -215,9 +290,16 @@ export function createApi(deps: ApiDeps) {
       if (url.pathname === '/mcp') return await mcp(req, res);
       if (!url.pathname.startsWith('/api/v1/'))
         throw new UserError('There is nothing at this address.', 404);
-      if (!auth.device(bearer(req)))
-        throw new UserError('A valid token is required.', 401);
-      const result = await route(req, res, url);
+      const path = url.pathname.slice('/api/v1/'.length);
+      const device = auth.device(local ? auth.localToken : bearer(req));
+      let result: unknown;
+      if (local && path === 'token') result = { token: auth.localToken };
+      else if (path === 'pair' && req.method === 'POST')
+        result = await pair(req);
+      else if (!device) throw new UserError('A valid token is required.', 401);
+      else if (device.kind === 'machine')
+        result = await peerRoute(req, path, device);
+      else result = await route(req, res, url, device);
       if (!res.headersSent) sendJson(res, 200, result);
     } catch (error) {
       const known = error instanceof UserError;
@@ -235,6 +317,8 @@ export function createApi(deps: ApiDeps) {
   };
 
   const server = createServer((req, res) => void handle(req, res));
+  /** For the app and the command on this computer. Only this user can open it. */
+  const local = createServer((req, res) => void handle(req, res, true));
   const sockets = new WebSocketServer({
     noServer: true,
     maxPayload: 1_000,
@@ -251,7 +335,7 @@ export function createApi(deps: ApiDeps) {
       )?.[1] ??
       null;
     const device = auth.device(token);
-    if (url.pathname !== '/api/v1/events' || !device) {
+    if (url.pathname !== '/api/v1/events' || device?.kind !== 'app') {
       socket.end(
         `HTTP/1.1 ${device ? '404 Not Found' : '401 Unauthorized'}\r\nconnection: close\r\n\r\n`
       );
@@ -313,12 +397,37 @@ export function createApi(deps: ApiDeps) {
   };
 
   return {
-    server,
     publish,
+    listen: async (port: number, socket: string) => {
+      const start = (
+        on: typeof server,
+        ...where: [number, string] | [string]
+      ) =>
+        new Promise<void>((resolve, reject) => {
+          on.once('error', reject);
+          if (where.length === 2) on.listen(...where, resolve);
+          else on.listen(...where, resolve);
+        });
+      // Only this computer can connect. Tailscale publishes the port to the others.
+      await start(server, port, '127.0.0.1');
+      rmSync(socket, { force: true });
+      await start(local, socket);
+      chmodSync(socket, 0o600);
+      return (server.address() as AddressInfo).port;
+    },
+    /** A token was revoked. */
+    disconnect: (deviceId: string) => {
+      for (const [client, id] of clients)
+        if (id === deviceId) client.terminate();
+    },
     close: async () => {
       for (const client of clients.keys()) client.terminate();
-      server.closeAllConnections();
-      await new Promise((resolve) => server.close(resolve));
+      await Promise.all(
+        [server, local].map((each) => {
+          each.closeAllConnections();
+          return new Promise((resolve) => each.close(resolve));
+        })
+      );
     },
   };
 }

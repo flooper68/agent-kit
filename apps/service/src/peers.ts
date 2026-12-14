@@ -1,0 +1,328 @@
+import {
+  PROTOCOL_VERSION,
+  toAddress,
+  type AgentInfo,
+  type Pair,
+  type Paired,
+  type Sender,
+} from '@agent-kit/protocol';
+import type { Auth } from './auth.ts';
+import { message, newId, UserError } from './common.ts';
+import type { Db } from './db.ts';
+
+// The services on other machines. Each side has a token for the other, which
+// opens the calls below and nothing else. What must arrive goes through the
+// outbox: it is sent again until the other side has it.
+
+const TIMEOUT = 20_000;
+const RETRY = [2_000, 5_000, 15_000, 30_000, 60_000];
+const KEEP_DELIVERED = 60 * 24 * 60 * 60_000;
+
+/** What a machine tells its peers about itself. */
+export interface PeerInfo {
+  name: string;
+  agents: Pick<AgentInfo, 'kind' | 'name' | 'problem' | 'models'>[];
+}
+
+export interface PeerMessage {
+  id: string;
+  /** A thread's id or the name of a named agent, on the receiving machine. */
+  to: string;
+  text: string;
+  from: Sender;
+}
+
+/** The peer cannot be used now. It may work later. */
+export class Unreachable extends UserError {}
+
+interface Peer {
+  name: string;
+  address: string;
+  token: string;
+  deviceId: string;
+}
+
+export interface PeerDeps {
+  db: Db;
+  auth: Auth;
+  info: () => PeerInfo;
+  address: () => string | null;
+  /** The list of peers, or what is known about one, is different now. */
+  onChange: () => void;
+  /** A message can never arrive: its thread or the machine is gone. */
+  onLost: (message: PeerMessage, peer: string, reason: string) => void;
+  log: (line: string) => void;
+  /** Shorter waits in tests. */
+  retryMs?: number[];
+}
+
+export type Peers = ReturnType<typeof createPeers>;
+
+export function createPeers(deps: PeerDeps) {
+  const { db, auth, log } = deps;
+  const retryMs = deps.retryMs ?? RETRY;
+  const known = new Map<string, PeerInfo>();
+  const timers = new Map<string, NodeJS.Timeout>();
+  const attempts = new Map<string, number>();
+  const sending = new Set<string>();
+  let closed = false;
+
+  const toPeer = (row: Record<string, unknown>): Peer => ({
+    name: row.name as string,
+    address: row.address as string,
+    token: row.token as string,
+    deviceId: row.device_id as string,
+  });
+  const list = () => db.all('SELECT * FROM peers ORDER BY name').map(toPeer);
+  const find = (name: string) => {
+    const row = db.one(
+      'SELECT * FROM peers WHERE name = ? COLLATE NOCASE',
+      name
+    );
+    return row ? toPeer(row) : null;
+  };
+
+  const request = async <T>(
+    {
+      name,
+      address,
+      token,
+    }: Pick<Peer, 'name' | 'address'> & {
+      token?: string;
+    },
+    method: string,
+    path: string,
+    body?: object
+  ): Promise<T> => {
+    let response: Response;
+    try {
+      response = await fetch(`${address}/api/v1/${path}`, {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          'x-agent-kit-protocol': String(PROTOCOL_VERSION),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: body && JSON.stringify(body),
+        signal: AbortSignal.timeout(TIMEOUT),
+      });
+    } catch {
+      throw new Unreachable(`${name} does not answer. It may be asleep.`, 503);
+    }
+    const value = (await response.json().catch(() => null)) as
+      | (T & { error?: string })
+      | null;
+    if (response.ok && value) return value;
+    const reason = value?.error ?? `${name} answered ${response.status}.`;
+    // 409: another version. It works again after an update.
+    if (response.status >= 500 || response.status === 409 || !value)
+      throw new Unreachable(reason, 503);
+    if (response.status === 401)
+      throw new UserError(`${name} does not work with this machine any more.`);
+    throw new UserError(reason, response.status);
+  };
+
+  const learn = async (peer: Peer) => {
+    const info = await request<PeerInfo>(peer, 'GET', 'peer');
+    const changed =
+      JSON.stringify(known.get(peer.name)) !== JSON.stringify(info);
+    known.set(peer.name, info);
+    if (changed) deps.onChange();
+  };
+
+  // --- the outbox
+
+  const waiting = (peer: string) =>
+    db
+      .all(
+        'SELECT * FROM outbox WHERE peer = ? ORDER BY created_at, rowid',
+        peer
+      )
+      .map((row) => JSON.parse(row.body as string) as PeerMessage);
+
+  /** Sends what waits for a peer, in order. One at a time. */
+  const flush = async (name: string) => {
+    const peer = find(name);
+    if (!peer || sending.has(name) || closed) return;
+    const timer = timers.get(name);
+    if (timer) clearTimeout(timer);
+    timers.delete(name);
+    sending.add(name);
+    try {
+      for (let next = waiting(name)[0]; next; next = waiting(name)[0]) {
+        try {
+          await request(peer, 'POST', 'peer/message', next);
+        } catch (error) {
+          if (closed) return;
+          if (error instanceof Unreachable) {
+            const attempt = attempts.get(name) ?? 0;
+            attempts.set(name, attempt + 1);
+            const wait = retryMs[Math.min(attempt, retryMs.length - 1)]!;
+            timers.set(
+              name,
+              setTimeout(() => void flush(name), wait)
+            );
+            return;
+          }
+          deps.onLost(next, name, message(error));
+        }
+        if (closed) return;
+        attempts.delete(name);
+        db.run('DELETE FROM outbox WHERE id = ?', next.id);
+      }
+    } finally {
+      sending.delete(name);
+    }
+  };
+
+  const post = (peer: string, body: PeerMessage) => {
+    db.run(
+      'INSERT OR IGNORE INTO outbox VALUES (?, ?, ?, ?)',
+      body.id,
+      peer,
+      JSON.stringify(body),
+      Date.now()
+    );
+    void flush(peer);
+  };
+
+  // --- linking two machines
+
+  const save = (peer: Peer) => {
+    const before = find(peer.name);
+    if (before && before.deviceId !== peer.deviceId)
+      auth.revoke(before.deviceId);
+    db.run('DELETE FROM peers WHERE name = ?', peer.name);
+    db.run(
+      'INSERT INTO peers VALUES (?, ?, ?, ?)',
+      peer.name,
+      peer.address,
+      peer.token,
+      peer.deviceId
+    );
+    deps.onChange();
+  };
+
+  const forget = (peer: Peer) => {
+    db.run('DELETE FROM peers WHERE name = ?', peer.name);
+    auth.revoke(peer.deviceId);
+    known.delete(peer.name);
+    for (const lost of waiting(peer.name))
+      deps.onLost(lost, peer.name, `${peer.name} was disconnected.`);
+    db.run('DELETE FROM outbox WHERE peer = ?', peer.name);
+    deps.onChange();
+  };
+
+  const checkName = (name: string) => {
+    if (name.toLowerCase() === deps.info().name.toLowerCase())
+      throw new UserError(
+        `Both machines are called ${name}. Give one of them another name: agent-kit service install <name>.`
+      );
+  };
+
+  return {
+    list: () => list().map((peer) => peer.name),
+    has: (name: string) => Boolean(find(name)),
+    /** What is known about the peers that have answered. */
+    infos: () => list().flatMap((peer) => known.get(peer.name) ?? []),
+    post,
+
+    /** Connects this machine with the one that printed `code`, both ways. */
+    async add(typed: string, code: string) {
+      const own = deps.address();
+      if (!own)
+        throw new UserError(
+          'Other machines cannot reach this one. `agent-kit status` says why.'
+        );
+      const address = toAddress(typed, own);
+      if (!address) throw new UserError(`${typed} is not an address.`);
+      const device = auth.addDevice(address, 'machine');
+      try {
+        const pair: Pair = {
+          code,
+          name: deps.info().name,
+          machine: { address: own, token: device.token },
+        };
+        const { token, machine } = await request<Paired>(
+          { name: address, address },
+          'POST',
+          'pair',
+          pair
+        );
+        checkName(machine);
+        auth.renameDevice(device.id, machine);
+        save({ name: machine, address, token, deviceId: device.id });
+        void learn(find(machine)!).catch(() => {});
+        return machine;
+      } catch (error) {
+        auth.revoke(device.id);
+        throw error;
+      }
+    },
+    /** The other side of `add`, after the code was checked. */
+    async accept({ name, machine }: Pair) {
+      const { address, token } = machine!;
+      checkName(name);
+      try {
+        // Reports would never arrive if only one direction worked.
+        await request({ name, address, token }, 'GET', 'peer');
+      } catch (error) {
+        throw new UserError(
+          `${deps.info().name} cannot reach ${name} at ${address}: ${message(error)}`
+        );
+      }
+      const device = auth.addDevice(name, 'machine');
+      save({ name, address, token, deviceId: device.id });
+      void learn(find(name)!).catch(() => {});
+      return device.token;
+    },
+    async remove(name: string) {
+      const peer = find(name);
+      if (!peer) throw new UserError(`${name} is not connected.`, 404);
+      // When it is away, it finds out at its next call.
+      await request(peer, 'DELETE', 'peer').catch(() => {});
+      forget(peer);
+    },
+    /** A peer, or the person at the machine, ended the connection. */
+    dropDevice(deviceId: string) {
+      const peer = list().find((p) => p.deviceId === deviceId);
+      if (peer) forget(peer);
+    },
+    nameOf: (deviceId: string) =>
+      list().find((p) => p.deviceId === deviceId)?.name ?? null,
+
+    /** Runs a tool there, for a thread here. */
+    call: async <T>(name: string, body: object): Promise<T> =>
+      request<T>(find(name)!, 'POST', 'peer/tool', body),
+
+    /** True once for each id, so that nothing is delivered twice. */
+    isNew: (id: string) =>
+      db.run('INSERT OR IGNORE INTO delivered VALUES (?, ?)', id, Date.now()) >
+      0,
+
+    newMessageId: () => newId('m', 20),
+    /** It called, so it is there: what waits for it can go now. */
+    awake(name: string) {
+      if (timers.has(name)) void flush(name);
+    },
+    /** Looks at every peer again, and sends what waits. */
+    async refresh() {
+      db.run(
+        'DELETE FROM delivered WHERE created_at < ?',
+        Date.now() - KEEP_DELIVERED
+      );
+      await Promise.all(
+        list().map(async (peer) => {
+          await learn(peer).catch((error) =>
+            log(`${peer.name}: ${message(error)}`)
+          );
+          void flush(peer.name);
+        })
+      );
+    },
+    close() {
+      closed = true;
+      for (const timer of timers.values()) clearTimeout(timer);
+    },
+  };
+}

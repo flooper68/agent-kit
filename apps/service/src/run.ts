@@ -2,6 +2,7 @@ import { statSync, truncateSync } from 'node:fs';
 import { createFakeAdapter } from './adapters/fake.ts';
 import { realAdapters } from './adapters/index.ts';
 import { startService } from './service.ts';
+import { findAddress } from './tailscale.ts';
 import {
   createKeepAwake,
   logFile,
@@ -31,6 +32,7 @@ export async function runService() {
       ? [createFakeAdapter({ stepMs: 40 })]
       : realAdapters,
     onWorking: createKeepAwake(log),
+    findAddress,
     log,
   });
   log(`Agent Kit listens on 127.0.0.1:${service.port}`);

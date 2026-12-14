@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach } from 'vitest';
@@ -11,7 +11,6 @@ import type {
   Thread,
 } from '@agent-kit/protocol';
 import { createFakeAdapter } from './adapters/fake.ts';
-import { tokenFile } from './auth.ts';
 import { startService, type Service } from './service.ts';
 
 // A service with the scripted agent and its own data folder, new for every test.
@@ -40,7 +39,7 @@ afterEach(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-export const token = () => readFileSync(tokenFile(home), 'utf8');
+export const token = () => service.auth.localToken;
 export const raw = (path: string, init: RequestInit = {}, bearer = token()) =>
   fetch(`http://127.0.0.1:${service.port}/api/v1/${path}`, {
     ...init,

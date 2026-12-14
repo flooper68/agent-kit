@@ -252,7 +252,9 @@ export function createThreads(deps: Deps) {
 
   // --- who hears about it
 
-  const parentRef = (t: Live) => t.thread.parent && deps.refOf(t.thread.parent);
+  /** A parent on another machine is stored as `machine/id`. */
+  const parentRef = ({ thread: { parent } }: Live) =>
+    parent && (parent.includes('/') ? parent : deps.refOf(parent));
 
   /**
    * The thread that gets the reply to a message from `from`, when it is not the
@@ -263,9 +265,9 @@ export function createThreads(deps: Deps) {
     if (from.kind === 'person') return null;
     if (from.kind === 'report') return t.secret.asker ?? null;
     if (from.ref === parentRef(t)) return null;
-    const fromChild = childrenOf(t.thread.id).some(
-      (c) => deps.refOf(c.thread.id) === from.ref
-    );
+    const fromChild =
+      from.child ||
+      childrenOf(t.thread.id).some((c) => deps.refOf(c.thread.id) === from.ref);
     return fromChild ? (t.secret.asker ?? null) : from.ref;
   };
 
@@ -273,11 +275,24 @@ export function createThreads(deps: Deps) {
   const tell = (t: Live, outcome: Outcome) => {
     const to = t.secret.asker ?? parentRef(t);
     // Whoever asked once is told until nothing runs for it any more.
-    if (!childrenOf(t.thread.id).some((c) => c.busy)) t.secret.asker = null;
+    if (
+      !childrenOf(t.thread.id).some((c) => c.busy) &&
+      !t.secret.awaits?.length
+    )
+      t.secret.asker = null;
     if (!to) return;
     // It knows: it did this itself.
     if (t.stoppedBy?.kind === 'thread' && t.stoppedBy.ref === to) return;
     deps.onStopped?.(structuredClone(t.thread), outcome, to);
+  };
+
+  /** Whether a thread on another machine will still report to this one. */
+  const awaits = (id: string, ref: string, report: boolean) => {
+    const t = live.get(id);
+    if (!t || (!report && !t.secret.awaits?.includes(ref))) return;
+    const others = (t.secret.awaits ?? []).filter((r) => r !== ref);
+    t.secret.awaits = report ? [...others, ref] : others;
+    db.saveThread(t.thread, t.secret);
   };
 
   // --- turns
@@ -602,6 +617,7 @@ export function createThreads(deps: Deps) {
       attachments: attachments(input.attachments),
     };
     if (from.kind === 'person') personIsHere(t);
+    if (from.kind === 'report') awaits(id, from.ref, false);
     const session = t.session;
     if (
       input.how === 'steer' &&
@@ -865,6 +881,7 @@ export function createThreads(deps: Deps) {
     answer,
     change,
     remove,
+    awaits,
     workingIn,
     /** A person lets a paused tree go on. */
     continue: (id: string) => personIsHere(get(id)),

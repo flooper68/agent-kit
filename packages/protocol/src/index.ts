@@ -1,7 +1,7 @@
-// Types shared by the service and the app. Nothing here runs except two constants.
+// Types shared by the service and the app, and the few lines both need.
 
 /** The service and the app compare this number when they connect. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** WebSocket subprotocol. The token travels as a second one, `token.<token>`. */
 export const WS_PROTOCOL = 'agent-kit';
@@ -61,7 +61,8 @@ export interface Limit {
 /** Who wrote a message. */
 export type Sender =
   | { kind: 'person' }
-  | { kind: 'thread'; ref: string; title: string }
+  /** `child`: it was started by the thread it writes to. */
+  | { kind: 'thread'; ref: string; title: string; child?: boolean }
   /** The service tells a parent that a thread it started has stopped. */
   | { kind: 'report'; ref: string; title: string; outcome: Outcome };
 
@@ -175,6 +176,10 @@ export interface AgentInfo {
 
 export interface Machine {
   name: string;
+  /** Where other computers reach it, such as `https://my-mac.tail1234.ts.net:4780`. */
+  address: string | null;
+  /** The machines whose threads can start and message the threads here. */
+  peers: string[];
   protocol: number;
   version: string;
   agents: AgentInfo[];
@@ -240,6 +245,32 @@ export interface StopThread {
   children?: boolean;
 }
 
+/** What `agent-kit pair` prints: a code that works once. */
+export interface PairingCode {
+  code: string;
+  expiresAt: number;
+}
+
+/** Trades a code for a token. A machine also says how to reach it in return. */
+export interface Pair {
+  code: string;
+  name: string;
+  machine?: { address: string; token: string };
+}
+
+export interface Paired {
+  token: string;
+  machine: string;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  kind: 'app' | 'machine';
+  createdAt: number;
+  lastSeen: number | null;
+}
+
 export interface ApiError {
   error: string;
 }
@@ -259,3 +290,19 @@ export type ServerEvent =
       at: number;
       text: string;
     };
+
+export const DEFAULT_PORT = 4780;
+
+/**
+ * The address of a machine from what a person typed. A bare name belongs to the
+ * same Tailscale network as `own`. Null when that is not known.
+ */
+export function toAddress(typed: string, own: string | null): string | null {
+  const text = typed.trim().replace(/\/+$/, '').toLowerCase();
+  if (/^https?:\/\//.test(text)) return text;
+  const [, host, port] = /^([a-z0-9.-]+)(?::(\d+))?$/.exec(text) ?? [];
+  if (!host) return null;
+  const network = own && /^https:\/\/[^.:/]+(\.[^:/]+)/.exec(own)?.[1];
+  const name = host.includes('.') ? host : network && `${host}${network}`;
+  return name ? `https://${name}:${port ?? DEFAULT_PORT}` : null;
+}
