@@ -11,6 +11,7 @@ import type {
   Thread,
 } from '@agent-kit/protocol';
 import { createFakeAdapter } from './adapters/fake.ts';
+import type { Measured } from './resources/index.ts';
 import { startService, type Service } from './service.ts';
 
 // A service with the scripted agent and its own data folder, new for every test.
@@ -21,6 +22,8 @@ export let fake: ReturnType<typeof createFakeAdapter>;
 /** Stands in for Codex, whose threads share one process. */
 export let codex: ReturnType<typeof createFakeAdapter>;
 
+/** The numbers of the machine, as a test wants them, and how often they were read. */
+export const meter = { numbers: {} as Measured, reads: 0 };
 export const log: string[] = [];
 export const boot = async (idleMs?: number, withCodex = false) => {
   fake = createFakeAdapter();
@@ -34,6 +37,10 @@ export const boot = async (idleMs?: number, withCodex = false) => {
     cacheMs: 0,
     log: (line) => log.push(line),
     tickMs: 20,
+    measure: async () => {
+      meter.reads++;
+      return meter.numbers;
+    },
   });
   await service.ready;
 };
