@@ -1,9 +1,6 @@
 import { memo, useState, useCallback } from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import {
-  oneDark,
-  oneLight,
-} from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { drawCode } from './colours';
 
 interface CopyButtonProps {
   content: string;
@@ -65,6 +62,9 @@ const CopyButton = memo(({ content }: CopyButtonProps) => {
 
 CopyButton.displayName = 'CodeCopyButton';
 
+/** The colours are in `styles/code.css` and `colours.tsx`. */
+const NO_STYLE = {};
+
 const WRAP = {
   fontFamily: 'var(--font-mono)',
   fontSize: 12,
@@ -81,8 +81,6 @@ export interface CodeBlockProps {
 
 export const CodeBlock = memo(
   ({ children, language, isDark }: CodeBlockProps) => {
-    const style = isDark ? oneDark : oneLight;
-
     return (
       <div className="not-prose group relative w-full overflow-hidden rounded-xl border bg-code">
         {/* Header with language label and copy button */}
@@ -93,10 +91,12 @@ export const CodeBlock = memo(
           <CopyButton content={children} />
         </div>
         {/* Long lines wrap, so that nothing hides at the side */}
-        <div>
+        <div className="code-colours" data-dark={isDark || undefined}>
           <SyntaxHighlighter
             language={language || 'text'}
-            style={style}
+            style={NO_STYLE}
+            useInlineStyles={false}
+            renderer={drawCode}
             customStyle={{
               margin: 0,
               padding: '2px 12px 12px',
@@ -106,7 +106,6 @@ export const CodeBlock = memo(
             codeTagProps={{
               style: {
                 background: 'transparent',
-                textShadow: 'none',
                 ...WRAP,
               },
             }}
