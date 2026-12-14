@@ -58,6 +58,7 @@ export function Composer({
   rows = 1,
   focus = 0,
   taken = 0,
+  problem,
   left,
   right,
   onSend,
@@ -86,6 +87,8 @@ export function Composer({
   focus?: number;
   /** Another number: a message came into the draft, to be changed. */
   taken?: number;
+  /** Something in the conversation did not work. A new one each time. */
+  problem?: { text: string } | null;
   /** The pickers beside the attach button and beside the send button. */
   left?: ReactNode;
   right?: ReactNode;
@@ -99,6 +102,9 @@ export function Composer({
   const [problems, setProblems] = useState<string[]>([]);
   const addProblem = (text: string) =>
     setProblems((all) => (all.includes(text) ? all : [...all, text]));
+  useEffect(() => {
+    if (problem) setProblems([problem.text]);
+  }, [problem]);
   const [closedAt, setClosedAt] = useState<string | null>(null);
   const [caret, setCaret] = useState(draft.text.length);
   const [dragging, setDragging] = useState(false);
@@ -414,7 +420,7 @@ export function Composer({
         </div>
       )}
       {(attachments.length > 0 || pending.length > 0) && (
-        <div className="attached">
+        <div className="attached" data-tips-above>
           {(pictures.length > 0 || pending.some((p) => p.picture)) && (
             <div className="flex flex-wrap gap-3.5">
               {pictures.map(({ id, name }) => (
@@ -451,6 +457,7 @@ export function Composer({
                   key={file.id}
                   {...file}
                   busy={Boolean(away)}
+                  opens={{ client, id: file.id, onProblem: addProblem }}
                   onPut={
                     canBeText(file) && !away && !off
                       ? () => void putIntoText(file.id)

@@ -667,6 +667,7 @@ it('answers on the socket only what the command and the app need', async () => {
     ['DELETE', `${api}/threads/${t.id}`],
     ['PATCH', `${api}/machine`, { maxTurnsAlone: 0 }],
     ['GET', `${api}/folders`],
+    ['GET', `${api}/threads/${t.id}/file?path=a`],
     ['GET', `${api}/search?q=one`],
     ['POST', `${api}/files`],
     ['POST', `${api}/pair`, { code: 'x' }],

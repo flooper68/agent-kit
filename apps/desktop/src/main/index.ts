@@ -15,11 +15,13 @@ import type {
   MenuCommand,
   NewMachine,
   ThreadSummary,
+  ToOpen,
   WindowState,
 } from '../shared.ts';
 import trayIcon from '../../resources/trayTemplate.png?inline';
 import trayIcon2x from '../../resources/trayTemplate@2x.png?inline';
 import { addMachine, remoteConnections, removeMachine } from './machines.ts';
+import { openFile, removeOldCopies } from './open.ts';
 import { installService, localConnection } from './service.ts';
 
 // Tests and trials beside the installed app use their own folder.
@@ -289,12 +291,14 @@ else {
     addMachine(machine)
   );
   ipcMain.handle('remove-machine', (_, id: string) => removeMachine(id));
+  ipcMain.handle('open-file', (_, what: ToOpen) => openFile(what));
   ipcMain.on('show-threads', (_, next: ThreadSummary[]) => {
     threads = next;
     drawStatus();
   });
   ipcMain.on('notify', (_, notice) => notify(notice));
 
+  void removeOldCopies();
   void app.whenReady().then(() => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
     const icon = nativeImage.createFromDataURL(trayIcon);
