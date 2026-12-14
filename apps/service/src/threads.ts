@@ -700,7 +700,6 @@ export function createThreads(deps: Deps) {
         `${input.agent} is not available on ${deps.machine}.`
       );
     const id = newId('t');
-    const name = checkName(input.name ?? null);
     const folder = input.folder
       ? resolve(input.folder)
       : join(deps.home, 'folders', id);
@@ -712,8 +711,7 @@ export function createThreads(deps: Deps) {
       {
         id,
         parent,
-        title: input.title || name || titleFrom(input.message?.text ?? ''),
-        name,
+        title: input.title || titleFrom(input.message?.text ?? ''),
         instructions: input.instructions || null,
         agent: input.agent,
         model: input.model ?? null,
@@ -723,7 +721,7 @@ export function createThreads(deps: Deps) {
         ownFolder: !input.folder,
         status: 'idle',
         statusReason: null,
-        pinned: Boolean(name),
+        pinned: false,
         archived: false,
         unread: false,
         queued: 0,
@@ -751,20 +749,6 @@ export function createThreads(deps: Deps) {
       );
     if (input.message) await send(id, input.message, from);
     return structuredClone(t.thread);
-  };
-
-  const checkName = (name: string | null, except?: string) => {
-    const clean = name?.trim() || null;
-    if (!clean) return null;
-    if (/[/@\n]/.test(clean))
-      throw new UserError('A name cannot contain "/" or "@".');
-    for (const { thread } of live.values())
-      if (
-        thread.id !== except &&
-        thread.name?.toLowerCase() === clean.toLowerCase()
-      )
-        throw new UserError(`There is already a thread named ${thread.name}.`);
-    return clean;
   };
 
   /** The parent as somebody who does something to the thread. */
@@ -818,7 +802,6 @@ export function createThreads(deps: Deps) {
     const t = get(id);
     const { thread } = t;
     const wasArchived = thread.archived;
-    if (input.name !== undefined) thread.name = checkName(input.name, id);
     if (input.title?.trim()) thread.title = input.title.trim();
     for (const key of ['pinned', 'archived', 'unread'] as const)
       if (typeof input[key] === 'boolean') thread[key] = input[key];

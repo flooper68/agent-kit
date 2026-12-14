@@ -26,7 +26,7 @@ export interface PeerInfo {
 
 export interface PeerMessage {
   id: string;
-  /** A thread's id or the name of a named agent, on the receiving machine. */
+  /** A thread's id on the receiving machine. */
   to: string;
   text: string;
   from: Sender;

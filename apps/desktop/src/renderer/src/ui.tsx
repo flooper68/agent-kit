@@ -197,8 +197,6 @@ export function Dialog({
           className="contents"
           onSubmit={(e) => {
             e.preventDefault();
-            // A dialog over another one does not send that one too.
-            e.stopPropagation();
             onSubmit?.();
           }}
         >

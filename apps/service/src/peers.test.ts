@@ -304,10 +304,10 @@ it('keeps a report until the parent’s machine is back, and delivers it once', 
 it('lets a message wait for a machine that is away', async () => {
   await link(a, b);
   const me = await idle(a);
-  const other = await idle(b, { name: 'Reviewer' });
+  const other = await idle(b);
   await stop(b);
   const text = await tool(a, me, 'thread_send', {
-    thread: 'linux/Reviewer',
+    thread: `linux/${other}`,
     message: 'fine',
   });
   expect(text).toContain('waits here');

@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { Attachment, Command, SendMessage } from '@agent-kit/protocol';
-import { ArrowUp, Bot, Image, MessageSquare, Plus, X } from 'lucide-react';
+import { ArrowUp, Image, MessageSquare, Plus, X } from 'lucide-react';
 import type { Client } from './client.ts';
 import { useStored } from './hooks.ts';
 import { prepareImage } from './images.ts';
@@ -170,22 +170,15 @@ export function Composer({
                   !thread.archived &&
                   ` ${thread.title.toLowerCase()}`.includes(` ${asked}`)
               )
-              .sort(
-                (a, b) =>
-                  Number(Boolean(b.thread.name)) -
-                    Number(Boolean(a.thread.name)) ||
-                  b.thread.updatedAt - a.thread.updatedAt
-              )
+              .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt)
               .slice(0, 30)
               .map((entry) => {
                 const { thread, key } = entry;
-                const Icon = thread.name ? Bot : MessageSquare;
                 return {
                   key,
-                  group: thread.name ? 'Agents' : 'Threads',
                   view: (
                     <>
-                      <Icon
+                      <MessageSquare
                         size={15}
                         strokeWidth={1.75}
                         className="text-muted-foreground"

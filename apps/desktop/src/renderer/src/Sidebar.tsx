@@ -8,12 +8,10 @@ import {
   Clock,
   PanelLeft,
   Pin,
-  Plus,
   Search,
   Settings,
   SquarePen,
 } from 'lucide-react';
-import { NewAgent } from './AgentDialog.tsx';
 import type { Client } from './client.ts';
 import { useNow, useStored } from './hooks.ts';
 import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
@@ -191,7 +189,7 @@ function Row({
       }}
     >
       <div className="flex h-[18px] items-center gap-2">
-        {thread.pinned && !thread.name && !line && (
+        {thread.pinned && !line && (
           <Pin
             size={12}
             strokeWidth={2}
@@ -261,13 +259,11 @@ function Section({
   note,
   folded,
   onFold,
-  action,
 }: {
   title: string;
   note?: string;
   folded?: boolean;
   onFold?: () => void;
-  action?: ReactNode;
 }) {
   return (
     <div className="section">
@@ -289,7 +285,6 @@ function Section({
         <h2>{title}</h2>
       )}
       <span className="ml-auto pr-1 font-normal">{note}</span>
-      {action}
     </div>
   );
 }
@@ -323,7 +318,6 @@ export function Sidebar({
 }) {
   const { all, open } = useWorld();
   const [folds, setFolds] = useStored<Record<string, boolean>>('folds', {});
-  const [adding, setAdding] = useState(false);
   const toggle = (key: string, folded: boolean) =>
     setFolds({ ...folds, [key]: !folded });
   const now = useNow(true, all.some((e) => e.thread.startedAt) ? 1000 : 20_000);
@@ -369,7 +363,6 @@ export function Sidebar({
             now={now}
             line={Boolean(parent)}
             parent={parent}
-            home={entry.thread.name ? home : undefined}
             onOpen={() => open(key)}
             fold={
               children.length
@@ -392,8 +385,6 @@ export function Sidebar({
     <p className="px-2 py-0.5 text-xs text-muted-foreground">{text}</p>
   );
 
-  const agents = nodes.filter((n) => n.entry.thread.name);
-  const threads = nodes.filter((n) => !n.entry.thread.name);
   const waiting = all.filter((e) => !e.thread.archived && needsYou(e)).length;
   const archived = all
     .filter((e) => e.thread.archived)
@@ -462,24 +453,10 @@ export function Sidebar({
             </span>
           </button>
         )}
-        <Section
-          title="Agents"
-          action={
-            <IconButton
-              icon={Plus}
-              size={14}
-              label="New agent"
-              className="h-6 w-6"
-              disabled={!clients.some((c) => c.state === 'online')}
-              onClick={() => setAdding(true)}
-            />
-          }
-        />
-        {agents.length ? <ul>{rows(agents)}</ul> : empty('None yet')}
         {clients.map((client) => {
           const key = `machine:${client.connection.id}`;
           const folded = folds[key] === true;
-          const own = threads.filter((n) => n.entry.client === client);
+          const own = nodes.filter((n) => n.entry.client === client);
           const note = STATES[client.state];
           return (
             <div key={key}>
@@ -542,9 +519,6 @@ export function Sidebar({
             onResize(Math.min(WIDTH.most, Math.max(WIDTH.least, e.clientX)));
         }}
       />
-      {adding && (
-        <NewAgent clients={clients} onClose={() => setAdding(false)} />
-      )}
     </nav>
   );
 }
