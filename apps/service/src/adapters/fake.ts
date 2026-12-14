@@ -128,6 +128,8 @@ export function createFakeAdapter(
     opened: typeof opened;
     /** It does not react to a stop. */
     deaf?: boolean;
+    /** Cannot change the permission of a running session. */
+    fixed?: boolean;
   } = {
     kind,
     opened,
@@ -171,6 +173,7 @@ export function createFakeAdapter(
       let turn = 0;
       let closed = false;
       let background = false;
+      let { permission } = config;
       let planned = 0;
       const steered: string[] = [];
       const waiting = new Map<string, (answer: RequestAnswer) => void>();
@@ -234,7 +237,7 @@ export function createFakeAdapter(
             const callId = id('call');
             const input = { command: text };
             emit({ type: 'tool_started', callId, name: 'Bash', input });
-            if (config.permission === 'ask') {
+            if (permission === 'ask') {
               const reply = await ask({
                 kind: 'approval',
                 title: 'Run a command',
@@ -457,7 +460,11 @@ export function createFakeAdapter(
           waiting.get(requestId)?.(reply);
           waiting.delete(requestId);
         },
-        update: async () => {},
+        async update(change) {
+          if (adapter.fixed || !change.permission) return false;
+          ({ permission } = change);
+          return true;
+        },
         hasBackgroundWork: () => background,
         async close() {
           closed = true;
