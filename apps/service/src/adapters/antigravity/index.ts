@@ -429,6 +429,7 @@ async function open(
     update: async () => {},
     // A turn lasts until its commands and helpers have finished.
     hasBackgroundWork: () => false,
+    pid: rpc.pid,
     async close() {
       if (closed) return;
       closed = true;

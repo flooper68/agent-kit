@@ -1060,11 +1060,13 @@ export function createThreads(deps: Deps) {
       [...live.values()].filter(
         (t) => t.busy && t.thread.agent === agent && t.thread.id !== except
       ).length,
-    /** The threads that do not work and still have a program open. */
-    idle: () =>
-      [...live.values()]
-        .filter((t) => t.session && !t.busy)
-        .map((t) => t.thread.id),
+    /** The threads that have a program open. */
+    programs: () =>
+      [...live.values()].flatMap(({ thread, busy, session }) =>
+        session
+          ? { id: thread.id, agent: thread.agent, busy, pid: session.pid?.() }
+          : []
+      ),
     /** The next turn of each thread starts the agent's program again. */
     restart: (agent: AgentKind) => {
       for (const t of live.values())

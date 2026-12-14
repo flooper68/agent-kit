@@ -1,4 +1,4 @@
-import type { Resources } from '@agent-kit/protocol';
+import type { AgentKind, Resources, Use } from '@agent-kit/protocol';
 
 // Numbers of a machine, the way the page Overview shows them.
 
@@ -96,3 +96,73 @@ export function mostRoom(
   const [best] = [...machines].sort((a, b) => left(b) - left(a));
   return left(best!) > 0 ? best!.id : null;
 }
+
+// --- whose numbers these are
+
+/** Missing where nothing is known. */
+export const sumOf = (uses: (Use | undefined)[]): Use => {
+  const sum = (part: keyof Use) => {
+    const known = uses.flatMap((use) => use?.[part] ?? []);
+    return known.length ? known.reduce((a, b) => a + b, 0) : undefined;
+  };
+  return { processor: sum('processor'), memory: sum('memory') };
+};
+
+/** A thread with an open program. */
+export interface Open {
+  id: string;
+  agent: AgentKind;
+  works: boolean;
+}
+
+/**
+ * The parts of a machine, which add up to what is in use there. Null when its
+ * service only knows the numbers of the whole machine.
+ */
+export function partsOf(
+  { processor, memory, threads, codex }: Resources,
+  open: Open[]
+) {
+  if (!threads) return null;
+  const inCodex = open.filter((t) => t.agent === 'codex');
+  // One alone uses all of it.
+  const shared = inCodex.length > 1;
+  const numbersOf = ({ id, agent }: Pick<Open, 'id' | 'agent'>) =>
+    agent !== 'codex' ? threads[id] : shared ? undefined : codex;
+  const codexWorks = inCodex.some((t) => t.works);
+  const others = open.filter((t) => !shared || t.agent !== 'codex');
+  const working = (agent: AgentKind) =>
+    agent === 'codex' && shared
+      ? codexWorks
+        ? codex
+        : undefined
+      : sumOf(
+          others.filter((t) => t.works && t.agent === agent).map(numbersOf)
+        );
+  const idle = others.filter((t) => !t.works);
+  const idleUse = sumOf(idle.map(numbersOf));
+  const kinds = (['claude', 'codex', 'antigravity', 'fake'] as const).map(
+    (agent) => [agent, working(agent) ?? {}] as const
+  );
+  const resting = shared && !codexWorks ? codex : undefined;
+  const known = sumOf([...kinds.map(([, use]) => use), idleUse, resting]);
+  const left = (all: number | undefined, part: number | undefined) =>
+    all === undefined ? undefined : Math.max(0, all - (part ?? 0));
+  return {
+    numbersOf,
+    codex: shared
+      ? { use: codex, count: inCodex.length, works: codexWorks }
+      : null,
+    /** Without those of a shared Codex. */
+    idle: idle.map((t) => t.id),
+    idleUse,
+    kinds,
+    /** Everything that holds memory without a turn. */
+    quiet: sumOf([idleUse, resting]),
+    others: {
+      processor: left(processor, known.processor),
+      memory: left(memory?.used, known.memory),
+    } as Use,
+  };
+}
+export type Parts = NonNullable<ReturnType<typeof partsOf>>;

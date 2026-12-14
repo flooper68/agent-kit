@@ -7,7 +7,9 @@ import {
   percentText,
   SILENT_MS,
   type Known,
+  type Parts,
 } from './resources.ts';
+import { colorOf } from './UsageChart.tsx';
 import { count } from './words.ts';
 
 // Processor, memory and disk of one machine.
@@ -18,17 +20,39 @@ export const waits = (known: Known | undefined, now: number) =>
   !known?.report ||
   (known.report.processor === undefined && now - known.since < SOON_MS);
 
-/** `share` is the filled part of the bar, in percent. */
+const GREY = 'hsl(var(--muted-foreground) / 0.75)';
+const LIGHT = 'hsl(var(--muted-foreground) / 0.4)';
+/** A piece of the bar, in percent. */
+type Piece = { share: number; color: string };
+
+/** Providers that work, idle threads, and all other programs. */
+const piecesOf = (
+  parts: Parts | null,
+  part: 'processor' | 'memory',
+  value: number,
+  all: number
+): Piece[] =>
+  (parts
+    ? [
+        ...parts.kinds.map(
+          ([kind, use]) => [use[part], colorOf(kind)] as const
+        ),
+        [parts.quiet[part], LIGHT] as const,
+        [parts.others[part], GREY] as const,
+      ]
+    : [[value, GREY] as const]
+  ).flatMap(([use, color]) => (use ? { share: (use / all) * 100, color } : []));
+
 function Meter({
   name,
   line,
-  share,
+  pieces = [],
   warn,
   children,
 }: {
   name: string;
   line?: string;
-  share?: number;
+  pieces?: Piece[];
   warn?: boolean;
   children: ReactNode;
 }) {
@@ -51,7 +75,9 @@ function Meter({
       </dt>
       <dd className={cn(warn && 'text-warning-text')}>{children}</dd>
       <div className="ov-bar" aria-hidden>
-        {share !== undefined && <i style={{ width: `${share}%` }} />}
+        {pieces.map(({ share, color }, i) => (
+          <i key={i} style={{ width: `${share}%`, background: color }} />
+        ))}
       </div>
     </div>
   );
@@ -67,9 +93,11 @@ const Soon = () => (
 
 export function Meters({
   known,
+  parts,
   now,
 }: {
   known: Known | undefined;
+  parts: Parts | null;
   now: number;
 }) {
   const { report, points = [], at = now } = known ?? {};
@@ -91,7 +119,11 @@ export function Meters({
         <Meter
           name="Processor"
           line={lineOf(points, 'processor')}
-          share={processor}
+          pieces={
+            processor === undefined
+              ? []
+              : piecesOf(parts, 'processor', processor, 100)
+          }
           warn={processor !== undefined && processor >= 90}
         >
           {processor !== undefined ? (
@@ -105,7 +137,9 @@ export function Meters({
         <Meter
           name="Memory"
           line={lineOf(points, 'memory')}
-          share={memory && (memory.used / memory.total) * 100}
+          pieces={
+            memory && piecesOf(parts, 'memory', memory.used, memory.total)
+          }
         >
           {memory ? (
             <>
@@ -118,7 +152,14 @@ export function Meters({
         </Meter>
         <Meter
           name="Disk"
-          share={disk && ((disk.total - disk.free) / disk.total) * 100}
+          pieces={
+            disk && [
+              {
+                share: ((disk.total - disk.free) / disk.total) * 100,
+                color: GREY,
+              },
+            ]
+          }
         >
           {disk ? (
             <>

@@ -588,6 +588,7 @@ async function open(
     // Codex takes a new model or permission with the next turn's session.
     update: async () => {},
     hasBackgroundWork: () => false,
+    pid: rpc.pid,
     async close() {
       if (closed) return;
       closed = true;

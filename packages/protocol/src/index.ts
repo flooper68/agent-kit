@@ -249,6 +249,12 @@ export interface AskUsage {
   read?: boolean;
 }
 
+/** Of one program with all that it started. Percent of all cores, and bytes. */
+export interface Use {
+  processor?: number;
+  memory?: number;
+}
+
 /**
  * What a machine has and uses now, and what runs there. Only the app may ask.
  * A number that is not known is missing.
@@ -265,6 +271,10 @@ export interface Resources {
   inWindows?: boolean;
   /** Threads that do not work and still have a program open. */
   idle: string[];
+  /** By the id of the thread. Those of Codex are not here. */
+  threads?: Record<string, Use>;
+  /** All Codex threads share one program, so there is one sum for them. */
+  codex?: Use;
 }
 
 /** One limit of a subscription, such as the one for five hours. */
