@@ -18,7 +18,8 @@
     "test": "bun run --filter './packages/*' --filter './apps/*' test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build"
+    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build",
+    "update:mac": "scripts/update-mac.sh"
   },
   "devDependencies": {
     "@eslint/js": "9.17.0",
