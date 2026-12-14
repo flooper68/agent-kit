@@ -1,0 +1,129 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { accessSync, constants, readdirSync, readFileSync } from 'node:fs';
+import { homedir, hostname, platform } from 'node:os';
+import { delimiter, join } from 'node:path';
+
+export const DEFAULT_PORT = 4780;
+
+export const serviceHome = () =>
+  process.env.AGENT_KIT_HOME || join(homedir(), '.agent-kit');
+export const logFile = () => join(serviceHome(), 'service.log');
+export const servicePort = () =>
+  Number(process.env.AGENT_KIT_PORT) || DEFAULT_PORT;
+
+export const nameFile = () => join(serviceHome(), 'machine-name');
+
+/** How this machine is called in thread addresses: `work-laptop/t_ab12cd`. */
+export const machineName = () => {
+  if (process.env.AGENT_KIT_MACHINE) return process.env.AGENT_KIT_MACHINE;
+  try {
+    const name = readFileSync(nameFile(), 'utf8').trim();
+    if (name) return name;
+  } catch {
+    // No name was chosen.
+  }
+  return hostname()
+    .replace(/\.(local|lan|home)$/, '')
+    .toLowerCase();
+};
+
+/** Keeps the computer awake while a thread works. The helper ends with the service. */
+export function createKeepAwake(log: (line: string) => void) {
+  let helper: ChildProcess | null = null;
+  const command =
+    platform() === 'darwin'
+      ? ['caffeinate', '-i', '-w', String(process.pid)]
+      : [
+          'systemd-inhibit',
+          '--what=sleep:idle',
+          '--who=Agent Kit',
+          '--why=An agent is working',
+          'sleep',
+          'infinity',
+        ];
+  return (working: number) => {
+    if (working > 0 && !helper) {
+      const child = spawn(command[0]!, command.slice(1), { stdio: 'ignore' });
+      helper = child;
+      child.on('error', (error) => log(`keep-awake: ${error.message}`));
+      child.on('exit', () => {
+        if (helper === child) helper = null;
+      });
+    } else if (working === 0 && helper) {
+      helper.kill();
+      helper = null;
+    }
+  };
+}
+
+/** Where agents are usually installed. A background service gets a short PATH. */
+const extraPaths = () => {
+  const home = homedir();
+  const paths = [
+    join(home, '.local/bin'),
+    join(home, '.bun/bin'),
+    join(home, '.volta/bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
+    '/usr/sbin',
+    '/sbin',
+  ];
+  try {
+    const versions = join(home, '.nvm/versions/node');
+    for (const version of readdirSync(versions).sort().reverse())
+      paths.push(join(versions, version, 'bin'));
+  } catch {
+    // No nvm here.
+  }
+  return paths;
+};
+
+/**
+ * The environment for an agent's process: the user's, without what another
+ * agent session left behind. An agent started inside Claude Code or Codex would
+ * otherwise think that it is that session's child.
+ */
+export function agentEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env))
+    if (
+      value !== undefined &&
+      !/^(CLAUDECODE$|CLAUDE_|AI_AGENT$|CODEX_(?!HOME$)|T3|AGENT_KIT_)/.test(
+        key
+      )
+    )
+      env[key] = value;
+  const path = (env.PATH ?? '').split(delimiter).filter(Boolean);
+  env.PATH = [...new Set([...path, ...extraPaths()])].join(delimiter);
+  return env;
+}
+
+export function findProgram(name: string): string | null {
+  for (const folder of agentEnv().PATH!.split(delimiter)) {
+    const path = join(folder, name);
+    try {
+      accessSync(path, constants.X_OK);
+      return path;
+    } catch {
+      // Try the next folder.
+    }
+  }
+  return null;
+}
+
+export const runProgram = (
+  path: string,
+  args: string[],
+  timeout = 20_000
+): Promise<{ ok: boolean; output: string }> =>
+  new Promise((resolve) =>
+    execFile(
+      path,
+      args,
+      { env: agentEnv(), timeout, maxBuffer: 10_000_000 },
+      (error, stdout, stderr) =>
+        resolve({ ok: !error, output: `${stdout}${stderr}`.trim() })
+    )
+  );

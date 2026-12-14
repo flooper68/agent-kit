@@ -50,6 +50,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      '**/out/**',
       '**/.wrangler/**',
       '**/tmp/**',
       '**/node_modules/**',

@@ -9,3 +9,4 @@ tmp
 # Deployed as it is
 apps/site
 .claude/settings.local.json
+out
