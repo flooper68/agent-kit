@@ -82,8 +82,8 @@ It works on macOS and on Linux, and downloads Node 24 when there is none. The
 other machine needs Tailscale and its own sign-ins to the agents. On Windows the
 service runs in WSL, which needs `systemd`: put `systemd=true` under `[boot]` in
 `/etc/wsl.conf` and run `wsl --shutdown` once. The installer adds a script to
-the Windows Startup folder that starts WSL at sign-in. The Windows part has not
-been tried on a real computer yet.
+the Windows Startup folder that starts WSL at sign-in. That start has not been
+tried on a real computer yet.
 
 **Use it in the app.** Run `agent-kit pair` there. Type the code and the machine's
 Tailscale name in the app under Settings, Add a machine. A code works once, for
