@@ -156,20 +156,66 @@ it('stops a thread with everything it started', async () => {
   expect(await reports(me.id)).toEqual([]);
 });
 
-it('tells the parent about children a restart interrupted', async () => {
-  const me = await idle();
-  await tool(me.id, 'thread_start', { title: 'A', message: 'wait 60000' });
-  await tool(me.id, 'thread_start', { title: 'B', message: 'background' });
-  // The scripted agent says one word at a time, so this takes a while.
-  await expect.poll(() => reports(me.id)).toHaveLength(1);
+const restarts = async (id: string) =>
+  (await items(id)).flatMap(({ content: c }) =>
+    c.kind === 'user' && c.from.kind === 'restart' ? [c.text] : []
+  );
+const again = async () => {
   await service.close();
   await boot();
-  await settle();
+  await quiet();
+};
+
+it('reports one child that a restart interrupted', async () => {
+  const me = await idle();
+  await tool(me.id, 'thread_start', { title: 'A', message: 'wait 60000' });
+  await again();
   expect(await reports(me.id)).toEqual([
-    expect.stringMatching(/^B completed/),
     'A failed: The service restarted during this turn.',
-    'B failed: The service restarted during this turn.',
   ]);
+  expect(await restarts(me.id)).toEqual([]);
+});
+
+it('tells the parent in one message what a restart interrupted', async () => {
+  const me = await idle();
+  await tool(me.id, 'thread_start', { title: 'A', message: 'wait 60000' });
+  await tool(me.id, 'thread_start', { title: 'B', message: 'wait 60000' });
+  await again();
+  expect(await reports(me.id)).toEqual([]);
+  const [text, ...more] = await restarts(me.id);
+  expect(more).toEqual([]);
+  expect(text).toMatch(/^The service restarted\.\n/);
+  expect(text).toMatch(/- @A \(test\/t_\w+\)\n- @B \(test\/t_\w+\)/);
+});
+
+it('wakes the top thread when only that was interrupted', async () => {
+  const me = await idle();
+  await tool(me.id, 'thread_start', { title: 'A', message: 'hi' });
+  await quiet();
+  await say(me.id, 'wait 60000');
+  await settle();
+  await again();
+  expect(await restarts(me.id)).toEqual([
+    expect.stringContaining('interrupted you'),
+  ]);
+  expect(await thread(me.id)).toMatchObject({ status: 'idle' });
+});
+
+it('lets a thread in the middle go on, and reports it when it stops', async () => {
+  const me = await idle();
+  await tool(me.id, 'thread_start', { title: 'Middle', message: 'hi' });
+  await quiet();
+  const [middle] = await childrenOf(me.id);
+  await tool(middle!.id, 'thread_start', { title: 'C', message: 'wait 60000' });
+  await say(middle!.id, 'wait 60000');
+  await settle();
+  const before = (await reports(me.id)).length;
+  await again();
+  const text = (await restarts(middle!.id)).join();
+  expect(text).toContain('interrupted you');
+  expect(text).toContain('this thread, which waits for you:\n- @C (');
+  const after = (await reports(me.id)).slice(before);
+  expect(after).toEqual([expect.stringMatching(/^Middle completed/)]);
 });
 
 it('brings a settled parent back with a report', async () => {

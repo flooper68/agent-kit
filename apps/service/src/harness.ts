@@ -29,10 +29,11 @@ export const log: string[] = [];
 export const boot = async (
   idleMs?: number,
   withCodex = false,
-  signInMs?: number
+  signInMs?: number,
+  stepMs?: number
 ) => {
   const programs = join(home, 'programs');
-  fake = createFakeAdapter({ programs });
+  fake = createFakeAdapter({ programs, stepMs });
   codex = createFakeAdapter({ kind: 'codex', name: 'Codex', programs });
   service = await startService({
     home,
