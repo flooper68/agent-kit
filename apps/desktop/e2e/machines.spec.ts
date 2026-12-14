@@ -224,6 +224,47 @@ test('shows a child on another machine under its parent, and stops both', async 
   expect(items.filter((i) => i.content.kind === 'user')).toHaveLength(1);
 });
 
+test('names the machine and the agent on the rows of the list', async () => {
+  const start = (h: Harness, title: string, folder: string) => {
+    mkdirSync(join(h.folder, folder));
+    return h.call<Thread>('POST', 'threads', {
+      agent: 'fake',
+      permission: 'full',
+      title,
+      folder: join(h.folder, folder),
+      message: { text: 'hi' },
+    });
+  };
+  const long = 'grammar-and-language-server-for-the-editor';
+  await start(mac, 'Near', 'parser');
+  const old = await start(mac, 'Old', 'notes');
+  await until(mac, old.id, 'idle');
+  await mac.call('PATCH', `threads/${old.id}`, { archived: true });
+  await expect(row('Near')).toContainText('parser');
+  await expect(row('Near').getByRole('img', { name: 'Fake' })).toBeVisible();
+  // With one machine there is nothing to tell apart.
+  await expect(row('Near')).not.toContainText('studio-mac');
+
+  await addAndConnect();
+  await close();
+  await start(linux, 'Far', long);
+  await expect(row('Near')).toContainText('studio-mac');
+  await expect(row('Far')).toContainText('linux-box');
+  await button('Archived').click();
+  await expect(row('Old')).toContainText('studio-mac');
+
+  // The folder gives way, the machine stays whole.
+  const cut = (text: string) =>
+    row('Far')
+      .getByText(text, { exact: true })
+      .evaluate((el) => el.scrollWidth > el.clientWidth);
+  expect(await cut(long)).toBe(true);
+  expect(await cut('linux-box')).toBe(false);
+  // The mark lies over the row and opens the thread as well.
+  await row('Far').getByRole('img', { name: 'Fake' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Far');
+});
+
 test('may reach a machine in Tailscale, which the other tests do not need', async () => {
   // Nobody answers there. Only a connection that the page forbids counts.
   const forbidden = await page.evaluate(async () => {
