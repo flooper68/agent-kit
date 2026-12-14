@@ -12,6 +12,7 @@ import {
   ALIVE_MS,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
+  type AgentInfo,
   type AgentKind,
   type Device,
   type Machine,
@@ -31,6 +32,14 @@ import {
 } from '@agent-kit/protocol';
 import type { Auth } from './auth.ts';
 import type { Db } from './db.ts';
+import {
+  checkChoices,
+  readAnswer,
+  readChange,
+  readMessage,
+  readStart,
+  readStop,
+} from './check.ts';
 import { newId, UserError } from './common.ts';
 import { listFolders, makeFolder } from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
@@ -52,6 +61,8 @@ export interface ApiDeps {
   home: string;
   threads: Threads;
   machine: () => Machine;
+  /** An agent with all its models, also those that the owner hides. */
+  agent: (kind: AgentKind) => AgentInfo | undefined;
   refreshMachine: () => Promise<Machine>;
   changeSettings: (change: Partial<Settings>) => Machine;
   providers: Providers;
@@ -218,12 +229,19 @@ export function createApi(deps: ApiDeps) {
         );
       case 'GET threads':
         return { threads: threads.list(), seq: db.seq() };
-      case 'POST threads':
-        return threads.start(await readJson<StartThread>(req));
+      case 'POST threads': {
+        const input = readStart(await readJson<StartThread>(req));
+        checkChoices(deps.agent(input.agent), input);
+        return threads.start(input);
+      }
       case 'GET threads/:id':
         return threads.get(id!);
-      case 'PATCH threads/:id':
-        return threads.change(id!, await readJson<ThreadChange>(req));
+      case 'PATCH threads/:id': {
+        const input = readChange(await readJson<ThreadChange>(req));
+        const thread = threads.get(id!);
+        checkChoices(deps.agent(thread.agent), input, thread);
+        return threads.change(id!, input);
+      }
       case 'DELETE threads/:id':
         await threads.remove(id!);
         return {};
@@ -239,12 +257,16 @@ export function createApi(deps: ApiDeps) {
       }
       case 'POST threads/:id/messages':
         return {
-          delivery: await threads.send(id!, await readJson<SendMessage>(req), {
-            kind: 'person',
-          }),
+          delivery: await threads.send(
+            id!,
+            readMessage(await readJson<SendMessage>(req)),
+            { kind: 'person' }
+          ),
         };
       case 'POST threads/:id/stop': {
-        const { children, withParent } = await readJson<StopThread>(req);
+        const { children, withParent } = readStop(
+          await readJson<StopThread>(req)
+        );
         const by = (withParent && threads.parentOf(id!)) || {
           kind: 'person' as const,
         };
@@ -261,7 +283,11 @@ export function createApi(deps: ApiDeps) {
         threads.flush();
         return { found: db.search(url.searchParams.get('q') ?? '') };
       case 'POST threads/:id/requests/:part':
-        await threads.answer(id!, part!, await readJson<RequestAnswer>(req));
+        await threads.answer(
+          id!,
+          part!,
+          readAnswer(await readJson<RequestAnswer>(req))
+        );
         return {};
       /** Other programs on this computer, through the command `agent-kit`. */
       case 'POST outside':

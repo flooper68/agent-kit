@@ -151,6 +151,8 @@ it('marks a failed turn with the reason and accepts the next message', async () 
   expect((await until(t.id, 'failed')).statusReason).toBe('No luck');
   await say(t.id, 'again');
   await until(t.id, 'idle');
+  // One that the owner added, which is not checked.
+  await call('PATCH', 'providers/fake', { ownModels: ['broken'] });
   const broken = await start('x', { model: 'broken' });
   expect((await until(broken.id, 'failed')).statusReason).toContain(
     'could not start'
@@ -244,36 +246,106 @@ it('holds a lower permission while something runs in the background', async () =
   expect(fake.opened).toHaveLength(1);
 });
 
-it('ends what runs in the background when the agent cannot do less', async () => {
+it('refuses a permission that cannot hold yet, and says what has to end', async () => {
   fake.fixed = true;
   const t = await start('background 60000');
   await until(t.id, 'idle');
-  // More is no reason to end anything, and neither is the same.
-  await call('PATCH', `threads/${t.id}`, { model: 'other' });
-  await call('PATCH', `threads/${t.id}`, { permission: 'full' });
-  expect(await thread(t.id)).toMatchObject({ background: true });
-  await call('PATCH', `threads/${t.id}`, { permission: 'edits' });
-  expect(await thread(t.id)).toMatchObject({ background: false });
-  expect(lines(await items(t.id)).at(-1)).toMatch(
-    /^notice:Ended what ran in the background/
+  const change = (body: object) => call('PATCH', `threads/${t.id}`, body);
+  // The same is no change, and a model may count later.
+  await change({ permission: 'full' });
+  await change({ model: 'large' });
+  await expect(change({ permission: 'edits', title: 'New' })).rejects.toThrow(
+    'Fake cannot change the permission now. This has to end first: “sleep 60000”.'
   );
+  // Nothing was ended, and nothing was changed.
+  expect(await thread(t.id)).toMatchObject({
+    background: true,
+    permission: 'full',
+    title: 'background 60000',
+  });
+});
+
+it('refuses a lower permission for a running turn that cannot take it', async () => {
+  fake.fixed = true;
+  const t = await start('wait 200');
+  await settle();
+  await expect(
+    call('PATCH', `threads/${t.id}`, { permission: 'ask' })
+  ).rejects.toThrow('This has to end first: the running turn.');
+  await until(t.id, 'idle');
   await call('PATCH', `threads/${t.id}`, { permission: 'ask' });
   await say(t.id, 'run touch new');
   await until(t.id, 'needs_you');
   expect(fake.opened.map((o) => o.permission)).toEqual(['full', 'ask']);
 });
 
-it('starts no turn with more than the thread may, also after a turn', async () => {
+it('takes more permission during a turn, for the next one', async () => {
   fake.fixed = true;
-  const t = await start('background 60000\nwait 300');
+  const t = await start('wait 100', { permission: 'ask' });
   await settle();
-  // Too late for the turn that runs, but not for the next one.
+  await call('PATCH', `threads/${t.id}`, { permission: 'edits' });
+  // Less again, but not less than the turn has.
   await call('PATCH', `threads/${t.id}`, { permission: 'ask' });
+  await call('PATCH', `threads/${t.id}`, { permission: 'full' });
   await until(t.id, 'idle');
-  expect(await thread(t.id)).toMatchObject({ background: true });
   await say(t.id, 'run touch new');
-  await until(t.id, 'needs_you');
-  expect(fake.opened.map((o) => o.permission)).toEqual(['full', 'ask']);
+  await until(t.id, 'idle');
+  expect(fake.opened.map((o) => o.permission)).toEqual(['ask', 'full']);
+});
+
+it('gives a new effort to a session that its background work keeps open', async () => {
+  const t = await start('background 60000');
+  await until(t.id, 'idle');
+  await call('PATCH', `threads/${t.id}`, { model: 'small', effort: 'high' });
+  expect(fake.changes).toEqual([{ model: 'small', effort: 'high' }]);
+});
+
+it('refuses what it does not know, with a reason', async () => {
+  const t = await start('hi');
+  await until(t.id, 'idle');
+  const refused = async (path: string, body: object, method = 'POST') => {
+    const res = await raw(path, { method, body: JSON.stringify(body) });
+    expect(res.status).toBe(400);
+    return ((await res.json()) as { error: string }).error;
+  };
+  const change = (body: object) => refused(`threads/${t.id}`, body, 'PATCH');
+  expect(await change({ permission: 'root' })).toBe(
+    '"permission" must be one of: ask, edits, auto, full.'
+  );
+  expect(await change({ model: 'huge' })).toBe(
+    'Fake has no model "huge". It has: small, large.'
+  );
+  expect(await change({ model: 'large', effort: 'high' })).toBe(
+    'Large has no effort setting.'
+  );
+  expect(await change({ effort: 'extreme' })).toBe(
+    'Fake has no effort "extreme". It has: low, high.'
+  );
+  expect(await change({ title: 7 })).toBe('"title" must be a text.');
+  expect(await change({ pinned: 'yes' })).toBe(
+    '"pinned" must be true or false.'
+  );
+  expect(await thread(t.id)).toMatchObject({
+    permission: 'full',
+    model: null,
+    effort: null,
+    title: 'hi',
+  });
+
+  const message = { text: 'hi' };
+  for (const [body, why] of [
+    [{ message }, 'Choose an agent.'],
+    [{ agent: 'fake', message, permission: 'root' }, '"permission" must be'],
+    [{ agent: 'fake', message, model: 'huge' }, 'Fake has no model "huge"'],
+    [{ agent: 'fake', message, folder: 3 }, '"folder" must be'],
+    [{ agent: 'fake', message: 'hi' }, '"message" must be an object.'],
+    [{ agent: 'fake', message: { text: 3 } }, '"text" must be a text.'],
+  ] as const)
+    expect(await refused('threads', body)).toContain(why);
+  expect(
+    await refused(`threads/${t.id}/messages`, { text: 'x', attachments: 'y' })
+  ).toBe('"attachments" must be a list of texts.');
+  expect((await call<ThreadList>('GET', 'threads')).threads).toHaveLength(1);
 });
 
 it('goes on when only its background work was interrupted', async () => {

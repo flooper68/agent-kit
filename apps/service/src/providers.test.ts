@@ -182,6 +182,39 @@ test('never gives a secret back', async () => {
   expect(await wrong.text()).not.toContain(SECRET);
 });
 
+test('a sensitive value is not shown while it is being written', async () => {
+  const value = 'river stone window';
+  await variable({ name: 'TOKEN', value, sensitive: true });
+  const { events, socket } = await connect();
+  // The agent writes it word by word. The last word could have been a beginning.
+  const t = await start(`env TOKEN\nsay on the river\nenv TOKEN`);
+  await until(t.id, 'idle');
+  await settle();
+  socket.close();
+  const written = new Map<string, string>();
+  for (const e of events)
+    if (e.type === 'delta')
+      written.set(e.itemId, `${written.get(e.itemId) ?? ''}${e.text}`);
+  expect([...written.values()]).toEqual(['•••', 'say on the ', '•••']);
+  expect(lines(await items(t.id)).slice(1)).toEqual([
+    'text:•••',
+    'text:say on the river',
+    'text:•••',
+  ]);
+});
+
+test('a stop in the middle of a sensitive value keeps its beginning hidden', async () => {
+  const value = 'river stone window';
+  await variable({ name: 'TOKEN', value, sensitive: true });
+  await service.close();
+  await boot(undefined, false, undefined, 100);
+  const t = await start('env TOKEN');
+  await settle(150);
+  await call('POST', `threads/${t.id}/stop`);
+  await until(t.id, 'idle');
+  expect(JSON.stringify(await items(t.id))).not.toContain('river');
+});
+
 test('a variable can be changed, made sensitive and removed', async () => {
   await variable({ name: 'A', value: '1' });
   await variable({ name: 'B', value: '2' });
