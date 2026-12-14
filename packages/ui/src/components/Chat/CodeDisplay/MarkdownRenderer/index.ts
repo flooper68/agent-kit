@@ -1,2 +1,2 @@
 export { MarkdownRenderer } from './MarkdownRenderer';
-export type { MarkdownRendererProps } from './MarkdownRenderer';
+export type { MarkdownParts, MarkdownRendererProps } from './MarkdownRenderer';

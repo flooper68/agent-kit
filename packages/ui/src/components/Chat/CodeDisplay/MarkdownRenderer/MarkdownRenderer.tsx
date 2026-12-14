@@ -1,5 +1,14 @@
-import { forwardRef, memo } from 'react';
-import ReactMarkdown from 'react-markdown';
+import {
+  forwardRef,
+  memo,
+  useMemo,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
+import ReactMarkdown, {
+  defaultUrlTransform,
+  type Components,
+} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '../../../../lib/utils';
 import { useTheme } from '../../../../theme';
@@ -9,6 +18,16 @@ import { MermaidDiagram } from '../MermaidDiagram';
 export interface MarkdownRendererProps
   extends React.HTMLAttributes<HTMLDivElement> {
   content: string;
+  /** What an app draws itself. It has to be the same object every time. */
+  parts?: MarkdownParts;
+}
+
+export interface MarkdownParts {
+  link?: ComponentType<{ href?: string; title?: string; children?: ReactNode }>;
+  /** Code in a line. */
+  code?: ComponentType<{ children?: ReactNode }>;
+  /** Targets that are no address of the web, and that `link` knows. */
+  keeps?: (target: string) => boolean;
 }
 
 // Default styling for markdown prose - uses theme colors
@@ -32,71 +51,89 @@ const proseClasses = `
 
 export const MarkdownRenderer = memo(
   forwardRef<HTMLDivElement, MarkdownRendererProps>(
-    ({ content, className, ...props }, ref) => {
+    ({ content, className, parts, ...props }, ref) => {
       // Use theme context for reactive dark mode detection
       const { resolvedTheme } = useTheme();
       const isDark = resolvedTheme === 'dark';
+      const { link: Link, code: Code } = parts ?? {};
+      // The same ones while the text grows, so that nothing in it starts again.
+      const components = useMemo<Components>(
+        () => ({
+          // The app draws its own tooltips.
+          a({ node: _, title, children, ...rest }) {
+            if (Link)
+              return (
+                <Link href={rest.href} title={title}>
+                  {children}
+                </Link>
+              );
+            return (
+              <a data-tip={title} {...rest} href={rest.href || undefined}>
+                {children}
+              </a>
+            );
+          },
+          img({ node: _, title, alt, ...rest }) {
+            return <img alt={alt} data-tip={title} {...rest} />;
+          },
+          code({ className, children, ...codeProps }) {
+            const match = /language-(\w+)/.exec(className || '');
+            const language = match?.[1];
+            // Check if inline: either no parent pre element, or content has no newlines
+            const codeContent = String(children);
+            const hasNewlines = codeContent.includes('\n');
+            const isInline = !hasNewlines && !match;
+
+            if (isInline) {
+              if (Code) return <Code>{children}</Code>;
+              // Inline code
+              return (
+                <code className={className} {...codeProps}>
+                  {children}
+                </code>
+              );
+            }
+
+            const codeString = String(children).replace(/\n$/, '');
+
+            // Handle mermaid diagrams
+            if (language === 'mermaid') {
+              return <MermaidDiagram chart={codeString} />;
+            }
+
+            // Code block with syntax highlighting
+            return (
+              <CodeBlock language={language} isDark={isDark}>
+                {codeString}
+              </CodeBlock>
+            );
+          },
+          pre({ children }) {
+            // Just render children directly, CodeBlock handles the wrapper
+            return <>{children}</>;
+          },
+          table({ children }) {
+            // Wrap tables in scrollable container
+            return (
+              <div className="overflow-x-auto my-2">
+                <table>{children}</table>
+              </div>
+            );
+          },
+        }),
+        [isDark, Link, Code]
+      );
 
       return (
         <div ref={ref} className={cn(proseClasses, className)} {...props}>
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
-            components={{
-              // The app draws its own tooltips.
-              a({ node: _, title, children, ...rest }) {
-                return (
-                  <a data-tip={title} {...rest}>
-                    {children}
-                  </a>
-                );
-              },
-              img({ node: _, title, alt, ...rest }) {
-                return <img alt={alt} data-tip={title} {...rest} />;
-              },
-              code({ className, children, ...codeProps }) {
-                const match = /language-(\w+)/.exec(className || '');
-                const language = match?.[1];
-                // Check if inline: either no parent pre element, or content has no newlines
-                const codeContent = String(children);
-                const hasNewlines = codeContent.includes('\n');
-                const isInline = !hasNewlines && !match;
-
-                if (isInline) {
-                  // Inline code
-                  return (
-                    <code className={className} {...codeProps}>
-                      {children}
-                    </code>
-                  );
-                }
-
-                const codeString = String(children).replace(/\n$/, '');
-
-                // Handle mermaid diagrams
-                if (language === 'mermaid') {
-                  return <MermaidDiagram chart={codeString} />;
-                }
-
-                // Code block with syntax highlighting
-                return (
-                  <CodeBlock language={language} isDark={isDark}>
-                    {codeString}
-                  </CodeBlock>
-                );
-              },
-              pre({ children }) {
-                // Just render children directly, CodeBlock handles the wrapper
-                return <>{children}</>;
-              },
-              table({ children }) {
-                // Wrap tables in scrollable container
-                return (
-                  <div className="overflow-x-auto my-2">
-                    <table>{children}</table>
-                  </div>
-                );
-              },
-            }}
+            urlTransform={(url, key) =>
+              key === 'href' && parts?.keeps?.(url)
+                ? url
+                : defaultUrlTransform(url)
+            }
+            components={components}
           >
             {content}
           </ReactMarkdown>

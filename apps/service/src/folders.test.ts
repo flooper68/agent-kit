@@ -1,9 +1,16 @@
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  mkdirSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { Folders } from '@agent-kit/protocol';
-import { call, home, raw, service } from './harness.ts';
+import { call, home, raw, service, start } from './harness.ts';
 
 const list = (path?: string) =>
   call<Folders>(
@@ -78,4 +85,66 @@ it('shows folders to the apps only, not to other machines', async () => {
     token
   );
   expect(answer.ok).toBe(false);
+});
+
+it('reads a file that a conversation names', async () => {
+  const folder = join(home, 'work');
+  mkdirSync(join(folder, 'docs'), { recursive: true });
+  writeFileSync(join(folder, 'docs/a b.md'), 'Ahoj, ž');
+  writeFileSync(join(home, 'outside.sh'), 'echo');
+  writeFileSync(join(folder, 'empty'), '');
+  symlinkSync(join(home, 'outside.sh'), join(folder, 'link'));
+  const { id } = await start('one', { folder });
+  const read = (path: string, init?: RequestInit, bearer?: string) =>
+    raw(
+      `threads/${id}/file?path=${encodeURIComponent(path)}`,
+      init,
+      ...(bearer === undefined ? [] : [bearer])
+    );
+  const said = async (path: string) => {
+    const response = await read(path);
+    const { error } = (await response.json()) as { error: string };
+    return `${response.status} ${error}`;
+  };
+
+  const response = await read('docs/a b.md');
+  expect(await response.text()).toBe('Ahoj, ž');
+  expect(Object.fromEntries(response.headers)).toMatchObject({
+    'content-type': 'application/octet-stream',
+    'content-length': '8',
+    'x-content-type-options': 'nosniff',
+  });
+  for (const path of ['../outside.sh', join(home, 'outside.sh'), 'link'])
+    expect(await (await read(path)).text()).toBe('echo');
+  expect(await (await read('empty')).text()).toBe('');
+
+  // Not 404: that is what a service says that does not know this yet.
+  for (const path of ['none.md', 'empty/none.md'])
+    expect(await said(path)).toBe(
+      `400 There is no file ${join(folder, path)} on test.`
+    );
+  expect(await said('~/no such file')).toBe(
+    '400 There is no file ~/no such file on test.'
+  );
+  expect(await said('docs')).toBe(
+    `400 ${join(folder, 'docs')} is a folder on test. Only files can be opened from another machine.`
+  );
+  expect(await said('')).toBe('400 The path of a file is missing.');
+  truncateSync(join(folder, 'empty'), 100_000_001);
+  expect(await said('empty')).toBe(
+    '413 empty is larger than 100 MB. Open it on test.'
+  );
+  // Nobody writes to it, and it answers all the same.
+  execFileSync('mkfifo', [join(folder, 'pipe')]);
+  expect(await said('pipe')).toBe(
+    `400 ${join(folder, 'pipe')} is not an ordinary file.`
+  );
+  chmodSync(join(folder, 'docs/a b.md'), 0o000);
+  expect(await said('docs/a b.md')).toContain('not allowed');
+
+  for (const bearer of ['none', service.auth.grantSession(id)])
+    expect((await read('docs/a b.md', {}, bearer)).status).toBe(401);
+  const { token } = service.auth.addDevice('other', 'machine');
+  const headers = { 'x-agent-kit-protocol': '4' };
+  expect((await read('docs/a b.md', { headers }, token)).ok).toBe(false);
 });

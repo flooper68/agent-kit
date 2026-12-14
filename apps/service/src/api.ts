@@ -6,6 +6,8 @@ import {
   type ServerResponse,
 } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   ALIVE_MS,
@@ -42,7 +44,7 @@ import {
 import { UserError } from './common.ts';
 import type { Events } from './events.ts';
 import type { Files } from './files.ts';
-import { listFolders, makeFolder } from './folders.ts';
+import { listFolders, makeFolder, openFile } from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
 import type { Programs } from './programs.ts';
 import type { Providers } from './providers.ts';
@@ -329,6 +331,16 @@ export function createApi(deps: ApiDeps) {
         return {};
       case 'POST files':
         return files.store(req);
+      case 'GET threads/:id/file': {
+        const { file, size } = await openFile(
+          url.searchParams.get('path') ?? '',
+          threads.get(id!).folder,
+          deps.machine().name
+        );
+        // It may grow meanwhile, and was promised with this length.
+        const content = file.createReadStream({ end: Math.max(0, size - 1) });
+        return sendFile(res, content, size);
+      }
       case 'GET files/:id':
         return download(res, id!);
       default:
@@ -383,12 +395,23 @@ export function createApi(deps: ApiDeps) {
     const file = files.find(id);
     if (!file) throw new UserError('There is no such file.', 404);
     const path = files.pathOf(file);
+    const { size } = await stat(path);
+    return sendFile(res, createReadStream(path), size, file.mimeType);
+  };
+
+  const sendFile = (
+    res: ServerResponse,
+    content: Readable,
+    size: number,
+    type = 'application/octet-stream'
+  ) => {
     res.writeHead(200, {
-      'content-type': file.mimeType,
-      'content-length': (await stat(path)).size,
+      'content-type': type,
+      'content-length': size,
       'x-content-type-options': 'nosniff',
     });
-    createReadStream(path).pipe(res);
+    // Who asked may be gone before the end. Then the file is closed too.
+    return pipeline(content, res).catch(() => {});
   };
 
   /** Where agents reach other threads. Their tokens open nothing else. */

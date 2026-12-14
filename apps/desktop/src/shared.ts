@@ -54,6 +54,16 @@ export interface WindowState {
   shown: boolean;
 }
 
+/** A file that a conversation names, or one that was attached to a message. */
+export type ToOpen = {
+  connection: string;
+  /** Its name, for people. */
+  machine: string;
+} & (
+  | { thread: string; folder: string; path: string }
+  | { file: string; name: string }
+);
+
 export interface DesktopApi {
   platform: string;
   /** The region of this computer, such as `en-CZ`. */
@@ -70,6 +80,8 @@ export interface DesktopApi {
   notify(notice: { key: string; title: string; body: string }): void;
   /** Where a file or a folder is that a person dropped or pasted. */
   pathOf(file: File): string;
+  /** Opens it in its own program. Gives back why not, or null. */
+  openFile(what: ToOpen): Promise<string | null>;
   onCommand(handle: (command: MenuCommand) => void): () => void;
   onOpenThread(handle: (key: string) => void): () => void;
   /** How the window stands: told at the start and with every change. */

@@ -27,7 +27,8 @@ import { Log } from './Log.tsx';
 import { withMentions } from './mentions.tsx';
 import { isKind, toRows, type Row } from './messages.ts';
 import { Safe } from './Safe.tsx';
-import { describeTool, toolDetails, toolName } from './tools.ts';
+import { FILES, FileLink } from './opening.tsx';
+import { describeTool, fileOf, toolDetails, toolName } from './tools.ts';
 import { CopyButton, Spin, WithCode } from './ui.tsx';
 import {
   agentName,
@@ -36,6 +37,7 @@ import {
   firstLine,
   modelName,
   noticeText,
+  pathIn,
   threadFolder,
 } from './words.ts';
 import { findEntry, useWorld } from './world.ts';
@@ -81,6 +83,11 @@ function TurnLine({ row: { item } }: { row: RowOf<'turn'> }) {
   );
 }
 
+const withoutFile = (input: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(input).filter(([key]) => !/^(file|notebook)_path$/.test(key))
+  );
+
 function ToolLine({
   row: { item, approval },
   folder,
@@ -93,10 +100,12 @@ function ToolLine({
   const asking = approval?.state === 'open';
   const stopped = state === 'cancelled';
   const failed = Boolean(content.isError) && !declined;
+  const paths = fileOf(content);
   const details = open && [
     ...toolDetails(
       toolName(content.name),
-      content.input,
+      // The file has a part of its own.
+      paths.length ? withoutFile(content.input) : content.input,
       folder,
       state === 'done' && !failed && !declined
     ),
@@ -158,13 +167,23 @@ function ToolLine({
       </button>
       {details && (
         <div className="details">
+          {paths.length > 0 && (
+            <div>
+              <h4>{paths.length > 1 ? 'Files' : 'File'}</h4>
+              {paths.map((path) => (
+                <p key={path} className="font-mono text-xs leading-[18px]">
+                  <FileLink path={path}>{pathIn(folder, path)}</FileLink>
+                </p>
+              ))}
+            </div>
+          )}
           {details.map(({ title, text }) => (
             <div key={title}>
               <h4>{title}</h4>
               <pre>{text}</pre>
             </div>
           ))}
-          {!details.length && (
+          {!details.length && !paths.length && (
             <div className="text-xs text-muted-foreground">
               Nothing more to show
             </div>
@@ -469,7 +488,7 @@ function UserMessage({
           )}
           <span className="ml-auto">{clock(item.createdAt)}</span>
         </div>
-        <MarkdownRenderer className="md" content={text} />
+        <MarkdownRenderer className="md" content={text} parts={FILES} />
       </div>
     );
   }
@@ -488,7 +507,7 @@ function UserMessage({
             {from.title}
           </span>
         </button>
-        <MarkdownRenderer className="md" content={text} />
+        <MarkdownRenderer className="md" content={text} parts={FILES} />
       </div>
     );
   return (
@@ -509,7 +528,7 @@ function UserMessage({
       {files.length > 0 && (
         <div className="flex max-w-[560px] flex-wrap justify-end gap-1.5">
           {files.map((file) => (
-            <FileChip key={file.id} {...file} />
+            <FileChip key={file.id} {...file} opens={{ client, id: file.id }} />
           ))}
         </div>
       )}
@@ -606,6 +625,7 @@ function RowBody(props: { row: Row } & Place) {
         <MarkdownRenderer
           className="md"
           content={row.item.content.text}
+          parts={FILES}
           data-live={row.item.state === 'open' || undefined}
         />
       );

@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Attachment } from '@agent-kit/protocol';
 import { CirclePlay, File, TextCursorInput, X } from 'lucide-react';
 import { cutName, isVideo, sizeText } from './attached.ts';
 import type { Client } from './client.ts';
+import { PlaceContext, useOpening } from './opening.tsx';
 import { Spin } from './ui.tsx';
 import { count } from './words.ts';
 
@@ -36,6 +37,7 @@ export function FileChip({
   mimeType = '',
   lines,
   busy = false,
+  opens,
   onPut,
   onRemove,
 }: Pick<Attachment, 'name' | 'size'> & {
@@ -44,19 +46,37 @@ export function FileChip({
   lines?: number;
   /** It is on its way to the machine. */
   busy?: boolean;
+  /** It is stored there. A click opens a copy. */
+  opens?: { client: Client; id: string; onProblem?: (text: string) => void };
   /** Makes it a part of the message again. */
   onPut?: () => void;
   onRemove?: () => void;
 }) {
   const Icon = isVideo(mimeType) ? CirclePlay : File;
   const short = cutName(name);
+  const place = useContext(PlaceContext);
+  const { late, open } = useOpening(
+    opens?.onProblem ?? place?.onProblem ?? (() => {})
+  );
   return (
     <span className="file-chip">
-      <span
-        className="flex min-w-0 items-center gap-2 px-1.5 pl-[9px]"
+      <button
+        type="button"
+        className="name"
+        aria-label={name}
         data-tip={short === name ? undefined : name}
+        disabled={!opens || busy}
+        onClick={() =>
+          opens &&
+          void open({
+            connection: opens.client.connection.id,
+            machine: opens.client.name,
+            file: opens.id,
+            name,
+          })
+        }
       >
-        {busy ? (
+        {busy || late ? (
           <Spin size={15} />
         ) : (
           <Icon
@@ -69,7 +89,7 @@ export function FileChip({
         <span className="shrink-0 text-xs text-muted-foreground">
           {lines ? count(lines, 'line') : sizeText(size)}
         </span>
-      </span>
+      </button>
       {onPut && (
         <button
           type="button"
