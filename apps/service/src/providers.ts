@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import type {
   AgentInfo,
   AgentKind,
@@ -21,6 +21,7 @@ import type { Setup } from './adapters/types.ts';
 import { readArgs } from './args.ts';
 import { UserError } from './common.ts';
 import type { Db } from './db.ts';
+import { secretsFile } from './system.ts';
 
 const DEFAULTS: ProviderSettings = {
   enabled: true,
@@ -86,7 +87,7 @@ export type Providers = ReturnType<typeof createProviders>;
 /** The owner's settings for the agents of this machine. */
 export function createProviders(deps: Deps) {
   const { db, machine } = deps;
-  const file = join(deps.home, 'provider-secrets.json');
+  const file = secretsFile(deps.home);
 
   /** A broken file must not stop the service: it begins without settings. */
   const read = <T>(what: string, from: () => string | null): Partial<T> => {

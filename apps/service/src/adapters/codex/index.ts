@@ -6,7 +6,13 @@ import type {
   RequestAnswer,
 } from '@agent-kit/protocol';
 import { UserError } from '../../common.ts';
-import { findProgram, notFound, runProgram } from '../../system.ts';
+import {
+  findProgram,
+  notFound,
+  privateFiles,
+  runProgram,
+  serviceHome,
+} from '../../system.ts';
 import { runAccount } from '../login.ts';
 import { createRecorder } from '../record.ts';
 import { startRpc, type Incoming, type RequestId, type Rpc } from '../rpc.ts';
@@ -48,30 +54,47 @@ const IDLE_MS = 5 * 60_000;
 
 const PERMISSIONS: Record<
   PermissionLevel,
-  Pick<ThreadStartParams, 'approvalPolicy' | 'sandbox' | 'approvalsReviewer'>
+  Pick<ThreadStartParams, 'approvalPolicy' | 'approvalsReviewer'>
 > = {
-  ask: {
-    approvalPolicy: 'untrusted',
-    sandbox: 'workspace-write',
-    approvalsReviewer: 'user',
-  },
-  edits: {
-    approvalPolicy: 'on-request',
-    sandbox: 'workspace-write',
-    approvalsReviewer: 'user',
-  },
+  ask: { approvalPolicy: 'untrusted', approvalsReviewer: 'user' },
+  edits: { approvalPolicy: 'on-request', approvalsReviewer: 'user' },
   // Like Claude's: a model decides what needs a person.
-  auto: {
-    approvalPolicy: 'on-request',
-    sandbox: 'workspace-write',
-    approvalsReviewer: 'auto_review',
-  },
-  full: {
-    approvalPolicy: 'never',
-    sandbox: 'danger-full-access',
-    approvalsReviewer: 'user',
-  },
+  auto: { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review' },
+  full: { approvalPolicy: 'never', approvalsReviewer: 'user' },
 };
+
+const PROFILE = 'agent-kit';
+/**
+ * Our permission profile: Codex's own for work in a folder, without the
+ * service's private files. The rest of the service's folder stays readable,
+ * because attachments and the folders of threads are in it.
+ */
+export const profileOf = (level: PermissionLevel) => ({
+  extends: ':workspace',
+  filesystem: Object.fromEntries(
+    privateFiles(serviceHome()).map((file) => [file, 'deny'])
+  ),
+  network: { enabled: level === 'auto' },
+});
+
+type Where = Pick<ThreadStartParams, 'sandbox' | 'config'> & {
+  /** The generated types leave out what Codex still calls experimental. */
+  permissions?: string;
+};
+/** Where a thread may read and write. Codex refuses a sandbox beside a profile. */
+const withProfile = (level: PermissionLevel): Where => ({
+  permissions: PROFILE,
+  config: {
+    // Codex reads the settings again for each turn, and then without the name above.
+    default_permissions: PROFILE,
+    [`permissions.${PROFILE}`]: profileOf(level),
+  },
+});
+const withSandbox = (level: PermissionLevel): Where => ({
+  sandbox: level === 'full' ? 'danger-full-access' : 'workspace-write',
+  config:
+    level === 'auto' ? { 'sandbox_workspace_write.network_access': true } : {},
+});
 
 const COMMANDS: Command[] = [
   { name: 'compact', description: 'Shorten the conversation to free context' },
@@ -84,6 +107,8 @@ interface Server {
   threads: Map<string, (message: Incoming) => void>;
   ended: Set<(reason: string) => void>;
   limits: RateLimitSnapshot | null;
+  /** This Codex does not take our permission profile. */
+  noProfile?: boolean;
   /** Ended by the service, so that a new setup counts. */
   replaced?: boolean;
 }
@@ -490,16 +515,15 @@ async function open(
   };
   ended.add(onEnded);
 
-  const settings: ThreadStartParams = {
+  const settings = (where: Where): ThreadStartParams & Where => ({
     cwd: config.folder,
     model: config.model,
     developerInstructions: config.instructions,
     ...PERMISSIONS[config.permission],
+    ...where,
     config: {
       ...(config.effort ? { model_reasoning_effort: config.effort } : {}),
-      ...(config.permission === 'auto'
-        ? { 'sandbox_workspace_write.network_access': true }
-        : {}),
+      ...where.config,
       ...(config.tools
         ? {
             'mcp_servers.agent-kit': {
@@ -510,27 +534,59 @@ async function open(
           }
         : {}),
     },
-  };
+  });
 
-  const resume = async (threadId: string) => {
-    const params: ThreadResumeParams = {
-      ...settings,
+  interface Opened {
+    thread: { id: string };
+    activePermissionProfile?: { id: string } | null;
+  }
+  /** The error is about what we ask for, and not about the thread. */
+  const refusesProfile = (error: unknown) =>
+    /permission|profile|configuration/i.test((error as Error).message);
+
+  const resume = async (threadId: string, where: Where) => {
+    const params: ThreadResumeParams & Where = {
+      ...settings(where),
       threadId,
       excludeTurns: true,
     };
     // Codex needs a moment to let go of a thread that was just closed.
     for (let attempt = 0; ; attempt++)
       try {
-        return await rpc.call<{ thread: { id: string } }>(
-          'thread/resume',
-          params
-        );
+        return await rpc.call<Opened>('thread/resume', params);
       } catch (error) {
+        if (where.permissions && refusesProfile(error)) throw error;
         const { message } = error as Error;
         if (/no rollout found|not found/i.test(message)) return null;
         if (attempt === 5) throw error;
         await new Promise((r) => setTimeout(r, 300));
       }
+  };
+  const resumeOrStart = async (where: Where) => {
+    const old = config.sessionId && (await resume(config.sessionId, where));
+    if (old) return { ...old, fresh: false };
+    const started = await rpc.call<Opened>('thread/start', settings(where));
+    return { ...started, fresh: true };
+  };
+  /** An older Codex, or one with rules of its own, works as it did before. */
+  const openThread = async () => {
+    const level = config.permission;
+    if (level === 'full' || server.noProfile)
+      return resumeOrStart(withSandbox(level));
+    let why = 'it does not know it';
+    try {
+      const opened = await resumeOrStart(withProfile(level));
+      if (opened.activePermissionProfile?.id === PROFILE) return opened;
+      const threadId = opened.thread.id;
+      await rpc.call('thread/unsubscribe', { threadId }).catch(() => {});
+    } catch (error) {
+      if (!refusesProfile(error)) throw error;
+      why = (error as Error).message;
+    }
+    const opened = await resumeOrStart(withSandbox(level));
+    server.noProfile = true;
+    config.log?.(`Codex works without our permission profile: ${why}`);
+    return opened;
   };
 
   let id = config.sessionId;
@@ -538,21 +594,17 @@ async function open(
     // Without this Codex tries for a while and then shows a web address.
     if (!(await accountOf(rpc))) throw new Error(SIGN_IN);
     if (id) listen(id);
-    const resumed = id ? await resume(id) : null;
-    if (id && !resumed) {
-      threads.delete(id);
-      mine.delete(id);
-      emit({
-        type: 'notice',
-        text: 'Codex no longer has the earlier conversation and starts without it.',
-      });
-    }
-    if (!resumed) {
-      const { thread } = await rpc.call<{ thread: { id: string } }>(
-        'thread/start',
-        settings
-      );
-      id = thread.id;
+    const opened = await openThread();
+    if (opened.fresh) {
+      if (id) {
+        threads.delete(id);
+        mine.delete(id);
+        emit({
+          type: 'notice',
+          text: 'Codex no longer has the earlier conversation and starts without it.',
+        });
+      }
+      id = opened.thread.id;
       listen(id);
       emit({ type: 'session', sessionId: id });
     }

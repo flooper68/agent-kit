@@ -1,5 +1,11 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { accessSync, constants, readdirSync, readFileSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { DEFAULT_PORT } from '@agent-kit/protocol';
@@ -8,6 +14,26 @@ export const serviceHome = () =>
   process.env.AGENT_KIT_HOME || join(homedir(), '.agent-kit');
 /** The app and the command on this computer talk to the service through it. */
 export const socketFile = (home: string) => join(home, 'service.sock');
+export const databaseFile = (home: string) => join(home, 'agent-kit.db');
+/** The keys and variables that the owner set for the agents' programs. */
+export const secretsFile = (home: string) =>
+  join(home, 'provider-secrets.json');
+/**
+ * What agents in a sandbox do not open: tokens, secrets and the socket. Every
+ * new file with a secret in it belongs here. Real names, because a sandbox does
+ * not follow a link to the service's folder.
+ */
+export const privateFiles = (home: string) => {
+  const real = realpathSync(home);
+  const database = databaseFile(real);
+  return [
+    database,
+    `${database}-wal`,
+    `${database}-shm`,
+    secretsFile(real),
+    socketFile(real),
+  ];
+};
 export const logFile = () => join(serviceHome(), 'service.log');
 export const servicePort = () =>
   Number(process.env.AGENT_KIT_PORT) || DEFAULT_PORT;
