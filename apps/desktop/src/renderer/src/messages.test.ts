@@ -159,3 +159,116 @@ describe('currentPlan', () => {
     expect(currentPlan([turn(), plan()])).toBeNull();
   });
 });
+
+describe('a plan that changes step by step', () => {
+  const call = (
+    name: string,
+    input: Record<string, unknown>,
+    output: string,
+    parentCall?: string
+  ) =>
+    item({
+      kind: 'tool',
+      callId: `s${count}`,
+      name,
+      input,
+      output,
+      isError: false,
+      parentCall,
+    });
+  const create = (id: number, subject: string, parentCall?: string) =>
+    call(
+      'TaskCreate',
+      { subject, description: subject },
+      `Task #${id} created successfully: ${subject}`,
+      parentCall
+    );
+  const update = (id: number, change: Record<string, string>) =>
+    call(
+      'TaskUpdate',
+      { taskId: String(id), ...change },
+      `Updated task #${id} ${Object.keys(change).join(', ')}`
+    );
+  const steps = (items: Item[]) =>
+    currentPlan(items)?.steps.map((s) => `${s.text} ${s.status}`) ?? null;
+
+  it('follows new, changed, renamed and deleted steps', () => {
+    expect(
+      steps([
+        turn(null, null),
+        create(1, 'Read'),
+        create(2, 'Write'),
+        create(3, 'Extra'),
+        update(1, { status: 'completed' }),
+        update(2, { status: 'in_progress', subject: 'Write it' }),
+        update(3, { status: 'deleted' }),
+        call(
+          'TaskUpdate',
+          { taskId: '3', status: 'completed' },
+          'Task not found'
+        ),
+      ])
+    ).toEqual(['Read completed', 'Write it in_progress']);
+  });
+
+  it('goes on in later turns, until all of it is done', () => {
+    const first = [turn(), create(1, 'Read'), create(2, 'Write')];
+    const second = [turn(null, null), update(1, { status: 'completed' })];
+    expect(steps([...first, ...second])).toEqual([
+      'Read completed',
+      'Write pending',
+    ]);
+    expect(steps([...first, turn(null, null)])).toBeNull();
+    const done = [...first, ...second, update(2, { status: 'completed' })];
+    expect(steps([...done, turn(null, null), create(3, 'Test')])).toEqual([
+      'Test pending',
+    ]);
+    // Something that was done is opened again.
+    expect(
+      steps([...done, turn(null, null), update(1, { status: 'in_progress' })])
+    ).toEqual(['Read in_progress']);
+  });
+
+  it('starts again when the numbers do, after the conversation was cleared', () => {
+    expect(
+      steps([
+        turn(),
+        create(1, 'Old'),
+        create(2, 'Older'),
+        turn(null, null),
+        create(1, 'New'),
+      ])
+    ).toEqual(['New pending']);
+  });
+
+  it('counts what a helper changed, but no other tool', () => {
+    expect(
+      steps([
+        turn(null, null),
+        create(1, 'Mine'),
+        create(2, 'Of the helper', 'a'),
+        call('TaskStop', { task_id: '1' }, 'Updated'),
+        call('Task', { description: 'Look around' }, 'Task #3 created'),
+      ])
+    ).toEqual(['Mine pending', 'Of the helper pending']);
+  });
+
+  it('is one line in the conversation when the calls come together', () => {
+    const read = () => call('TaskList', {}, '#1 [pending] Read');
+    const rows = toRows([
+      turn(),
+      create(1, 'Read'),
+      create(2, 'Write'),
+      read(),
+      tool('b'),
+      read(),
+      tool('c'),
+      read(),
+      update(1, { status: 'completed' }),
+    ]);
+    expect(
+      rows.map((r) => (r.kind === 'tool' ? r.item.content.name : r.kind))
+    ).toEqual(['turn', 'TaskCreate', 'Bash', 'TaskList', 'Bash', 'TaskUpdate']);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
+  });
+});

@@ -257,7 +257,8 @@ async function open(
 
   const options: Options = {
     cwd: config.folder,
-    env: agentEnv(),
+    // Without it Claude has no tools for a plan.
+    env: { ...agentEnv(), CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
     pathToClaudeCodeExecutable: path,
     settingSources: ['user', 'project', 'local'],
     permissionMode: MODES[config.permission],

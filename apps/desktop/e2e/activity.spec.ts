@@ -223,6 +223,30 @@ test('shows the plan of the agent', async () => {
   await expect(section('Plan')).toBeHidden();
 });
 
+test('follows a plan that changes step by step', async () => {
+  const { id } = await start({
+    title: 'Boss',
+    message: {
+      text: 'step Read\nstep Write\nstep 1 completed\nstep 2 in_progress\nwait 1500',
+    },
+  });
+  await resize(1200);
+  await open('Boss');
+  await toggle().click();
+  const rows = section('Plan').getByRole('listitem');
+  await expect(rows).toHaveText(['Read, done', 'Write, current step']);
+  // Four calls, one line.
+  await expect(page.getByRole('log').getByText('Updated the plan')).toHaveCount(
+    1
+  );
+  // The list goes on in the next turn, also in a window that just opened.
+  await h.call('POST', `threads/${id}/messages`, { text: 'step Test' });
+  await expect(rows).toHaveText(['Read, done', 'Write', 'Test']);
+  await page.reload();
+  await open('Boss');
+  await expect(rows).toHaveText(['Read, done', 'Write', 'Test']);
+});
+
 test('shows helpers while they run and after, and opens them', async () => {
   await start({
     title: 'Boss',
