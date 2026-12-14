@@ -125,16 +125,31 @@ const standsStill = (
   return !works(key);
 };
 
-/** The threads that go on only when a person does something. */
+/**
+ * The threads that go on only when a person does something: first those with
+ * a request, then those that failed, and the longest wait first.
+ */
 export function waitingForYou(all: Entry[]) {
   let found: Map<string, Entry[]> | undefined;
   const started = () => (found ??= startedBy(all));
-  return all.filter(
-    (e) =>
-      e.client.state === 'online' &&
-      !e.thread.archived &&
-      (e.thread.status === 'needs_you' || standsStill(e, all, started))
-  );
+  const failed = (e: Entry) => Number(e.thread.status === 'failed');
+  return all
+    .filter(
+      (e) =>
+        e.client.state === 'online' &&
+        !e.thread.archived &&
+        (e.thread.status === 'needs_you' || standsStill(e, all, started))
+    )
+    .sort(
+      (a, b) => failed(a) - failed(b) || a.thread.updatedAt - b.thread.updatedAt
+    );
+}
+
+/** The one after the open thread, round and round. */
+export function nextWaiting(all: Entry[], open: string | null) {
+  const waiting = waitingForYou(all);
+  const at = waiting.findIndex((e) => e.key === open);
+  return waiting[(at + 1) % waiting.length];
 }
 
 /** What every screen may need to know about the other threads. */

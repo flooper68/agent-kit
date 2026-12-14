@@ -220,7 +220,7 @@ test('takes attached files along to another machine', async () => {
   await expect(page.getByRole('alert')).toHaveText(
     'far.png is on linux-box, which does not answer. Attach it again.'
   );
-  await expect(page.getByTitle('far.png')).toBeHidden();
+  await expect(page.locator('[data-tip="far.png"]')).toBeHidden();
 });
 
 test('shows a sleeping machine as offline, and comes back by itself', async () => {
@@ -513,9 +513,9 @@ test('shows a child on another machine under its parent, and stops both', async 
   await expect(row('Far child')).toHaveAttribute('data-away', 'true', {
     timeout: 20_000,
   });
-  await expect(row('Far child').locator('.row-open')).toHaveAttribute(
-    'title',
-    /linux-box: Offline\. Last seen/
+  await expect(row('Far child')).toHaveAttribute(
+    'data-tip-more',
+    /linux-box: Offline, last seen/
   );
   await expect(row('Parent')).not.toHaveAttribute('data-away');
   linux.wake();

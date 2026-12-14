@@ -10,7 +10,12 @@ import {
   Tray,
   type MenuItemConstructorOptions,
 } from 'electron';
-import type { MenuCommand, NewMachine, ThreadSummary } from '../shared.ts';
+import type {
+  MenuCommand,
+  NewMachine,
+  ThreadSummary,
+  WindowState,
+} from '../shared.ts';
 import trayIcon from '../../resources/trayTemplate.png?inline';
 import trayIcon2x from '../../resources/trayTemplate@2x.png?inline';
 import { addMachine, remoteConnections, removeMachine } from './machines.ts';
@@ -52,6 +57,20 @@ function createWindow() {
     },
   });
   created.once('ready-to-show', () => created.show());
+  const tell = () => {
+    const state: WindowState = {
+      lights: process.platform === 'darwin' && !created.isFullScreen(),
+      shown: created.isVisible() && !created.isMinimized(),
+    };
+    created.webContents.send('window', state);
+  };
+  created.webContents.on('did-finish-load', tell);
+  created.on('enter-full-screen', tell);
+  created.on('leave-full-screen', tell);
+  created.on('show', tell);
+  created.on('hide', tell);
+  created.on('minimize', tell);
+  created.on('restore', tell);
   created.on('close', (event) => {
     if (quitting) return;
     event.preventDefault();
@@ -180,6 +199,11 @@ const menu: MenuItemConstructorOptions[] = [
         label: 'Previous Thread',
         accelerator: 'CmdOrCtrl+Alt+Up',
         click: command('previous-thread'),
+      },
+      {
+        label: 'Next Thread That Needs You',
+        accelerator: 'CmdOrCtrl+J',
+        click: command('next-waiting'),
       },
       { type: 'separator' },
       { role: 'close' },

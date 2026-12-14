@@ -48,7 +48,7 @@ const Agent = ({ entry, size }: { entry: Entry; size: number }) => (
   <span
     role="img"
     aria-label={agentName(entry.thread.agent)}
-    title={agentName(entry.thread.agent)}
+    data-tip={agentName(entry.thread.agent)}
     className="text-foreground/75"
   >
     <AgentIcon kind={entry.thread.agent} size={size} />
@@ -202,7 +202,7 @@ function Working({
           ? `Stop what ${title} runs in the background`
           : `Stop the turn of ${title}`
       }
-      title={ended ? 'Stop what runs in the background' : 'Stop this turn'}
+      data-tip={ended ? 'Stop what runs in the background' : 'Stop this turn'}
       className="[&_svg]:fill-current [&_svg]:opacity-70"
       autoFocus={kept.current}
       onClick={busy ? undefined : () => setState('asks')}
@@ -215,7 +215,8 @@ function Working({
       {!child && <Agent entry={entry} size={15} />}
       <button
         type="button"
-        title={title}
+        data-tip={title}
+        data-tip-cut
         className="min-w-0 truncate text-left"
         onClick={() => onOpen(entry.key)}
       >
@@ -238,7 +239,7 @@ function Working({
         </span>
       ) : ended ? (
         <span
-          title="Its turn ended, but it still runs something in the background"
+          data-tip="Its turn ended, but it still runs something in the background"
           className="flex items-center gap-1 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
         >
           <SquareTerminal size={13} strokeWidth={2} />
@@ -247,7 +248,7 @@ function Working({
         </span>
       ) : (
         <span
-          title={`This turn works for ${time}`}
+          data-tip={`This turn works for ${time}`}
           className="text-xs tabular-nums text-muted-foreground"
         >
           {time}
@@ -299,7 +300,7 @@ function Idle({
       <button
         type="button"
         aria-expanded={open}
-        title="Open, but not working"
+        data-tip="Open, but not working"
         className="ov-row"
         data-quiet
         data-open
@@ -397,7 +398,7 @@ export function MachineCard({
       </span>
       {room && (
         <span
-          title="Most free memory, and nothing is short"
+          data-tip="Most free memory, and nothing is short"
           className="ov-pill"
         >
           Most room
@@ -556,7 +557,7 @@ export function MachineCard({
                   <li className="ov-row">
                     <Agent entry={block[0]!} size={15} />
                     <span
-                      title="One Codex program works for all its threads, so its use cannot be divided"
+                      data-tip="One Codex program works for all its threads, so its use cannot be divided"
                       className="truncate"
                     >
                       Codex, shared by {codex!.count} threads

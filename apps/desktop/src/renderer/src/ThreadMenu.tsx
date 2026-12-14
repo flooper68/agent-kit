@@ -1,6 +1,6 @@
 import { useState, type MouseEvent } from 'react';
 import type { Task, ThreadChange } from '@agent-kit/protocol';
-import { DropdownMenu, useToast } from '@agent-kit/ui';
+import { cn, DropdownMenu, useToast } from '@agent-kit/ui';
 import {
   CircleCheck,
   CircleDot,
@@ -78,82 +78,162 @@ export function Ends({ tasks }: { tasks: Task[] | undefined }) {
   );
 }
 
+/** What is in the way of every change. */
+const awayWhy = ({ name, state }: Entry['client']) =>
+  state === 'online'
+    ? undefined
+    : `${name} is ${state === 'offline' ? 'offline' : 'not connected'}.`;
+
+/**
+ * Pin and Settle, in the row of a thread and in its menu. `why` says what is
+ * in the way.
+ */
+export function usePlace(entry: Entry) {
+  const { client, thread } = entry;
+  const attempt = useAttempt();
+  const { addToast } = useToast();
+  const [asking, setAsking] = useState(false);
+  const working = thread.startedAt !== null;
+  const needs = thread.status === 'needs_you';
+  const why = awayWhy(client);
+  const change = (body: ThreadChange) =>
+    attempt(client.call('PATCH', `threads/${thread.id}`, body));
+  const settle = async () => {
+    const { pinned, schedules } = thread;
+    if (!(await change({ archived: true })) || !schedules[0]) return;
+    addToast({
+      message: `Settled. Its next scheduled message brings it back ${dayAndTime(schedules[0].next)}.`,
+      duration: 8000,
+      action: {
+        label: 'Undo',
+        onClick: () => void change({ archived: false, pinned }),
+      },
+    });
+  };
+  const stay =
+    why ??
+    (needs
+      ? 'Waits for your answer. Stop it first.'
+      : working
+        ? 'Works now. Stop it first.'
+        : undefined);
+  // It began to work again, so there is nothing to ask any more.
+  if (asking && stay) setAsking(false);
+  return {
+    pin: {
+      icon: thread.pinned ? PinOff : Pin,
+      label: thread.pinned ? 'Unpin' : 'Pin',
+      why,
+      run: () => void change({ pinned: !thread.pinned }),
+    },
+    settle: thread.archived
+      ? {
+          icon: Undo2,
+          label: 'Back to the list',
+          why,
+          run: () => void change({ archived: false }),
+        }
+      : {
+          icon: CircleCheck,
+          label: `Settle${thread.background ? '…' : ''}`,
+          why: stay,
+          run: () => (thread.background ? setAsking(true) : void settle()),
+        },
+    question: asking && (
+      <Dialog
+        title={`Settle “${thread.title}”?`}
+        onClose={() => setAsking(false)}
+        buttons={
+          <>
+            <Button kind="second" autoFocus onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                setAsking(false);
+                void settle();
+              }}
+            >
+              Settle
+            </Button>
+          </>
+        }
+      >
+        <Ends tasks={thread.tasks} />
+      </Dialog>
+    ),
+  };
+}
+
 /** What can be done with a thread. */
 export function ThreadMenu({
   entry,
   selected = false,
   className,
+  tip = 'Actions for this thread',
+  size,
+  tabIndex,
   align = 'end',
   open,
   at,
   onOpenChange,
+  onClosed,
   onRename,
 }: {
   entry: Entry;
   /** The thread is open, so it cannot be unread. */
   selected?: boolean;
   className?: string;
+  tip?: string;
+  size?: number;
+  /** In a list, whose keys lead here. */
+  tabIndex?: number;
   align?: 'start' | 'end';
   open?: boolean;
   /** Where the mouse asked for it, in the window. Otherwise it is at the button. */
   at?: { x: number; y: number } | null;
   onOpenChange?: (open: boolean) => void;
+  /** It is gone, and something else may have the focus already. */
+  onClosed?: () => void;
   /** The title is changed where it is shown. */
   onRename: () => void;
 }) {
   const { client, thread } = entry;
   const { all } = useWorld();
   const attempt = useAttempt();
-  const [dialog, setDialog] = useState<'schedule' | 'settle' | 'delete' | null>(
-    null
-  );
+  const [dialog, setDialog] = useState<'schedule' | 'delete' | null>(null);
+  const { pin, settle, question } = usePlace(entry);
   const path = `threads/${thread.id}`;
   const call = (method: string, to: string, body?: object) =>
     void attempt(client.call(method, to, body));
-  const change = (body: ThreadChange) => call('PATCH', path, body);
   const working = thread.startedAt !== null;
-  const { addToast } = useToast();
-  const settle = async () => {
-    const { pinned, schedules } = thread;
-    const body: ThreadChange = { archived: true };
-    if (!(await attempt(client.call('PATCH', path, body))) || !schedules[0])
-      return;
-    addToast({
-      message: `Settled. Its next scheduled message brings it back ${dayAndTime(schedules[0].next)}.`,
-      duration: 8000,
-      action: {
-        label: 'Undo',
-        onClick: () => change({ archived: false, pinned }),
-      },
-    });
-  };
 
   const { children, busy, stop, stopAll } = useStop(entry);
   const direct = children.filter(
     (e) => findEntry(all, e.thread.parent!, e.client)?.key === entry.key
   ).length;
 
-  const label = `Actions for ${thread.title}`;
+  const button = {
+    icon: Ellipsis,
+    label: `Actions for ${thread.title}`,
+    tip,
+    size,
+    tabIndex,
+    className,
+  };
   return (
     <>
       <DropdownMenu open={open} onOpenChange={onOpenChange}>
-        {at && (
-          <IconButton
-            icon={Ellipsis}
-            label={label}
-            className={className}
-            onClick={() => onOpenChange?.(true)}
-          />
-        )}
+        {at && <IconButton {...button} onClick={() => onOpenChange?.(true)} />}
         <DropdownMenu.Trigger asChild>
           {at ? (
             <span
-              aria-label={label}
+              aria-label={button.label}
               className="pointer-events-none fixed"
               style={{ left: at.x, top: at.y }}
             />
           ) : (
-            <IconButton icon={Ellipsis} label={label} className={className} />
+            <IconButton {...button} />
           )}
         </DropdownMenu.Trigger>
         <DropdownMenu.Content
@@ -161,23 +241,23 @@ export function ThreadMenu({
           sideOffset={at ? 0 : undefined}
           className="min-w-[208px]"
           // The title or a dialog has the focus already.
-          onCloseAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            onClosed?.();
+          }}
         >
-          <MenuItem icon={Pencil} onSelect={onRename}>
+          <MenuItem icon={Pencil} why={pin.why} onSelect={onRename}>
             Rename…
           </MenuItem>
           {!thread.archived && (
-            <MenuItem
-              icon={thread.pinned ? PinOff : Pin}
-              onSelect={() => change({ pinned: !thread.pinned })}
-            >
-              {thread.pinned ? 'Unpin' : 'Pin'}
+            <MenuItem icon={pin.icon} why={pin.why} onSelect={pin.run}>
+              {pin.label}
             </MenuItem>
           )}
           {!selected && !thread.unread && !thread.archived && (
             <MenuItem
               icon={CircleDot}
-              onSelect={() => change({ unread: true })}
+              onSelect={() => call('PATCH', path, { unread: true })}
             >
               Mark as unread
             </MenuItem>
@@ -189,27 +269,9 @@ export function ThreadMenu({
           >
             Schedule a message…
           </MenuItem>
-          {thread.archived ? (
-            <MenuItem icon={Undo2} onSelect={() => change({ archived: false })}>
-              Back to the list
-            </MenuItem>
-          ) : (
-            <MenuItem
-              icon={CircleCheck}
-              why={
-                !working
-                  ? undefined
-                  : thread.status === 'needs_you'
-                    ? 'Waits for your answer. Stop it first.'
-                    : 'Works now. Stop it first.'
-              }
-              onSelect={() =>
-                thread.background ? setDialog('settle') : void settle()
-              }
-            >
-              Settle{thread.background && '…'}
-            </MenuItem>
-          )}
+          <MenuItem icon={settle.icon} why={settle.why} onSelect={settle.run}>
+            {settle.label}
+          </MenuItem>
           <DropdownMenu.Separator />
           {(working || busy > 0) && (
             <>
@@ -257,29 +319,7 @@ export function ThreadMenu({
       {dialog === 'schedule' && (
         <Schedules entry={entry} onClose={() => setDialog(null)} />
       )}
-      {dialog === 'settle' && (
-        <Dialog
-          title={`Settle “${thread.title}”?`}
-          onClose={() => setDialog(null)}
-          buttons={
-            <>
-              <Button kind="second" autoFocus onClick={() => setDialog(null)}>
-                Cancel
-              </Button>
-              <Button
-                onClick={() => {
-                  setDialog(null);
-                  void settle();
-                }}
-              >
-                Settle
-              </Button>
-            </>
-          }
-        >
-          <Ends tasks={thread.tasks} />
-        </Dialog>
-      )}
+      {question}
       {dialog === 'delete' && (
         <Dialog
           title="Delete this thread?"
@@ -349,7 +389,7 @@ export function TitleField({
       autoFocus
       aria-label="Title"
       value={title}
-      className={`field h-5 rounded-[5px] px-1.5 ${className ?? ''}`}
+      className={cn('field h-5 rounded-[5px] px-1.5', className)}
       onFocus={(e) => e.target.select()}
       onChange={(e) => setTitle(e.target.value)}
       onBlur={save}

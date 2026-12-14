@@ -35,8 +35,10 @@ import type { Timeline } from './client.ts';
 import { useAttempt, useNow, useSignal, useStored } from './hooks.ts';
 import { besides, currentPlan } from './messages.ts';
 import { Schedules } from './Schedules.tsx';
-import { STATES, When } from './Sidebar.tsx';
+import { keysOf } from './keys.ts';
+import { STATES } from './Sidebar.tsx';
 import { CopyButton, IconButton, Spin, WithCode } from './ui.tsx';
+import { When } from './When.tsx';
 import {
   agentName,
   brief,
@@ -96,7 +98,8 @@ export function ActivityButton({
       <IconButton
         ref={button}
         icon={PanelRight}
-        label={`${shape ? 'Hide' : 'Show'} activity (⌥⌘B)`}
+        label={`${shape ? 'Hide' : 'Show'} activity`}
+        keys={keysOf('toggle-activity')}
         aria-expanded={Boolean(shape)}
         aria-controls="activity"
         data-state={shape ? 'open' : undefined}
@@ -207,13 +210,13 @@ function Row({
           data-on={on || undefined}
           aria-current={on || undefined}
           aria-expanded={expanded}
-          title={tip}
+          data-tip={tip}
           onClick={onOpen}
         >
           {inside}
         </button>
       ) : (
-        <div data-row title={tip}>
+        <div data-row data-tip={tip}>
           {inside}
         </div>
       )}
@@ -416,29 +419,23 @@ function Plan({ items }: { items: Timeline }) {
     const over = status === 'completed';
     const now = status === 'in_progress' && running;
     if (over && folds && !unfolded) return [];
+    const state = over ? 'Done' : now ? 'Current step' : 'Open';
     return (
       <Row
         key={i}
         away={over}
         icon={
-          over ? (
-            <CircleCheck {...icon} />
-          ) : now ? (
-            <Spin size={15} />
-          ) : (
-            <Circle {...icon} />
-          )
-        }
-        title={
-          <>
-            {text}
-            {(over || now) && (
-              <span className="sr-only">
-                {over ? ', done' : ', current step'}
-              </span>
+          <span role="img" aria-label={state} data-tip={state} className="flex">
+            {over ? (
+              <CircleCheck {...icon} />
+            ) : now ? (
+              <Spin size={15} />
+            ) : (
+              <Circle {...icon} />
             )}
-          </>
+          </span>
         }
+        title={text}
         tip={text}
       />
     );

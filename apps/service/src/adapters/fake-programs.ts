@@ -11,7 +11,8 @@ import type { Source } from '../programs.ts';
 
 // Small programs in place of the real ones, so that tests can install and
 // update something. `newest.json` beside them says what there is to get. The
-// variable FAKE_UPDATE changes how it goes: `slow`, `disk` or `same`.
+// variable FAKE_UPDATE changes how it goes: `slow`, `disk`, `same`, or
+// `seen`, which takes long enough to look at it.
 
 const readNewest = (folder: string) => {
   try {
@@ -27,6 +28,7 @@ const readNewest = (folder: string) => {
 const write = (path: string, version: string) => `
 case "$FAKE_UPDATE" in
   slow) sleep 30 ;;
+  seen) sleep 0.5 ;;
   disk) echo "write: No space left on device" >&2; exit 1 ;;
   same) exit 0 ;;
 esac
