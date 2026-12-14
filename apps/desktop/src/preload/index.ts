@@ -13,6 +13,8 @@ const api: DesktopApi = {
   locale: process.argv.find((a) => a.startsWith('--locale='))?.slice(9) || 'en',
   connections: () => ipcRenderer.invoke('connections'),
   installService: () => ipcRenderer.invoke('install-service'),
+  addMachine: (machine) => ipcRenderer.invoke('add-machine', machine),
+  removeMachine: (id) => ipcRenderer.invoke('remove-machine', id),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
   showThreads: (threads) => ipcRenderer.send('show-threads', threads),
   notify: (notice) => ipcRenderer.send('notify', notice),

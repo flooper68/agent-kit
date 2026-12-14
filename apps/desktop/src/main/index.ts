@@ -11,9 +11,10 @@ import {
   Tray,
   type MenuItemConstructorOptions,
 } from 'electron';
-import type { MenuCommand, ThreadSummary } from '../shared.ts';
+import type { MenuCommand, NewMachine, ThreadSummary } from '../shared.ts';
 import trayIcon from '../../resources/trayTemplate.png?inline';
 import trayIcon2x from '../../resources/trayTemplate@2x.png?inline';
+import { addMachine, remoteConnections, removeMachine } from './machines.ts';
 import { installService, localConnection } from './service.ts';
 
 // Tests and trials beside the installed app use their own folder.
@@ -227,9 +228,13 @@ else {
 
   ipcMain.handle('connections', async () => {
     const local = await localConnection();
-    return local ? [local] : [];
+    return [...(local ? [local] : []), ...remoteConnections()];
   });
   ipcMain.handle('install-service', installService);
+  ipcMain.handle('add-machine', (_, machine: NewMachine) =>
+    addMachine(machine)
+  );
+  ipcMain.handle('remove-machine', (_, id: string) => removeMachine(id));
   ipcMain.handle('pick-folder', async () => {
     const { filePaths } = await dialog.showOpenDialog(window!, {
       properties: ['openDirectory', 'createDirectory'],
