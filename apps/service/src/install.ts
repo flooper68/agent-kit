@@ -1,7 +1,6 @@
 import {
   chmodSync,
   copyFileSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   readlinkSync,
@@ -100,7 +99,8 @@ export async function install(name?: string, force = false) {
     `#!/bin/sh\nexec "${node}" ${QUIET} "${program}" "$@"\n`
   );
   chmodSync(command, 0o755);
-  if (existsSync(dirname(commandLink)) && ownsLink(command)) {
+  mkdirSync(dirname(commandLink), { recursive: true });
+  if (ownsLink(command)) {
     rmSync(commandLink, { force: true });
     symlinkSync(command, commandLink);
   }

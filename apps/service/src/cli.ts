@@ -151,6 +151,7 @@ const commands: [
       await install(name, force);
       await waitUntilRunning();
       await status();
+      console.log('The command: ~/.local/bin/agent-kit');
     },
   ],
   ['service uninstall', 0, 0, uninstall],
