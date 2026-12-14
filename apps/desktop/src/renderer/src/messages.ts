@@ -4,6 +4,7 @@ import { aboutPlan, changesPlan, toolName } from './tools.ts';
 type Of<K extends ItemContent['kind']> = Item & {
   content: Extract<ItemContent, { kind: K }>;
 };
+export type Message = Of<'user'>;
 export const isKind = <K extends ItemContent['kind']>(
   item: Item | undefined,
   kind: K
@@ -221,7 +222,11 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
   };
   /** Nothing is final until the turn is over: only then comes the copy button. */
   const shown = items.filter(
-    (item) => parentOf(item) === within && item.state !== 'queued'
+    (item) =>
+      parentOf(item) === within &&
+      item.state !== 'queued' &&
+      // A person took it back before it was sent.
+      !(item.state === 'cancelled' && isKind(item, 'user'))
   );
   shown.forEach((item, i) => {
     const key = item.id;

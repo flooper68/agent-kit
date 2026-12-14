@@ -1285,9 +1285,34 @@ input:focus-visible,
     @apply border-primary bg-primary text-primary-foreground;
   }
   .queue {
-    @apply mx-3 -mb-2 max-h-[108px] overflow-y-auto border border-b-0 pb-3 pt-1;
+    @apply mx-3 -mb-2 border border-b-0 pb-3 pt-1 text-[13px] leading-[18px] text-muted-foreground;
     border-radius: 14px 14px 0 0;
     background: hsl(var(--muted) / 0.6);
+  }
+  .queue ul {
+    @apply overflow-y-auto;
+    scrollbar-width: none;
+  }
+  .queued {
+    @apply mx-1 flex h-[30px] scroll-my-1 items-center gap-2 rounded-lg pl-2 pr-1 outline-none;
+  }
+  .queued:is(:hover, :focus-within) {
+    background: hsl(var(--accent));
+  }
+  .queued:focus-visible {
+    box-shadow: inset 0 0 0 2px hsl(var(--ring));
+  }
+  .queued-buttons {
+    @apply hidden shrink-0 gap-0.5;
+  }
+  .queued:is(:hover, :focus-within) .queued-buttons {
+    @apply flex;
+  }
+  .queued-buttons .icon-button {
+    @apply h-6 w-6 rounded-md;
+  }
+  .queued-buttons .icon-button:hover {
+    background: hsl(var(--foreground) / 0.09);
   }
   .composer {
     @apply relative z-[1] flex flex-col rounded-[18px] border bg-card shadow-card;

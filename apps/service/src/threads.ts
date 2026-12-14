@@ -128,7 +128,11 @@ interface Live {
   tools: Map<string, Item>;
   /** Open request items by id, with the agent's own request id. */
   requests: Map<string, { item: Item; requestId: string }>;
+  /** Waiting messages that are on their way into the running turn. */
+  steering: Set<string>;
 }
+
+type Message = Item & { content: Extract<ItemContent, { kind: 'user' }> };
 
 export type Threads = ReturnType<typeof createThreads>;
 
@@ -270,6 +274,7 @@ export function createThreads(deps: Deps) {
       texts: new Map(),
       tools: new Map(),
       requests: new Map(),
+      steering: new Set(),
     };
     live.set(thread.id, t);
     return t;
@@ -461,6 +466,7 @@ export function createThreads(deps: Deps) {
     t.busy = true;
     t.secret.held = false;
     t.secret.resumed = false;
+    t.secret.untold = false;
     t.secret.stopped = null;
     t.stoppedBy = null;
     t.turn++;
@@ -484,11 +490,20 @@ export function createThreads(deps: Deps) {
     saveItem(item);
   };
 
+  /** The messages for the next turns, in their order. */
+  const waiting = (t: Live) =>
+    db
+      .itemsIn(t.thread.id, 'queued')
+      .filter(
+        (item): item is Message =>
+          item.content.kind === 'user' && !t.steering.has(item.id)
+      );
+
   /** Rule 2: the next queued message starts the next turn. */
   const startNext = (t: Live) => {
     if (t.busy || t.thread.archived || !t.thread.queued) return false;
-    const [item] = db.itemsIn(t.thread.id, 'queued');
-    if (!item || item.content.kind !== 'user') return false;
+    const [item] = waiting(t);
+    if (!item) return false;
     if (providers.isOff(t.thread.agent)) {
       t.secret.held = true;
       return false;
@@ -596,8 +611,8 @@ export function createThreads(deps: Deps) {
     reportWorking();
     if (outcome === 'completed') {
       // The next message may be for someone else, who waits for another reply.
-      const [next] = db.itemsIn(t.thread.id, 'queued');
-      if (next?.content.kind === 'user') {
+      const [next] = waiting(t);
+      if (next) {
         const asker = askerAfter(t, next.content.from);
         if (asker !== (t.secret.asker ?? null)) tell(t, outcome);
       }
@@ -613,11 +628,11 @@ export function createThreads(deps: Deps) {
       addSchedule(t, resume(t.thread.limit.resetsAt));
     if (!t.thread.parent && stoppedBy?.kind !== 'person')
       t.thread.unread = true;
-    save(t);
     // Not at an end: its next message waits for a person to continue the tree.
-    if (outcome === 'completed' && t.thread.queued > 0 && !t.thread.archived)
-      return;
-    tell(t, outcome);
+    t.secret.untold =
+      outcome === 'completed' && t.thread.queued > 0 && !t.thread.archived;
+    save(t);
+    if (!t.secret.untold) tell(t, outcome);
   };
 
   /** For work that ended with nobody there to end the turn. */
@@ -968,12 +983,8 @@ export function createThreads(deps: Deps) {
       session &&
       !t.stoppedBy
     ) {
-      const images = content.attachments.map((a) => ({
-        path: filePath(a.id),
-        mimeType: a.mimeType,
-      }));
       try {
-        await session.send({ text, images }, 'steer');
+        await session.send({ text, images: imagesOf(content) }, 'steer');
         addItem(t, { ...content, steered: true }, 'done');
         return 'steered';
       } catch {
@@ -1009,6 +1020,110 @@ export function createThreads(deps: Deps) {
     saveItem(item);
     save(t);
     return 'queued';
+  };
+
+  const imagesOf = (content: Message['content']) =>
+    content.attachments.map((a) => ({
+      path: filePath(a.id),
+      mimeType: a.mimeType,
+    }));
+
+  const waitingMessage = (t: Live, itemId: string) => {
+    const item = waiting(t).find(({ id }) => id === itemId);
+    if (!item) throw new UserError('This message was already sent.', 409);
+    return item;
+  };
+  /** Nothing waits any more, so whoever asked hears now how the turn ended. */
+  const tellLate = (t: Live) => {
+    if (!t.secret.untold || t.busy || t.thread.queued) return;
+    t.secret.untold = false;
+    tell(t, 'completed');
+    db.saveThread(t.thread, t.secret);
+  };
+
+  /** A person takes a waiting message back. Gives it as it was. */
+  const unqueue = (id: string, itemId: string) => {
+    const t = get(id);
+    const item = waitingMessage(t, itemId);
+    const { from } = item.content;
+    if (from.kind !== 'person' && from.kind !== 'schedule')
+      throw new UserError(
+        'Only your own messages and scheduled ones can be removed.',
+        409
+      );
+    const before = structuredClone(item);
+    // It stays as an empty item, because nothing tells an app of a missing one.
+    Object.assign(item.content, { text: '', attachments: [] });
+    item.state = 'cancelled';
+    item.turn = t.turn;
+    item.order = ++t.order;
+    t.thread.queued--;
+    saveItem(item);
+    save(t, false);
+    tellLate(t);
+    return before;
+  };
+
+  /** A person wants a waiting message to be next, or in the running turn. */
+  const sendNow = async (
+    id: string,
+    itemId: string
+  ): Promise<'started' | 'steered' | 'queued'> => {
+    const t = get(id);
+    const item = waitingMessage(t, itemId);
+    const { content } = item;
+    if (providers.isOff(t.thread.agent))
+      throw new UserError(offText(t.thread.agent), 409);
+    const toFront = () => {
+      item.order = (waiting(t)[0]?.order ?? QUEUE_ORDER) - 1;
+      saveItem(item);
+    };
+    if (!t.busy) {
+      toFront();
+      t.thread.archived = false;
+      personIsHere(t);
+      if (!t.busy && !startNext(t)) save(t);
+      return t.busy ? 'started' : 'queued';
+    }
+    // The reply of a running turn belongs to whoever started it.
+    if (content.from.kind !== 'person')
+      throw new UserError(
+        'Only your own message can go into a turn that runs.',
+        409
+      );
+    const { session } = t;
+    const refused = new UserError(
+      'The agent cannot take it now. It still waits.',
+      409
+    );
+    if (!session || t.stoppedBy) throw refused;
+    personIsHere(t);
+    // Not in the queue meanwhile: the turn may end, and it would be sent twice.
+    t.steering.add(itemId);
+    try {
+      await session.send(
+        { text: content.text, images: imagesOf(content) },
+        'steer'
+      );
+    } catch {
+      t.steering.delete(itemId);
+      if (live.get(id) !== t || t.busy || t.stoppedBy) throw refused;
+      // The turn just ended.
+      toFront();
+      if (startNext(t)) return 'started';
+      throw refused;
+    }
+    t.steering.delete(itemId);
+    if (live.get(id) !== t) return 'steered';
+    item.content.steered = true;
+    item.state = 'done';
+    item.turn = t.turn;
+    item.order = ++t.order;
+    t.thread.queued--;
+    saveItem(item);
+    save(t);
+    tellLate(t);
+    return 'steered';
   };
 
   const start = async (
@@ -1378,6 +1493,8 @@ export function createThreads(deps: Deps) {
     recover,
     start,
     send,
+    unqueue,
+    sendNow,
     stop,
     endTasks,
     parentOf,

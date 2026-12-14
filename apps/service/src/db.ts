@@ -26,6 +26,8 @@ export interface ThreadSecret {
   awaits?: string[];
   /** A message waits because the agent was turned off. */
   held?: boolean;
+  /** Its last turn is done, and the one who asked was not told: more waits. */
+  untold?: boolean;
   /**
    * It was settled, so its scheduled messages go on. Those of a thread that was
    * archived before there was this never did.

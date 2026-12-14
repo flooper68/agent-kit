@@ -5,7 +5,7 @@ import type { Mention } from './mentions.tsx';
 
 // What a person has written and not sent. It outlives the composer and the app.
 
-interface Written {
+export interface Written {
   text: string;
   attachments: Attachment[];
   mentions?: Mention[];
@@ -35,22 +35,22 @@ const put = (key: string, draft: Draft) => {
   for (const listener of [...listeners]) listener();
 };
 
+const above = (first: Written, now: Written, between: string): Written => ({
+  text: [first.text, now.text].filter(Boolean).join(between),
+  attachments: [...first.attachments, ...now.attachments],
+  mentions: [
+    ...(first.mentions ?? []),
+    ...(now.mentions ?? []).map((m) => ({
+      ...m,
+      at: m.at + (first.text ? first.text.length + between.length : 0),
+    })),
+  ],
+  from: now.from ?? first.from,
+});
+
 /** What was not sent comes before what was written after it. */
 export const putBack = ({ sending, ...now }: Draft): Draft =>
-  !sending
-    ? now
-    : {
-        text: [sending.text, now.text].filter(Boolean).join('\n'),
-        attachments: [...sending.attachments, ...now.attachments],
-        mentions: [
-          ...(sending.mentions ?? []),
-          ...(now.mentions ?? []).map((m) => ({
-            ...m,
-            at: m.at + (sending.text ? sending.text.length + 1 : 0),
-          })),
-        ],
-        from: now.from ?? sending.from,
-      };
+  sending ? above(sending, now, '\n') : now;
 
 export const draftOf = (key: string): Draft => {
   let draft = drafts.get(key);
@@ -68,6 +68,12 @@ export const draftOf = (key: string): Draft => {
 };
 export const changeDraft = (key: string, part: Partial<Written>) =>
   put(key, { ...draftOf(key), ...part });
+
+/** A message comes back to be written again, above what is there. */
+export const addToDraft = (key: string, written: Written) => {
+  const { sending, ...now } = draftOf(key);
+  put(key, { ...above(written, now, '\n\n'), sending });
+};
 
 /** Empties the draft, and fills it again when the message could not be sent. */
 export async function sendDraft(
