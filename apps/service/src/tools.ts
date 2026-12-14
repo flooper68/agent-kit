@@ -10,7 +10,7 @@ import type {
   Sender,
   Thread,
 } from '@agent-kit/protocol';
-import { message, UserError } from './common.ts';
+import { LEVELS, message, UserError } from './common.ts';
 import { fromHome, noFolder } from './folders.ts';
 import {
   Unreachable,
@@ -25,7 +25,6 @@ import type { Threads } from './threads.ts';
 
 /** In seconds. Many MCP clients give up on a call after a minute. */
 const MAX_WAIT = 50;
-const LEVELS: PermissionLevel[] = ['ask', 'edits', 'auto', 'full'];
 
 const WAKES_YOU =
   'You will get a message with its last reply when it stops. End your turn if you have nothing else to do.';

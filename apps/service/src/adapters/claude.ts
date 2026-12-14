@@ -475,8 +475,9 @@ async function open(
     async update({ model, permission }) {
       if (model !== undefined) await session.setModel(model ?? undefined);
       // Full access can only be chosen when the session starts.
-      if (permission && permission !== 'full')
-        await session.setPermissionMode(MODES[permission]);
+      if (!permission || permission === 'full') return false;
+      await session.setPermissionMode(MODES[permission]);
+      return true;
     },
     hasBackgroundWork: () => background > 0,
     pid: () => pid,

@@ -428,7 +428,7 @@ async function open(
       request?.answer(reply);
     },
     // A new model or permission comes with the next turn's session.
-    update: async () => {},
+    update: async () => false,
     // A turn lasts until its commands and helpers have finished.
     hasBackgroundWork: () => false,
     pid: rpc.pid,

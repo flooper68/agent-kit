@@ -136,11 +136,14 @@ export interface AgentSession {
   send(input: UserInput, how: 'turn' | 'steer'): Promise<void>;
   interrupt(): Promise<void>;
   answer(requestId: string, answer: RequestAnswer): Promise<void>;
-  /** Applies at once what the agent can change in a running session. */
+  /**
+   * Applies at once what the agent can change in a running session. Says whether
+   * a new permission counts now, and not only from the next session.
+   */
   update(change: {
     model?: string | null;
     permission?: PermissionLevel;
-  }): Promise<void>;
+  }): Promise<boolean>;
   /** True while the agent has work running outside a turn. */
   hasBackgroundWork(): boolean;
   /** The number of its process, if the agent says it. */
