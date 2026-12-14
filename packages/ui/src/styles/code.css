@@ -1,0 +1,58 @@
+/*
+ * The colours of code: the themes One Light and One Dark of Prism. They stand
+ * here and not in the component, because giving each coloured word its style in
+ * JavaScript took most of the time in which a long chat opens. Which word gets
+ * which is in `colours.tsx` beside the code block.
+ */
+.code-colours {
+  color: hsl(230 8% 24%);
+  tab-size: 2;
+
+  --code-grey: hsl(230 4% 64%);
+  --code-green: hsl(119 34% 47%);
+  --code-orange: hsl(35 99% 36%);
+  --code-purple: hsl(301 63% 40%);
+  --code-red: hsl(5 74% 59%);
+  --code-blue: hsl(221 87% 60%);
+  --code-cyan: hsl(198 99% 37%);
+}
+
+.code-colours[data-dark] {
+  color: hsl(220 14% 71%);
+
+  --code-grey: hsl(220 10% 40%);
+  --code-green: hsl(95 38% 62%);
+  --code-orange: hsl(29 54% 61%);
+  --code-purple: hsl(286 60% 67%);
+  --code-red: hsl(355 65% 65%);
+  --code-blue: hsl(207 82% 66%);
+  --code-cyan: hsl(187 47% 55%);
+}
+
+.code-grey {
+  color: var(--code-grey);
+}
+.code-green {
+  color: var(--code-green);
+}
+.code-orange {
+  color: var(--code-orange);
+}
+.code-purple {
+  color: var(--code-purple);
+}
+.code-red {
+  color: var(--code-red);
+}
+.code-blue {
+  color: var(--code-blue);
+}
+.code-cyan {
+  color: var(--code-cyan);
+}
+.code-italic {
+  font-style: italic;
+}
+.code-bold {
+  font-weight: bold;
+}
