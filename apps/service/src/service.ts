@@ -22,7 +22,7 @@ import {
   type Meter,
 } from './resources/index.ts';
 import { createSignIns } from './signins.ts';
-import { socketFile } from './system.ts';
+import { databaseFile, socketFile } from './system.ts';
 import { createThreads } from './threads.ts';
 import { createTools } from './tools.ts';
 import { createUsage, type ReadHistory } from './usage/index.ts';
@@ -74,7 +74,7 @@ export async function startService(options: ServiceOptions) {
   for (const folder of ['attachments', 'folders'])
     mkdirSync(join(home, folder), { recursive: true });
 
-  const db = openDb(join(home, 'agent-kit.db'));
+  const db = openDb(databaseFile(home));
   const auth = createAuth(db, (id) => api.disconnect(id));
   // Up to protocol 2 the app read its token here.
   rmSync(join(home, 'device-token'), { force: true });
@@ -236,6 +236,7 @@ export async function startService(options: ServiceOptions) {
     machine: machineName,
     refOf,
     adapters,
+    log: (line) => log(providers.hide(line)),
     publish: (event) => api.publish(event),
     onWorking: (count) => {
       options.onWorking?.(count);
