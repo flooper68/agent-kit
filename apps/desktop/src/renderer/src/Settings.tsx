@@ -43,6 +43,7 @@ import {
   Toggle,
   WithCode,
 } from './ui.tsx';
+import { useSync } from './Sync.tsx';
 import {
   agentName,
   capital,
@@ -386,6 +387,8 @@ export function Settings({
   const onTyped = useCallback((is: boolean) => void (typed.current = is), []);
   const back = () => setPage(null);
   const [place, setPlace] = useState<Place>({ machine: null, kind: null });
+  const shown = clientOf(clients, place);
+  const sync = useSync(clients, shown, place.kind);
   const openProvider = (client: Client, kind: AgentKind) => {
     setPage(null);
     setPlace({ machine: client.connection.id, kind });
@@ -426,7 +429,7 @@ export function Settings({
     parents.push([title, () => setPlace({ ...place, kind: null })]);
     pageTitle = agentName(place.kind);
     // Models are there only while the machine answers.
-    if (place.models && clientOf(clients, place)?.state === 'online') {
+    if (place.models && shown?.state === 'online') {
       parents.push([pageTitle, () => setPlace({ ...place, models: false })]);
       pageTitle = 'Models';
     }
@@ -512,6 +515,7 @@ export function Settings({
               Add a machine
             </Button>
           )}
+          {section === 'providers' && !place.models && sync.button}
           <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
         <div className="panel-body" data-map={map || undefined}>
@@ -552,6 +556,7 @@ export function Settings({
             <Providers
               clients={clients}
               place={place}
+              note={sync.result}
               onPlace={setPlace}
               onLeave={onClose}
             />
