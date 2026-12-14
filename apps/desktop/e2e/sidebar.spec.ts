@@ -381,6 +381,28 @@ test('keeps its head in order, with and without the buttons of a Mac', async () 
   expect(await region('.side-head button')).toBe('no-drag');
 });
 
+test('keeps the title in sight in the smallest window', async () => {
+  const { id } = await start('Plan the next release of the portal');
+  await h.call('POST', `threads/${id}/schedules`, {
+    text: 'Go on',
+    when: { kind: 'once', at: Date.now() + 7_200_000 },
+  });
+  await start('Ask me', 'run npm test', { permission: 'ask' });
+  await named('Plan the next release of the portal').click();
+  await expect(top()).toHaveText('Plan the next release of the portal');
+  await resize(640, 480);
+  await expect(side()).toHaveCount(0);
+  await lights(true);
+  const clock = page.locator('[data-tip="Scheduled messages"]');
+  await expect(clock).toBeVisible();
+  const [title, time] = [
+    (await top().boundingBox())!,
+    (await clock.boundingBox())!,
+  ];
+  expect(title.width).toBeGreaterThan(60);
+  expect(title.x + title.width).toBeLessThanOrEqual(time.x);
+});
+
 test('lets the dots rest for who wants no motion, and out of sight', async () => {
   await start('Ask me', 'run npm test', { permission: 'ask' });
   const ring = () =>

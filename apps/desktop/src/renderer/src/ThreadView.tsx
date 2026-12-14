@@ -319,8 +319,9 @@ export function ThreadView({
         <div className={helperItem ? 'hidden' : 'contents'}>
           <Header before={before}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              {/* Too narrow: the folder gets shorter first, then the title. */}
               <span
-                className="shrink-0 text-muted-foreground"
+                className="min-w-10 shrink-[999] truncate text-muted-foreground"
                 data-tip={thread.folder}
               >
                 {threadFolder(thread)}
@@ -364,7 +365,9 @@ export function ThreadView({
                 onClick={() => setScheduling(true)}
               >
                 <Clock size={13} strokeWidth={1.75} />
-                {capital(dayAndTime(schedules[0].next))}
+                <span className="max-[800px]:sr-only">
+                  {capital(dayAndTime(schedules[0].next))}
+                </span>
               </button>
             )}
             {!column && (
