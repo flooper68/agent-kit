@@ -393,7 +393,7 @@ export function MachineMap({
                   {!alone && !obstacle(client, '') && (
                     <span
                       className="handle"
-                      title="Drag to another machine to connect them"
+                      data-tip="Drag to another machine to connect them"
                       data-on={client === source || undefined}
                       onPointerDown={(e) => {
                         e.currentTarget.setPointerCapture(e.pointerId);
@@ -805,7 +805,7 @@ function MachineDetails({
                       small
                       kind="second"
                       disabled={busy || Boolean(blocked) || !others.length}
-                      title={
+                      data-tip={
                         others.length
                           ? undefined
                           : 'It works with all your machines'

@@ -95,7 +95,7 @@ export function ContextRing({
           type="button"
           className="icon-button"
           aria-label={`Context ${percent}% full`}
-          title={`Context ${percent}% full`}
+          data-tip={`Context ${percent}% full`}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             {[

@@ -90,7 +90,7 @@ export function ProviderMark({
     <span
       role="img"
       aria-label={label}
-      title={label}
+      data-tip={label}
       className="provider-mark"
       data-state={stateOf(info)}
     >
@@ -120,7 +120,8 @@ export const ProviderRows = ({
             <ProviderMark client={client} kind={kind} info={info} />
             <span className="w-[84px] shrink-0">{agentName(kind)}</span>
             <span
-              title={full ? full.replaceAll('`', '') : undefined}
+              data-tip={full ? full.replaceAll('`', '') : undefined}
+              data-tip-cut
               className={`min-w-0 flex-1 truncate ${full && info.installed ? 'text-warning-text' : 'text-muted-foreground'}`}
             >
               <WithCode text={full || providerWords(client, info)} />

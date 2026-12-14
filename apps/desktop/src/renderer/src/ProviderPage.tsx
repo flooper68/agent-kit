@@ -446,11 +446,11 @@ function Variables({
               key={name}
               className="grid min-h-11 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 border-t py-[7px] pl-3.5 pr-2 first:border-t-0"
             >
-              <code className="truncate" title={name}>
+              <code className="truncate" data-tip={name} data-tip-cut>
                 {name}
               </code>
               {!sensitive ? (
-                <code className="truncate" title={value}>
+                <code className="truncate" data-tip={value} data-tip-cut>
                   {value}
                 </code>
               ) : set ? (

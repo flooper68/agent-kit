@@ -71,7 +71,7 @@ export function UsageTotal({
       <p className="text-muted-foreground">{title}</p>
       <p
         className="text-[40px] font-semibold leading-[46px] tracking-[-0.025em]"
-        title={unit === 'tokens' ? exact(all.tokens) : undefined}
+        data-tip={unit === 'tokens' ? exact(all.tokens) : undefined}
       >
         {inUnit(unit, all[unit])}
       </p>
@@ -133,7 +133,7 @@ export function UsageTotal({
               type="button"
               className="use-provider"
               aria-pressed={chosen === kind}
-              title={
+              data-tip={
                 chosen === kind ? 'Show all providers' : `Show only ${name}`
               }
               onClick={() => onChoose(chosen === kind ? null : kind)}
@@ -431,7 +431,7 @@ export function UsageTable({
                           </td>
                         );
                       })}
-                      <td title={exact(sum.tokens)}>
+                      <td data-tip={exact(sum.tokens)}>
                         {sum.tokens ? short(sum.tokens) : none}
                       </td>
                       <td>{sum.tokens ? share(sum[unit], all) : none}</td>
@@ -481,7 +481,7 @@ export function UsageTable({
                         </span>
                       )}
                     </td>
-                    <td title={exact(tokens)}>{short(tokens)}</td>
+                    <td data-tip={exact(tokens)}>{short(tokens)}</td>
                     {priced && (
                       <td className={cn(model.priced && 'font-medium')}>
                         {model.priced ? (

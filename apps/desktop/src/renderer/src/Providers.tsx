@@ -212,7 +212,8 @@ function List({
                       {name}
                     </span>
                     <span
-                      title={text.replaceAll('`', '')}
+                      data-tip={text.replaceAll('`', '')}
+                      data-tip-cut
                       className={`truncate text-xs ${warn ? 'text-warning-text' : 'text-muted-foreground'}`}
                     >
                       <WithCode text={text} />

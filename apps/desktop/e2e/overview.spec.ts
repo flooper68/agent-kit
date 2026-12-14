@@ -106,13 +106,13 @@ test('stops what runs in the background after one question', async () => {
     overview().getByRole('button', { name: `Stop ${what}` });
   const question = overview().getByRole('group');
   await stop('the turn of Test run').click();
-  await question.getByRole('button', { name: 'Stop' }).click();
+  await question.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(overview()).toContainText('1 thread runs in the background.');
   await stop('what Test run runs in the background').click();
   await expect(question).toContainText(
     'Stop what runs in the background? sleep 600000'
   );
-  await question.getByRole('button', { name: 'Stop' }).click();
+  await question.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(overview()).toContainText('Nothing works now.');
 });
 
@@ -195,7 +195,7 @@ test('stops a turn after one question', async () => {
   await page.keyboard.press('Enter');
   await expect(stop).toBeFocused();
   await stop.click();
-  await question.getByRole('button', { name: 'Stop' }).click();
+  await question.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(card('studio-mac')).toContainText('Nothing works here');
   // Its program is still open.
   await card('studio-mac')

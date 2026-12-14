@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CircleHelp, PanelLeft, SquarePen } from 'lucide-react';
+import { useToast } from '@agent-kit/ui';
+import { PanelLeft, Search as Glass, SquarePen } from 'lucide-react';
 import type { AgentKind } from '@agent-kit/protocol';
 import type { MenuCommand, ThreadSummary } from '../../shared.ts';
 import { useActivity } from './Activity.tsx';
 import type { Client } from './client.ts';
 import { useStored } from './hooks.ts';
-import { NeedsYou } from './NeedsYou.tsx';
+import { keysOf } from './keys.ts';
 import { NewThread } from './NewThread.tsx';
 import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
@@ -18,17 +19,19 @@ import { Header, ThreadView } from './ThreadView.tsx';
 import { IconButton } from './ui.tsx';
 import { Usage } from './Usage.tsx';
 import { useClients } from './useClients.ts';
+import { Dot } from './When.tsx';
 import { count } from './words.ts';
 import {
   descendants,
   keyOf,
+  nextWaiting,
   toTree,
   waitingForYou,
   WorldContext,
   type Entry,
 } from './world.ts';
 
-type Pane = 'new' | 'search' | 'needs';
+type Pane = 'new' | 'search';
 
 /** Reading a thread means having it open in the window in front. */
 function useReading(current: Entry | undefined) {
@@ -109,6 +112,10 @@ export function App() {
   const [query, setQuery] = useState('');
   /** The message to show, when a search led to it. */
   const [goTo, setGoTo] = useState<string | undefined>();
+  /** Set when somebody came for what the open thread asks. */
+  const [toRequest, setToRequest] = useState(0);
+  const came = useRef(0);
+  const { addToast } = useToast();
   /** The panel over the window, and where it begins. */
   const [settings, setSettings] = useState<Start | null>(null);
   /** Until the app quits, Settings opens where it was left. */
@@ -147,6 +154,7 @@ export function App() {
     (key: string, itemId?: string) => {
       setSelected(key);
       setGoTo(itemId);
+      setToRequest(0);
       closeCard();
     },
     [setSelected, closeCard]
@@ -188,6 +196,16 @@ export function App() {
     const at = selected ? keys.indexOf(selected) : by > 0 ? -1 : 0;
     open(keys[(at + by + keys.length) % keys.length]!);
   };
+  /** To the thread that waits longest for a person, then to the one after it. */
+  const goWaiting = () => {
+    const next = nextWaiting(all, selected);
+    if (!next) return addToast({ message: 'No thread needs you.' });
+    setSettings(null);
+    setOverview(false);
+    setUsage(null);
+    open(next.key);
+    setToRequest((came.current += 1));
+  };
   const commands: Record<MenuCommand, () => void> = {
     'new-thread': () => show('new'),
     search: () => show('search'),
@@ -210,6 +228,7 @@ export function App() {
     'toggle-activity': () => current && activity.toggle(),
     'next-thread': () => step(1),
     'previous-thread': () => step(-1),
+    'next-waiting': goWaiting,
     stop: () => {
       if (current)
         current.client
@@ -242,31 +261,39 @@ export function App() {
   const before = useMemo(
     () =>
       hidden ? (
-        <>
+        <div className="flex shrink-0 items-center gap-1">
           <IconButton
             icon={PanelLeft}
             label="Show the sidebar"
+            keys={keysOf('toggle-sidebar')}
             onClick={() => setHidden(false)}
+          />
+          <IconButton
+            icon={SquarePen}
+            label="New thread"
+            keys={keysOf('new-thread')}
+            onClick={() => show('new')}
+          />
+          <IconButton
+            icon={Glass}
+            label="Search"
+            keys={keysOf('search')}
+            onClick={() => show('search')}
           />
           {waiting > 0 && (
             <button
               type="button"
               aria-label={needs}
-              title={needs}
-              data-warn
-              className="pick h-6 shrink-0 gap-1 px-1.5 text-xs font-medium tabular-nums"
-              onClick={() => show('needs')}
+              data-tip={needs}
+              data-tip-keys={keysOf('next-waiting')}
+              className="waits"
+              onClick={() => latestCommands.current['next-waiting']()}
             >
-              <CircleHelp size={14} strokeWidth={2} />
+              <Dot kind="needs" />
               {waiting}
             </button>
           )}
-          <IconButton
-            icon={SquarePen}
-            label="New thread"
-            onClick={() => show('new')}
-          />
-        </>
+        </div>
       ) : null,
     [hidden, waiting, needs, setHidden, show]
   );
@@ -302,6 +329,7 @@ export function App() {
               entry={current}
               before={before}
               goTo={goTo}
+              toRequest={toRequest}
               activity={activity}
               moreThanOne={clients.length > 1}
             />
@@ -310,8 +338,6 @@ export function App() {
               <Header before={before} />
               {pane === 'search' ? (
                 <Search clients={clients} query={query} onQuery={setQuery} />
-              ) : pane === 'needs' ? (
-                <NeedsYou />
               ) : (
                 <NewThread
                   key={composing}
@@ -334,7 +360,7 @@ export function App() {
         {overview && (
           <Overview
             clients={clients}
-            onNeeds={() => show('needs')}
+            onNeeds={goWaiting}
             onNew={(client) => {
               choosePlace(client.connection.id);
               show('new');

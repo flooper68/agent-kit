@@ -19,6 +19,7 @@ const api: DesktopApi = {
   notify: (notice) => ipcRenderer.send('notify', notice),
   onCommand: (handle) => listen('command', handle),
   onOpenThread: (handle) => listen('open-thread', handle),
+  onWindow: (handle) => listen('window', handle),
 };
 
 contextBridge.exposeInMainWorld('desktop', api);

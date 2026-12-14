@@ -37,7 +37,9 @@ test('shows how much of each subscription is used', async () => {
   );
   await expect(claude).toContainText('88% used');
   await expect(claude).toContainText(/Too fast: at this pace it is full/);
-  await expect(claude.getByTitle(/^Even use would be/)).toHaveCount(3);
+  await expect(claude.locator('[data-tip^="Even use would be"]')).toHaveCount(
+    3
+  );
   await expect(section('Codex')).toContainText('Used up');
   await expect(section('Codex')).toContainText(/Free /);
   await close();
@@ -65,7 +67,7 @@ test('leads to what happens at a limit, and back', async () => {
 
 test('opens from the menu of the models', async () => {
   await page.getByRole('button', { name: 'Model' }).click();
-  const limits = page.getByTitle('Open Usage, Limits');
+  const limits = page.locator('[data-tip="Open Usage, Limits"]');
   // Close to its end it still says which plan it is.
   await expect(limits).toHaveText(/^Max plan · .*% used, resets/);
   await limits.click();
