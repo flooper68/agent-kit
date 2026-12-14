@@ -216,7 +216,12 @@ export function App() {
   // A machine that never answered has nothing to show but the way to set it up.
   const first = clients[0];
   const ready = clients.some(
-    (c) => c.machine || c.threads.size || c.state === 'mismatch'
+    (c) =>
+      c.machine ||
+      c.threads.size ||
+      c.state === 'mismatch' ||
+      // This Mac needs no service of its own when there is another machine.
+      (!c.local && (c.state === 'offline' || c.state === 'refused'))
   );
   const away =
     known && (!first || ['offline', 'refused'].includes(first.state));
@@ -243,7 +248,7 @@ export function App() {
     return (
       <main className="flex h-full flex-col bg-background">
         <Header before={null} />
-        {away && <Setup onDone={refresh} />}
+        {away && <Setup clients={clients} onDone={refresh} />}
       </main>
     );
   return (
