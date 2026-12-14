@@ -312,7 +312,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
       about: (outside: boolean) =>
         `Starts ${outside ? 'an' : 'another'} agent in its own thread and gives it a task. ${after(outside)}${outside ? '' : ' Anything you leave out is the same as yours.'} Agents here: ${agentsOn(machine())}.${elsewhere()}`,
       schema: start,
-      run: async (me: Caller, input: z.infer<typeof start>) => {
+      run: async (me: Caller, input: z.infer<typeof start>, id?: string) => {
         if (!input.message.trim()) throw new UserError('The message is empty.');
         const { agents } = machine();
         const kind =
@@ -374,6 +374,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
             title: input.title,
             instructions: input.instructions,
             message: { text: input.message },
+            id,
           },
           senderOf(me),
           me.outside ? null : local ? idOf(me.ref) : me.ref
@@ -402,16 +403,20 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
       about: (outside: boolean) =>
         `Sends a message to a thread. If it is working, the message waits for its next turn. ${after(outside)}`,
       schema: send,
-      run: async (me: Caller, input: z.infer<typeof send>) => {
+      run: async (me: Caller, input: z.infer<typeof send>, id?: string) => {
         const to = find(input.thread);
         const ref = refOf(to.id);
         if (ref === me.ref)
           throw new UserError('You cannot send a message to yourself.');
         const toParent = ref === me.parent;
-        const delivery = await threads.send(to.id, { text: input.message }, {
-          ...senderOf(me),
-          ...(toParent ? { child: true } : {}),
-        } as Sender);
+        const delivery = await threads.send(
+          to.id,
+          { text: input.message, id },
+          {
+            ...senderOf(me),
+            ...(toParent ? { child: true } : {}),
+          } as Sender
+        );
         const text = [
           delivery === 'started'
             ? `"${to.title}" started to work on it.`
@@ -544,13 +549,14 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
   const run = async (
     me: Caller,
     name: string,
-    input: unknown
+    input: unknown,
+    /** The number of the call, the same when it comes again. */
+    id?: string
   ): Promise<Answer> => {
     const tool = tools[name as keyof typeof tools];
-    return (tool.run as (me: Caller, input: unknown) => Promise<Answer>)(
-      me,
-      input
-    );
+    return (
+      tool.run as (me: Caller, input: unknown, id?: string) => Promise<Answer>
+    )(me, input, id);
   };
   const schemaOf = (name: string, outside: boolean) =>
     outside && name === 'thread_start'
@@ -582,6 +588,9 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
     return peer;
   };
 
+  /** Calls to other machines that got no answer, with their numbers. */
+  const unsure = new Map<string, string>();
+
   /** Runs a tool for a caller here, on whichever machine it is about. */
   const callOnce = async (
     me: Caller,
@@ -592,11 +601,29 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
     let answer: Answer;
     if (!peer) answer = await run(me, name, input);
     else {
-      const id = peers.newMessageId();
+      const call = JSON.stringify([
+        me.outside ? me.title : me.ref,
+        name,
+        peer,
+        input,
+      ]);
+      const id = unsure.get(call) ?? peers.newMessageId();
       const ask: PeerCall = { caller: me, name, input, id };
       try {
         answer = await peers.call<Answer>(peer, ask);
+        unsure.delete(call);
       } catch (error) {
+        if (
+          error instanceof Unreachable &&
+          error.unsure &&
+          (name === 'thread_start' || (name === 'thread_send' && me.outside))
+        ) {
+          unsure.set(call, id);
+          throw new UserError(
+            `${error.message} It is not known whether ${name} arrived there. Call it again with exactly the same input: that never does it twice.`,
+            503
+          );
+        }
         // Nobody outside would hear that it was delivered later, or that it was not.
         if (
           !(error instanceof Unreachable) ||
@@ -643,9 +670,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
     if (machineOf(String(ask.caller?.ref)) !== peer)
       throw new UserError('A machine can only speak for its own threads.', 403);
     const input = check(ask.name, ask.input, ask.caller.outside);
-    if (ask.id && ask.name === 'thread_send' && !peers.isNew(ask.id))
-      return { text: 'It was delivered already.' };
-    return run({ ...ask.caller, folder: null }, ask.name, input);
+    return run({ ...ask.caller, folder: null }, ask.name, input, ask.id);
   };
 
   /** A report or a message that waited for this machine. */
@@ -656,7 +681,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
     )
       throw new UserError('A machine can only speak for its own threads.', 403);
     const thread = find(to);
-    if (peers.isNew(id)) await threads.send(thread.id, { text }, from);
+    await threads.send(thread.id, { text, id }, from);
   };
 
   /** Answers one MCP message. Null when it needs no answer. */

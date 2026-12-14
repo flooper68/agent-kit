@@ -16,6 +16,13 @@ import type { Db } from './db.ts';
 
 const TIMEOUT = 20_000;
 const RETRY = [2_000, 5_000, 15_000, 30_000, 60_000];
+/** No connection was made, so nothing was asked. */
+const NEVER_THERE = [
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+];
 const KEEP_DELIVERED = 60 * 24 * 60 * 60_000;
 
 /** What a machine tells its peers about itself. */
@@ -33,7 +40,14 @@ export interface PeerMessage {
 }
 
 /** The peer cannot be used now. It may work later. */
-export class Unreachable extends UserError {}
+export class Unreachable extends UserError {
+  /** It may have done what it was asked to do. */
+  unsure: boolean;
+  constructor(message: string, unsure: boolean) {
+    super(message, 503);
+    this.unsure = unsure;
+  }
+}
 
 interface Peer {
   name: string;
@@ -106,8 +120,12 @@ export function createPeers(deps: PeerDeps) {
         body: body && JSON.stringify(body),
         signal: AbortSignal.timeout(TIMEOUT),
       });
-    } catch {
-      throw new Unreachable(`${name} does not answer. It may be asleep.`, 503);
+    } catch (error) {
+      const { code = '' } = ((error as Error).cause ?? {}) as { code?: string };
+      throw new Unreachable(
+        `${name} does not answer. It may be asleep.`,
+        !NEVER_THERE.includes(code)
+      );
     }
     const value = (await response.json().catch(() => null)) as
       | (T & { error?: string })
@@ -116,7 +134,7 @@ export function createPeers(deps: PeerDeps) {
     const reason = value?.error ?? `${name} answered ${response.status}.`;
     // 409: another version. It works again after an update.
     if (response.status >= 500 || response.status === 409 || !value)
-      throw new Unreachable(reason, 503);
+      throw new Unreachable(reason, response.status !== 409);
     if (response.status === 401)
       throw new UserError(`${name} does not work with this machine any more.`);
     throw new UserError(reason, response.status);
@@ -295,11 +313,6 @@ export function createPeers(deps: PeerDeps) {
     /** Runs a tool there, for a thread here. */
     call: async <T>(name: string, body: object): Promise<T> =>
       request<T>(find(name)!, 'POST', 'peer/tool', body),
-
-    /** True once for each id, so that nothing is delivered twice. */
-    isNew: (id: string) =>
-      db.run('INSERT OR IGNORE INTO delivered VALUES (?, ?)', id, Date.now()) >
-      0,
 
     newMessageId: () => newId('m', 20),
     /** It called, so it is there: what waits for it can go now. */
