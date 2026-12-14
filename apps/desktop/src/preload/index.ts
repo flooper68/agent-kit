@@ -15,7 +15,6 @@ const api: DesktopApi = {
   installService: () => ipcRenderer.invoke('install-service'),
   addMachine: (machine) => ipcRenderer.invoke('add-machine', machine),
   removeMachine: (id) => ipcRenderer.invoke('remove-machine', id),
-  pickFolder: () => ipcRenderer.invoke('pick-folder'),
   showThreads: (threads) => ipcRenderer.send('show-threads', threads),
   notify: (notice) => ipcRenderer.send('notify', notice),
   onCommand: (handle) => listen('command', handle),

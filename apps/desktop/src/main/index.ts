@@ -2,7 +2,6 @@ import { join } from 'node:path';
 import {
   app,
   BrowserWindow,
-  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -240,12 +239,6 @@ else {
     addMachine(machine)
   );
   ipcMain.handle('remove-machine', (_, id: string) => removeMachine(id));
-  ipcMain.handle('pick-folder', async () => {
-    const { filePaths } = await dialog.showOpenDialog(window!, {
-      properties: ['openDirectory', 'createDirectory'],
-    });
-    return filePaths[0] ?? null;
-  });
   ipcMain.on('show-threads', (_, next: ThreadSummary[]) => {
     threads = next;
     drawStatus();

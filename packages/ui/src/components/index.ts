@@ -108,6 +108,9 @@ export type {
   TabsContentProps,
 } from './Tabs';
 
+/** A panel beside a button that stays open, for more than one choice. */
+export * as Popover from '@radix-ui/react-popover';
+
 export { DropdownMenu } from './DropdownMenu';
 export type {
   DropdownMenuTriggerProps,

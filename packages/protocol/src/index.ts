@@ -240,6 +240,15 @@ export interface ItemList {
   items: Item[];
 }
 
+/** The folders in one folder of the machine. */
+export interface Folders {
+  path: string;
+  /** The home folder there, which people write as `~`. */
+  home: string;
+  /** Names, also the ones that begin with a dot. */
+  folders: string[];
+}
+
 export interface StartThread {
   agent: AgentKind;
   message?: SendMessage;

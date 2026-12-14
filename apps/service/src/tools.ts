@@ -11,6 +11,7 @@ import type {
   Thread,
 } from '@agent-kit/protocol';
 import { message, UserError } from './common.ts';
+import { fromHome, noFolder } from './folders.ts';
 import {
   Unreachable,
   type PeerInfo,
@@ -296,7 +297,7 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
         const agent = agents.find((a) => a.kind === kind);
         if (!agent || agent.problem)
           throw new UserError(
-            agent?.problem ?? `${kind} is not available on this machine.`
+            agent?.problem ?? `${kind} is not available on ${machine().name}.`
           );
         const sameModel =
           kind === me.agent && (!input.model || input.model === me.model);
@@ -309,14 +310,14 @@ export function createTools({ threads, peers, machine, refOf, log }: ToolDeps) {
           (input.folder ?? '') || me.folder
             ? resolve(
                 me.folder ?? homedir(),
-                (input.folder || me.folder!).replace(/^~(?=\/|$)/, homedir())
+                fromHome(input.folder || me.folder!)
               )
             : null;
         if (
           folder &&
           !statSync(folder, { throwIfNoEntry: false })?.isDirectory()
         )
-          throw new UserError(`There is no folder ${folder} on this machine.`);
+          throw noFolder(folder, machine().name);
 
         const wanted = input.permission ?? me.permission;
         const cap = me.outside
