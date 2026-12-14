@@ -354,10 +354,12 @@ const BACKGROUND = {
 /** What a restart did, for the person. The agent was told more. */
 function Restarted({
   own,
+  others,
   told,
   at,
 }: {
   own: boolean;
+  others: number;
   told: string;
   at: number;
 }) {
@@ -371,7 +373,7 @@ function Restarted({
       </div>
       <p>
         {own
-          ? 'The restart interrupted this thread. The agent checks first what is done, and then goes on.'
+          ? `The restart interrupted this thread${others ? ` and ${others} that it had started` : ''}. The agent checks first what is done, and then goes on.`
           : 'The restart interrupted threads that this one had started. The agent decides which go on.'}
       </p>
       <button
@@ -421,7 +423,14 @@ function UserMessage({
     );
   }
   if (from.kind === 'restart')
-    return <Restarted own={from.own} told={text} at={item.createdAt} />;
+    return (
+      <Restarted
+        own={from.own}
+        others={from.others ?? 0}
+        told={text}
+        at={item.createdAt}
+      />
+    );
   if (from.kind === 'schedule' || from.kind === 'outside') {
     const Icon = { schedule: Clock, outside: SquareTerminal }[from.kind];
     return (

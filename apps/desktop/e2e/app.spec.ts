@@ -618,6 +618,17 @@ test('goes on after the service restarts and after the app closes', async () => 
   await expect(page.getByText('finished meanwhile').last()).toBeVisible();
 });
 
+/** For a person to look at, only when a folder for them is given. */
+const shots = async (name: string) => {
+  if (!process.env.SHOTS) return;
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.screenshot({
+      path: `${process.env.SHOTS}/${name}-${colorScheme}.png`,
+    });
+  }
+};
+
 test('says what a restart did, and what the agent was told about it', async () => {
   // Someone who works for nobody is told about itself, and a parent about more.
   await start('Alone\nwait 60000');
@@ -629,10 +640,26 @@ test('says what a restart did, and what the agent was told about it', async () =
       (await threads()).map((t) => `${t.title} ${t.status}`).sort()
     )
     .toEqual(['Alone working', 'Boss idle', 'Links working', 'Parser working']);
+  await start(`Lead\n${child('Notes')}\n${child('Types')}\nwait 60000`);
+  await expect
+    .poll(async () =>
+      (await threads())
+        .filter((t) => t.status === 'working')
+        .map((t) => t.title)
+        .sort()
+    )
+    .toEqual(['Alone', 'Lead', 'Links', 'Notes', 'Parser', 'Types']);
   await h.stopService();
   await h.startService();
   const card = log().locator('.card').filter({ hasText: 'After a restart' });
   const told = card.getByRole('button', { name: 'What the agent was told' });
+  await expect(card).toContainText(
+    'The restart interrupted this thread and 2 that it had started. The agent checks first what is done, and then goes on.',
+    { timeout: 20_000 }
+  );
+  await shots('restart');
+
+  await row('Boss').click();
   await expect(card).toContainText(
     'The restart interrupted threads that this one had started. The agent decides which go on.',
     { timeout: 20_000 }
