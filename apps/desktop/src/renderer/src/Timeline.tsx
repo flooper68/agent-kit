@@ -20,7 +20,8 @@ import {
   SquareTerminal,
 } from 'lucide-react';
 import type { Client, Timeline as Items } from './client.ts';
-import { StoredImage } from './Composer.tsx';
+import { isPicture } from './attached.ts';
+import { FileChip, StoredImage } from './FileChip.tsx';
 import { useNow, useSignal } from './hooks.ts';
 import { Log } from './Log.tsx';
 import { withMentions } from './mentions.tsx';
@@ -408,6 +409,8 @@ function UserMessage({
   const { from, text, attachments, steered } = item.content;
   const entry = 'ref' in from ? findEntry(all, from.ref, client) : undefined;
   const onOpen = entry && (() => open(entry.key));
+  const pictures = attachments.filter((a) => isPicture(a.mimeType));
+  const files = attachments.filter((a) => !isPicture(a.mimeType));
 
   if (from.kind === 'report' && from.removed)
     return (
@@ -490,9 +493,9 @@ function UserMessage({
     );
   return (
     <div className="group relative mt-3 flex flex-col items-end gap-1">
-      {attachments.length > 0 && (
+      {pictures.length > 0 && (
         <div className="flex flex-wrap justify-end gap-2">
-          {attachments.map(({ id, name }) => (
+          {pictures.map(({ id, name }) => (
             <StoredImage
               key={id}
               client={client}
@@ -500,6 +503,13 @@ function UserMessage({
               name={name}
               className="max-h-60 max-w-xs rounded-xl border"
             />
+          ))}
+        </div>
+      )}
+      {files.length > 0 && (
+        <div className="flex max-w-[560px] flex-wrap justify-end gap-1.5">
+          {files.map((file) => (
+            <FileChip key={file.id} {...file} />
           ))}
         </div>
       )}
@@ -518,7 +528,7 @@ function UserMessage({
         >
           {clock(item.createdAt)}
         </span>
-        <CopyButton text={text} label="Copy message" />
+        {text && <CopyButton text={text} label="Copy message" />}
       </div>
     </div>
   );

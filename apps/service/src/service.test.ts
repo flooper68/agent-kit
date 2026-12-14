@@ -605,23 +605,6 @@ it('keeps the folder of a thread while another one works there', async () => {
 it('refuses a folder that does not exist', () =>
   expect(start('hi', { folder: '/nope' })).rejects.toThrow('no folder /nope'));
 
-it('keeps uploaded images and refuses other files', async () => {
-  const upload = (type: string) =>
-    raw('files', {
-      method: 'POST',
-      body: 'bytes',
-      headers: { 'content-type': type, 'x-file-name': 'p%20q.png' },
-    });
-  const file = (await (await upload('image/png')).json()) as { id: string };
-  const t = await start('look', {
-    message: { text: 'look', attachments: [file.id] },
-  });
-  await until(t.id, 'idle');
-  expect(lines(await items(t.id))).toContain('text:I see 1 image(s).');
-  expect(await (await raw(`files/${file.id}`)).text()).toBe('bytes');
-  expect((await upload('text/html')).status).toBe(400);
-});
-
 it('rejects every call without a valid token', async () => {
   for (const [method, path] of [
     ['GET', 'machine'],

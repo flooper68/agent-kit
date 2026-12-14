@@ -38,9 +38,10 @@ import {
 } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
 import type { Events, Reasons } from './events.ts';
+import { isPicture, type Files } from './files.ts';
 import { noFolder } from './folders.ts';
 import { isInside } from './places.ts';
-import { restartText, toPrompt } from './prompts.ts';
+import { restartText, toPrompt, withFiles } from './prompts.ts';
 import type { Providers } from './providers.ts';
 import { checkSchedule, nextTime } from './schedule.ts';
 
@@ -64,6 +65,7 @@ export const RESTARTED = 'The service restarted during this turn.';
 export interface Deps {
   db: Db;
   home: string;
+  files: Files;
   /** The name of this machine, for a person who may sit at another one. */
   machine: string;
   /** How other threads address this one: `machine/id`. */
@@ -140,7 +142,7 @@ type Message = Item & { content: Extract<ItemContent, { kind: 'user' }> };
 export type Threads = ReturnType<typeof createThreads>;
 
 export function createThreads(deps: Deps) {
-  const { db, publish, providers } = deps;
+  const { db, files, publish, providers } = deps;
   const adapters = new Map(deps.adapters.map((a) => [a.kind, a]));
   const live = new Map<string, Live>();
 
@@ -368,6 +370,7 @@ export function createThreads(deps: Deps) {
         instructions,
         sessionId: t.secret.sessionId,
         tools: deps.grantTools?.(id) ?? null,
+        attachments: files.folder,
         log: deps.log,
       },
       deps.setup(t.thread.agent, id),
@@ -547,11 +550,24 @@ export function createThreads(deps: Deps) {
     const hears = from.kind === 'thread' && from.ref === listener(t);
     void run(
       t,
-      toPrompt(item.content, hears),
-      item.content.attachments,
+      toAgent(toPrompt(item.content, hears), item.content.attachments),
       compactFirst
     );
     return true;
+  };
+
+  /** A message as an agent gets it: pictures to see, and every file as a path. */
+  const toAgent = (text: string, attachments: Attachment[]) => {
+    const all = attachments.map((a) => ({ ...a, path: files.pathOf(a) }));
+    return {
+      text: withFiles(
+        text,
+        all.map((a) => a.path)
+      ),
+      images: all
+        .filter(isPicture)
+        .map(({ path, mimeType }) => ({ path, mimeType })),
+    };
   };
 
   /** A long conversation whose cache is gone. Reading it all again costs much. */
@@ -563,8 +579,7 @@ export function createThreads(deps: Deps) {
 
   const run = async (
     t: Live,
-    text: string,
-    attachments: Attachment[],
+    given: ReturnType<typeof toAgent>,
     compactFirst: boolean
   ) => {
     const turn = t.turn;
@@ -573,17 +588,7 @@ export function createThreads(deps: Deps) {
       // Stopped while the agent was starting.
       if (!t.busy || t.turn !== turn) return;
       if (t.stoppedBy) return endTurn(t, 'interrupted');
-      await session.send(
-        {
-          text,
-          images: attachments.map((a) => ({
-            path: filePath(a.id),
-            mimeType: a.mimeType,
-          })),
-          compactFirst,
-        },
-        'turn'
-      );
+      await session.send({ ...given, compactFirst }, 'turn');
     } catch (error) {
       if (t.busy && t.turn === turn)
         endTurn(
@@ -950,17 +955,11 @@ export function createThreads(deps: Deps) {
 
   // --- what people and agents can do
 
-  const filePath = (id: string) => join(deps.home, 'attachments', id);
   const attachments = (ids: string[] = []) =>
     ids.map((id): Attachment => {
-      const row = db.one('SELECT * FROM files WHERE id = ?', id);
-      if (!row) throw new UserError(`There is no uploaded file ${id}.`, 404);
-      return {
-        id,
-        name: row.name as string,
-        mimeType: row.mime_type as string,
-        size: row.size as number,
-      };
+      const file = files.find(id);
+      if (!file) throw new UserError(`There is no uploaded file ${id}.`, 404);
+      return file;
     });
 
   const checkMessage = (input: SendMessage) => {
@@ -1010,7 +1009,7 @@ export function createThreads(deps: Deps) {
       !t.stoppedBy
     ) {
       try {
-        await session.send({ text, images: imagesOf(content) }, 'steer');
+        await session.send(toAgent(text, content.attachments), 'steer');
         addItem(t, { ...content, steered: true }, 'done');
         return 'steered';
       } catch {
@@ -1048,12 +1047,6 @@ export function createThreads(deps: Deps) {
     save(t);
     return 'queued';
   };
-
-  const imagesOf = (content: Message['content']) =>
-    content.attachments.map((a) => ({
-      path: filePath(a.id),
-      mimeType: a.mimeType,
-    }));
 
   const waitingMessage = (t: Live, itemId: string) => {
     const item = queue(t).find(({ id }) => id === itemId);
@@ -1141,10 +1134,7 @@ export function createThreads(deps: Deps) {
     // Not in the queue meanwhile: the turn may end, and it would be sent twice.
     t.steering.add(itemId);
     try {
-      await session.send(
-        { text: content.text, images: imagesOf(content) },
-        'steer'
-      );
+      await session.send(toAgent(content.text, content.attachments), 'steer');
     } catch {
       t.steering.delete(itemId);
       if (live.get(id) !== t || t.busy || t.stoppedBy) throw refused;
@@ -1194,7 +1184,12 @@ export function createThreads(deps: Deps) {
       {
         id,
         parent,
-        title: input.title || titleFrom(input.message?.text ?? ''),
+        title:
+          input.title ||
+          titleFrom(
+            input.message?.text.trim() ||
+              (attachments(input.message?.attachments)[0]?.name ?? '')
+          ),
         instructions: input.instructions || null,
         agent: input.agent,
         model: input.model ?? null,
@@ -1398,7 +1393,9 @@ export function createThreads(deps: Deps) {
     for (const { timer } of t.texts.values()) if (timer) clearTimeout(timer);
     closeSession(t);
     reportWorking();
+    const attached = db.items(id).flatMap((i) => files.idsIn(i.content));
     publish({ type: 'thread_deleted', seq: db.deleteThread(id), id });
+    await files.release(attached);
     // Removes a folder made for a thread only when nothing was left in it, and
     // no other thread works there.
     const { folder } = t.thread;

@@ -66,6 +66,8 @@ export interface SessionConfig {
   instructions: string | null;
   /** The agent's own id for this conversation, to continue it. */
   sessionId: string | null;
+  /** Where the files of messages are. The agent reads them without asking. */
+  attachments?: string;
   /** The agent tools, reachable with a token that belongs to this session only. */
   tools: { url: string; token: string } | null;
   /** For the log of the service. Nothing of the conversation goes there. */

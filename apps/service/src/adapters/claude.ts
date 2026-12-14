@@ -323,7 +323,11 @@ async function open(
     permissionMode: MODES[config.permission],
     allowDangerouslySkipPermissions: config.permission === 'full',
     tools: { type: 'preset', preset: 'claude_code' },
-    allowedTools: config.tools ? ['mcp__agent-kit__*'] : [],
+    allowedTools: [
+      ...(config.tools ? ['mcp__agent-kit__*'] : []),
+      // Two slashes: from the top of the disk, and not of the folder.
+      ...(config.attachments ? [`Read(/${config.attachments}/**)`] : []),
+    ],
     // Claude Code's own list of sessions on this computer. Agents confuse it with threads.
     disallowedTools: ['ListAgents'],
     systemPrompt: {
