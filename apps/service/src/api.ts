@@ -265,6 +265,12 @@ export function createApi(deps: ApiDeps) {
             { kind: 'person' }
           ),
         };
+      /** The message as it was, to write it again. */
+      case 'DELETE threads/:id/queue/:part':
+        return threads.unqueue(id!, part!);
+      /** A message that waits is sent now. */
+      case 'POST threads/:id/queue/:part':
+        return { delivery: await threads.sendNow(id!, part!) };
       case 'POST threads/:id/stop': {
         const { children, withParent, background } = readStop(
           await readJson<StopThread>(req)
