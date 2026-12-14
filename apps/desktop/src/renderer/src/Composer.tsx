@@ -16,6 +16,7 @@ import {
   type Draft,
 } from './drafts.ts';
 import { prepareImage } from './images.ts';
+import { keysOf } from './keys.ts';
 import { inDraft, mentionTitle, moved, toSent } from './mentions.tsx';
 import {
   Suggestions,
@@ -353,7 +354,7 @@ export function Composer({
       {(attachments.length > 0 || loading > 0) && (
         <div className="flex flex-wrap gap-3 px-4 pb-1 pt-4">
           {attachments.map(({ id, name }) => (
-            <div key={id} className="relative h-16 w-16" title={name}>
+            <div key={id} className="relative h-16 w-16" data-tip={name}>
               {(draft.from ?? here) === here ? (
                 <StoredImage
                   client={client}
@@ -369,6 +370,7 @@ export function Composer({
               <button
                 type="button"
                 aria-label={`Remove ${name}`}
+                data-tip="Remove"
                 className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
                 onClick={() =>
                   change({
@@ -457,7 +459,7 @@ export function Composer({
       <div className="flex items-center gap-0.5 px-2 pb-2 pt-1">
         <IconButton
           icon={Plus}
-          label="Attach images"
+          label="Attach"
           disabled={off || closed}
           onClick={() => files.current?.click()}
         />
@@ -481,7 +483,8 @@ export function Composer({
               kind="quiet"
               small
               aria-label="Steer"
-              title="Give it to the agent now (⌘↩)"
+              data-tip="Give it to the agent now"
+              data-tip-keys="⌘↩"
               disabled={busy || off || closed}
               onClick={() => void send('steer')}
             >
@@ -491,7 +494,8 @@ export function Composer({
               kind="second"
               small
               aria-label="Queue"
-              title="Send it when this turn ends (↩)"
+              data-tip="Send it when this turn ends"
+              data-tip-keys="↩"
               disabled={busy || off || closed}
               onClick={() => void send('queue')}
             >
@@ -504,7 +508,8 @@ export function Composer({
             type="button"
             className="round"
             aria-label="Stop"
-            title="Stop (⌘.)"
+            data-tip="Stop"
+            data-tip-keys={keysOf('stop')}
             disabled={off}
             onClick={onStop}
           >
@@ -515,7 +520,8 @@ export function Composer({
             type="button"
             className="round"
             aria-label="Send"
-            title="Send (↩)"
+            data-tip="Send"
+            data-tip-keys="↩"
             disabled={
               empty || busy || off || closed || loading > 0 || Boolean(away)
             }

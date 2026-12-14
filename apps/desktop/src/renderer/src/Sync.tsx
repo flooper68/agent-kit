@@ -357,7 +357,7 @@ export function useSync(
           small
           kind="second"
           disabled={!reached.length || busy}
-          title={
+          data-tip={
             reached.length ? undefined : 'No other machine can be synced now'
           }
           onClick={() => setAsking(true)}

@@ -227,3 +227,12 @@ export const modelName = (models: Model[], id: string | null) =>
 
 export const modelsOf = (machine: Machine | null, kind: AgentKind) =>
   machine?.agents.find((a) => a.kind === kind)?.models ?? [];
+
+/** `Claude, Opus 5.5` */
+export const agentWithModel = (
+  { agent, model }: Pick<Thread, 'agent' | 'model'>,
+  machine: Machine | null
+) => {
+  const name = modelName(modelsOf(machine, agent), model);
+  return `${agentName(agent)}, ${name === 'Default model' ? 'default model' : name}`;
+};

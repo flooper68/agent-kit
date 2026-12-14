@@ -28,6 +28,7 @@ const CopyButton = memo(({ content }: CopyButtonProps) => {
       onClick={handleCopy}
       className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
       aria-label={copied ? 'Copied!' : 'Copy code'}
+      data-tip={copied ? 'Copied!' : 'Copy code'}
     >
       {copied ? (
         <svg

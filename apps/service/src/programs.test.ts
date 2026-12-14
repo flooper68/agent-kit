@@ -48,6 +48,7 @@ test('says the newest version, and updates after a click', async () => {
   expect(await state()).toEqual({ version: '1.0.0' });
   await offer('1.1.0');
   expect(await state()).toEqual({ version: '1.0.0', newest: '1.1.0' });
+  await how('seen');
   await go();
   expect((await state()).job).toEqual({
     kind: 'update',
@@ -95,6 +96,7 @@ test('installs what is not there', async () => {
   );
   await offer('1.2.0');
   expect(await state()).toEqual({ version: null, newest: '1.2.0' });
+  await how('seen');
   await go();
   expect((await state()).job).toMatchObject({ kind: 'install' });
   await expect.poll(async () => (await state()).version).toBe('1.2.0');

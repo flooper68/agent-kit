@@ -39,6 +39,9 @@ const start = async (text: string) => {
 };
 const list = () => page.getByRole('navigation');
 const row = (name: string) => list().locator('.row').filter({ hasText: name });
+/** What the dot of a row says. */
+const dot = (name: string, says: string | RegExp) =>
+  row(name).locator('.when').getByRole('img', { name: says });
 const menu = async (name: string, item: string) => {
   await row(name).click({ button: 'right' });
   await page.getByRole('menuitem', { name: item }).click();
@@ -74,7 +77,7 @@ test('asks for approval, with the tool and its input', async () => {
   await start('run make build\nrun make clean');
   const card = page.getByRole('region', { name: 'Run a command?' });
   await expect(card).toContainText('make build');
-  await expect(row('run make build')).toContainText('Needs you');
+  await expect(dot('run make build', 'Needs you: Run a command')).toBeVisible();
   await expect(log()).toContainText('Waiting for you');
   await card.getByRole('button', { name: 'Approve' }).click();
   await expect(card).toContainText('make clean');
@@ -131,25 +134,56 @@ test('answers a request only with a click or key that was meant for it', async (
   await expect.poll(focused).toBe('Message');
 });
 
-test('lists what needs you and opens it', async () => {
+test('goes from one thread that needs you to the next', async () => {
+  await start('nothing to ask');
+  const focused = () =>
+    page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+  await h.menu('Next Thread That Needs You');
+  await expect(page.getByText('No thread needs you.')).toBeVisible();
+  await expect(title()).toHaveText('nothing to ask');
+
+  // A child that still works wakes its parent, so nobody has to.
+  const child = JSON.stringify({ title: 'Worker', message: 'wait 60000' });
+  await start(`Boss\ncall thread_start ${child}\nfail No luck`);
+  await expect(dot('Boss', 'Failed: No luck')).toBeVisible();
+  await start('Alone\nfail No luck');
+  await expect(dot('Alone', 'Failed: No luck')).toBeVisible();
   await start('run make build');
+  await expect(dot('run make build', /^Needs you/)).toBeVisible();
   await start('ask What to drink?');
-  await list().getByRole('button', { name: 'Needs you 2' }).click();
-  const waiting = page.getByRole('main').getByRole('button');
-  await expect(waiting.first()).toContainText('Run a command? make build');
-  await waiting.nth(1).click();
-  await page.getByRole('radio', { name: /Tea/ }).click();
-  await page.getByRole('button', { name: 'Answer' }).click();
-  await expect(page.getByText('You chose Tea.')).toBeVisible();
   await expect(
-    list().getByRole('button', { name: 'Needs you 1' })
+    dot('ask What to drink?', 'Needs you: Has a question for you')
   ).toBeVisible();
+
+  // Those that wait, the longest first, then those that failed, round and
+  // round. It begins behind the open one.
+  for (const name of ['Alone', 'run make build', 'ask What to drink?']) {
+    await h.menu('Next Thread That Needs You');
+    await expect(title()).toHaveText(name);
+  }
+  await expect.poll(focused).toBe('What to drink?');
+  // The card has the focus and none of its buttons, so ↩ answers nothing.
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('radio', { name: /Tea/ })).toBeVisible();
+
+  await page.getByRole('radio', { name: /Tea/ }).click();
+  await page.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(page.getByText('You chose Tea.')).toBeVisible();
+  for (const name of ['run make build', 'Alone', 'run make build']) {
+    await h.menu('Next Thread That Needs You');
+    await expect(title()).toHaveText(name);
+  }
+  // Opened by hand, the focus is where it always is.
+  await row('Alone').click();
+  await expect(title()).toHaveText('Alone');
+  await row('run make build').click();
+  await expect.poll(focused).not.toBe('Run a command?');
 });
 
-test('says what waits while the sidebar is hidden', async () => {
+test('says what waits while the sidebar is hidden, and leads there', async () => {
   await start('run make build');
-  await expect(row('run make build')).toContainText('Needs you');
-  const mark = page.getByRole('button', { name: /need(s)? you$/ });
+  await expect(dot('run make build', /^Needs you/)).toBeVisible();
+  const mark = page.getByRole('button', { name: /needs? you$/ });
   await expect(mark).toHaveCount(0);
   await page.getByRole('button', { name: 'Hide the sidebar' }).click();
   await expect(mark).toHaveText('1');
@@ -161,35 +195,24 @@ test('says what waits while the sidebar is hidden', async () => {
   });
   await expect(mark).toHaveAccessibleName('2 threads need you');
   await mark.click();
-  await expect(title()).toHaveText('Needs you');
+  await expect(title()).toHaveText('ask What to drink?');
+  await mark.click();
+  await expect(title()).toHaveText('run make build');
+  // It stays hidden.
+  await expect(list()).toHaveCount(0);
   await page.getByRole('button', { name: 'Show the sidebar' }).click();
   await expect(mark).toHaveCount(0);
 });
 
-test('lists a thread that failed and that nobody wakes', async () => {
-  const child = JSON.stringify({ title: 'Worker', message: 'wait 1500' });
-  await start(`Boss\ncall thread_start ${child}\nfail No luck`);
-  await expect(row('Boss')).toContainText('Failed');
-  const needs = list().getByRole('button', { name: 'Needs you 1' });
-  // Its child still works, and wakes it.
-  await expect(needs).toHaveCount(0);
-  await expect(log()).toContainText('Worker finished');
-  await start('Alone\nfail No luck');
-  await needs.click();
-  const waiting = page.getByRole('main').getByRole('button');
-  await expect(waiting).toHaveCount(1);
-  await expect(waiting).toContainText('AloneNo luck');
-  await waiting.click();
-  await expect(needs).toBeVisible();
-  await say('again');
-  await expect(needs).toHaveCount(0);
-});
-
 test('takes an answer in your own words', async () => {
   await start('ask What to drink?');
-  await expect(page.getByRole('button', { name: 'Answer' })).toBeDisabled();
+  await expect(
+    page.getByRole('button', { name: 'Answer', exact: true })
+  ).toBeDisabled();
   await page.getByLabel('Your own answer').fill('Coffee');
-  await expect(page.getByRole('button', { name: 'Answer' })).toBeEnabled();
+  await expect(
+    page.getByRole('button', { name: 'Answer', exact: true })
+  ).toBeEnabled();
   await page.getByLabel('Your own answer').press('Enter');
   await expect(page.getByText('You chose Coffee.')).toBeVisible();
 });
@@ -226,7 +249,7 @@ test('keeps an answer that is not sent yet, like a draft', async () => {
   await start('hello');
   await start('ask What to drink?');
   const own = page.getByLabel('Your own answer');
-  const answer = page.getByRole('button', { name: 'Answer' });
+  const answer = page.getByRole('button', { name: 'Answer', exact: true });
   await own.fill('Coff');
   await row('hello').click();
   await expect(own).toBeHidden();
@@ -257,7 +280,7 @@ test('queues, steers and stops', async () => {
   await expect(page.getByText('Steered: look left')).toBeVisible();
   await expect(page.getByText('second message')).toHaveCount(2);
   await say('wait 60000');
-  await page.getByRole('button', { name: 'Stop' }).click();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(log().getByText(/^Stopped after/)).toBeVisible();
   await expect(log().getByText('You stopped this turn')).toBeVisible();
   await say('back again');
@@ -780,7 +803,7 @@ test('pauses threads that run on alone, until you continue', async () => {
   await expect(
     page.getByText('These threads ran 1 turns without you.')
   ).toBeVisible();
-  await expect(row('Boss')).toContainText('Needs you');
+  await expect(dot('Boss', /^Needs you/)).toBeVisible();
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(log()).toContainText('Worker finished');
 });
@@ -801,9 +824,7 @@ test('goes on after the service restarts and after the app closes', async () => 
   ).toBeVisible({ timeout: 20_000 });
   // It was interrupted, so it goes on once by itself.
   await expect(log()).toContainText('After a restart of the service');
-  await expect(list().getByRole('button', { name: 'Needs you' })).toHaveCount(
-    0
-  );
+  await expect(page.locator('.dot[data-kind="needs"]')).toHaveCount(0);
   await expect(message()).toHaveValue('kept');
   await say('wait 2000\nfinished meanwhile');
   await h.closeApp();
@@ -912,7 +933,7 @@ test('says when a settled thread comes back, and can undo it', async () => {
   ).toBeVisible();
   await page.getByRole('button', { name: 'Settled' }).click();
   await expect(
-    row('Remind me').getByRole('img', { name: 'Scheduled' })
+    row('Remind me').getByRole('img', { name: /^Sends a message / })
   ).toBeVisible();
   if (process.env.SHOTS) {
     await page.waitForTimeout(400);
@@ -948,9 +969,9 @@ test('schedules a message and takes it back', async () => {
     .getByRole('button', { name: 'Close', exact: true })
     .first()
     .click();
-  await expect(row('hello').getByLabel('Scheduled')).toBeVisible();
+  await expect(row('hello').getByLabel(/^Sends a message /)).toBeVisible();
 
-  await page.getByTitle('Scheduled messages').click();
+  await page.locator('[data-tip="Scheduled messages"]').click();
   await dialog.getByRole('button', { name: /^Remove/ }).click();
   await expect(list).toBeHidden();
 });
@@ -985,10 +1006,10 @@ test('continues after a limit, when asked or by itself', async () => {
     page.getByText(/This thread continues by itself today at/)
   ).toBeVisible();
   // The time stands where the list said that it failed.
-  await expect(row('limit')).toContainText(/Continues\d\d:\d\d/);
-  await expect(row('limit')).not.toContainText('Failed');
+  await expect(row('limit')).toContainText(/Continues at \d+:\d\d/);
+  await expect(dot('limit', /^Failed/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Do not continue' }).click();
-  await expect(row('limit')).toContainText('Failed');
+  await expect(dot('limit', /^Failed/)).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Continue after the reset' })
   ).toBeVisible();

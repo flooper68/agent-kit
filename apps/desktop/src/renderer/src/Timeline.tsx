@@ -496,7 +496,9 @@ function UserMessage({
       {text && <div className="bubble">{withMentions(text)}</div>}
       <div className="meta absolute right-0 top-full h-[22px] opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
         <span
-          title={new Date(item.createdAt).toLocaleString(window.desktop.locale)}
+          data-tip={new Date(item.createdAt).toLocaleString(
+            window.desktop.locale
+          )}
         >
           {clock(item.createdAt)}
         </span>

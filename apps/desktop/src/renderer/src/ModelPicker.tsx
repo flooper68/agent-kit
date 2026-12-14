@@ -235,7 +235,7 @@ export function ModelPicker({
               <button
                 {...tabProps('stars')}
                 aria-label="Favourites"
-                title="Favourites"
+                data-tip="Favourites"
               >
                 <Star size={16} strokeWidth={1.75} />
               </button>
@@ -246,7 +246,7 @@ export function ModelPicker({
                   {...tabProps(each.kind)}
                   data-off={each.problem ? true : undefined}
                   aria-label={agentName(each.kind)}
-                  title={agentName(each.kind)}
+                  data-tip={agentName(each.kind)}
                 >
                   <AgentIcon kind={each.kind} size={18} />
                 </button>
@@ -297,7 +297,7 @@ export function ModelPicker({
                       type="button"
                       aria-pressed={stars.includes(key)}
                       aria-label={`Favourite: ${line.name}`}
-                      title={
+                      data-tip={
                         stars.includes(key)
                           ? 'Remove from favourites'
                           : 'Add to favourites'
@@ -340,7 +340,7 @@ export function ModelPicker({
             )}
             {shownAgent && !words && lines.length > 0 && usage && (
               <Popover.Close
-                title="Open Usage, Limits"
+                data-tip="Open Usage, Limits"
                 className="flex shrink-0 items-center gap-2 border-t px-3.5 py-2 text-left text-xs text-muted-foreground hover:text-foreground"
                 onClick={openLimits}
               >

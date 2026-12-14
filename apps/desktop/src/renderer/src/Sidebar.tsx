@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@agent-kit/ui';
 import {
+  Bot,
   ChartNoAxesColumn,
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  CircleHelp,
   Gauge,
   Clock,
   Laptop,
@@ -14,143 +14,32 @@ import {
   Search,
   Settings,
   SquarePen,
-  SquareTerminal,
   TriangleAlert,
   WifiOff,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useNow, useStored } from './hooks.ts';
+import { keysOf } from './keys.ts';
+import { useRows } from './rows.ts';
 import { shortOf } from './Short.tsx';
-import { onName, ThreadMenu, TitleField } from './ThreadMenu.tsx';
-import { IconButton, Spin } from './ui.tsx';
-import {
-  agentName,
-  ago,
-  brief,
-  count,
-  dayAndTime,
-  soon,
-  threadFolder,
-} from './words.ts';
+import { onName, ThreadMenu, TitleField, usePlace } from './ThreadMenu.tsx';
+import { IconButton } from './ui.tsx';
+import { childrenText, Dot, dotOf, marksOf, When } from './When.tsx';
+import { agentWithModel, dayAndTime, threadFolder } from './words.ts';
 import {
   descendants,
   isActive,
   resumeOf,
   toTree,
   useWorld,
-  waitingForYou,
   type Entry,
   type Node,
 } from './world.ts';
 
-export const WIDTH = { usual: 260, least: 200, most: 420 };
-
-/** The state, or else the time: one thing at the end of a row. */
-export function When({
-  thread,
-  now,
-}: {
-  thread: Entry['thread'];
-  now: number;
-}) {
-  const { status, startedAt, updatedAt } = thread;
-  const resume = resumeOf(thread);
-  if (resume)
-    return (
-      <span title={`Continues ${dayAndTime(resume.next)}`} className="when">
-        <Clock size={12} strokeWidth={2} />
-        <span className="sr-only">Continues</span>
-        {soon(resume.next, now)}
-      </span>
-    );
-  const content = {
-    working: (
-      <>
-        <Spin size={13} />
-        <span className="sr-only">Working</span>
-        {brief(now - (startedAt ?? updatedAt))}
-      </>
-    ),
-    needs_you: (
-      <>
-        <CircleHelp size={13} strokeWidth={2} />
-        Needs you
-      </>
-    ),
-    failed: (
-      <>
-        <CircleAlert size={13} strokeWidth={2} />
-        Failed
-      </>
-    ),
-    idle: (
-      <>
-        {thread.background ? (
-          <>
-            <SquareTerminal size={13} strokeWidth={2} />
-            <span className="sr-only">Runs something in the background</span>
-            {brief(now - updatedAt)}
-          </>
-        ) : (
-          ago(updatedAt, now)
-        )}
-        {thread.unread && (
-          <span
-            role="img"
-            aria-label="Unread"
-            className="h-2 w-2 rounded-full bg-info"
-          />
-        )}
-      </>
-    ),
-  };
-  return (
-    <span
-      data-state={status}
-      title={
-        thread.background
-          ? 'Its turn ended, but it still runs something in the background'
-          : (thread.statusReason ?? undefined)
-      }
-      className="when"
-    >
-      {content[status]}
-    </span>
-  );
-}
-
-/** The strongest state among folded children. */
-function Mark({ below }: { below: Entry[] }) {
-  const has = (status: string) =>
-    below.some((e) => e.thread.status === status && !resumeOf(e.thread));
-  if (has('needs_you'))
-    return (
-      <CircleHelp
-        size={12}
-        strokeWidth={2}
-        aria-label="One needs you"
-        className="text-warning-text"
-      />
-    );
-  if (has('failed'))
-    return (
-      <CircleAlert
-        size={12}
-        strokeWidth={2}
-        aria-label="One failed"
-        className="text-destructive-text"
-      />
-    );
-  if (has('working')) return <Spin size={12} />;
-  return below.some((e) => e.thread.background) ? (
-    <SquareTerminal
-      size={12}
-      strokeWidth={2}
-      aria-label="One runs something in the background"
-    />
-  ) : null;
-}
+export const WIDTH = { usual: 280, least: 200, most: 420 };
+/** Below it a child leaves out its machine, and a state is only an icon. */
+const SLIM = 240;
 
 /** A short gap in the connection is not worth a word. */
 const PATIENCE_MS = 2000;
@@ -168,16 +57,13 @@ const awayAt = (client: Client, now: number) =>
 const asks = ({ state }: Client) => state === 'refused' || state === 'mismatch';
 
 const awayTip = ({ name, state, lastSeen }: Client) =>
-  `${name}: ${STATES[state]}${lastSeen ? `. Last seen ${dayAndTime(lastSeen)}` : ''}`;
+  `${name}: ${STATES[state]}${lastSeen ? `, last seen ${dayAndTime(lastSeen)}` : ''}`;
 
-/** Beside a machine's name. */
-const Away = ({ client, text }: { client: Client; text?: string }) =>
-  text && (
-    <span
-      className={cn('-ml-0.5 shrink-0', asks(client) && 'text-warning-text')}
-    >
-      · {text}
-    </span>
+const AwayIcon = ({ client }: { client: Client }) =>
+  asks(client) ? (
+    <CircleAlert size={14} strokeWidth={2} className="text-warning-text" />
+  ) : (
+    <WifiOff size={14} strokeWidth={2} />
   );
 
 interface RowProps {
@@ -191,6 +77,9 @@ interface RowProps {
   /** Why its machine cannot be used now. */
   away?: string;
   onOpen: () => void;
+  /** It may go to another place or away, and the focus has to follow. */
+  onMoves: (how: 'stays' | 'leaves') => void;
+  onMenuClosed: () => void;
   fold?: { open: boolean; below: Entry[]; count: number; toggle: () => void };
 }
 
@@ -202,177 +91,230 @@ function Row({
   many,
   away,
   onOpen,
+  onMoves,
+  onMenuClosed,
   fold,
 }: RowProps) {
   const { client, thread } = entry;
   const line = Boolean(parent);
+  const box = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState(false);
   /** Where the mouse asked for the menu. */
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
-  const resume = resumeOf(thread);
-  const calm =
-    thread.status !== 'needs_you' && (thread.status !== 'failed' || resume);
-  const hot = thread.unread || !calm;
+  const { pin, settle, question } = usePlace(entry);
+  const dot = dotOf(thread);
   const elsewhere = parent && parent.client !== client ? client.name : null;
-  const title = renaming ? (
-    <TitleField
-      entry={entry}
-      className="relative z-[1] -ml-[7px]"
-      onDone={() => setRenaming(false)}
-    />
-  ) : (
-    <button
-      type="button"
-      title={[thread.title, away ? awayTip(client) : elsewhere]
-        .filter(Boolean)
-        .join(' · ')}
-      className={cn(
-        'row-open min-w-0 flex-1 truncate text-left',
-        hot && 'font-medium'
-      )}
-      onClick={onOpen}
-      onDoubleClick={(e) => {
-        if (client.state === 'online' && onName(e)) setRenaming(true);
-      }}
-    >
-      {thread.title}
-    </button>
-  );
-  // Above the button that covers the row, for their tooltips.
+  const next = thread.schedules[0];
+  const marks = fold && !fold.open ? marksOf(fold.below) : null;
+
   const mark = (
     <span
       role="img"
-      aria-label={agentName(thread.agent)}
-      title={agentName(thread.agent)}
-      className={cn(
-        'relative z-[1] shrink-0 text-foreground/75',
-        away && 'opacity-50'
-      )}
-      onClick={onOpen}
+      aria-label={agentWithModel(thread, client.machine)}
+      data-tip={agentWithModel(thread, client.machine)}
+      className="row-mark"
     >
-      <AgentIcon kind={thread.agent} size={13} />
+      <AgentIcon kind={thread.agent} size={14} />
     </span>
   );
   // The time that stands in place of the state says it already.
-  const clock = thread.schedules[0] && thread.schedules[0] !== resume && (
+  const sends = next && `Sends a message ${dayAndTime(next.next)}`;
+  const clock = next && next !== resumeOf(thread) && (
     <span
       role="img"
-      aria-label="Scheduled"
-      title={`Next message ${dayAndTime(thread.schedules[0].next)}`}
-      className="relative z-[1] shrink-0 text-muted-foreground"
-      onClick={onOpen}
+      aria-label={sends}
+      data-tip={sends}
+      className="shrink-0 text-muted-foreground"
     >
-      <Clock size={12} strokeWidth={2} />
+      <Clock size={13} strokeWidth={2} />
     </span>
   );
   const folding = fold && (
     <button
       type="button"
+      tabIndex={-1}
       aria-expanded={fold.open}
-      aria-label={count(fold.count, 'child thread')}
-      className="relative z-[1] flex shrink-0 items-center gap-0.5 rounded text-xs text-muted-foreground hover:text-foreground"
+      aria-label={childrenText(fold.count, marks?.text)}
+      data-tip={childrenText(fold.count, marks?.text)}
+      className="row-fold"
       onClick={fold.toggle}
     >
-      {!fold.open && <Mark below={fold.below} />}
+      {marks?.mark}
       {fold.count}
       {fold.open ? (
-        <ChevronDown size={13} strokeWidth={1.75} />
+        <ChevronDown size={14} strokeWidth={1.75} />
       ) : (
-        <ChevronRight size={13} strokeWidth={1.75} />
+        <ChevronRight size={14} strokeWidth={1.75} />
       )}
     </button>
   );
   return (
     <div
+      ref={box}
+      data-key={entry.key}
       data-selected={selected || undefined}
       data-line={line || undefined}
-      aria-current={selected ? 'page' : undefined}
+      data-hot={dot ? true : undefined}
+      data-menu={menu || undefined}
       data-away={away ? true : undefined}
-      className="row group"
+      aria-current={selected ? 'page' : undefined}
+      data-tip={thread.title}
+      data-tip-more={[
+        threadFolder(thread),
+        away ? awayTip(client) : (many || elsewhere) && client.name,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      data-tip-cut
+      className="row"
+      onClick={(e) => {
+        const on = e.target as Element;
+        // Not on one of its buttons, nor in a dialog that it opened.
+        if (!box.current!.contains(on)) return;
+        if (!on.closest('button:not(.row-open), input')) onOpen();
+      }}
       onContextMenu={(e) => {
+        if (!box.current!.contains(e.target as Element)) return;
         e.preventDefault();
         // Asked for with a key, it has no place of its own.
         setAt(e.button < 0 ? null : { x: e.clientX, y: e.clientY });
+        onMoves('stays');
         setMenu(true);
       }}
     >
-      <div
-        className={cn(
-          'flex h-[18px] items-center',
-          line ? 'gap-[5px]' : 'gap-2'
-        )}
-      >
+      <div className="row-first">
         {line && mark}
         {thread.pinned && !line && (
-          <Pin
-            size={12}
-            strokeWidth={2}
+          <span
+            role="img"
             aria-label="Pinned"
-            className="text-muted-foreground"
+            data-tip="Pinned"
+            className="shrink-0 text-muted-foreground"
+          >
+            <Pin size={13} strokeWidth={2} />
+          </span>
+        )}
+        {renaming && (
+          <TitleField
+            entry={entry}
+            className="row-name"
+            onDone={() => setRenaming(false)}
           />
         )}
-        {title}
-        {line && away && <span className="sr-only">{away}</span>}
-        {elsewhere && calm && (
-          <span className="roomy shrink-0 text-xs text-muted-foreground">
-            {elsewhere}
-          </span>
-        )}
-        {line && folding}
-        {line && clock}
-        <span
-          className={cn(
-            'contents group-has-[:focus-visible]:hidden group-hover:hidden',
-            menu && 'hidden'
-          )}
-        >
-          <When thread={thread} now={now} />
-        </span>
-        <ThreadMenu
-          entry={entry}
-          selected={selected}
-          align="start"
-          open={menu}
-          at={at}
-          onOpenChange={(open) => {
-            if (open) setAt(null);
-            setMenu(open);
+        <button
+          type="button"
+          data-cut
+          tabIndex={-1}
+          className={cn('row-open', renaming && 'invisible')}
+          onDoubleClick={(e) => {
+            if (client.state === 'online' && onName(e)) setRenaming(true);
           }}
-          onRename={() => setRenaming(true)}
-          className={cn(
-            'relative z-[1] hidden h-[18px] w-[22px] rounded-[5px] group-has-[:focus-visible]:flex group-hover:flex',
-            menu && 'flex',
-            renaming && '!hidden'
+        >
+          {thread.title}
+        </button>
+        {away && <span className="sr-only">{away}</span>}
+        {elsewhere && <span className="row-elsewhere">{elsewhere}</span>}
+        <span className={cn('row-end', renaming && 'invisible')}>
+          <When thread={thread} now={now} />
+          {!renaming && (
+            <span className="row-buttons">
+              {dot && dot.kind !== 'unread' && <Dot {...dot} again />}
+              {[
+                ...(line || thread.archived ? [] : [{ ...pin, how: 'stays' }]),
+                { ...settle, how: thread.archived ? 'stays' : 'leaves' },
+              ].map(({ icon, label, why, run, how }) => (
+                <IconButton
+                  key={how + label}
+                  icon={icon}
+                  size={15}
+                  tabIndex={-1}
+                  label={why ? `${label.replace('…', '')}: ${why}` : label}
+                  aria-disabled={Boolean(why)}
+                  onClick={(e) => {
+                    // The second one of a double click is on another row.
+                    if (why || e.detail > 1) return;
+                    onMoves(how as 'stays' | 'leaves');
+                    run();
+                  }}
+                />
+              ))}
+              <ThreadMenu
+                entry={entry}
+                selected={selected}
+                align="start"
+                tip="More"
+                size={15}
+                tabIndex={-1}
+                open={menu}
+                at={at}
+                onOpenChange={(open) => {
+                  if (open) {
+                    setAt(null);
+                    onMoves('stays');
+                  }
+                  setMenu(open);
+                }}
+                onClosed={onMenuClosed}
+                onRename={() => setRenaming(true)}
+              />
+            </span>
           )}
-        />
+        </span>
+        {line && clock}
+        {line && folding}
       </div>
       {!line && (
-        <div className="flex h-4 items-center gap-1.5 text-xs text-muted-foreground">
-          {/* A long folder gets shorter before the machine does. */}
-          <span
-            className={cn(
-              'min-w-[22px] shrink-[100000] truncate',
-              many && away && 'roomy'
-            )}
-          >
-            {threadFolder(thread)}
-          </span>
-          {many && (
-            <>
-              <span className="flex min-w-3 items-center gap-1">
-                <Laptop size={12} strokeWidth={2} className="shrink-0" />
-                <span className="truncate">{client.name}</span>
+        <div className="row-second">
+          {/* Too narrow: the folder gets shorter, then it wraps out of sight,
+              and only then the machine gets shorter. */}
+          <span className="row-place">
+            <span
+              data-cut
+              data-tip={thread.ownFolder ? undefined : thread.folder}
+              data-tip-cut
+              className="row-folder"
+            >
+              {threadFolder(thread)}
+            </span>
+            {many && (
+              <span
+                data-tip={away ? awayTip(client) : client.name}
+                className="row-machine"
+              >
+                <Laptop
+                  size={13}
+                  strokeWidth={2}
+                  className={away && 'row-roomy'}
+                />
+                {away && (
+                  <span className="row-slim">
+                    <AwayIcon client={client} />
+                  </span>
+                )}
+                <span data-cut className="truncate">
+                  {client.name}
+                </span>
+                {away && (
+                  <span
+                    className={cn(
+                      'row-roomy shrink-0',
+                      asks(client) && 'text-warning-text'
+                    )}
+                  >
+                    · {away}
+                  </span>
+                )}
               </span>
-              <Away client={client} text={away} />
-            </>
-          )}
-          <span className="flex-1" />
+            )}
+          </span>
+          <span className="-ml-2 flex-1" />
           {clock}
           {folding}
           {mark}
         </div>
       )}
+      {question}
     </div>
   );
 }
@@ -399,9 +341,9 @@ function Section({
         >
           {title}
           {folded ? (
-            <ChevronRight size={13} strokeWidth={1.75} />
+            <ChevronRight size={14} strokeWidth={1.75} />
           ) : (
-            <ChevronDown size={13} strokeWidth={1.75} />
+            <ChevronDown size={14} strokeWidth={1.75} />
           )}
         </button>
       ) : (
@@ -430,7 +372,7 @@ export function Sidebar({
   width: number;
   onResize: (width: number) => void;
   onHide: () => void;
-  onPane: (pane: 'new' | 'search' | 'needs') => void;
+  onPane: (pane: 'new' | 'search') => void;
   onSettings: () => void;
   onOverview: () => void;
   onUsage: () => void;
@@ -488,6 +430,8 @@ export function Sidebar({
             many={many}
             away={awayAt(entry.client, now)}
             onOpen={() => open(key)}
+            onMoves={(how) => moves(key, how)}
+            onMenuClosed={follow}
             fold={
               children.length
                 ? {
@@ -505,6 +449,9 @@ export function Sidebar({
         </li>
       );
     });
+  const list = useRef<HTMLDivElement>(null);
+  const { keys, moves, follow } = useRows(list);
+
   /** These wait for you, or no row could say that they are away. */
   const named = clients.filter(
     (client) =>
@@ -517,7 +464,6 @@ export function Sidebar({
     (client) => client.state !== 'connecting' && !awayAt(client, now)
   );
 
-  const waiting = waitingForYou(all).length;
   const settled = all
     .filter((e) => e.thread.archived)
     .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);
@@ -527,16 +473,30 @@ export function Sidebar({
     <nav
       aria-label="Threads"
       style={{ width }}
-      data-slim={width < 240 || undefined}
-      className="relative flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
+      data-slim={width < SLIM || undefined}
+      className="side relative flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
       onPointerEnter={() => (pointing.current = true)}
       onPointerLeave={() => (pointing.current = false)}
     >
-      <div className="drag flex h-12 shrink-0 items-center justify-end px-2">
+      <div className="drag side-head">
         <IconButton
           icon={PanelLeft}
           label="Hide the sidebar"
+          keys={keysOf('toggle-sidebar')}
           onClick={onHide}
+        />
+        <span className="brand">
+          <span className="brand-mark">
+            <Bot size={15} strokeWidth={2} />
+          </span>
+          <b>Agent Kit</b>
+        </span>
+        <IconButton
+          icon={Search}
+          label="Search"
+          keys={keysOf('search')}
+          aria-current={pane === 'search' ? 'page' : undefined}
+          onClick={() => onPane('search')}
         />
       </div>
       <div className="px-2">
@@ -547,45 +507,19 @@ export function Sidebar({
           className="nav font-medium"
           onClick={() => onPane('new')}
         >
-          <SquarePen size={16} strokeWidth={1.75} />
+          <SquarePen size={17} strokeWidth={1.75} />
           New thread
-          <kbd className="ml-auto font-sans text-xs font-normal text-muted-foreground">
-            ⌘N
-          </kbd>
-        </button>
-        <button
-          type="button"
-          aria-label="Search"
-          aria-current={pane === 'search' ? 'page' : undefined}
-          className="nav font-medium"
-          onClick={() => onPane('search')}
-        >
-          <Search size={16} strokeWidth={1.75} />
-          Search
-          <kbd className="ml-auto font-sans text-xs font-normal text-muted-foreground">
-            ⌘K
+          <kbd className="ml-auto font-sans text-[13px] font-normal text-muted-foreground">
+            {keysOf('new-thread')}
           </kbd>
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1">
-        {waiting > 0 && (
-          <button
-            type="button"
-            aria-current={pane === 'needs' ? 'page' : undefined}
-            className="nav mb-1 font-medium"
-            onClick={() => onPane('needs')}
-          >
-            <CircleHelp
-              size={16}
-              strokeWidth={1.75}
-              className="text-warning-text"
-            />
-            Needs you
-            <span className="ml-auto inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning/15 px-[5px] text-[11px] tabular-nums text-warning-text">
-              {waiting}
-            </span>
-          </button>
-        )}
+      <div
+        ref={list}
+        data-tips-beside
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1"
+        {...keys}
+      >
         <Section
           title="Threads"
           note={
@@ -596,9 +530,9 @@ export function Sidebar({
             )
           }
         />
-        <ul>{rows(nodes)}</ul>
+        <ul className="rows">{rows(nodes)}</ul>
         {!nodes.length && known && (
-          <p className="px-2 py-0.5 text-xs text-muted-foreground">
+          <p className="px-3 py-0.5 text-[13px] text-muted-foreground">
             No threads yet
           </p>
         )}
@@ -611,7 +545,7 @@ export function Sidebar({
               onFold={() => toggle('settled', !showSettled)}
             />
             {showSettled && (
-              <ul>
+              <ul className="rows">
                 {settled.map((entry) => (
                   <li key={entry.key}>
                     <Row
@@ -621,6 +555,8 @@ export function Sidebar({
                       many={many}
                       away={awayAt(entry.client, now)}
                       onOpen={() => open(entry.key)}
+                      onMoves={(how) => moves(entry.key, how)}
+                      onMenuClosed={follow}
                     />
                   </li>
                 ))}
@@ -634,26 +570,19 @@ export function Sidebar({
           <button
             key={client.connection.id}
             type="button"
-            title={`${awayTip(client)}. Opens Settings`}
-            className="nav h-[30px] px-[9px] text-xs"
+            data-tip={`${awayTip(client)}. Opens Settings`}
+            className="side-line"
             onClick={onSettings}
           >
-            {asks(client) ? (
-              <CircleAlert
-                size={14}
-                strokeWidth={2}
-                className="shrink-0 text-warning-text"
-              />
-            ) : (
-              <WifiOff
-                size={14}
-                strokeWidth={2}
-                className="shrink-0 text-muted-foreground"
-              />
-            )}
+            <AwayIcon client={client} />
             <span className="truncate font-medium">{client.name}</span>
-            <span className="-ml-1 text-muted-foreground">
-              <Away client={client} text={awayAt(client, now)} />
+            <span
+              className={cn(
+                '-ml-1 shrink-0',
+                asks(client) ? 'text-warning-text' : 'text-muted-foreground'
+              )}
+            >
+              · {awayAt(client, now)}
             </span>
           </button>
         ))}
@@ -664,14 +593,14 @@ export function Sidebar({
               <button
                 key={client.connection.id}
                 type="button"
-                title={`${client.name}: ${text}. Opens Overview`}
-                className="nav h-[30px] px-[9px] text-xs"
+                data-tip={`${client.name}: ${text}. Opens Overview`}
+                className="side-line"
                 onClick={onOverview}
               >
                 <TriangleAlert
-                  size={14}
+                  size={15}
                   strokeWidth={2}
-                  className="shrink-0 text-warning-text"
+                  className="text-warning-text"
                 />
                 <span className="truncate font-medium">{client.name}</span>
                 <span className="-ml-1 shrink-0 text-warning-text">
@@ -683,20 +612,20 @@ export function Sidebar({
         })}
         <div className="flex items-center gap-0.5">
           <button type="button" className="nav flex-1" onClick={onSettings}>
-            <Settings size={16} strokeWidth={1.75} />
+            <Settings size={17} strokeWidth={1.75} />
             Settings
           </button>
           <IconButton
             icon={Gauge}
             label="Overview"
-            title="Overview ⇧⌘U"
+            keys={keysOf('overview')}
             className="h-8 w-8"
             onClick={onOverview}
           />
           <IconButton
             icon={ChartNoAxesColumn}
             label="Usage"
-            title="Usage ⌘U"
+            keys={keysOf('usage')}
             className="h-8 w-8"
             onClick={onUsage}
           />

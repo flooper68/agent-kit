@@ -1,7 +1,8 @@
 import { createRoot } from 'react-dom/client';
-import { ThemeProvider, ToastProvider, TooltipProvider } from '@agent-kit/ui';
-import type { DesktopApi } from '../../shared.ts';
+import { ThemeProvider, ToastProvider } from '@agent-kit/ui';
+import type { DesktopApi, WindowState } from '../../shared.ts';
 import { App } from './App.tsx';
+import { Tips } from './Tips.tsx';
 import './styles.css';
 
 declare global {
@@ -10,12 +11,21 @@ declare global {
   }
 }
 
+// The head of the sidebar leaves room for the buttons of the window, and
+// nothing moves while nobody can see it.
+const { dataset } = document.documentElement;
+const setWindow = ({ lights, shown }: WindowState) => {
+  dataset.lights = `${lights}`;
+  dataset.shown = `${shown}`;
+};
+setWindow({ lights: window.desktop.platform === 'darwin', shown: true });
+window.desktop.onWindow(setWindow);
+
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
-    <TooltipProvider>
-      <ToastProvider>
-        <App />
-      </ToastProvider>
-    </TooltipProvider>
+    <ToastProvider>
+      <App />
+    </ToastProvider>
+    <Tips />
   </ThemeProvider>
 );

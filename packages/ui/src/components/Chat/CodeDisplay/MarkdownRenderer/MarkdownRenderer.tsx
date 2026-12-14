@@ -42,6 +42,17 @@ export const MarkdownRenderer = memo(
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{
+              // The app draws its own tooltips.
+              a({ node: _, title, children, ...rest }) {
+                return (
+                  <a data-tip={title} {...rest}>
+                    {children}
+                  </a>
+                );
+              },
+              img({ node: _, title, alt, ...rest }) {
+                return <img alt={alt} data-tip={title} {...rest} />;
+              },
               code({ className, children, ...codeProps }) {
                 const match = /language-(\w+)/.exec(className || '');
                 const language = match?.[1];
