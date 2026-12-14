@@ -1,0 +1,23 @@
+# The app has no runtime packages: everything is in `out`.
+appId: me.flooper.agent-kit.app
+productName: Agent Kit
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - out/**
+  - package.json
+  - '!node_modules'
+extraResources:
+  # The service the app can install on this computer.
+  - from: ../service/dist/agent-kit.js
+    to: agent-kit.js
+publish: null
+npmRebuild: false
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.png
+  target: [dir]
+  # Signed for this Mac only. There is no Apple developer identity.
+  identity: '-'
+  hardenedRuntime: false

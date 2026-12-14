@@ -1,0 +1,394 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import {
+  query,
+  type Options,
+  type PermissionMode,
+  type PermissionResult,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import type {
+  AgentInfo,
+  PermissionLevel,
+  Question,
+  RequestAnswer,
+} from '@agent-kit/protocol';
+import { agentEnv, findProgram } from '../system.ts';
+import { createClaudeMapper, toCommands } from './claude-map.ts';
+import { createRecorder } from './record.ts';
+import type {
+  AgentAdapter,
+  AgentEvent,
+  AgentSession,
+  SessionConfig,
+  UserInput,
+} from './types.ts';
+
+const START_MS = 60_000;
+
+const MODES: Record<PermissionLevel, PermissionMode> = {
+  ask: 'default',
+  edits: 'acceptEdits',
+  auto: 'auto',
+  full: 'bypassPermissions',
+};
+
+const TITLES: Record<string, string> = {
+  Bash: 'Run a command',
+  Edit: 'Change a file',
+  Write: 'Write a file',
+  NotebookEdit: 'Change a notebook',
+  Read: 'Read a file',
+  WebFetch: 'Open a web page',
+  WebSearch: 'Search the web',
+  ExitPlanMode: 'Start on this plan',
+};
+
+const within = <T>(
+  promise: Promise<T>,
+  ms: number,
+  text: string
+): Promise<T> => {
+  let timer: NodeJS.Timeout;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(text)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+};
+
+/** Messages for the agent. Stays open for as long as the session lives. */
+function createInput() {
+  const list: SDKUserMessage[] = [];
+  let wake = () => {};
+  let ended = false;
+  return {
+    push(message: SDKUserMessage) {
+      list.push(message);
+      wake();
+    },
+    end() {
+      ended = true;
+      wake();
+    },
+    async *stream() {
+      for (;;) {
+        while (list.length) yield list.shift()!;
+        if (ended) return;
+        await new Promise<void>((resolve) => (wake = resolve));
+      }
+    },
+  };
+}
+
+const toMessage = async (
+  input: UserInput,
+  how: 'turn' | 'steer'
+): Promise<SDKUserMessage> => {
+  const images = await Promise.all(
+    input.images.map(async ({ path, mimeType }) => ({
+      type: 'image' as const,
+      source: {
+        type: 'base64' as const,
+        media_type: mimeType as 'image/png',
+        data: await readFile(path, 'base64'),
+      },
+    }))
+  );
+  return {
+    type: 'user',
+    uuid: randomUUID(),
+    parent_tool_use_id: null,
+    message: {
+      role: 'user',
+      content: images.length
+        ? [
+            ...images,
+            ...(input.text
+              ? [{ type: 'text' as const, text: input.text }]
+              : []),
+          ]
+        : input.text,
+    },
+    ...(how === 'steer' ? { priority: 'next' as const } : {}),
+  };
+};
+
+const missing: Omit<AgentInfo, 'problem'> = {
+  kind: 'claude',
+  name: 'Claude',
+  installed: false,
+  signedIn: false,
+  version: null,
+  plan: null,
+  models: [],
+  permissions: ['ask', 'edits', 'auto', 'full'],
+  commands: [],
+};
+
+async function probe(): Promise<AgentInfo> {
+  const path = findProgram('claude');
+  if (!path)
+    return { ...missing, problem: 'Claude Code is not installed here.' };
+  const input = createInput();
+  const session = query({
+    prompt: input.stream(),
+    options: {
+      cwd: homedir(),
+      env: agentEnv(),
+      pathToClaudeCodeExecutable: path,
+      permissionMode: 'default',
+      settingSources: ['user'],
+      strictMcpConfig: true,
+      persistSession: false,
+    },
+  });
+  try {
+    const init = await within(
+      session.initializationResult(),
+      START_MS,
+      'Claude Code did not start in time.'
+    );
+    const { account } = init;
+    const signedIn = Boolean(
+      account.subscriptionType ||
+        account.tokenSource ||
+        account.apiKeySource ||
+        (account.apiProvider && account.apiProvider !== 'firstParty')
+    );
+    return {
+      ...missing,
+      installed: true,
+      signedIn,
+      version: init.claude_code_version ?? null,
+      plan: account.subscriptionType ?? null,
+      problem: signedIn
+        ? null
+        : 'Claude Code is not signed in. Run `claude` in a terminal on this machine and sign in.',
+      models: init.models.map((model) => ({
+        id: model.value,
+        name: model.displayName,
+        description: model.description,
+        efforts: model.supportedEffortLevels ?? [],
+      })),
+      commands: toCommands(init.commands),
+    };
+  } catch (error) {
+    return {
+      ...missing,
+      installed: true,
+      problem: `Claude Code did not start. ${(error as Error).message}`,
+    };
+  } finally {
+    input.end();
+    session.close();
+  }
+}
+
+async function open(
+  config: SessionConfig,
+  emit: (event: AgentEvent) => void
+): Promise<AgentSession> {
+  const path = findProgram('claude');
+  if (!path) throw new Error('Claude Code is not installed on this machine.');
+  const record = createRecorder('claude', config.threadId);
+  const mapper = createClaudeMapper();
+  const input = createInput();
+  const requests = new Map<
+    string,
+    { tool: Record<string, unknown>; resolve: (r: PermissionResult) => void }
+  >();
+  let background = 0;
+  let closed = false;
+  let errors = '';
+
+  const canUseTool: Options['canUseTool'] = (name, tool, options) =>
+    new Promise((resolve) => {
+      const requestId = options.toolUseID;
+      requests.set(requestId, { tool, resolve });
+      options.signal.addEventListener('abort', () => {
+        if (!requests.delete(requestId)) return;
+        emit({ type: 'request_resolved', requestId });
+        resolve({ behavior: 'deny', message: 'The turn was stopped.' });
+      });
+      record({ type: 'can_use_tool', name, input: tool });
+      if (name === 'AskUserQuestion') {
+        const questions = tool.questions as Question[];
+        emit({
+          type: 'request',
+          requestId,
+          content: { kind: 'question', questions },
+        });
+        return;
+      }
+      emit({
+        type: 'request',
+        requestId,
+        content: {
+          kind: 'approval',
+          title:
+            options.title ??
+            TITLES[name] ??
+            `Use ${options.displayName ?? name}`,
+          tool: name,
+          input: tool,
+          reason: options.decisionReason,
+        },
+      });
+    });
+
+  const options: Options = {
+    cwd: config.folder,
+    env: agentEnv(),
+    pathToClaudeCodeExecutable: path,
+    settingSources: ['user', 'project', 'local'],
+    permissionMode: MODES[config.permission],
+    allowDangerouslySkipPermissions: config.permission === 'full',
+    tools: { type: 'preset', preset: 'claude_code' },
+    allowedTools: config.tools ? ['mcp__agent-kit__*'] : [],
+    systemPrompt: {
+      type: 'preset',
+      preset: 'claude_code',
+      ...(config.instructions ? { append: config.instructions } : {}),
+    },
+    thinking: { type: 'adaptive', display: 'summarized' },
+    includePartialMessages: true,
+    forwardSubagentText: true,
+    canUseTool,
+    stderr: (text) => {
+      errors = `${errors}${text}`.slice(-2_000);
+    },
+    ...(config.model ? { model: config.model } : {}),
+    ...(config.effort ? { effort: config.effort as Options['effort'] } : {}),
+    ...(config.sessionId
+      ? { resume: config.sessionId }
+      : { sessionId: randomUUID() }),
+  };
+  const session = query({ prompt: input.stream(), options });
+
+  const usage = async () => {
+    const use = await session.getContextUsage({ detail: 'summary' });
+    emit({
+      type: 'usage',
+      usage: { used: use.totalTokens, total: use.maxTokens },
+    });
+  };
+
+  const read = async () => {
+    try {
+      for await (const message of session) {
+        record(message);
+        if (
+          message.type === 'system' &&
+          message.subtype === 'background_tasks_changed'
+        )
+          background = message.tasks.filter((task) => !task.ambient).length;
+        for (const event of mapper.map(message)) {
+          // The size is asked for before the turn ends, while the process is surely there.
+          if (event.type === 'turn_ended')
+            await within(usage(), 3_000, '').catch(() => {});
+          emit(event);
+        }
+      }
+      if (!closed) emit({ type: 'closed', error: errors.trim() || undefined });
+    } catch (error) {
+      if (!closed) emit({ type: 'closed', error: (error as Error).message });
+    }
+  };
+
+  const close = async () => {
+    closed = true;
+    input.end();
+    for (const { resolve } of requests.values())
+      resolve({ behavior: 'deny', message: 'The session was closed.' });
+    requests.clear();
+    session.close();
+  };
+
+  try {
+    const init = await within(
+      session.initializationResult(),
+      START_MS,
+      'Claude Code did not start in time.'
+    );
+    emit({ type: 'commands', commands: toCommands(init.commands) });
+    // Added after the start, so that the token is not in the process arguments.
+    if (config.tools) {
+      const { errors } = await session.setMcpServers({
+        'agent-kit': {
+          type: 'http',
+          url: config.tools.url,
+          headers: { Authorization: `Bearer ${config.tools.token}` },
+          alwaysLoad: true,
+        },
+      });
+      if (errors['agent-kit'])
+        emit({
+          type: 'notice',
+          text: 'This thread has no access to other threads: the agent tools could not be added.',
+        });
+    }
+  } catch (error) {
+    await close();
+    if (
+      config.sessionId &&
+      /no conversation found/i.test(`${(error as Error).message} ${errors}`)
+    ) {
+      emit({
+        type: 'notice',
+        text: 'Claude no longer has the earlier conversation and starts without it.',
+      });
+      return open({ ...config, sessionId: null }, emit);
+    }
+    throw new Error(errors.trim() || (error as Error).message);
+  }
+  void read();
+
+  return {
+    async send(message, how) {
+      const prepared = await toMessage(message, how);
+      if (how === 'turn') mapper.begin();
+      input.push(prepared);
+    },
+    async interrupt() {
+      const result = await session.interrupt();
+      if (!result?.still_queued.length) return;
+      // Claude would answer these in a new turn, right after it was told to stop.
+      emit({
+        type: 'notice',
+        text: 'Stopped before Claude read your last message.',
+      });
+      await close();
+      emit({ type: 'closed' });
+    },
+    async answer(requestId: string, answer: RequestAnswer) {
+      const request = requests.get(requestId);
+      if (!request) return;
+      requests.delete(requestId);
+      if (answer.kind === 'question')
+        request.resolve({
+          behavior: 'allow',
+          updatedInput: { ...request.tool, answers: answer.answers },
+        });
+      else if (answer.approved)
+        request.resolve({ behavior: 'allow', updatedInput: request.tool });
+      else
+        request.resolve({
+          behavior: 'deny',
+          message: answer.message?.trim() || 'The user declined this action.',
+        });
+    },
+    async update({ model, permission }) {
+      if (model !== undefined) await session.setModel(model ?? undefined);
+      // Full access can only be chosen when the session starts.
+      if (permission && permission !== 'full')
+        await session.setPermissionMode(MODES[permission]);
+    },
+    hasBackgroundWork: () => background > 0,
+    close,
+  };
+}
+
+export const claudeAdapter: AgentAdapter = { kind: 'claude', probe, open };

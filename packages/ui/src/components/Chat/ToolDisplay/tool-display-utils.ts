@@ -78,3 +78,26 @@ export function formatToolName(toolName: string): string {
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ');
 }
+
+/**
+ * The argument that says most about a call, for tools without their own display:
+ * a description, a command, a path, a pattern or an address.
+ */
+export function getToolSummary(args: Record<string, unknown>): string | null {
+  for (const key of [
+    'description',
+    'command',
+    'file_path',
+    'path',
+    'pattern',
+    'query',
+    'url',
+    'skill',
+    'title',
+  ]) {
+    const value = args[key];
+    if (typeof value === 'string' && value.trim())
+      return value.trim().split('\n')[0]!;
+  }
+  return null;
+}

@@ -9,6 +9,7 @@ import type { ToolResultPart } from '../../../../types/chat';
 import {
   getExecuteCommandDisplayInfo,
   getBaseToolName,
+  getToolSummary,
   formatToolName,
 } from '../tool-display-utils';
 
@@ -326,37 +327,6 @@ export interface ToolBadgeProps
   approvedAt?: string;
 }
 
-/**
- * Custom comparison function for ToolBadge memoization
- * Compares primitive props and checks result state changes
- */
-function areToolBadgePropsEqual(
-  prev: ToolBadgeProps,
-  next: ToolBadgeProps
-): boolean {
-  // Compare primitive props
-  if (prev.toolName !== next.toolName) return false;
-  if (prev.state !== next.state) return false;
-  if (prev.toolCallId !== next.toolCallId) return false;
-
-  // Compare approval props
-  if (prev.approvalStatus !== next.approvalStatus) return false;
-  if (prev.approvalDenialReason !== next.approvalDenialReason) return false;
-  if (prev.approvedByUserId !== next.approvedByUserId) return false;
-  if (prev.approvedAt !== next.approvedAt) return false;
-
-  // Compare result - check if result exists and error state
-  const prevHasResult = prev.result !== undefined;
-  const nextHasResult = next.result !== undefined;
-  if (prevHasResult !== nextHasResult) return false;
-  if (prevHasResult && nextHasResult) {
-    if (prev.result?.isError !== next.result?.isError) return false;
-    if (prev.result?.toolCallId !== next.result?.toolCallId) return false;
-  }
-
-  return true;
-}
-
 export const ToolBadge = memo(
   forwardRef<HTMLButtonElement, ToolBadgeProps>(
     (
@@ -431,6 +401,12 @@ export const ToolBadge = memo(
             }
             tooltipContent = `executeCommand: ${cmdInfo.toolName}`;
           }
+        } else {
+          const summary = getToolSummary(args);
+          if (summary) {
+            useWideDisplay = true;
+            displayName = `${displayName}: ${summary}`;
+          }
         }
       }
 
@@ -440,7 +416,7 @@ export const ToolBadge = memo(
           <span
             className={cn(
               'truncate',
-              useWideDisplay ? 'max-w-[200px]' : 'max-w-[120px]'
+              useWideDisplay ? 'max-w-[480px]' : 'max-w-[120px]'
             )}
           >
             {displayName}
@@ -646,8 +622,7 @@ export const ToolBadge = memo(
         </>
       );
     }
-  ),
-  areToolBadgePropsEqual
+  )
 );
 
 ToolBadge.displayName = 'ToolBadge';
