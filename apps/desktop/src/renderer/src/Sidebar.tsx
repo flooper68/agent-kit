@@ -6,12 +6,14 @@ import {
   CircleAlert,
   CircleHelp,
   Clock,
+  Laptop,
   PanelLeft,
   Pin,
   Search,
   Settings,
   SquarePen,
 } from 'lucide-react';
+import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useNow, useStored } from './hooks.ts';
 import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
@@ -112,26 +114,17 @@ interface RowProps {
   entry: Entry;
   selected: boolean;
   now: number;
-  /** A child, on one line. The machine is named when it differs. */
-  line?: boolean;
+  /** Set on a child, which has one line and names its machine only when it differs. */
   parent?: Entry;
-  /** This machine is not named, because most threads are here. */
-  home?: Client;
+  /** There is more than one machine. */
+  many: boolean;
   onOpen: () => void;
   fold?: { open: boolean; below: Entry[]; count: number; toggle: () => void };
 }
 
-function Row({
-  entry,
-  selected,
-  now,
-  line,
-  parent,
-  home,
-  onOpen,
-  fold,
-}: RowProps) {
+function Row({ entry, selected, now, parent, many, onOpen, fold }: RowProps) {
   const { client, thread } = entry;
+  const line = Boolean(parent);
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const hot =
@@ -139,8 +132,7 @@ function Row({
     thread.status === 'needs_you' ||
     thread.status === 'failed';
   const calm = thread.status !== 'needs_you' && thread.status !== 'failed';
-  const elsewhere =
-    parent && parent.client !== client && calm ? client.name : null;
+  const elsewhere = parent && parent.client !== client ? client.name : null;
   const title = renaming ? (
     <TitleField
       entry={entry}
@@ -150,7 +142,7 @@ function Row({
   ) : (
     <button
       type="button"
-      title={thread.title}
+      title={elsewhere ? `${thread.title} · ${elsewhere}` : thread.title}
       className={cn(
         'row-open min-w-0 flex-1 truncate text-left',
         hot && 'font-medium'
@@ -159,6 +151,29 @@ function Row({
     >
       {thread.title}
     </button>
+  );
+  // Above the button that covers the row, for their tooltips.
+  const mark = (
+    <span
+      role="img"
+      aria-label={agentName(thread.agent)}
+      title={agentName(thread.agent)}
+      className="relative z-[1] shrink-0 text-foreground/75"
+      onClick={onOpen}
+    >
+      <AgentIcon kind={thread.agent} size={13} />
+    </span>
+  );
+  const clock = thread.schedules[0] && !thread.archived && (
+    <span
+      role="img"
+      aria-label="Scheduled"
+      title={`Next message ${dayAndTime(thread.schedules[0].next)}`}
+      className="relative z-[1] shrink-0 text-muted-foreground"
+      onClick={onOpen}
+    >
+      <Clock size={12} strokeWidth={2} />
+    </span>
   );
   const folding = fold && (
     <button
@@ -188,7 +203,13 @@ function Row({
         setMenu(true);
       }}
     >
-      <div className="flex h-[18px] items-center gap-2">
+      <div
+        className={cn(
+          'flex h-[18px] items-center',
+          line ? 'gap-[5px]' : 'gap-2'
+        )}
+      >
+        {line && mark}
         {thread.pinned && !line && (
           <Pin
             size={12}
@@ -198,22 +219,13 @@ function Row({
           />
         )}
         {title}
-        {elsewhere && (
-          <span className="shrink-0 text-xs text-muted-foreground">
+        {elsewhere && calm && (
+          <span className="elsewhere shrink-0 text-xs text-muted-foreground">
             {elsewhere}
           </span>
         )}
         {line && folding}
-        {thread.schedules[0] && !thread.archived && (
-          <span
-            role="img"
-            aria-label="Scheduled"
-            title={`Next message ${dayAndTime(thread.schedules[0].next)}`}
-            className="relative z-[1] shrink-0 text-muted-foreground"
-          >
-            <Clock size={12} strokeWidth={2} />
-          </span>
-        )}
+        {line && clock}
         <span
           className={cn(
             'contents group-focus-within:hidden group-hover:hidden',
@@ -238,16 +250,20 @@ function Row({
       </div>
       {!line && (
         <div className="flex h-4 items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">
-            {[
-              threadFolder(thread),
-              agentName(thread.agent),
-              home && client !== home && client.name,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+          {/* A long folder gets shorter before the machine does. */}
+          <span className="min-w-[22px] shrink-[100000] truncate">
+            {threadFolder(thread)}
           </span>
+          {many && (
+            <span className="flex min-w-0 items-center gap-1">
+              <Laptop size={12} strokeWidth={2} className="shrink-0" />
+              <span className="truncate">{client.name}</span>
+            </span>
+          )}
+          <span className="flex-1" />
+          {clock}
           {folding}
+          {mark}
         </div>
       )}
     </div>
@@ -341,7 +357,7 @@ export function Sidebar({
 
   /** Children stay in sight after their work, until the app starts again. */
   const shown = useRef(new Set<string>());
-  const home = clients.length > 1 ? clients[0] : undefined;
+  const many = clients.length > 1;
   const rows = (list: Node[], parent?: Entry): ReactNode =>
     list.map(({ entry, children, ...node }) => {
       const { key } = entry;
@@ -361,8 +377,8 @@ export function Sidebar({
             entry={entry}
             selected={key === selected}
             now={now}
-            line={Boolean(parent)}
             parent={parent}
+            many={many}
             onOpen={() => open(key)}
             fold={
               children.length
@@ -395,6 +411,7 @@ export function Sidebar({
     <nav
       aria-label="Threads"
       style={{ width }}
+      data-slim={width < 240 || undefined}
       className="relative flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
       onPointerEnter={() => (pointing.current = true)}
       onPointerLeave={() => (pointing.current = false)}
@@ -460,7 +477,7 @@ export function Sidebar({
           const note = STATES[client.state];
           return (
             <div key={key}>
-              {home ? (
+              {many ? (
                 <Section
                   title={client.name}
                   note={note}
@@ -491,7 +508,7 @@ export function Sidebar({
                       entry={entry}
                       selected={entry.key === selected}
                       now={now}
-                      home={home}
+                      many={many}
                       onOpen={() => open(entry.key)}
                     />
                   </li>
