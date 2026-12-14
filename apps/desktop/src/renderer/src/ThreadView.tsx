@@ -418,11 +418,12 @@ export function ThreadView({
                 turns without you. New turns wait until you continue.
               </Banner>
             )}
-            {online && request && (
+            {request && (
               <Request
                 key={request.id}
                 item={request}
                 focus={answered.current}
+                off={!online}
                 folder={thread.folder}
                 note={
                   requests.length > 1 ? `1 of ${requests.length}` : undefined
@@ -432,8 +433,9 @@ export function ThreadView({
                     document.activeElement?.closest('.request')
                   );
                   const to = `${path}/requests/${request.id}`;
-                  if (!(await call('POST', to, answer)))
-                    answered.current = false;
+                  const done = await call('POST', to, answer);
+                  if (!done) answered.current = false;
+                  return done;
                 }}
               />
             )}

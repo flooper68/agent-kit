@@ -17,6 +17,12 @@ import { Harness } from './harness.ts';
 
 // The app with this computer's service and one that stands for another machine.
 
+/** An image of one dot. */
+const DOT = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+);
+
 let mac: Harness;
 let linux: Harness;
 let app: ElectronApplication;
@@ -174,6 +180,47 @@ test('chooses a folder on another machine, and the setup again', async () => {
   await expect(page.getByLabel('Message', { exact: true })).toBeFocused();
   linux.sleep();
   await expect(card).toBeHidden({ timeout: 15_000 });
+});
+
+test('takes attached files along to another machine', async () => {
+  await addAndConnect();
+  await close();
+  const choose = async (name: string) => {
+    await button('Machine').click();
+    await page.getByRole('menuitem', { name }).click();
+  };
+  const message = page.getByLabel('Message', { exact: true });
+  const attach = (name: string) =>
+    page.locator('input[type=file]').setInputFiles({
+      name,
+      mimeType: 'image/png',
+      buffer: DOT,
+    });
+  await attach('dot.png');
+  await expect(page.getByAltText('dot.png')).toBeVisible();
+  await choose('linux-box');
+  await message.fill('look at it');
+  await expect(button('Send')).toBeEnabled();
+  await expect(page.getByAltText('dot.png')).toBeVisible();
+  await message.press('Enter');
+  await expect(page.getByRole('log')).toContainText('I see 1 image(s).');
+  expect(await threads(linux)).toHaveLength(1);
+
+  // From a machine that is away, they have to be attached again.
+  await button('New thread').click();
+  await choose('linux-box');
+  await attach('far.png');
+  await expect(page.getByAltText('far.png')).toBeVisible();
+  linux.sleep();
+  await expect(page.getByPlaceholder('What should')).toBeVisible();
+  await expect(page.getByText(/linux-box .*(offline|answer)/i)).toBeVisible({
+    timeout: 15_000,
+  });
+  await choose('studio-mac');
+  await expect(page.getByRole('alert')).toHaveText(
+    'far.png is on linux-box, which does not answer. Attach it again.'
+  );
+  await expect(page.getByTitle('far.png')).toBeHidden();
 });
 
 test('shows a sleeping machine as offline, and comes back by itself', async () => {

@@ -459,6 +459,18 @@ it('renames, pins and deletes', async () => {
   await expect(thread(t.id)).rejects.toThrow('no thread');
 });
 
+it('keeps the folder of a thread while another one works there', async () => {
+  const t = await start('hi', { folder: null });
+  await until(t.id, 'idle');
+  const child = await start('hi', { folder: t.folder });
+  await until(child.id, 'idle');
+  const there = () => Boolean(statSync(t.folder, { throwIfNoEntry: false }));
+  await call('DELETE', `threads/${t.id}`);
+  expect(there()).toBe(true);
+  await call('DELETE', `threads/${child.id}`);
+  expect(there()).toBe(false);
+});
+
 it('refuses a folder that does not exist', () =>
   expect(start('hi', { folder: '/nope' })).rejects.toThrow('no folder /nope'));
 

@@ -128,6 +128,7 @@ export function NewThread({
         <Composer
           focus={focus}
           client={client}
+          clients={clients}
           draftKey="new"
           commands={agent?.commands ?? []}
           placeholder="What should the agent do?"
