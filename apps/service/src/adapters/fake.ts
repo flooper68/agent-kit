@@ -170,6 +170,27 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
               output: 'Helper result.',
             });
           }
+          case 'plan': {
+            // `plan 1 Read, Write, Test`: the first is done, the second runs.
+            const [, done, steps] = /^(\d+) (.+)$/.exec(text)!;
+            const callId = id('call');
+            const todos = steps!.split(', ').map((content, i) => ({
+              content,
+              status:
+                i < Number(done)
+                  ? 'completed'
+                  : i === Number(done)
+                    ? 'in_progress'
+                    : 'pending',
+            }));
+            emit({
+              type: 'tool_started',
+              callId,
+              name: 'TodoWrite',
+              input: { todos },
+            });
+            return emit({ type: 'tool_ended', callId, isError: false });
+          }
           case 'call': {
             const [name, ...json] = rest;
             const response = await fetch(config.tools!.url, {

@@ -15,6 +15,10 @@ import type { Schedule } from '@agent-kit/protocol';
 import { cn } from '@agent-kit/ui';
 import {
   Bot,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  CircleCheck,
   CircleX,
   Clock,
   CornerLeftUp,
@@ -28,7 +32,7 @@ import {
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Timeline } from './client.ts';
 import { useAttempt, useNow, useSignal, useStored } from './hooks.ts';
-import { lastHelpers } from './messages.ts';
+import { currentPlan, lastHelpers } from './messages.ts';
 import { Schedules } from './Schedules.tsx';
 import { STATES, When } from './Sidebar.tsx';
 import { CopyButton, IconButton, Spin, WithCode } from './ui.tsx';
@@ -152,6 +156,7 @@ function Row({
   hot,
   away,
   on,
+  expanded,
   onOpen,
 }: {
   icon: ReactNode;
@@ -164,6 +169,8 @@ function Row({
   hot?: boolean;
   away?: boolean;
   on?: boolean;
+  /** Set on a row that folds others. */
+  expanded?: boolean;
   onOpen?: () => void;
 }) {
   const inside = (
@@ -194,6 +201,7 @@ function Row({
           data-row
           data-on={on || undefined}
           aria-current={on || undefined}
+          aria-expanded={expanded}
           title={tip}
           onClick={onOpen}
         >
@@ -385,6 +393,80 @@ function Threads({ entry }: { entry: Entry }) {
   );
 }
 
+/** With more steps than this, those that are done become one line. */
+const LONG = 6;
+
+/** What the agent means to do, in its own words. Not every agent has one. */
+function Plan({ items }: { items: Timeline }) {
+  useSignal(items.changed);
+  const [unfolded, setUnfolded] = useState(false);
+  const plan = currentPlan(items.items.values());
+  if (!plan) return null;
+  const { steps, done, running } = plan;
+  const folds = steps.length > LONG && done > 0;
+  const rows = steps.flatMap(({ text, status }, i) => {
+    const over = status === 'completed';
+    const now = status === 'in_progress' && running;
+    if (over && folds && !unfolded) return [];
+    return (
+      <Row
+        key={i}
+        away={over}
+        icon={
+          over ? (
+            <CircleCheck {...icon} />
+          ) : now ? (
+            <Spin size={15} />
+          ) : (
+            <Circle {...icon} />
+          )
+        }
+        title={
+          <>
+            {text}
+            {(over || now) && (
+              <span className="sr-only">
+                {over ? ', done' : ', current step'}
+              </span>
+            )}
+          </>
+        }
+        tip={text}
+      />
+    );
+  });
+  const Fold = unfolded ? ChevronDown : ChevronRight;
+  return (
+    <Section
+      title="Plan"
+      action={
+        <span className="pr-1.5 tabular-nums">
+          {done} of {steps.length}
+        </span>
+      }
+      always={unfolded || steps.length <= LONG ? steps.length + 1 : 0}
+    >
+      {[
+        ...(folds
+          ? [
+              <Row
+                key="done"
+                icon={<CircleCheck {...icon} />}
+                title={
+                  <span className="text-muted-foreground">{done} done</span>
+                }
+                end={<Fold size={13} strokeWidth={1.75} />}
+                expanded={unfolded}
+                onOpen={() => setUnfolded(!unfolded)}
+              />,
+            ]
+          : []),
+        ...rows,
+      ]}
+    </Section>
+  );
+}
+
 /** The helper agents of the turn that runs, or of the last one. */
 function Helpers({
   items,
@@ -535,6 +617,7 @@ export const Activity = memo(function Activity({
   /** Closes a card. */
   onClose: () => void;
 }) {
+  const items = entry.client.timeline(entry.thread.id);
   const box = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const panel = box.current!;
@@ -573,11 +656,8 @@ export const Activity = memo(function Activity({
       <div className="sections">
         <Environment entry={entry} />
         <Threads entry={entry} />
-        <Helpers
-          items={entry.client.timeline(entry.thread.id)}
-          shown={helper}
-          onOpen={onHelper}
-        />
+        <Plan items={items} />
+        <Helpers items={items} shown={helper} onOpen={onHelper} />
         <Scheduled entry={entry} />
       </div>
     </aside>
