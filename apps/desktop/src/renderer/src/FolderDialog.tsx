@@ -112,7 +112,10 @@ export function FolderDialog({
       ? 'the top'
       : path === here?.home
         ? 'the home folder'
-        : folderName(path);
+        : // The folder of all homes is often called home as well.
+          here?.home.startsWith(`${path}/`)
+          ? path
+          : folderName(path);
   const words = fold(rest);
   const begins = (name: string) => fold(name).startsWith(words);
   const names = (here?.folders ?? [])

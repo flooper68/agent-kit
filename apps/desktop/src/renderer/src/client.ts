@@ -7,6 +7,7 @@ import {
   type Item,
   type Machine,
   type ServerEvent,
+  type Settings,
   type StartThread,
   type Thread,
 } from '@agent-kit/protocol';
@@ -49,6 +50,8 @@ type Seen = { at: number; checkedAt?: number | null; agents: Reported[] };
 const seenKey = (id: string) => `seen/${id}`;
 /** What it said last about the history of its programs. */
 export const usageKey = (id: string) => `usage/${id}`;
+/** Settings that it has not got yet. */
+const wantedKey = (id: string) => `wanted/${id}`;
 
 const SILENCE_MS = ALIVE_MS * 2.5;
 
@@ -94,6 +97,10 @@ export class Client {
   ) {
     this.seen = readStored<Seen | null>(seenKey(connection.id), null);
     this.lastSeen = this.seen?.at ?? null;
+    this.wanted = readStored<Partial<Settings> | null>(
+      wantedKey(connection.id),
+      null
+    );
     void this.connect();
   }
 
@@ -132,6 +139,38 @@ export class Client {
   forget() {
     localStorage.removeItem(seenKey(this.connection.id));
     localStorage.removeItem(usageKey(this.connection.id));
+    localStorage.removeItem(wantedKey(this.connection.id));
+  }
+
+  /**
+   * What a person chose for all machines while this one was away. It is written
+   * down, because the app may be closed before the machine is back.
+   */
+  private wanted: Partial<Settings> | null;
+  private want(wanted: Partial<Settings> | null) {
+    this.wanted = wanted;
+    const key = wantedKey(this.connection.id);
+    if (wanted) localStorage.setItem(key, JSON.stringify(wanted));
+    else localStorage.removeItem(key);
+  }
+  /** Changes settings now, or when the machine is back. Throws when it refuses. */
+  async set(change: Partial<Settings>) {
+    this.want({ ...this.wanted, ...change });
+    if (this.state === 'online') await this.deliver();
+  }
+  private async deliver() {
+    const { wanted } = this;
+    if (!wanted) return;
+    try {
+      await this.call('PATCH', 'machine', wanted);
+    } catch (error) {
+      // Without an answer it may not have them, so they are sent again.
+      if (!(error as { status?: number }).status) return;
+      if (this.wanted === wanted) this.want(null);
+      throw error;
+    }
+    // Something newer may have been chosen meanwhile. That is on its way itself.
+    if (this.wanted === wanted) this.want(null);
   }
 
   /** The service on this computer, and not one reached over the network. */
@@ -356,6 +395,7 @@ export class Client {
         this.older = null;
         this.wait = 500;
         this.changed.bump();
+        this.deliver().catch(() => {});
         return;
       }
       case 'machine':

@@ -80,7 +80,7 @@ test('is a column with room, a card without, and is remembered', async () => {
   await expect(panel()).toBeHidden();
   // Closed from inside, the focus goes back to the button.
   await toggle().click();
-  await panel().getByRole('button', { name: 'Copy path' }).focus();
+  await panel().getByRole('button', { name: 'Copy the path' }).focus();
   await page.keyboard.press('Escape');
   await expect(toggle()).toBeFocused();
   await resize(1200);
@@ -268,6 +268,7 @@ test('shows helpers while they run and after, and opens them', async () => {
   await rows.first().getByRole('button').click();
   await expect(title()).toHaveText('3000 Look around');
   await expect(page.getByRole('log')).toContainText('Helper result.');
+  await expect(page.getByRole('log')).toContainText('Task from Boss');
   await expect(rows.first().getByRole('button')).toHaveAttribute(
     'aria-current',
     'true'
