@@ -1,108 +1,26 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { statSync } from 'node:fs';
+import { expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import type {
-  Item,
-  ItemList,
-  ServerEvent,
-  StartThread,
-  Thread,
-  ThreadList,
-} from '@agent-kit/protocol';
-import { createFakeAdapter } from './adapters/fake.ts';
+import type { ThreadList } from '@agent-kit/protocol';
 import { tokenFile } from './auth.ts';
-import { startService, type Service } from './service.ts';
-import { RESTARTED, titleFrom } from './threads.ts';
-
-let home: string;
-let service: Service;
-let fake: ReturnType<typeof createFakeAdapter>;
-
-const boot = async (idleMs?: number) => {
-  fake = createFakeAdapter();
-  service = await startService({
-    home,
-    port: 0,
-    machineName: 'test',
-    adapters: [fake],
-    idleMs,
-  });
-  await service.ready;
-};
-beforeEach(async () => {
-  home = mkdtempSync(join(tmpdir(), 'agent-kit-'));
-  await boot();
-});
-afterEach(async () => {
-  await service.close();
-  rmSync(home, { recursive: true, force: true });
-});
-
-const token = () => readFileSync(tokenFile(home), 'utf8');
-const raw = (path: string, init: RequestInit = {}, bearer = token()) =>
-  fetch(`http://127.0.0.1:${service.port}/api/v1/${path}`, {
-    ...init,
-    headers: { authorization: `Bearer ${bearer}`, ...init.headers },
-  });
-const call = async <T>(
-  method: string,
-  path: string,
-  body?: unknown
-): Promise<T> => {
-  const res = await raw(path, {
-    method,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const value = await res.json();
-  if (!res.ok) throw new Error((value as { error: string }).error);
-  return value as T;
-};
-const start = (text: string, extra: Partial<StartThread> = {}) =>
-  call<Thread>('POST', 'threads', {
-    agent: 'fake',
-    permission: 'full',
-    folder: home,
-    message: { text },
-    ...extra,
-  });
-const say = (id: string, text: string, how = 'queue') =>
-  call<{ delivery: string }>('POST', `threads/${id}/messages`, { text, how });
-const thread = (id: string) => call<Thread>('GET', `threads/${id}`);
-const items = async (id: string) =>
-  (await call<ItemList>('GET', `threads/${id}/items`)).items;
-const until = async (id: string, ...status: Thread['status'][]) => {
-  for (let i = 0; i < 400; i++) {
-    const t = await thread(id);
-    if (status.includes(t.status)) return t;
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  throw new Error(`${id} never became ${status.join(' or ')}`);
-};
-const lines = (list: Item[]) =>
-  list.map((i) => {
-    const c = i.content;
-    return c.kind === 'tool'
-      ? `tool:${c.name}`
-      : `${c.kind}:${'text' in c ? c.text : ''}`;
-  });
-
-/** A connected client that keeps what it receives. */
-const connect = async (after?: number) => {
-  const events: ServerEvent[] = [];
-  const socket = new WebSocket(
-    `ws://127.0.0.1:${service.port}/api/v1/events${after === undefined ? '' : `?after=${after}`}`,
-    ['agent-kit', `token.${token()}`]
-  );
-  socket.on('message', (data) => events.push(JSON.parse(String(data))));
-  await new Promise((resolve, reject) => {
-    socket.once('open', resolve);
-    socket.once('error', reject);
-  });
-  return { events, socket };
-};
-const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+import { titleFrom } from './common.ts';
+import {
+  boot,
+  call,
+  connect,
+  fake,
+  home,
+  items,
+  lines,
+  raw,
+  say,
+  service,
+  settle,
+  start,
+  thread,
+  until,
+} from './harness.ts';
+import { RESTARTED } from './threads.ts';
 
 it('runs a turn and stores what the agent said', async () => {
   const t = await start('think hm\nrun ls\nAll done.');

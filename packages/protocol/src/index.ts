@@ -35,6 +35,8 @@ export interface Thread {
   archived: boolean;
   unread: boolean;
   queued: number;
+  /** Set on the top thread when too many turns ran in its tree without a person. */
+  paused: boolean;
   usage: ContextUse | null;
   limit: Limit | null;
   createdAt: number;
@@ -58,7 +60,11 @@ export interface Limit {
 export type Sender =
   | { kind: 'person' }
   | { kind: 'thread'; ref: string; title: string }
-  | { kind: 'service' };
+  /** The service tells a parent that a thread it started has stopped. */
+  | { kind: 'report'; ref: string; title: string; outcome: Outcome };
+
+/** How a turn ended. */
+export type Outcome = 'completed' | 'interrupted' | 'failed';
 
 export interface Attachment {
   id: string;
@@ -162,6 +168,15 @@ export interface Machine {
   version: string;
   agents: AgentInfo[];
   folders: string[];
+  settings: Settings;
+}
+
+export interface Settings {
+  /**
+   * How many turns threads may start in one tree before a person has to look.
+   * 0 means no end.
+   */
+  maxTurnsAlone: number;
 }
 
 // HTTP bodies, all under /api/v1.
@@ -208,6 +223,11 @@ export type ThreadChange = Partial<
     | 'permission'
   >
 >;
+
+export interface StopThread {
+  /** Also stop everything the thread started. */
+  children?: boolean;
+}
 
 export interface ApiError {
   error: string;

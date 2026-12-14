@@ -1,11 +1,11 @@
-import { randomInt } from 'node:crypto';
 import { mkdirSync, rmdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type {
   Attachment,
   Command,
   Item,
   ItemContent,
+  Outcome,
   RequestAnswer,
   Sender,
   SendMessage,
@@ -20,33 +20,28 @@ import type {
   AgentSession,
   SessionConfig,
 } from './adapters/types.ts';
+import { message, newId, titleFrom, UserError } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
+import { toPrompt } from './prompts.ts';
 
 const FLUSH_MS = 2_000;
 const STOP_MS = 10_000;
 const MAX_OUTPUT = 100_000;
 const QUEUE_ORDER = 1e9;
-export const RESTARTED = 'The service restarted during this turn.';
-
-/** An error whose text may be shown to the person or agent that caused it. */
-export class UserError extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
-
-export type Outcome = 'completed' | 'interrupted' | 'failed';
+export const RESTARTED = 'The service restarted while this was running.';
 
 export interface Deps {
   db: Db;
   home: string;
+  /** How other threads address this one: `machine/id`. */
+  refOf: (id: string) => string;
   adapters: AgentAdapter[];
   publish: (event: ServerEvent) => void;
-  /** The one event: a turn ended and nothing is queued. */
-  onStopped?: (thread: Thread, outcome: Outcome, stoppedBy?: Sender) => void;
+  /** The one event: a thread stopped, and the thread `to` has to know. */
+  onStopped?: (thread: Thread, outcome: Outcome, to: string) => void;
   onWorking?: (count: number) => void;
+  /** How many turns a tree may run without a person. 0 means no end. */
+  maxTurnsAlone: () => number;
   /** Gives a session its access to the agent tools, and takes it away again. */
   grantTools?: (threadId: string) => SessionConfig['tools'];
   revokeTools?: (threadId: string) => void;
@@ -70,23 +65,6 @@ interface Live {
   /** Open request items by id, with the agent's own request id. */
   requests: Map<string, { item: Item; requestId: string }>;
 }
-
-const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
-export const newId = (prefix: string, length = 8) =>
-  `${prefix}_${Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')}`;
-
-export const titleFrom = (text: string) => {
-  const line = text
-    .split('\n')
-    .map((l) => l.trim())
-    .find(Boolean);
-  if (!line) return 'New thread';
-  if (line.length <= 60) return line;
-  return `${line.slice(0, 60).replace(/\s+\S*$/, '')}…`;
-};
-
-const message = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
 
 export type Threads = ReturnType<typeof createThreads>;
 
@@ -132,6 +110,66 @@ export function createThreads(deps: Deps) {
   };
   const reportWorking = () =>
     deps.onWorking?.([...live.values()].filter((t) => t.busy).length);
+
+  // --- the tree of threads that started each other
+
+  /** Turns that ran in a tree since a person last wrote in it, by its top thread. */
+  const alone = new Map<string, number>();
+
+  const childrenOf = (id: string) =>
+    [...live.values()].filter((t) => t.thread.parent === id);
+  const treeOf = (t: Live): Live[] => [
+    t,
+    ...childrenOf(t.thread.id).flatMap(treeOf),
+  ];
+  const topOf = (t: Live): Live => {
+    const parent = t.thread.parent && live.get(t.thread.parent);
+    return parent ? topOf(parent) : t;
+  };
+
+  /** Two agents can keep each other busy for ever. This is where it ends. */
+  const mayRunAlone = (t: Live) => {
+    const top = topOf(t);
+    const count = alone.get(top.thread.id) ?? 0;
+    const max = deps.maxTurnsAlone();
+    if (!top.thread.paused && (!max || count < max)) {
+      alone.set(top.thread.id, count + 1);
+      return true;
+    }
+    if (!top.thread.paused) {
+      top.thread.paused = true;
+      if (!top.busy) showPaused(top);
+      save(top);
+    }
+    return false;
+  };
+  const showPaused = (t: Live) => {
+    t.thread.status = 'needs_you';
+    t.thread.statusReason =
+      'Many turns ran here without you. New ones wait until you continue.';
+  };
+  const personIsHere = (t: Live) => {
+    const top = topOf(t);
+    alone.delete(top.thread.id);
+    if (!top.thread.paused) return;
+    top.thread.paused = false;
+    if (!top.busy) {
+      top.thread.status = 'idle';
+      top.thread.statusReason = null;
+    }
+    save(top);
+    for (const each of treeOf(top))
+      if (each.thread.status === 'idle') startNext(each);
+  };
+
+  /** Threads that are at work in this folder right now. */
+  const workingIn = (folder: string, except: (string | null)[]) =>
+    [...live.values()]
+      .filter(
+        ({ busy, thread }) =>
+          busy && !except.includes(thread.id) && thread.folder === folder
+      )
+      .map((t) => structuredClone(t.thread));
 
   const register = (thread: Thread, secret: ThreadSecret) => {
     const at = db.position(thread.id);
@@ -209,6 +247,36 @@ export function createThreads(deps: Deps) {
     return session;
   };
 
+  // --- who hears about it
+
+  const parentRef = (t: Live) => t.thread.parent && deps.refOf(t.thread.parent);
+
+  /**
+   * The thread that gets the reply to a message from `from`, when it is not the
+   * parent. A child that writes to its parent only informs it. Were it answered,
+   * the two could go on for ever.
+   */
+  const askerAfter = (t: Live, from: Sender) => {
+    if (from.kind === 'person') return null;
+    if (from.kind === 'report') return t.secret.asker ?? null;
+    if (from.ref === parentRef(t)) return null;
+    const fromChild = childrenOf(t.thread.id).some(
+      (c) => deps.refOf(c.thread.id) === from.ref
+    );
+    return fromChild ? (t.secret.asker ?? null) : from.ref;
+  };
+
+  /** Tells whoever asked, or else the parent. Every time. */
+  const tell = (t: Live, outcome: Outcome) => {
+    const to = t.secret.asker ?? parentRef(t);
+    // Whoever asked once is told until nothing runs for it any more.
+    if (!childrenOf(t.thread.id).some((c) => c.busy)) t.secret.asker = null;
+    if (!to) return;
+    // It knows: it did this itself.
+    if (t.stoppedBy?.kind === 'thread' && t.stoppedBy.ref === to) return;
+    deps.onStopped?.(structuredClone(t.thread), outcome, to);
+  };
+
   // --- turns
 
   const updateStatus = (t: Live) => {
@@ -234,18 +302,23 @@ export function createThreads(deps: Deps) {
 
   /** Rule 2: the next queued message starts the next turn. */
   const startNext = (t: Live) => {
-    if (t.busy || t.thread.archived) return;
+    if (t.busy || t.thread.archived || !t.thread.queued) return false;
     const [item] = db.itemsIn(t.thread.id, 'queued');
-    if (!item || item.content.kind !== 'user') return;
+    if (!item || item.content.kind !== 'user') return false;
+    if (item.content.from.kind !== 'person' && !mayRunAlone(t)) return false;
     beginTurn(t);
+    t.secret.asker = askerAfter(t, item.content.from);
     item.turn = t.turn;
     item.order = ++t.order;
     item.state = 'done';
     t.thread.queued--;
     saveItem(item);
     save(t);
-    const { text, attachments } = item.content;
-    void run(t, text, attachments);
+    const { from } = item.content;
+    const hears =
+      from.kind === 'thread' && from.ref === (t.secret.asker ?? parentRef(t));
+    void run(t, toPrompt(item.content, hears), item.content.attachments);
+    return true;
   };
 
   const run = async (t: Live, text: string, attachments: Attachment[]) => {
@@ -286,17 +359,39 @@ export function createThreads(deps: Deps) {
     if (outcome === 'failed')
       addItem(t, { kind: 'error', text: reason }, 'done');
     t.busy = false;
+    t.secret.background = t.session?.hasBackgroundWork() ?? false;
     t.lastActive = Date.now();
     reportWorking();
-    if (outcome === 'completed' && t.thread.queued > 0 && !t.thread.archived)
-      return startNext(t);
+    if (outcome === 'completed') {
+      // The next message may be for someone else, who waits for another reply.
+      const [next] = db.itemsIn(t.thread.id, 'queued');
+      if (next?.content.kind === 'user') {
+        const asker = askerAfter(t, next.content.from);
+        if (asker !== (t.secret.asker ?? null)) tell(t, outcome);
+      }
+      if (startNext(t)) return;
+    }
     // After a stop or a failure the queue waits for the next message.
     t.thread.status = outcome === 'failed' ? 'failed' : 'idle';
     t.thread.statusReason = outcome === 'failed' ? reason : null;
+    if (t.thread.paused && outcome !== 'failed') showPaused(t);
     if (!t.thread.parent && stoppedBy?.kind !== 'person')
       t.thread.unread = true;
     save(t);
-    deps.onStopped?.(structuredClone(t.thread), outcome, stoppedBy);
+    // Not at an end: its next message waits for a person to continue the tree.
+    if (outcome === 'completed' && t.thread.queued > 0 && !t.thread.archived)
+      return;
+    tell(t, outcome);
+  };
+
+  /** For work that ended with nobody there to end the turn. */
+  const fail = (t: Live, reason: string) => {
+    addItem(t, { kind: 'error', text: reason }, 'done');
+    t.secret.background = false;
+    t.thread.status = 'failed';
+    t.thread.statusReason = reason;
+    t.thread.unread = !t.thread.parent;
+    save(t);
   };
 
   // --- events from the agent
@@ -435,6 +530,10 @@ export function createThreads(deps: Deps) {
         return;
       case 'closed':
         closeSession(t);
+        if (!t.busy && t.secret.background) {
+          fail(t, 'The agent’s process ended while it ran something.');
+          return tell(t, 'failed');
+        }
         return endTurn(
           t,
           t.stoppedBy ? 'interrupted' : 'failed',
@@ -474,6 +573,7 @@ export function createThreads(deps: Deps) {
       text,
       attachments: attachments(input.attachments),
     };
+    if (from.kind === 'person') personIsHere(t);
     const session = t.session;
     if (
       input.how === 'steer' &&
@@ -515,8 +615,11 @@ export function createThreads(deps: Deps) {
       return 'queued';
     }
     db.saveItem(item);
-    startNext(t);
-    return 'started';
+    if (startNext(t)) return 'started';
+    // The tree is paused.
+    saveItem(item);
+    save(t);
+    return 'queued';
   };
 
   const start = async (
@@ -528,7 +631,9 @@ export function createThreads(deps: Deps) {
       throw new UserError(`${input.agent} is not available on this machine.`);
     const id = newId('t');
     const name = checkName(input.name ?? null);
-    const folder = input.folder || join(deps.home, 'folders', id);
+    const folder = input.folder
+      ? resolve(input.folder)
+      : join(deps.home, 'folders', id);
     if (!input.folder) mkdirSync(folder, { recursive: true });
     else if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
       throw new UserError(`There is no folder ${folder} on this machine.`);
@@ -552,6 +657,7 @@ export function createThreads(deps: Deps) {
         archived: false,
         unread: false,
         queued: 0,
+        paused: false,
         usage: null,
         limit: null,
         createdAt: now,
@@ -561,6 +667,16 @@ export function createThreads(deps: Deps) {
       { sessionId: null, commands: null }
     );
     save(t);
+    const others = workingIn(folder, [id, parent]).map((o) => `“${o.title}”`);
+    if (others.length)
+      addItem(
+        t,
+        {
+          kind: 'notice',
+          text: `${others.join(', ')} ${others.length > 1 ? 'are' : 'is'} also working in this folder.`,
+        },
+        'done'
+      );
     if (input.message) await send(id, input.message, from);
     return structuredClone(t.thread);
   };
@@ -579,8 +695,17 @@ export function createThreads(deps: Deps) {
     return clean;
   };
 
-  const stop = async (id: string, by: Sender) => {
+  const stop = async (
+    id: string,
+    by: Sender,
+    children = false
+  ): Promise<boolean> => {
     const t = get(id);
+    // As if the parent had stopped them, so that their reports do not wake it.
+    const parent = { kind: 'thread', ref: deps.refOf(id), title: '' } as const;
+    if (children)
+      for (const child of childrenOf(id))
+        await stop(child.thread.id, parent, true);
     if (!t.busy || t.stoppedBy) return false;
     t.stoppedBy = by;
     // An agent that does not react is closed. Its conversation is kept.
@@ -642,7 +767,9 @@ export function createThreads(deps: Deps) {
 
   const remove = async (id: string) => {
     const t = get(id);
+    if (t.busy) tell(t, 'interrupted');
     live.delete(id);
+    alone.delete(id);
     if (t.stopTimer) clearTimeout(t.stopTimer);
     for (const { timer } of t.texts.values()) if (timer) clearTimeout(timer);
     closeSession(t);
@@ -681,19 +808,17 @@ export function createThreads(deps: Deps) {
   const recover = () => {
     for (const t of live.values()) {
       const { thread } = t;
-      if (thread.status !== 'working' && thread.status !== 'needs_you')
-        continue;
+      const inTurn =
+        thread.status === 'working' ||
+        (thread.status === 'needs_you' && !thread.paused);
+      if (!inTurn && !t.secret.background) continue;
       for (const item of db.itemsIn(thread.id, 'open')) {
         const isText =
           item.content.kind === 'text' || item.content.kind === 'reasoning';
         item.state = isText ? 'done' : 'cancelled';
         saveItem(item);
       }
-      addItem(t, { kind: 'error', text: RESTARTED }, 'done');
-      thread.status = 'failed';
-      thread.statusReason = RESTARTED;
-      thread.unread = !thread.parent;
-      save(t);
+      fail(t, RESTARTED);
       interrupted.push(t);
     }
   };
@@ -707,10 +832,17 @@ export function createThreads(deps: Deps) {
     answer,
     change,
     remove,
+    workingIn,
+    /** A person lets a paused tree go on. */
+    continue: (id: string) => personIsHere(get(id)),
+    /** The last thing the agent said in its latest turn. */
+    lastReply: (id: string) => {
+      const item = db.lastItem(id, 'text', get(id).turn);
+      return item ? textOf(item).text.trim() : '';
+    },
     /** Tells parents about threads the last restart interrupted. */
     reportInterrupted: () => {
-      for (const t of interrupted.splice(0))
-        deps.onStopped?.(structuredClone(t.thread), 'failed');
+      for (const t of interrupted.splice(0)) tell(t, 'failed');
     },
     list: () => [...live.values()].map((t) => structuredClone(t.thread)),
     get: (id: string) => structuredClone(get(id).thread),

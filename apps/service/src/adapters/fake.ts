@@ -41,6 +41,7 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
         throw new Error('The fake agent could not start.');
       let turn = 0;
       let closed = false;
+      let background = false;
       const steered: string[] = [];
       const waiting = new Map<string, (answer: RequestAnswer) => void>();
       const id = (kind: string) => `${kind}-${++count}`;
@@ -69,6 +70,9 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
         const [word, ...rest] = line.split(' ');
         const text = rest.join(' ');
         switch (word) {
+          case 'background':
+            background = true;
+            return;
           case 'wait':
             return sleep(Number(text));
           case 'think': {
@@ -250,7 +254,7 @@ export function createFakeAdapter(options: { stepMs?: number } = {}) {
           waiting.delete(requestId);
         },
         update: async () => {},
-        hasBackgroundWork: () => false,
+        hasBackgroundWork: () => background,
         async close() {
           closed = true;
         },

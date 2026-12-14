@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Db } from './db.ts';
-import { newId } from './threads.ts';
+import { newId } from './common.ts';
 
 export const newToken = () => randomBytes(32).toString('base64url');
 export const hash = (token: string) =>

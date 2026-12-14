@@ -1,0 +1,27 @@
+import { randomInt } from 'node:crypto';
+
+/** An error whose text may be shown to the person or agent that caused it. */
+export class UserError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const message = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+export const newId = (prefix: string, length = 8) =>
+  `${prefix}_${Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')}`;
+
+export const titleFrom = (text: string) => {
+  const line = text
+    .split('\n')
+    .map((l) => l.trim())
+    .find(Boolean);
+  if (!line) return 'New thread';
+  if (line.length <= 60) return line;
+  return `${line.slice(0, 60).replace(/\s+\S*$/, '')}…`;
+};
