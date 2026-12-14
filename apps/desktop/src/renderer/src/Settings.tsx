@@ -33,12 +33,13 @@ import {
 import { MachineIcon } from './places.tsx';
 import { ProviderRows } from './ProviderMark.tsx';
 import { clientOf, Providers, type Place } from './Providers.tsx';
-import { ConnectionBanner } from './Service.tsx';
+import { ConnectionBanner, useInstall } from './Service.tsx';
 import {
   Button,
   IconButton,
   MenuItem,
   Segments,
+  Spin,
   Toggle,
   WithCode,
 } from './ui.tsx';
@@ -316,6 +317,7 @@ export function Settings({
     setPlace({ machine: client.connection.id, kind });
     setSection('providers');
   };
+  const { busy, install } = useInstall(() => void onChanged());
   const links = useLinks(clients);
   const narrow = useNarrow();
   const [stored, setView] = useStored<string | null>('machines-view', null);
@@ -434,6 +436,12 @@ export function Settings({
               value={view}
               onChange={setView}
             />
+          )}
+          {section === 'machines' && !page && !clients.some((c) => c.local) && (
+            <Button small kind="second" disabled={busy} onClick={install}>
+              {busy && <Spin />}
+              Set up this Mac
+            </Button>
           )}
           {section === 'machines' && !page && (
             <Button small kind="second" onClick={() => setPage('add')}>
