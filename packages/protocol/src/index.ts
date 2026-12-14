@@ -184,6 +184,8 @@ export interface UsageWindow {
   name: string;
   /** 0 to 100. */
   percent: number;
+  /** How long it is. Missing when the agent does not say it. */
+  minutes?: number;
   resetsAt: number | null;
 }
 

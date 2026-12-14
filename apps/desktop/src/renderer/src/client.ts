@@ -43,9 +43,9 @@ export interface Timeline {
 export type Reported = Pick<
   AgentInfo,
   'kind' | 'installed' | 'signedIn' | 'problem' | 'plan' | 'off'
->;
+> & { windows?: AgentInfo['windows'] };
 /** What a machine said about its agents, kept for when it is away. */
-type Seen = { at: number; agents: Reported[] };
+type Seen = { at: number; checkedAt?: number | null; agents: Reported[] };
 const seenKey = (id: string) => `seen/${id}`;
 
 const SILENCE_MS = ALIVE_MS * 2.5;
@@ -100,18 +100,24 @@ export class Client {
   get agents(): Reported[] {
     return this.machine?.agents ?? this.seen?.agents ?? [];
   }
+  /** When its programs were asked last. */
+  get checkedAt() {
+    return this.machine?.checkedAt ?? this.seen?.checkedAt ?? null;
+  }
   private remember() {
     if (!this.machine?.agents.length) return;
     this.seen = {
       at: Date.now(),
+      checkedAt: this.machine.checkedAt,
       agents: this.machine.agents.map(
-        ({ kind, installed, signedIn, problem, plan, off }) => ({
+        ({ kind, installed, signedIn, problem, plan, off, windows }) => ({
           kind,
           installed,
           signedIn,
           problem,
           plan,
           off,
+          windows,
         })
       ),
     };

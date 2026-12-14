@@ -116,6 +116,7 @@ export const toWindows = (limits: RateLimitSnapshot | null): UsageWindow[] =>
       ? {
           name: windowName(w.windowDurationMins),
           percent: w.usedPercent,
+          ...(w.windowDurationMins && { minutes: w.windowDurationMins }),
           resetsAt: w.resetsAt && w.resetsAt * 1000,
         }
       : []
