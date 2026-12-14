@@ -29,9 +29,11 @@ bun run build
 node apps/service/dist/agent-kit.js service install my-machine
 ```
 
-This copies the program to `~/.agent-kit/bin`, starts it with `launchd` and at
-every login, and links the `agent-kit` command into `~/.local/bin` when that
-folder exists. Run it again to update. Then:
+This copies the program and Node to `~/.agent-kit/bin`, starts it now and at
+every login (`launchd` on macOS, a `systemd` user unit on Linux), links the
+`agent-kit` command into `~/.local/bin`, and publishes the port inside your
+Tailscale network with `tailscale serve`. Run it again to update: it refuses
+while a thread works, unless you add `--force`. Then:
 
 | Command                                      | Does                               |
 | -------------------------------------------- | ---------------------------------- |
@@ -40,11 +42,46 @@ folder exists. Run it again to update. Then:
 | `agent-kit service start \| stop \| restart` | Controls the service               |
 | `agent-kit service uninstall`                | Removes the program, not the data  |
 
+`agent-kit` alone lists all commands. They talk to the service through
+`~/.agent-kit/service.sock`, which only your user can open.
+
+## More machines
+
+**Install.** From a machine that has the service and SSH access to the other one:
+
+```sh
+agent-kit install linux-box             # the name you use with ssh
+agent-kit install linux-box my-linux    # and what to call the machine
+```
+
+It works on macOS and on Linux, and downloads Node 24 when there is none. The
+other machine needs Tailscale and its own sign-ins to the agents. On Windows the
+service runs in WSL, which needs `systemd`: put `systemd=true` under `[boot]` in
+`/etc/wsl.conf` and run `wsl --shutdown` once. The installer adds a script to
+the Windows Startup folder that starts WSL at sign-in. The Windows part has not
+been tried on a real computer yet.
+
+**Use it in the app.** Run `agent-kit pair` there. Type the code and the machine's
+Tailscale name in the app under Settings, Add a machine. A code works once, for
+ten minutes. `agent-kit devices` lists who was let in, and
+`agent-kit devices revoke <name>` ends it at once.
+
+**Let threads work together.** The app offers this when you add a machine, and
+later in the machine's menu. Without the app, run `agent-kit pair` on one machine
+and `agent-kit peers add <machine> <code>` on the other.
+
+**Update.** `agent-kit update --all` gives this machine's version to every machine
+that was installed from here and reports each result. A machine with a working
+thread is left alone unless you add `--force`.
+
+**The app on another Mac.** Copy `Agent Kit.app` there with `scp -r` or `ditto`.
+
 | Variable             | Meaning                                                  |
 | -------------------- | -------------------------------------------------------- |
 | `AGENT_KIT_HOME`     | Where the service keeps its data. Default `~/.agent-kit` |
 | `AGENT_KIT_PORT`     | Its port on `127.0.0.1`. Default 4780                    |
 | `AGENT_KIT_MACHINE`  | This machine's name                                      |
+| `AGENT_KIT_ADDRESS`  | Its address for other machines, in place of Tailscale's  |
 | `AGENT_KIT_FAKE`     | A scripted agent in place of the real ones               |
 | `AGENT_KIT_RECORD`   | A folder for raw agent messages. They hold personal data |
 | `AGENT_KIT_APP_DATA` | Where the app keeps its settings                         |
@@ -69,7 +106,9 @@ ditto "apps/desktop/dist/mac-arm64/Agent Kit.app" "/Applications/Agent Kit.app"
 ```
 
 Quit the app before you replace it. It contains the service and can install it.
-It is signed for this Mac only, because there is no Apple developer identity.
+It has no Apple developer identity. Tokens of other machines are encrypted with a
+key in the keychain, so macOS asks for your password once after each new version
+of the app: choose Always Allow.
 
 ## Landing page
 

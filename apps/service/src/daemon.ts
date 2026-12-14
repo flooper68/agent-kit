@@ -31,7 +31,7 @@ const domain = `gui/${process.getuid?.() ?? 0}`;
 const escape = (text: string) =>
   text.replace(/[<>&]/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export const launchAgent = (command: string[], env: Record<string, string>) =>
+const launchAgent = (command: string[], env: Record<string, string>) =>
   `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -98,7 +98,7 @@ const unit = join(homedir(), '.config/systemd/user', UNIT);
 const quote = (text: string) =>
   `"${text.replace(/["\\]/g, '\\$&').replaceAll('%', '%%').replaceAll('$', '$$$$')}"`;
 
-export const systemdUnit = (command: string[], env: Record<string, string>) =>
+const systemdUnit = (command: string[], env: Record<string, string>) =>
   `[Unit]
 Description=Agent Kit
 
