@@ -112,6 +112,12 @@ const extraPaths = () => {
  * agent session left behind. An agent started inside Claude Code or Codex would
  * otherwise think that it is that session's child.
  */
+/**
+ * In the programs of a thread, so that the command `agent-kit` knows who runs
+ * it. It acts as that thread then.
+ */
+export const THREAD_ENV = 'AGENT_KIT_THREAD';
+
 export function agentEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env))

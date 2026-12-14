@@ -12,6 +12,7 @@ import {
   privateFiles,
   runProgram,
   serviceHome,
+  THREAD_ENV,
 } from '../../system.ts';
 import { runAccount } from '../login.ts';
 import { createRecorder } from '../record.ts';
@@ -524,6 +525,8 @@ async function open(
     config: {
       ...(config.effort ? { model_reasoning_effort: config.effort } : {}),
       ...where.config,
+      // All threads share one process, so it cannot be in its own variables.
+      [`shell_environment_policy.set.${THREAD_ENV}`]: config.threadId,
       ...(config.tools
         ? {
             'mcp_servers.agent-kit': {
