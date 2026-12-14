@@ -5,6 +5,8 @@ import { useActivity } from './Activity.tsx';
 import { useStored } from './hooks.ts';
 import { NeedsYou } from './NeedsYou.tsx';
 import { NewThread } from './NewThread.tsx';
+import { Overview } from './Overview.tsx';
+import { choosePlace } from './places.tsx';
 import { Search } from './Search.tsx';
 import { Settings, type Start } from './Settings.tsx';
 import { Setup } from './Setup.tsx';
@@ -99,8 +101,10 @@ export function App() {
   /** The panel over the window, and where it begins. */
   const [settings, setSettings] = useState<Start | null>(null);
   const [usage, setUsage] = useState<'open' | 'limits' | null>(null);
+  const [overview, setOverview] = useState(false);
   const openLimits = useCallback(() => {
     setSettings(null);
+    setOverview(false);
     setUsage('limits');
   }, []);
 
@@ -161,10 +165,17 @@ export function App() {
     search: () => show('search'),
     settings: () => {
       setUsage(null);
+      setOverview(false);
       setSettings('machines');
+    },
+    overview: () => {
+      setSettings(null);
+      setUsage(null);
+      setOverview(true);
     },
     usage: () => {
       setSettings(null);
+      setOverview(false);
       setUsage('open');
     },
     'toggle-sidebar': () => setHidden(!hidden),
@@ -232,6 +243,7 @@ export function App() {
             onHide={() => setHidden(true)}
             onPane={show}
             onSettings={() => setSettings('machines')}
+            onOverview={() => setOverview(true)}
             onUsage={() => setUsage('open')}
           />
         )}
@@ -268,6 +280,18 @@ export function App() {
             start={settings}
             onChanged={refresh}
             onClose={() => setSettings(null)}
+          />
+        )}
+        {overview && (
+          <Overview
+            clients={clients}
+            onNeeds={() => show('needs')}
+            onNew={(client) => {
+              choosePlace(client.connection.id);
+              show('new');
+            }}
+            onMachines={() => setSettings('machines')}
+            onClose={() => setOverview(false)}
           />
         )}
         {usage && (

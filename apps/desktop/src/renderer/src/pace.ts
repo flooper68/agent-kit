@@ -7,12 +7,15 @@ const EARLY = 0.05;
 /** Full this close to the reset is even use. */
 const CLOSE = 0.05;
 
+/** Half hours count as long as there are few of them: `1.5 hours`. */
 const span = (ms: number) =>
   ms >= 2 * DAY
     ? count(Math.round(ms / DAY), 'day')
-    : ms >= HOUR
+    : ms >= 3 * HOUR
       ? count(Math.round(ms / HOUR), 'hour')
-      : count(Math.round(ms / MINUTE), 'minute');
+      : ms >= HOUR
+        ? count(Math.round(ms / HOUR / 0.5) * 0.5, 'hour')
+        : count(Math.round(ms / MINUTE), 'minute');
 
 /**
  * Where even use would be now, in percent, and a warning when the limit would be
@@ -38,11 +41,12 @@ export function paceOf(
     return { even, warning: null };
   // It is an estimate, so no exact minute.
   const step = length > DAY ? 30 * MINUTE : 10 * MINUTE;
-  const about = dayAndTime(Math.ceil(full / step) * step, now)
+  const shown = Math.ceil(full / step) * step;
+  const about = dayAndTime(shown, now)
     .replace(/^today /, '')
     .replace(/\bat /, 'at about ');
   return {
     even,
-    warning: `Too fast: at this pace it is full ${about}, ${span(resetsAt - full)} before the reset`,
+    warning: `Too fast: at this pace it is full ${about}, ${span(resetsAt - (shown < resetsAt ? shown : full))} before the reset`,
   };
 }

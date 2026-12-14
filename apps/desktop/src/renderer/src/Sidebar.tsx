@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CircleAlert,
   CircleHelp,
+  Gauge,
   Clock,
   Laptop,
   PanelLeft,
@@ -376,6 +377,7 @@ export function Sidebar({
   onHide,
   onPane,
   onSettings,
+  onOverview,
   onUsage,
 }: {
   clients: Client[];
@@ -386,6 +388,7 @@ export function Sidebar({
   onHide: () => void;
   onPane: (pane: 'new' | 'search' | 'needs') => void;
   onSettings: () => void;
+  onOverview: () => void;
   onUsage: () => void;
 }) {
   const { all, open } = useWorld();
@@ -620,6 +623,13 @@ export function Sidebar({
             <Settings size={16} strokeWidth={1.75} />
             Settings
           </button>
+          <IconButton
+            icon={Gauge}
+            label="Overview"
+            title="Overview ⇧⌘U"
+            className="h-8 w-8"
+            onClick={onOverview}
+          />
           <IconButton
             icon={ChartNoAxesColumn}
             label="Usage"
