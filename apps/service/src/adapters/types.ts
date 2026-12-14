@@ -66,6 +66,8 @@ export interface SessionConfig {
   sessionId: string | null;
   /** The agent tools, reachable with a token that belongs to this session only. */
   tools: { url: string; token: string } | null;
+  /** For the log of the service. Nothing of the conversation goes there. */
+  log?: (line: string) => void;
 }
 
 /** One stream of events, the same for every agent. */
