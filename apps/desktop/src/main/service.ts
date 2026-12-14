@@ -45,7 +45,10 @@ export const localConnection = async (): Promise<Connection | null> =>
       }
     : null;
 
-/** Runs the installer that comes with the app, with the person's own Node. */
+/**
+ * Runs the installer that comes with the app, with the person's own Node. It
+ * refuses while something runs and says what.
+ */
 export const installService = () =>
   new Promise<{ ok: boolean; output: string }>((resolve) => {
     const program = app.isPackaged
@@ -54,7 +57,7 @@ export const installService = () =>
     // A login shell, because an app started from the Dock does not get the PATH.
     execFile(
       process.env.SHELL || '/bin/sh',
-      ['-lic', 'exec node "$0" service install --force', program],
+      ['-lic', 'exec node "$0" service install', program],
       { timeout: 60_000 },
       (error, stdout, stderr) =>
         resolve({
