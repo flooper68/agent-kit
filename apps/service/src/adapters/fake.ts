@@ -123,7 +123,11 @@ export function createFakeAdapter(
     };
   };
 
-  const adapter: AgentAdapter & { opened: typeof opened } = {
+  const adapter: AgentAdapter & {
+    opened: typeof opened;
+    /** It does not react to a stop. */
+    deaf?: boolean;
+  } = {
     kind,
     opened,
     signIn,
@@ -425,6 +429,7 @@ export function createFakeAdapter(
           })();
         },
         async interrupt() {
+          if (adapter.deaf) return;
           turn++;
           waiting.clear();
           emit({ type: 'turn_ended', outcome: 'interrupted' });

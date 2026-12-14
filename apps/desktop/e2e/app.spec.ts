@@ -101,6 +101,25 @@ test('lists what needs you and opens it', async () => {
   ).toBeVisible();
 });
 
+test('lists a thread that failed and that nobody wakes', async () => {
+  const child = JSON.stringify({ title: 'Worker', message: 'wait 1500' });
+  await start(`Boss\ncall thread_start ${child}\nfail No luck`);
+  await expect(row('Boss')).toContainText('Failed');
+  const needs = list().getByRole('button', { name: 'Needs you 1' });
+  // Its child still works, and wakes it.
+  await expect(needs).toHaveCount(0);
+  await expect(log()).toContainText('Worker finished');
+  await start('Alone\nfail No luck');
+  await needs.click();
+  const waiting = page.getByRole('main').getByRole('button');
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toContainText('AloneNo luck');
+  await waiting.click();
+  await expect(needs).toBeVisible();
+  await say('again');
+  await expect(needs).toHaveCount(0);
+});
+
 test('takes an answer in your own words', async () => {
   await start('ask What to drink?');
   await expect(page.getByRole('button', { name: 'Answer' })).toBeDisabled();
@@ -561,7 +580,11 @@ test('goes on after the service restarts and after the app closes', async () => 
   await expect(
     page.getByText('The service restarted during this turn')
   ).toBeVisible({ timeout: 20_000 });
-  await expect(row('wait 60000')).toContainText('Failed');
+  // It was interrupted, so it goes on once by itself.
+  await expect(log()).toContainText('After a restart of the service');
+  await expect(list().getByRole('button', { name: 'Needs you' })).toHaveCount(
+    0
+  );
   await expect(message()).toHaveValue('kept');
   await say('wait 2000\nfinished meanwhile');
   await h.closeApp();

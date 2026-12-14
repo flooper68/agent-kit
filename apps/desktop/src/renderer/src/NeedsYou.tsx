@@ -1,9 +1,9 @@
-import { CircleHelp } from 'lucide-react';
+import { CircleAlert, CircleHelp } from 'lucide-react';
 import { useNow, useSignal } from './hooks.ts';
 import { isKind } from './messages.ts';
 import { requestTitle, toolDetails } from './tools.ts';
 import { agentName, ago, firstLine, threadFolder } from './words.ts';
-import { findEntry, useWorld, type Entry } from './world.ts';
+import { findEntry, useWorld, waitingForYou, type Entry } from './world.ts';
 
 function Waiting({ entry, now }: { entry: Entry; now: number }) {
   const { client, thread } = entry;
@@ -18,6 +18,7 @@ function Waiting({ entry, now }: { entry: Entry; now: number }) {
   const detail = isKind(request, 'approval')
     ? toolDetails(request.content.tool, request.content.input, thread.folder)[0]
     : undefined;
+  const failed = thread.status === 'failed';
   return (
     <button
       type="button"
@@ -25,11 +26,20 @@ function Waiting({ entry, now }: { entry: Entry; now: number }) {
       onClick={() => open(entry.key)}
     >
       <span className="flex items-start gap-3 border-t py-3 group-first:border-t-0">
-        <CircleHelp
-          size={16}
-          strokeWidth={1.75}
-          className="mt-px text-warning-text"
-        />
+        {failed ? (
+          <CircleAlert
+            size={16}
+            strokeWidth={1.75}
+            aria-label="Failed"
+            className="mt-px text-destructive-text"
+          />
+        ) : (
+          <CircleHelp
+            size={16}
+            strokeWidth={1.75}
+            className="mt-px text-warning-text"
+          />
+        )}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate font-medium">{thread.title}</span>
           <span className="truncate">
@@ -69,9 +79,9 @@ function Waiting({ entry, now }: { entry: Entry; now: number }) {
 export function NeedsYou() {
   const { all } = useWorld();
   const now = useNow(true, 20_000);
-  const waiting = all
-    .filter((e) => e.thread.status === 'needs_you' && !e.thread.archived)
-    .sort((a, b) => a.thread.updatedAt - b.thread.updatedAt);
+  const waiting = waitingForYou(all).sort(
+    (a, b) => a.thread.updatedAt - b.thread.updatedAt
+  );
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="column pb-8 pt-5">

@@ -15,6 +15,7 @@ import {
   Clock,
   CornerDownRight,
   GitBranch,
+  RotateCw,
   Send,
   SquareTerminal,
 } from 'lucide-react';
@@ -364,14 +365,24 @@ function UserMessage({
       />
     );
   }
-  if (from.kind === 'schedule' || from.kind === 'outside') {
-    const Icon = from.kind === 'schedule' ? Clock : SquareTerminal;
+  if (
+    from.kind === 'schedule' ||
+    from.kind === 'restart' ||
+    from.kind === 'outside'
+  ) {
+    const Icon = {
+      schedule: Clock,
+      restart: RotateCw,
+      outside: SquareTerminal,
+    }[from.kind];
     return (
       <div className="card mt-3 rounded-xl px-3.5 py-2.5">
         <div className="meta mb-1">
           <Icon size={13} strokeWidth={1.75} />
           {from.kind === 'schedule' ? (
             'Scheduled message'
+          ) : from.kind === 'restart' ? (
+            'After a restart of the service'
           ) : (
             <>
               From
