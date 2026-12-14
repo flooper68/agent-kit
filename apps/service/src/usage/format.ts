@@ -28,8 +28,14 @@ export interface Format {
   matches: (name: string) => boolean;
   /** A line without any of these has nothing to count. */
   markers: string[];
-  /** Null when the line should have numbers but does not fit. */
-  read: (line: Record<string, unknown>) => Answer[] | null;
+  /**
+   * Null when the line should have numbers but does not fit. What `memory` gets
+   * is there again for the next lines of the same file.
+   */
+  read: (
+    line: Record<string, unknown>,
+    memory: Record<string, unknown>
+  ) => Answer[] | null;
 }
 
 export const asObject = (value: unknown) =>

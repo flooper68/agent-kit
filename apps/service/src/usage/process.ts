@@ -13,7 +13,11 @@ type FromReader = { progress: Progress } | { failed: string };
 
 export const readInProcess: ReadHistory = (job, tell) => {
   const child = fork(process.argv[1]!, ['read-history'], {
-    execArgv: [`--max-old-space-size=${MEMORY_MB}`],
+    execArgv: [
+      `--max-old-space-size=${MEMORY_MB}`,
+      // Cleans up more often, or it holds many pieces that it read already.
+      '--max-semi-space-size=4',
+    ],
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
   const done = new Promise<void>((resolve, reject) => {

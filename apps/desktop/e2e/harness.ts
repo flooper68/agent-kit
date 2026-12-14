@@ -36,7 +36,7 @@ export class Harness {
   ) {}
 
   /** A file in the folder of a program, as that program would write it. */
-  history(kind: 'claude', name: string, lines: unknown[]) {
+  history(kind: 'claude' | 'codex', name: string, lines: unknown[]) {
     const path = join(this.folder, 'home', 'history', kind, name);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
