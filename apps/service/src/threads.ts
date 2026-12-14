@@ -22,6 +22,7 @@ import type {
   AgentAdapter,
   AgentEvent,
   AgentSession,
+  SessionChange,
   SessionConfig,
   Setup,
 } from './adapters/types.ts';
@@ -73,7 +74,10 @@ export interface Deps {
   /** Whether threads go on by themselves after a limit was reset. */
   continueAfterLimit: () => boolean;
   /** The owner's settings for the agents. */
-  providers: Pick<Providers, 'isOff' | 'offText' | 'compactsOnReturn' | 'hide'>;
+  providers: Pick<
+    Providers,
+    'isOff' | 'offText' | 'compactsOnReturn' | 'hide' | 'sure'
+  >;
   /** How an agent's program is started now, for this thread. */
   setup: (agent: AgentKind, threadId: string) => Setup;
   cacheMs?: number;
@@ -86,6 +90,14 @@ export interface Deps {
   quietMs?: number;
   /** How often it looks for messages that are due. */
   tickMs?: number;
+}
+
+/** A text that the agent is writing. */
+interface Text {
+  item: Item;
+  timer: NodeJS.Timeout | null;
+  /** Not shown yet, because it may be the beginning of a secret. */
+  held: string;
 }
 
 interface Live {
@@ -106,7 +118,7 @@ interface Live {
   stopTimer: NodeJS.Timeout | null;
   /** Its background work ended, and no turn has begun yet. */
   quietTimer: NodeJS.Timeout | null;
-  texts: Map<string, { item: Item; timer: NodeJS.Timeout | null }>;
+  texts: Map<string, Text>;
   tools: Map<string, Item>;
   /** Open request items by id, with the agent's own request id. */
   requests: Map<string, { item: Item; requestId: string }>;
@@ -150,8 +162,8 @@ export function createThreads(deps: Deps) {
     return item;
   };
 
-  const offText = (agent: AgentKind) =>
-    providers.offText(NAMES[agent] ?? agent);
+  const nameOf = (agent: AgentKind) => NAMES[agent] ?? agent;
+  const offText = (agent: AgentKind) => providers.offText(nameOf(agent));
 
   const get = (id: string) => {
     const t = live.get(id);
@@ -269,33 +281,44 @@ export function createThreads(deps: Deps) {
     session?.close().catch(() => {});
   };
 
-  /** Changes the open session now, as far as its agent can. */
+  /**
+   * Gives the open session what is new. It never may do more than its thread: a
+   * lower permission that it cannot take ends it, or is refused while something
+   * runs there. The rest counts at the latest from the next turn.
+   */
   const changeSession = async (
     t: Live,
-    change: Parameters<AgentSession['update']>[0]
-  ) => {
+    change: SessionChange
+  ): Promise<void> => {
+    const { session } = t;
+    if (!session) return;
     const { permission } = change;
-    if (permission && less(t.allowed, permission)) t.allowed = permission;
-    if ((await t.session?.update(change)) && permission) t.allowed = permission;
+    const taken = await session.update(change).catch(() => false);
+    // Another one was opened meanwhile, still as before.
+    if (t.session !== session) return changeSession(t, change);
+    if (!permission) return;
+    if (taken) {
+      t.allowed = permission;
+      return;
+    }
+    const lower = less(permission, t.allowed);
+    const tasks = session.background().map((task) => `“${task.title}”`);
+    if (!tasks.length && !(lower && t.busy)) {
+      if (lower) closeSession(t);
+      return;
+    }
+    const running = [
+      ...(lower && t.busy ? ['the running turn'] : []),
+      ...tasks,
+    ];
+    throw new UserError(
+      `${nameOf(t.thread.agent)} cannot change the permission now. This has to end first: ${running.join(', ')}.`,
+      409
+    );
   };
 
-  /** For a session that may do more than its thread and cannot be changed. */
-  const endForLess = (t: Live) => {
-    if (t.session?.hasBackgroundWork())
-      addItem(
-        t,
-        {
-          kind: 'notice',
-          text: 'Ended what ran in the background, because it had more access than this thread has now.',
-        },
-        'done'
-      );
-    closeSession(t);
-  };
-
-  const openSession = async (t: Live) => {
-    if (t.session && less(t.thread.permission, t.allowed)) endForLess(t);
-    if (t.session && t.stale && !t.session.hasBackgroundWork()) closeSession(t);
+  const openSession = async (t: Live): Promise<AgentSession> => {
+    if (t.session && t.stale && !t.session.background().length) closeSession(t);
     if (t.session) return t.session;
     const adapter = adapters.get(t.thread.agent);
     if (!adapter)
@@ -340,9 +363,15 @@ export function createThreads(deps: Deps) {
     t.session = session;
     t.allowed = permission;
     // Changed while the agent was starting.
-    if (t.thread.permission !== permission) {
+    const now = t.thread.permission;
+    if (now !== permission) {
       t.stale = true;
-      await changeSession(t, { permission: t.thread.permission });
+      if (await session.update({ permission: now }).catch(() => false))
+        t.allowed = now;
+      else if (less(now, permission)) {
+        if (t.session === session) closeSession(t);
+        return openSession(t);
+      }
     }
     return session;
   };
@@ -514,7 +543,11 @@ export function createThreads(deps: Deps) {
     const error = providers.hide(why);
     if (t.stopTimer) clearTimeout(t.stopTimer);
     t.stopTimer = null;
-    for (const id of [...t.texts.keys()]) endText(t, id);
+    for (const [id, entry] of [...t.texts]) {
+      // Nobody knows how it would have gone on.
+      if (outcome !== 'completed') entry.held = '';
+      endText(t, id);
+    }
     for (const item of t.tools.values()) {
       item.state = 'cancelled';
       saveItem(item);
@@ -538,7 +571,7 @@ export function createThreads(deps: Deps) {
     t.turnItem = null;
     t.busy = false;
     t.thread.startedAt = null;
-    t.thread.background = t.session?.hasBackgroundWork() ?? false;
+    t.thread.background = Boolean(t.session?.background().length);
     t.lastActive = Date.now();
     reportWorking();
     if (outcome === 'completed') {
@@ -587,7 +620,7 @@ export function createThreads(deps: Deps) {
     if (!entry) {
       const content: ItemContent = { kind, text: '' };
       if (parentCall) Object.assign(content, { parentCall });
-      entry = { item: addItem(t, content, 'open'), timer: null };
+      entry = { item: addItem(t, content, 'open'), timer: null, held: '' };
       t.texts.set(id, entry);
     }
     return entry;
@@ -595,7 +628,7 @@ export function createThreads(deps: Deps) {
   const textOf = (item: Item) =>
     item.content as Extract<ItemContent, { kind: 'text' | 'reasoning' }>;
 
-  const flushText = (entry: { item: Item; timer: NodeJS.Timeout | null }) => {
+  const flushText = (entry: Text) => {
     if (!entry.timer) return;
     clearTimeout(entry.timer);
     entry.timer = null;
@@ -607,6 +640,7 @@ export function createThreads(deps: Deps) {
     if (entry.timer) clearTimeout(entry.timer);
     t.texts.delete(id);
     if (text !== undefined) textOf(entry.item).text = text;
+    else textOf(entry.item).text += entry.held;
     entry.item.state = 'done';
     saveItem(entry.item);
   };
@@ -642,14 +676,20 @@ export function createThreads(deps: Deps) {
         const kind = event.type === 'text_delta' ? 'text' : 'reasoning';
         const entry = textItem(t, event.id, kind, event.parentCall);
         const content = textOf(entry.item);
+        // As the agent wrote it: a secret may come in pieces.
+        const written = entry.held + (raw as typeof event).text;
+        const end = providers.sure(written);
+        entry.held = written.slice(end);
+        const text = providers.hide(written.slice(0, end));
+        if (!text) return;
         publish({
           type: 'delta',
           threadId: t.thread.id,
           itemId: entry.item.id,
           at: content.text.length,
-          text: event.text,
+          text,
         });
-        content.text += event.text;
+        content.text += text;
         entry.timer ??= setTimeout(() => flushText(entry), FLUSH_MS);
         return;
       }
@@ -672,11 +712,17 @@ export function createThreads(deps: Deps) {
       case 'tool_ended': {
         const item = t.tools.get(event.callId);
         if (item?.content.kind !== 'tool') return;
-        if (event.output !== undefined)
+        if (event.output !== undefined) {
+          const { output: all = '' } = raw as typeof event;
+          const output =
+            event.type === 'tool_ended'
+              ? event.output
+              : providers.hide(all.slice(0, providers.sure(all)));
           item.content.output =
-            event.output.length > MAX_OUTPUT
-              ? `${event.output.slice(0, MAX_OUTPUT)}\n… shortened`
-              : event.output;
+            output.length > MAX_OUTPUT
+              ? `${output.slice(0, MAX_OUTPUT)}\n… shortened`
+              : output;
+        }
         if (event.type === 'tool_updated') {
           if (event.input) item.content.input = event.input;
         } else {
@@ -948,16 +994,24 @@ export function createThreads(deps: Deps) {
     const t = get(id);
     const { thread } = t;
     const wasArchived = thread.archived;
+    const chosen = pick(input);
+    const changed = (Object.keys(chosen) as (keyof typeof chosen)[]).filter(
+      (key) => chosen[key] !== thread[key]
+    );
+    // Before anything is stored, because it can be refused.
+    if (changed.length && t.session) {
+      const { instructions: _, ...rest } = Object.fromEntries(
+        changed.map((key) => [key, chosen[key]])
+      );
+      if (Object.keys(rest).length) await changeSession(t, rest);
+      t.stale = true;
+      // It may be gone by now.
+      get(id);
+    }
+    Object.assign(thread, chosen);
     if (input.title?.trim()) thread.title = input.title.trim();
     for (const key of ['pinned', 'archived', 'unread'] as const)
       if (typeof input[key] === 'boolean') thread[key] = input[key];
-    const next = { ...thread, ...pick(input) };
-    const agentChanged =
-      next.model !== thread.model ||
-      next.effort !== thread.effort ||
-      next.permission !== thread.permission ||
-      next.instructions !== thread.instructions;
-    Object.assign(thread, pick(input));
     if (thread.archived && !wasArchived) {
       thread.pinned = false;
       t.secret.settled = true;
@@ -969,20 +1023,6 @@ export function createThreads(deps: Deps) {
       }
     }
     save(t, false);
-    if (agentChanged && t.session) {
-      t.stale = true;
-      const now = { model: input.model, permission: input.permission };
-      if (t.busy) await changeSession(t, now);
-      // What runs in the background keeps the session, so it is changed too.
-      else if (t.session.hasBackgroundWork()) {
-        await changeSession(t, now).catch(() => {});
-        if (!t.busy && less(thread.permission, t.allowed)) {
-          endForLess(t);
-          save(t);
-          tell(t, 'interrupted');
-        }
-      }
-    }
     return structuredClone(thread);
   };
 
@@ -1093,7 +1133,7 @@ export function createThreads(deps: Deps) {
           t.session &&
           !t.busy &&
           Date.now() - t.lastActive > idleMs &&
-          !t.session.hasBackgroundWork()
+          !t.session.background().length
         )
           closeSession(t);
     },

@@ -1,0 +1,136 @@
+import type {
+  AgentInfo,
+  RequestAnswer,
+  SendMessage,
+  StartThread,
+  StopThread,
+  ThreadChange,
+} from '@agent-kit/protocol';
+import { LEVELS, UserError } from './common.ts';
+
+// What an app may send about threads. Anything else is refused with a reason.
+
+type Check = [what: string, is: (value: unknown) => boolean];
+const isText = (value: unknown) => typeof value === 'string';
+const isObject = (value: unknown) =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const TEXT: Check = ['a text', isText];
+const TEXT_OR_NULL: Check = ['a text or null', (v) => v === null || isText(v)];
+const YES_OR_NO: Check = ['true or false', (v) => typeof v === 'boolean'];
+const TEXTS: Check = [
+  'a list of texts',
+  (v) => Array.isArray(v) && v.every(isText),
+];
+const OBJECT: Check = ['an object', isObject];
+const oneOf = (...values: string[]): Check => [
+  `one of: ${values.join(', ')}`,
+  (v) => values.includes(v as string),
+];
+
+type Fields<T> = { [K in keyof Required<T>]: Check };
+
+/** Only these fields, each of its type. One that is missing is fine. */
+const only = <T extends object>(input: T, fields: Fields<T>): T => {
+  const out: Partial<T> = {};
+  for (const [key, [what, is]] of Object.entries(fields) as [
+    keyof T & string,
+    Check,
+  ][]) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (!is(value)) throw new UserError(`"${key}" must be ${what}.`);
+    out[key] = value;
+  }
+  return out as T;
+};
+
+const MESSAGE: Fields<SendMessage> = {
+  text: TEXT,
+  attachments: TEXTS,
+  how: oneOf('queue', 'steer'),
+};
+export const readMessage = (input: SendMessage): SendMessage =>
+  only({ ...input, text: input.text ?? '' }, MESSAGE);
+
+const CHOICES = {
+  model: TEXT_OR_NULL,
+  effort: TEXT_OR_NULL,
+  permission: oneOf(...LEVELS),
+  instructions: TEXT_OR_NULL,
+  title: TEXT,
+};
+
+export const readStart = (input: StartThread): StartThread => {
+  const start = only(input, {
+    ...CHOICES,
+    agent: TEXT,
+    folder: TEXT_OR_NULL,
+    message: OBJECT,
+  });
+  if (!start.agent) throw new UserError('Choose an agent.');
+  if (start.message) start.message = readMessage(start.message);
+  return start;
+};
+
+export const readChange = (input: ThreadChange): ThreadChange =>
+  only(input, {
+    ...CHOICES,
+    pinned: YES_OR_NO,
+    archived: YES_OR_NO,
+    unread: YES_OR_NO,
+  });
+
+export const readStop = (input: StopThread): StopThread =>
+  only(input, { children: YES_OR_NO, withParent: YES_OR_NO });
+
+export const readAnswer = (input: RequestAnswer): RequestAnswer => {
+  if (input.kind === 'approval' && typeof input.approved === 'boolean')
+    return only(input, {
+      kind: TEXT,
+      approved: YES_OR_NO,
+      message: TEXT,
+    });
+  if (
+    input.kind === 'question' &&
+    isObject(input.answers) &&
+    Object.values(input.answers).every(isText)
+  )
+    return { kind: 'question', answers: input.answers };
+  throw new UserError('This is no answer to a request.');
+};
+
+/**
+ * Whether the agent has what was chosen for it. `now` is what the thread has:
+ * it may keep a model that is gone. Nothing is known of an agent that is not
+ * ready.
+ */
+export const checkChoices = (
+  agent: AgentInfo | undefined,
+  chosen: Pick<ThreadChange, 'model' | 'effort' | 'permission'>,
+  now: Pick<ThreadChange, 'model'> = {}
+) => {
+  if (!agent) return;
+  const { name, models, permissions } = agent;
+  const { permission, effort } = chosen;
+  if (permission && permissions.length && !permissions.includes(permission))
+    throw new UserError(
+      `${name} has no permission "${permission}". It has: ${permissions.join(', ')}.`
+    );
+  if (!models.length) return;
+  const model = chosen.model === undefined ? now.model : chosen.model;
+  const known = models.find((m) => m.id === (model ?? 'default'));
+  if (chosen.model && chosen.model !== 'default' && !known)
+    throw new UserError(
+      `${name} has no model "${chosen.model}". It has: ${models.map((m) => m.id).join(', ')}.`
+    );
+  if (!effort) return;
+  // The model that "default" stands for may not be named.
+  const efforts = new Set((known ? [known] : models).flatMap((m) => m.efforts));
+  if (!efforts.has(effort))
+    throw new UserError(
+      efforts.size
+        ? `${known?.name ?? name} has no effort "${effort}". It has: ${[...efforts].join(', ')}.`
+        : `${known?.name ?? name} has no effort setting.`
+    );
+};

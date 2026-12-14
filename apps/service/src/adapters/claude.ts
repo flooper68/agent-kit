@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import {
   query,
+  type EffortLevel,
   type Options,
   type PermissionMode,
   type PermissionResult,
@@ -27,6 +28,7 @@ import type {
   SessionConfig,
   Setup,
   UserInput,
+  Task,
 } from './types.ts';
 
 const START_MS = 60_000;
@@ -263,7 +265,7 @@ async function open(
     string,
     { tool: Record<string, unknown>; resolve: (r: PermissionResult) => void }
   >();
-  let background = 0;
+  let background: Task[] = [];
   let closed = false;
   let errors = '';
   /** Waits until the conversation is shorter. */
@@ -353,10 +355,12 @@ async function open(
           message.type === 'system' &&
           message.subtype === 'background_tasks_changed'
         ) {
-          const before = background;
-          background = message.tasks.filter((task) => !task.ambient).length;
-          if (Boolean(before) !== Boolean(background))
-            emit({ type: 'background', running: background > 0 });
+          const before = background.length;
+          background = message.tasks
+            .filter((task) => !task.ambient)
+            .map((task) => ({ id: task.task_id, title: task.description }));
+          if (Boolean(before) !== Boolean(background.length))
+            emit({ type: 'background', running: background.length > 0 });
         }
         for (const event of mapper.map(message)) {
           if (event.type === 'turn_ended' && after) {
@@ -472,14 +476,17 @@ async function open(
           message: answer.message?.trim() || 'The user declined this action.',
         });
     },
-    async update({ model, permission }) {
+    async update({ model, effort, permission }) {
+      // A session that did not start with full access never gets it.
+      if (permission === 'full' && config.permission !== 'full') return false;
+      if (permission) await session.setPermissionMode(MODES[permission]);
       if (model !== undefined) await session.setModel(model ?? undefined);
-      // Full access can only be chosen when the session starts.
-      if (!permission || permission === 'full') return false;
-      await session.setPermissionMode(MODES[permission]);
+      // Null is the model's own effort.
+      if (effort !== undefined)
+        await session.applyFlagSettings({ effortLevel: effort as EffortLevel });
       return true;
     },
-    hasBackgroundWork: () => background > 0,
+    background: () => background,
     pid: () => pid,
     close,
   };
