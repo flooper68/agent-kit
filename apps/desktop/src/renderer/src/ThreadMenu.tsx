@@ -112,11 +112,11 @@ export function usePlace(entry: Entry) {
   };
   const stay =
     why ??
-    (needs
-      ? 'Waits for your answer. Stop it first.'
-      : working
-        ? 'Works now. Stop it first.'
-        : undefined);
+    (!working
+      ? undefined
+      : needs
+        ? 'Waits for your answer. Stop it first.'
+        : 'Works now. Stop it first.');
   // It began to work again, so there is nothing to ask any more.
   if (asking && stay) setAsking(false);
   return {

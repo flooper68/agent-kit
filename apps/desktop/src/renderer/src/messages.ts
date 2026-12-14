@@ -5,6 +5,15 @@ type Of<K extends ItemContent['kind']> = Item & {
   content: Extract<ItemContent, { kind: K }>;
 };
 export type Message = Of<'user'>;
+
+/** Who wrote a message that a person has to let through, and why it waits. */
+export function heldBy({ content: { from } }: Message) {
+  const name = 'title' in from ? from.title : 'another thread';
+  return {
+    name,
+    why: `${name} may do less than this thread, so its message waits for you.`,
+  };
+}
 export const isKind = <K extends ItemContent['kind']>(
   item: Item | undefined,
   kind: K

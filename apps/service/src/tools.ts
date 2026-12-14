@@ -10,7 +10,7 @@ import type {
   Sender,
   Thread,
 } from '@agent-kit/protocol';
-import { LEVELS, message, UserError } from './common.ts';
+import { less, LEVELS, message, UserError } from './common.ts';
 import type { Events } from './events.ts';
 import { fromHome, noFolder } from './folders.ts';
 import {
@@ -33,6 +33,8 @@ const WAKES_YOU =
 /** For programs that are no thread: nobody can write to them. */
 const READ_IT =
   'You get no message when it stops. Use thread_read with "wait" to get its reply.';
+const HEARS =
+  'You will get a message when it has answered, or when the person removed yours.';
 const after = (outside: unknown) => (outside ? READ_IT : WAKES_YOU);
 
 const machine = z
@@ -210,6 +212,8 @@ export function createTools({
         return `"${from.title}" (${from.ref})`;
     }
   };
+  const heldText = (to: Thread) =>
+    `"${to.title}" may do more without asking than you. A person has to let your message through. End your turn if you have nothing else to do. ${HEARS}`;
   const idOf = (ref: string) => ref.slice(ref.indexOf('/') + 1);
   /** A reference without a machine is about this one. */
   const machineOf = (ref: string) =>
@@ -420,14 +424,23 @@ export function createTools({
         if (ref === me.ref)
           throw new UserError('You cannot send a message to yourself.');
         const toParent = ref === me.parent;
+        const held =
+          !me.outside && !toParent && less(me.permission, to.permission);
         const delivery = await threads.send(
           to.id,
           { text: input.message, id },
           {
             ...senderOf(me),
             ...(toParent ? { child: true } : {}),
-          } as Sender
+          } as Sender,
+          held
         );
+        if (held)
+          return {
+            text: heldText(to),
+            about: { ref, working: true },
+            reports: { ref, will: true },
+          };
         const text = [
           delivery === 'started'
             ? `"${to.title}" started to work on it.`
@@ -450,10 +463,15 @@ export function createTools({
       run: async (me: Caller, input: z.infer<typeof read>) => {
         const t = find(input.thread);
         const messages = threads.items(t.id).flatMap(({ content, state }) => {
-          const waits = state === 'queued' ? ', still queued' : '';
           switch (content.kind) {
             case 'user': {
               if (state === 'cancelled') return [];
+              const waits =
+                state !== 'queued'
+                  ? ''
+                  : content.held
+                    ? ', waits until a person lets it through'
+                    : ', still queued';
               return `${nameOf(content.from)}${waits}:\n${shorten(content.text)}`;
             }
             case 'text':
@@ -648,7 +666,13 @@ export function createTools({
         const to = input.thread!.trim().replace(/^@/, '');
         const toParent = to === me.parent;
         const from = { ...senderOf(me), ...(toParent && { child: true }) };
-        peers.post(peer, { id, to: idOf(to), text, from } as PeerMessage);
+        peers.post(peer, {
+          id,
+          to: idOf(to),
+          text,
+          from,
+          permission: me.permission,
+        } as PeerMessage);
         return {
           text: `${error.message} Your message waits here and is delivered when ${peer} is back.${toParent ? '' : ` ${WAKES_YOU}`}`,
         };
@@ -686,14 +710,21 @@ export function createTools({
   };
 
   /** A report or a message that waited for this machine. */
-  const receive = async (peer: string, { id, to, text, from }: PeerMessage) => {
+  const receive = async (
+    peer: string,
+    { id, to, text, from, permission = 'ask' }: PeerMessage
+  ) => {
     if (
       (from.kind !== 'thread' && from.kind !== 'report') ||
       machineOf(from.ref) !== peer
     )
       throw new UserError('A machine can only speak for its own threads.', 403);
     const thread = find(to);
-    await threads.send(thread.id, { text, id }, from);
+    const held =
+      from.kind === 'thread' &&
+      !from.child &&
+      less(permission, thread.permission);
+    await threads.send(thread.id, { text, id }, from, held);
   };
 
   /** Answers one MCP message. Null when it needs no answer. */
@@ -755,21 +786,8 @@ export function createTools({
     }
   };
 
-  /** The one event: a thread stopped, so the thread it worked for gets a message. */
-  const report = (child: Thread, outcome: Outcome, ref: string) => {
-    const said =
-      outcome === 'failed'
-        ? child.statusReason
-        : shorten(threads.lastReply(child.id));
-    const text = said || '(It said nothing.)';
-    const { title } = child;
-    const from: Sender = {
-      kind: 'report',
-      ref: refOf(child.id),
-      title,
-      outcome,
-      ...(child.background && { background: true }),
-    };
+  /** Sends a report to a thread here or on another machine. */
+  const post = (ref: string, text: string, from: Sender) => {
     const peer = machineOf(ref);
     if (!isHere(peer)) {
       if (peers.has(peer))
@@ -786,6 +804,33 @@ export function createTools({
     threads
       .send(to.id, { text }, from)
       .catch((error) => log(`report failed: ${message(error)}`));
+  };
+
+  /** A person did not let a message through, so its thread gets to know. */
+  const removed = ({ id, title }: Thread, ref: string) =>
+    post(ref, 'Your message was not let through. A person removed it.', {
+      kind: 'report',
+      ref: refOf(id),
+      title,
+      outcome: 'failed',
+      removed: true,
+    });
+
+  /** The one event: a thread stopped, so the thread it worked for gets a message. */
+  const report = (child: Thread, outcome: Outcome, ref: string) => {
+    const said =
+      outcome === 'failed'
+        ? child.statusReason
+        : shorten(threads.lastReply(child.id));
+    const text = said || '(It said nothing.)';
+    const { title } = child;
+    post(ref, text, {
+      kind: 'report',
+      ref: refOf(child.id),
+      title,
+      outcome,
+      ...(child.background && { background: true }),
+    });
   };
 
   /** Tells the sender about a message that can never arrive. */
@@ -836,5 +881,13 @@ export function createTools({
     );
   };
 
-  return { handleThread, handleOutside, report, callFrom, receive, lost };
+  return {
+    handleThread,
+    handleOutside,
+    report,
+    removed,
+    callFrom,
+    receive,
+    lost,
+  };
 }

@@ -444,8 +444,10 @@ export function createFakeAdapter(
                 : `Task #${++planned} created successfully: ${text}`,
             });
           }
-          case 'call': {
+          case 'call':
+          case 'use': {
             const [name, ...json] = rest;
+            const input = JSON.parse(json.join(' '));
             const response = await fetch(config.tools!.url, {
               method: 'POST',
               headers: {
@@ -457,10 +459,22 @@ export function createFakeAdapter(
                 jsonrpc: '2.0',
                 id: 1,
                 method: 'tools/call',
-                params: { name, arguments: JSON.parse(json.join(' ')) },
+                params: { name, arguments: input },
               }),
             });
-            return say(await response.text(), live);
+            if (word === 'call') return say(await response.text(), live);
+            const { result } = (await response.json()) as {
+              result: { isError: boolean; content: [{ text: string }] };
+            };
+            const callId = id('call');
+            const tool = `mcp__agent-kit__${name}`;
+            emit({ type: 'tool_started', callId, name: tool, input });
+            return emit({
+              type: 'tool_ended',
+              callId,
+              isError: result.isError,
+              output: result.content[0].text,
+            });
           }
           case 'limit':
             emit({

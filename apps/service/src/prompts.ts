@@ -76,6 +76,8 @@ export function toPrompt(
         text,
       ].join('\n\n');
     case 'report':
+      if (from.removed)
+        return `[Agent Kit] A person did not let your message to thread "${from.title}" (${from.ref}) through. That thread never saw it.`;
       return [
         `[Agent Kit] Thread "${from.title}" (${from.ref}) ${
           from.background
