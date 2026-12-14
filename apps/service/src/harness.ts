@@ -25,7 +25,11 @@ export let codex: ReturnType<typeof createFakeAdapter>;
 /** The numbers of the machine, as a test wants them, and how often they were read. */
 export const meter = { numbers: {} as Invented, reads: 0 };
 export const log: string[] = [];
-export const boot = async (idleMs?: number, withCodex = false) => {
+export const boot = async (
+  idleMs?: number,
+  withCodex = false,
+  signInMs?: number
+) => {
   fake = createFakeAdapter();
   codex = createFakeAdapter({ kind: 'codex', name: 'Codex' });
   service = await startService({
@@ -38,6 +42,8 @@ export const boot = async (idleMs?: number, withCodex = false) => {
     log: (line) => log.push(line),
     tickMs: 20,
     watchMs: 10,
+    signInMs,
+    goneMs: 20,
     meter: {
       measure: async () => {
         meter.reads++;

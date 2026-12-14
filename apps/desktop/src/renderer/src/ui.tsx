@@ -85,6 +85,16 @@ export const Pick = forwardRef<HTMLButtonElement, ButtonProps>(
 );
 Pick.displayName = 'Pick';
 
+export function useCopied(text: string) {
+  const [copied, setCopied] = useState(false);
+  const copy = () =>
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  return { copied, copy };
+}
+
 export function CopyButton({
   text,
   label,
@@ -94,19 +104,14 @@ export function CopyButton({
   label: string;
   className?: string;
 }) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopied(text);
   return (
     <IconButton
       icon={copied ? Check : Copy}
       label={copied ? 'Copied' : label}
       size={14}
       className={cn('h-[22px] w-[22px] rounded-md', className)}
-      onClick={() =>
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        })
-      }
+      onClick={copy}
     />
   );
 }

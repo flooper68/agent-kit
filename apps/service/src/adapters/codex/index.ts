@@ -5,7 +5,9 @@ import type {
   PermissionLevel,
   RequestAnswer,
 } from '@agent-kit/protocol';
+import { UserError } from '../../common.ts';
 import { findProgram, notFound, runProgram } from '../../system.ts';
+import { runAccount } from '../login.ts';
 import { createRecorder } from '../record.ts';
 import { startRpc, type Incoming, type RequestId, type Rpc } from '../rpc.ts';
 import type {
@@ -14,6 +16,9 @@ import type {
   AgentSession,
   SessionConfig,
   Setup,
+  SignInEnd,
+  SignInEvents,
+  SignInRun,
   UserInput,
 } from '../types.ts';
 import {
@@ -28,6 +33,7 @@ import type { Account } from './protocol/v2/Account.ts';
 import type { CommandExecutionRequestApprovalParams } from './protocol/v2/CommandExecutionRequestApprovalParams.ts';
 import type { FileChangeRequestApprovalParams } from './protocol/v2/FileChangeRequestApprovalParams.ts';
 import type { McpServerElicitationRequestParams } from './protocol/v2/McpServerElicitationRequestParams.ts';
+import type { LoginAccountResponse } from './protocol/v2/LoginAccountResponse.ts';
 import type { Model } from './protocol/v2/Model.ts';
 import type { PermissionsRequestApprovalParams } from './protocol/v2/PermissionsRequestApprovalParams.ts';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
@@ -93,6 +99,11 @@ const envOf = (setup: Setup) => ({
   ...setup.env,
 });
 
+const HELLO: InitializeParams = {
+  clientInfo: { name: 'agent-kit', title: 'Agent Kit', version: '1.0.0' },
+  capabilities: { experimentalApi: true, requestAttestation: false },
+};
+
 const boot = async (setup: Setup): Promise<Server> => {
   const path = findProgram('codex', setup.path);
   if (!path) throw new Error(notFound('Codex', setup.path));
@@ -128,11 +139,7 @@ const boot = async (setup: Setup): Promise<Server> => {
       }
     ),
   };
-  const hello: InitializeParams = {
-    clientInfo: { name: 'agent-kit', title: 'Agent Kit', version: '1.0.0' },
-    capabilities: { experimentalApi: true, requestAttestation: false },
-  };
-  await server.rpc.call('initialize', hello);
+  await server.rpc.call('initialize', HELLO);
   server.rpc.notify('initialized');
   return server;
 };
@@ -144,7 +151,12 @@ const boot = async (setup: Setup): Promise<Server> => {
 const connect = (setup: Setup) => {
   if (idle) clearTimeout(idle);
   idle = null;
-  const wanted = JSON.stringify([setup.path, setup.args, envOf(setup)]);
+  const wanted = JSON.stringify([
+    setup.path,
+    setup.args,
+    envOf(setup),
+    setup.account,
+  ]);
   if (running && runningWith !== wanted) {
     void running.then(
       (server) => {
@@ -598,4 +610,66 @@ async function open(
   };
 }
 
-export const codexAdapter: AgentAdapter = { kind: 'codex', probe, open };
+// --- the account
+
+const account = (setup: Setup, ...args: string[]) => {
+  const path = findProgram('codex', setup.path);
+  if (!path) throw new UserError(notFound('Codex', setup.path));
+  return { path, args, env: envOf(setup) };
+};
+
+/**
+ * In a process of its own: the one for the threads may still work. Its messages
+ * are not recorded, the code is in them.
+ */
+function signIn(setup: Setup, on: SignInEvents): SignInRun {
+  let loginId = '';
+  let over = false;
+  const end = (why: SignInEnd) => {
+    if (over) return;
+    over = true;
+    rpc.kill();
+    on.ended(why);
+  };
+  const rpc = startRpc(
+    { name: 'Codex', ...account(setup, 'app-server', ...setup.args) },
+    ({ method, params }) => {
+      if (method === 'account/login/completed' && params.loginId === loginId)
+        end(params.success ? null : 'other');
+    },
+    () => end('other')
+  );
+  const begin = async () => {
+    await rpc.call('initialize', HELLO);
+    rpc.notify('initialized');
+    const login = await rpc.call<LoginAccountResponse>('account/login/start', {
+      type: 'chatgptDeviceCode',
+    });
+    if (login.type !== 'chatgptDeviceCode') return end('other');
+    loginId = login.loginId;
+    if (over) return;
+    on.link({ url: login.verificationUrl, code: login.userCode });
+  };
+  begin().catch((error: Error) =>
+    end(
+      /not (enabled|allowed)|40[34]/i.test(error.message) ? 'devices' : 'other'
+    )
+  );
+  return {
+    cancel: () => {
+      over = true;
+      rpc
+        .call('account/login/cancel', { loginId }, 2_000)
+        .catch(() => {})
+        .finally(rpc.kill);
+    },
+  };
+}
+
+export const codexAdapter: AgentAdapter = {
+  kind: 'codex',
+  probe,
+  open,
+  signIn,
+  signOut: (setup) => runAccount(account(setup, 'logout')),
+};

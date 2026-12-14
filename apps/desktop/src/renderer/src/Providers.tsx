@@ -13,7 +13,15 @@ import { useNow } from './hooks.ts';
 import { ProviderPage, ProviderModels } from './ProviderPage.tsx';
 import { MachineIcon } from './places.tsx';
 import { ConnectionBanner, useInstall } from './Service.tsx';
-import { needOf, setsOf, standing, tooOld, useCheck } from './standing.ts';
+import { SignInPage } from './SignIn.tsx';
+import {
+  canSignIn,
+  needOf,
+  setsOf,
+  standing,
+  tooOld,
+  useCheck,
+} from './standing.ts';
 import { TurnSwitch } from './TurnSwitch.tsx';
 import {
   Button,
@@ -32,7 +40,7 @@ export interface Place {
   /** The connection. Null is the first machine. */
   machine: string | null;
   kind: AgentKind | null;
-  models?: boolean;
+  page?: 'models' | 'signin';
 }
 
 /** Chooses the machine that everything below it is about. */
@@ -158,7 +166,7 @@ function List({
   onOpen,
 }: {
   client: Client;
-  onOpen: (kind: AgentKind) => void;
+  onOpen: (kind: AgentKind, page?: Place['page']) => void;
 }) {
   const { busy, check } = useCheck(client);
   const now = useNow(true, 20_000);
@@ -200,6 +208,11 @@ function List({
                   {info?.installed && info.version}
                 </span>
               </button>
+              {!off && !info?.signedIn && canSignIn(set) && (
+                <Button small onClick={() => onOpen(kind, 'signin')}>
+                  Sign in
+                </Button>
+              )}
               <TurnSwitch client={client} kind={kind} on={!off} label={name} />
               <IconButton
                 icon={ChevronRight}
@@ -243,7 +256,16 @@ export function Providers({
   if (!client) return null;
   const id = client.connection.id;
   const set = setsOf(client).find((s) => s.kind === place.kind);
-  if (set && place.models)
+  if (place.kind && place.page === 'signin')
+    return (
+      <SignInPage
+        key={`${id}/${place.kind}`}
+        client={client}
+        kind={place.kind}
+        onClose={() => onPlace({ machine: id, kind: place.kind })}
+      />
+    );
+  if (set && place.page === 'models')
     return <ProviderModels key={id} client={client} set={set} />;
   return (
     <>
@@ -264,14 +286,14 @@ export function Providers({
           key={`${id}/${set.kind}`}
           client={client}
           set={set}
-          onModels={() => onPlace({ ...place, machine: id, models: true })}
+          onPage={(page) => onPlace({ ...place, machine: id, page })}
           onLeave={onLeave}
         />
       ) : (
         <List
           key={id}
           client={client}
-          onOpen={(kind) => onPlace({ machine: id, kind })}
+          onOpen={(kind, page) => onPlace({ machine: id, kind, page })}
         />
       )}
     </>

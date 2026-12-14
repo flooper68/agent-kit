@@ -14,8 +14,10 @@ import type {
   Question,
   RequestAnswer,
 } from '@agent-kit/protocol';
+import { UserError } from '../common.ts';
 import { agentEnv, findProgram, notFound } from '../system.ts';
 import { createClaudeMapper, toCommands, toWindows } from './claude-map.ts';
+import { runAccount, signInWithLink } from './login.ts';
 import { createRecorder } from './record.ts';
 import type {
   AgentAdapter,
@@ -130,14 +132,18 @@ const missing: Omit<AgentInfo, 'problem'> = {
   commands: [],
 };
 
+const envOf = (setup: Setup) => ({
+  ...(setup.home ? { CLAUDE_CONFIG_DIR: setup.home } : {}),
+  ...setup.env,
+});
+
 /** How the owner wants Claude Code to start, for a thread and for a look at it. */
 const launch = (setup: Setup): Options => ({
   env: {
     ...agentEnv(),
     // Without it Claude has no tools for a plan. The owner can take it back.
     CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
-    ...(setup.home ? { CLAUDE_CONFIG_DIR: setup.home } : {}),
-    ...setup.env,
+    ...envOf(setup),
   },
   // Before the service's own, which therefore win.
   executableArgs: setup.args,
@@ -450,4 +456,17 @@ async function open(
   };
 }
 
-export const claudeAdapter: AgentAdapter = { kind: 'claude', probe, open };
+const account = (setup: Setup, ...args: string[]) => {
+  const path = findProgram('claude', setup.path);
+  if (!path) throw new UserError(notFound('Claude Code', setup.path));
+  return { path, args: ['auth', ...args], env: envOf(setup) };
+};
+
+export const claudeAdapter: AgentAdapter = {
+  kind: 'claude',
+  probe,
+  open,
+  signIn: (setup, on) =>
+    signInWithLink(account(setup, 'login', '--claudeai'), on, /full code/i),
+  signOut: (setup) => runAccount(account(setup, 'logout')),
+};
