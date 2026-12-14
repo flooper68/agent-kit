@@ -1,7 +1,7 @@
 # Running, testing and packaging
 
-Why things are the way they are is in Brain, project `agent-kit`. This page
-only says how to work with the code, and grows as the parts are built.
+How to work with the code, and how to install and use what it builds. Why things
+are the way they are is in Brain, project `agent-kit`.
 
 ## Commands
 
@@ -55,7 +55,11 @@ add `--force`. `agent-kit service restart` does the same. Then:
 | `agent-kit status`                           | Says what runs and which agents    |
 | `agent-kit logs`                             | Follows `~/.agent-kit/service.log` |
 | `agent-kit service start \| stop \| restart` | Controls the service               |
+| `agent-kit service check`                    | Says whether something runs here   |
 | `agent-kit service uninstall`                | Removes the program, not the data  |
+
+`service check` is for before an update or a restart. When something runs, it
+names the threads and ends with the code 3.
 
 `agent-kit` alone lists all commands. They talk to the service through
 `~/.agent-kit/service.sock`, which only your user can open.
@@ -83,12 +87,18 @@ agent-kit thread settle my-mac/t_8f3k2a
 ```
 
 A thread started like this works in the folder you are in and asks before it
-changes anything. `--permission`, `--agent`, `--model`, `--folder` and
-`--machine` choose something else. `--wait` prints the reply when the thread
-stops. `settle` takes a finished thread that was started in a terminal out of
-the list, and its next message brings it back.
+changes anything. `--permission` (`ask`, `edits`, `auto` or `full`), `--agent`,
+`--model`, `--effort`, `--folder` and `--machine` choose something else, and
+`--title` names it. With `--machine`, `list` shows the threads of another
+machine.
 
-Programs that speak MCP get the same as tools. For Claude Code:
+`start`, `send` and `read` take `--wait`: they print the reply when the thread
+stops. `read` shows the last 10 messages, or as many as `--messages` says.
+`settle` takes a finished thread that was started in a terminal out of the list,
+and its next message brings it back.
+
+Programs that speak MCP get the same six as tools, `thread_start` to
+`thread_settle`, from `agent-kit mcp`. For Claude Code:
 
 ```sh
 claude mcp add --scope user agent-kit -- ~/.local/bin/agent-kit mcp
@@ -110,8 +120,9 @@ It works on macOS and on Linux, and downloads Node 24 when there is none. The
 other machine needs Tailscale and its own sign-ins to the agents. On Windows the
 service runs in WSL, which needs `systemd`: put `systemd=true` under `[boot]` in
 `/etc/wsl.conf` and run `wsl --shutdown` once. The installer adds a script to
-the Windows Startup folder that starts WSL at sign-in. That start has not been
-tried on a real computer yet.
+the Windows Startup folder that starts WSL at sign-in. The service runs in WSL
+on a real computer, but nobody has yet seen that script start it after a sign-in
+to Windows.
 
 **Use it in the app.** Run `agent-kit pair` there. Type the code and the machine's
 Tailscale name in the app under Settings, Add a machine. A code works once, for
