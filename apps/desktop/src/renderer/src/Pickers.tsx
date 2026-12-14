@@ -6,14 +6,9 @@ import type {
 } from '@agent-kit/protocol';
 import { DropdownMenu } from '@agent-kit/ui';
 import { FilePenLine, Hand, Route, ShieldOff } from 'lucide-react';
+import type { Choices } from './choices.ts';
 import { Button, MenuItem, Pick } from './ui.tsx';
 import { PERMISSIONS } from './words.ts';
-
-export interface Choices {
-  model: string | null;
-  effort: string | null;
-  permission: PermissionLevel;
-}
 
 export interface PickerProps {
   agent: AgentInfo | undefined;

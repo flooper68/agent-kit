@@ -70,6 +70,7 @@ export class Client {
   private silence: ReturnType<typeof setTimeout> | null = null;
   private wait = 500;
   private closed = false;
+  private asked = 0;
 
   constructor(
     public connection: Connection,
@@ -132,6 +133,13 @@ export class Client {
     this.putThread(thread);
     return thread;
   };
+
+  /** Asks the agents again what they have, now and then. The answer is sent. */
+  refresh() {
+    if (Date.now() - this.asked < 60_000) return;
+    this.asked = Date.now();
+    this.call('GET', 'machine?refresh').catch(() => {});
+  }
 
   async upload(image: Blob, name: string) {
     const response = await this.fetch('files', {

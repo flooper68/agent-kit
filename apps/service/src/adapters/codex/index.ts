@@ -86,7 +86,7 @@ let idle: NodeJS.Timeout | null = null;
 
 const boot = async (): Promise<Server> => {
   const path = findProgram('codex');
-  if (!path) throw new Error('Codex is not installed here.');
+  if (!path) throw new Error('Codex is not installed on this machine.');
   const threads: Server['threads'] = new Map();
   const ended: Server['ended'] = new Set();
   const record = createRecorder('codex', 'server');
@@ -197,7 +197,8 @@ const accountOf = async (rpc: Rpc) => {
 
 async function probe(): Promise<AgentInfo> {
   const path = findProgram('codex');
-  if (!path) return { ...info, problem: 'Codex is not installed here.' };
+  if (!path)
+    return { ...info, problem: 'Codex is not installed on this machine.' };
   const { output } = await runProgram(path, ['--version']);
   const found = {
     ...info,

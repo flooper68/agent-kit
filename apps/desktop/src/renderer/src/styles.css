@@ -435,7 +435,7 @@ input:focus-visible,
   .rail-button[aria-pressed='true'] {
     @apply bg-accent;
   }
-  .rail-button[data-off] {
+  .rail-button[data-off] svg {
     opacity: 0.4;
   }
   .picker-head {
@@ -452,8 +452,13 @@ input:focus-visible,
   .menu-line {
     @apply flex min-h-[30px] w-full items-center gap-2 rounded-[7px] px-2 py-[5px] text-left;
   }
+  /* Always in sight, also when the list is longer than the window. */
+  .menu-more {
+    @apply sticky bottom-0 bg-popover text-muted-foreground;
+  }
   .menu-line:hover,
-  .menu-line[aria-selected='true'] {
+  .menu-line[aria-selected='true'],
+  .model-picker:has(input:focus) .menu-line[data-next] {
     @apply bg-accent;
   }
 

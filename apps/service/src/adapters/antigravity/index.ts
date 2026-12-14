@@ -61,7 +61,11 @@ const info: Omit<AgentInfo, 'problem'> = {
 
 async function probe(): Promise<AgentInfo> {
   const path = findProgram('agy');
-  if (!path) return { ...info, problem: 'Antigravity is not installed here.' };
+  if (!path)
+    return {
+      ...info,
+      problem: 'Antigravity is not installed on this machine.',
+    };
   const [version, listed, usage] = await Promise.all([
     runProgram(path, ['--version']),
     runProgram(path, ['models']),
@@ -111,7 +115,7 @@ async function open(
   emit: (event: AgentEvent) => void
 ): Promise<AgentSession> {
   const path = findProgram('agy');
-  if (!path) throw new Error('Antigravity is not installed here.');
+  if (!path) throw new Error('Antigravity is not installed on this machine.');
   const record = createRecorder('antigravity', config.threadId);
   const { map, endText } = createAntigravityMapper();
   const requests = new Map<

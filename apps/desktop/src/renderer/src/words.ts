@@ -150,10 +150,17 @@ export function whenText(when: When) {
   }
 }
 
-/** The limit that ends first, if any is worth a word: `62% of the week used`. */
-export function mostUsed(windows: UsageWindow[] = []) {
+/** The limit that ends first: `Week 62% used`, and when it resets if it is high. */
+export function mostUsed(windows: UsageWindow[] = [], now = Date.now()) {
   const [most] = [...windows].sort((a, b) => b.percent - a.percent);
-  return most && `${most.name} ${Math.round(most.percent)}% used`;
+  if (!most) return null;
+  const { name, percent, resetsAt } = most;
+  const high = percent >= 80;
+  const text = `${name} ${Math.round(percent)}% used`;
+  return {
+    high,
+    text: high && resetsAt ? `${text}, resets ${soon(resetsAt, now)}` : text,
+  };
 }
 
 /** For a narrow column: `18:40`, `Thu 09:00`, `3 Jan 09:00`. */

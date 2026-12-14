@@ -89,7 +89,17 @@ export async function startService(options: ServiceOptions) {
   };
   const refreshMachine = async () => {
     [agents, address] = await Promise.all([
-      Promise.all(adapters.map((adapter) => adapter.probe())),
+      Promise.all(
+        adapters.map(async (adapter) => {
+          const info = await adapter.probe();
+          // Adapters do not know the name, and the person may sit elsewhere.
+          const problem = info.problem?.replace(
+            'this machine',
+            () => machineName
+          );
+          return { ...info, problem: problem ?? null };
+        })
+      ),
       options.findAddress?.(port) ?? null,
     ]);
     changed();
@@ -120,6 +130,7 @@ export async function startService(options: ServiceOptions) {
   const threads = createThreads({
     db,
     home,
+    machine: machineName,
     refOf,
     adapters,
     publish: (event) => api.publish(event),

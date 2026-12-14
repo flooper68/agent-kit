@@ -107,7 +107,7 @@ export function NewThread({
           )}
         </div>
         <Composer
-          key={focus}
+          focus={focus}
           client={client}
           draftKey="new"
           commands={agent?.commands ?? []}
@@ -120,6 +120,7 @@ export function NewThread({
               {...picker}
               agents={agents}
               onAgent={chooseAgent}
+              onOpen={() => client.refresh()}
               // Another agent may be the way out of a problem.
               disabled={!online}
             />
@@ -147,7 +148,7 @@ export function NewThread({
         </div>
         <QuickSetup
           setups={latestSetups(all)}
-          chosen={{ ...place, machine: client.connection.id }}
+          chosen={place}
           manyMachines={clients.length > 1}
           working={(setup) => working(setup.client, setup.place.folder).length}
           onChoose={(next) => {

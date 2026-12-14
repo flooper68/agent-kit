@@ -5,6 +5,7 @@ import {
   CornerLeftUp,
   Folder,
   FolderPlus,
+  RotateCw,
   type LucideIcon,
 } from 'lucide-react';
 import type { Client } from './client.ts';
@@ -44,13 +45,20 @@ export function FolderDialog({
   onChoose: (path: string) => void;
   onClose: () => void;
 }) {
-  const [text, setText] = useState(from ? inside(parentOf(from), '') : '~/');
+  const [first] = useState(from ? inside(parentOf(from), '') : '~/');
+  const [text, setText] = useState(first);
   const [here, setHere] = useState<Folders | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** Why a folder was not made. Gone with the next letter. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
   const [busy, setBusy] = useState(true);
   /** Null until a person moves it: the first folder that was searched for. */
   const [moved, setMoved] = useState<number | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const latest = useRef(text);
+  latest.current = text;
 
   const cut = text.lastIndexOf('/');
   const place = cut < 0 ? '~' : text.slice(0, cut) || '/';
@@ -59,6 +67,7 @@ export function FolderDialog({
   const go = (next: string) => {
     setText(next);
     setMoved(null);
+    setRefused(null);
   };
   const ask = (method: string, path: string, body?: object) =>
     client
@@ -69,6 +78,8 @@ export function FolderDialog({
           : error;
       });
 
+  // What is typed goes behind the path.
+  useEffect(() => input.current?.setSelectionRange(-1, -1), []);
   useEffect(() => {
     let current = true;
     setBusy(true);
@@ -76,14 +87,15 @@ export function FolderDialog({
       .then(
         (found) => {
           if (!current) return;
-          // Only written anew the first time, not while a person types.
-          if (!here) go(written(found));
+          // Only written anew the first time, not when a person typed already.
+          if (!here && latest.current === first) go(written(found));
           setHere(found);
           setProblem(null);
         },
         (error: Error) => {
           if (!current) return;
-          if (!here && place !== '~') return go('~/');
+          if (!here && latest.current === first && place !== '~')
+            return go('~/');
           setProblem(error.message);
         }
       )
@@ -93,8 +105,14 @@ export function FolderDialog({
     };
     // `here` only matters for the first answer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [place, client]);
+  }, [place, client, tries]);
 
+  const nameOf = (path: string) =>
+    path === '/'
+      ? 'the top'
+      : path === here?.home
+        ? 'the home folder'
+        : folderName(path);
   const words = fold(rest);
   const begins = (name: string) => fold(name).startsWith(words);
   const names = (here?.folders ?? [])
@@ -112,22 +130,26 @@ export function FolderDialog({
       setHere(made);
       go(written(made));
     } catch (error) {
-      setProblem((error as Error).message);
-      setBusy(false);
+      setRefused((error as Error).message);
     }
+    setBusy(false);
   };
-  const lines: Line[] =
-    !here || problem
+  const lines: Line[] = problem
+    ? [
+        {
+          icon: RotateCw,
+          text: 'Try again',
+          open: () => setTries((n) => n + 1),
+        },
+      ]
+    : !here
       ? []
       : [
           ...(here.path !== '/' && !rest
             ? [
                 {
                   icon: CornerLeftUp,
-                  text:
-                    parentOf(here.path) === '/'
-                      ? 'Up to the top'
-                      : `Up to ${folderName(parentOf(here.path))}`,
+                  text: `Up to ${nameOf(parentOf(here.path))}`,
                   open: () =>
                     go(written({ ...here, path: parentOf(here.path) })),
                 },
@@ -139,7 +161,9 @@ export function FolderDialog({
             path: inside(here.path, name),
             open: () => go(written({ ...here, path: inside(here.path, name) })),
           })),
-          ...(rest.trim() && !busy && !here.folders.includes(rest.trim())
+          ...(/[^.\s]/.test(rest) &&
+          !busy &&
+          !here.folders.includes(rest.trim())
             ? [
                 {
                   icon: FolderPlus,
@@ -165,14 +189,16 @@ export function FolderDialog({
       ?.scrollIntoView({ block: 'nearest' });
   }, [active]);
 
-  const onKeyDown = (e: KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (step) {
       e.preventDefault();
       setMoved(Math.max(-1, Math.min(lines.length - 1, active + step)));
-    } else if (e.key === 'Enter' && !e.metaKey && line) {
+    } else if (e.key === 'Enter' && (line || e.metaKey)) {
       e.preventDefault();
-      line.open();
+      if (e.metaKey) e.currentTarget.form?.requestSubmit();
+      // While it loads, the lines are still those of the last folder.
+      else if (!busy) line?.open();
     }
   };
 
@@ -193,9 +219,7 @@ export function FolderDialog({
           </Button>
           <Button type="submit" disabled={!target || busy} className="min-w-0">
             <span className="truncate">
-              {target
-                ? `Choose ${target === here?.home ? 'the home folder' : folderName(target)}`
-                : 'Choose'}
+              {target ? `Choose ${nameOf(target)}` : 'Choose'}
             </span>
           </Button>
         </>
@@ -204,13 +228,14 @@ export function FolderDialog({
       <div className="flex flex-col gap-2">
         <div className="relative">
           <Input
+            ref={input}
             autoFocus
             role="combobox"
             aria-label="Folder"
             aria-expanded
             aria-controls="folder-list"
             aria-activedescendant={line && `folder-${active}`}
-            aria-invalid={Boolean(problem)}
+            aria-invalid={Boolean(problem ?? refused)}
             spellCheck={false}
             value={text}
             className="pr-8 font-mono text-xs"
@@ -230,9 +255,9 @@ export function FolderDialog({
           aria-label={`Folders on ${client.name}`}
           className="-mx-1.5 h-[300px] overflow-y-auto px-1.5"
         >
-          {problem && (
+          {(problem ?? refused) && (
             <p role="alert" className="px-2 py-1.5 text-destructive-text">
-              {problem}
+              {problem ?? refused}
             </p>
           )}
           {lines.map(({ icon: Icon, text: name, path, open }, i) => (
@@ -246,7 +271,8 @@ export function FolderDialog({
               className="menu-line"
               // The cursor stays in the path.
               onMouseDown={(e) => e.preventDefault()}
-              onClick={open}
+              // The second click of a double click would open what came next.
+              onClick={(e) => !busy && !(path && e.detail > 1) && open()}
             >
               <Icon
                 size={15}
