@@ -257,6 +257,7 @@ export function ThreadView({
               key={helper}
               items={items}
               within={helper!}
+              from={thread.title}
               follow={0}
               {...place}
             />
@@ -337,8 +338,8 @@ export function ThreadView({
             )}
             {online && !closed && limit && (
               <Banner
-                icon={Gauge}
-                tone="warning"
+                icon={resume ? Clock : Gauge}
+                tone={resume ? 'quiet' : 'warning'}
                 action={
                   resume ? (
                     <Button
@@ -361,7 +362,7 @@ export function ThreadView({
                           })
                         }
                       >
-                        Continue then
+                        Continue after the reset
                       </Button>
                     )
                   )
@@ -369,7 +370,7 @@ export function ThreadView({
               >
                 {limit.text.replace(/\.?$/, '.')}
                 {resume
-                  ? ` This thread continues ${dayAndTime(resume.next)}.`
+                  ? ` This thread continues by itself ${dayAndTime(resume.next)}.`
                   : limit.resetsAt &&
                     ` It resets ${dayAndTime(limit.resetsAt)}.`}
               </Banner>

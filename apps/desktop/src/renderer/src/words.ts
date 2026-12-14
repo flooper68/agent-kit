@@ -103,6 +103,18 @@ export const clock = (time: number) =>
     minute: '2-digit',
   });
 
+/**
+ * When the agent began to remember less. The service writes the same words for
+ * every agent; the time is the one where the person sits.
+ */
+export const noticeText = (text: string, at: number) =>
+  text.startsWith('Conversation compacted')
+    ? `Conversation compacted at ${clock(at)}. The agent keeps a summary.`
+    : text.replace(
+        /^Conversation cleared\./,
+        `Conversation cleared at ${clock(at)}.`
+      );
+
 /** `today at 18:00`, `on Sunday at 18:00`. */
 export function dayAndTime(time: number, now = Date.now()) {
   const day = new Date(time);

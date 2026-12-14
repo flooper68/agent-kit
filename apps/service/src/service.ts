@@ -10,7 +10,7 @@ import {
 import type { AgentAdapter, Setup } from './adapters/types.ts';
 import { createApi } from './api.ts';
 import { createAuth } from './auth.ts';
-import { UserError } from './common.ts';
+import { nameMachine, UserError } from './common.ts';
 import { openDb } from './db.ts';
 import { createPeers } from './peers.ts';
 import { createPrograms, type Source } from './programs.ts';
@@ -187,12 +187,11 @@ export async function startService(options: ServiceOptions) {
           asked.set(kind, turn);
           const info = providers.hide(await probe(setup(kind)));
           if (asked.get(kind) !== turn) return;
-          // Adapters do not know the name, and the person may sit elsewhere.
-          const problem = info.problem?.replace(
-            'this machine',
-            () => machineName
-          );
-          found.set(kind, { ...info, problem: problem ?? null });
+          const { problem } = info;
+          found.set(kind, {
+            ...info,
+            problem: problem && nameMachine(problem, machineName),
+          });
         })
     );
     changed();

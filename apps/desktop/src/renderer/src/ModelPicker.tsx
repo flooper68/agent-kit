@@ -335,21 +335,14 @@ export function ModelPicker({
             {shownAgent && !words && lines.length > 0 && usage && (
               <Popover.Close
                 title="Open Usage, Limits"
-                className={cn(
-                  'flex shrink-0 items-center gap-2 border-t px-3.5 py-2 text-left text-xs hover:text-foreground',
-                  usage.high ? 'text-warning-text' : 'text-muted-foreground'
-                )}
+                className="flex shrink-0 items-center gap-2 border-t px-3.5 py-2 text-left text-xs text-muted-foreground hover:text-foreground"
                 onClick={openLimits}
               >
                 <span className="flex-1 truncate">
-                  {[
-                    !usage.high &&
-                      shownAgent.plan &&
-                      `${capital(shownAgent.plan)} plan`,
-                    usage.text,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  {shownAgent.plan && `${capital(shownAgent.plan)} plan · `}
+                  <span className={cn(usage.high && 'text-warning-text')}>
+                    {usage.text}
+                  </span>
                 </span>
                 <ChevronRight size={13} strokeWidth={1.75} />
               </Popover.Close>

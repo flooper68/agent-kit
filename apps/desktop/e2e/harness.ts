@@ -216,6 +216,8 @@ export async function addMachine(page: Page, h: Harness, connect: boolean) {
   const panel = page.getByRole('dialog', { name: 'Settings' });
   const button = (name: string) =>
     panel.getByRole('button', { name, exact: true });
+  // Settings opens at the section that was used last.
+  await button('Machines').first().click();
   await button('Add a machine').first().click();
   await panel.getByLabel('Address').fill(h.address);
   const { code } = await h.call<PairingCode>('POST', 'pairing');

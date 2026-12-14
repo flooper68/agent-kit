@@ -4,6 +4,7 @@ import type {
   RequestAnswer,
   UsageWindow,
 } from '@agent-kit/protocol';
+import { notFound } from '../system.ts';
 import { fakeVersion } from './fake-programs.ts';
 import type {
   AgentAdapter,
@@ -143,6 +144,7 @@ export function createFakeAdapter(
         version: fakeVersion(options.programs, kind),
       }),
       windows: fakeWindows(kind),
+      plan: kind === 'claude' ? 'max' : null,
       ...(signedIn
         ? {}
         : {
@@ -156,7 +158,7 @@ export function createFakeAdapter(
             signedIn: false,
             models: [],
             windows: [],
-            problem: `${name} is not installed on this machine.`,
+            problem: notFound(name, null),
           }
         : {}),
     }),
@@ -164,6 +166,8 @@ export function createFakeAdapter(
       opened.push({ ...config, setup });
       if (config.model === 'broken')
         throw new Error('The fake agent could not start.');
+      if (options.programs && !fakeVersion(options.programs, kind))
+        throw new Error(notFound(name, null));
       let turn = 0;
       let closed = false;
       let background = false;
@@ -284,7 +288,7 @@ export function createFakeAdapter(
               type: 'tool_started',
               callId,
               name: 'Agent',
-              input: { description: text },
+              input: { description: text, prompt: `Please: ${text}` },
             });
             emit({
               type: 'tool_started',

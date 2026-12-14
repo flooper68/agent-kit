@@ -22,7 +22,7 @@ export type Row = { key: string } & (
   | { kind: 'thread'; item: Of<'tool'> }
   | { kind: 'approval'; item: Of<'approval'> }
   | { kind: 'question'; item: Of<'question'> }
-  | { kind: 'notice'; text: string }
+  | { kind: 'notice'; text: string; at: number }
   | { kind: 'model'; model: string | null }
   | { kind: 'error'; item: Of<'error'> }
   /** Under the last thing said in a turn that has ended. */
@@ -225,7 +225,12 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
       if (item.state !== 'open') rows.push({ key, kind: 'question', item });
     } else if (isKind(item, 'error')) rows.push({ key, kind: 'error', item });
     else if (content.kind === 'notice')
-      rows.push({ key, kind: 'notice', text: content.text });
+      rows.push({
+        key,
+        kind: 'notice',
+        text: content.text,
+        at: item.createdAt,
+      });
   });
   endTurn();
   return rows;

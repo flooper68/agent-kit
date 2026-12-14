@@ -1,19 +1,31 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import type { Device, Item, PairingCode, Thread } from '@agent-kit/protocol';
+import {
+  expect,
+  test,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
+import type {
+  Device,
+  Item,
+  Machine,
+  PairingCode,
+  Thread,
+} from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
 // The app with this computer's service and one that stands for another machine.
 
 let mac: Harness;
 let linux: Harness;
+let app: ElectronApplication;
 let page: Page;
 
 test.beforeEach(async () => {
   [mac, linux] = [new Harness('studio-mac'), new Harness('linux-box')];
   await Promise.all([mac.startService(), linux.startService()]);
-  ({ page } = await mac.openApp());
+  ({ app, page } = await mac.openApp());
 });
 test.afterEach(async () => {
   linux.wake();
@@ -185,6 +197,103 @@ test('shows a sleeping machine as offline, and comes back by itself', async () =
   });
   await expect(row('Far away')).not.toContainText('Offline');
   await expect(row('Far away')).not.toHaveAttribute('data-away');
+});
+
+/** What a machine has of the settings for all. */
+const of = async (h: Harness) =>
+  (await h.call<Machine>('GET', 'machine')).settings;
+const alone = () => button('Working alone').click();
+const note = (text: string) => expect(panel()).toContainText(text);
+const choose = async (value: string) => {
+  const turns = panel().getByLabel('Turns');
+  await turns.fill(value);
+  await turns.blur();
+};
+/** The app then does not wait before it looks for its machines again. */
+const networkIsBack = () =>
+  page.evaluate(() => void window.dispatchEvent(new Event('online')));
+
+test('keeps what was chosen for a machine that is away, also when closed', async () => {
+  const usual = await of(linux);
+  await addAndConnect();
+  await alone();
+  await note('Saved at once, on every machine.');
+  await linux.stopService();
+  await note('linux-box gets it when it is back.');
+
+  // The last value counts, and one that a machine refuses goes nowhere.
+  await choose('20');
+  await expect.poll(async () => (await of(mac)).maxTurnsAlone).toBe(20);
+  await choose('30');
+  await expect.poll(async () => (await of(mac)).maxTurnsAlone).toBe(30);
+  await choose('-1');
+  await expect(page.getByText(/must be 0 or more/)).toBeVisible();
+  await panel().getByRole('switch').click();
+  await expect.poll(async () => (await of(mac)).continueAfterLimit).toBe(true);
+  await close();
+
+  // The app may be closed before the machine is back, and needs no settings open.
+  await mac.closeApp();
+  await linux.startService();
+  expect(await of(linux)).toEqual(usual);
+  ({ page } = await mac.openApp());
+  const wanted = { maxTurnsAlone: 30, continueAfterLimit: true };
+  await expect.poll(() => of(linux)).toEqual(wanted);
+});
+
+test('gives a machine what was chosen as soon as it is back, and once', async () => {
+  await addAndConnect();
+  await linux.stopService();
+  await alone();
+  await note('linux-box gets it when it is back.');
+  await choose('40');
+  await expect.poll(async () => (await of(mac)).maxTurnsAlone).toBe(40);
+  await linux.startService();
+  await networkIsBack();
+  await expect.poll(async () => (await of(linux)).maxTurnsAlone).toBe(40);
+  await expect(panel()).not.toContainText('when it is back');
+
+  // What the machine is told later by somebody else stays.
+  await linux.call('PATCH', 'machine', { maxTurnsAlone: 5 });
+  await linux.stopService();
+  await note('linux-box gets it when it is back.');
+  await linux.startService();
+  await networkIsBack();
+  await expect(panel()).not.toContainText('when it is back');
+  expect((await of(linux)).maxTurnsAlone).toBe(5);
+});
+
+test('says in a notification what a thread on another machine needs', async () => {
+  await addAndConnect();
+  await close();
+  // In place of the system, which the tests cannot read.
+  await app.evaluate(({ ipcMain }) => {
+    const said: string[] = [];
+    Object.assign(globalThis, { said });
+    ipcMain.removeAllListeners('notify');
+    ipcMain.on('notify', (_, { title, body }) => said.push(`${title}|${body}`));
+  });
+  const said = () =>
+    app.evaluate(() => (globalThis as unknown as { said: string[] }).said);
+  for (const [title, text] of [
+    ['Asks', 'ask What to drink?'],
+    ['Runs', 'run make'],
+    ['Fails', 'fail No luck'],
+  ])
+    await linux.call('POST', 'threads', {
+      agent: 'fake',
+      permission: 'ask',
+      folder: null,
+      title,
+      message: { text },
+    });
+  await expect
+    .poll(async () => (await said()).sort())
+    .toEqual([
+      'Asks|Needs you on linux-box: Has a question for you',
+      'Fails|Failed: No luck',
+      'Runs|Needs you on linux-box: Run a command',
+    ]);
 });
 
 test('has one list for all machines, the latest first', async () => {

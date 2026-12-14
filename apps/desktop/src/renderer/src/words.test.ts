@@ -11,6 +11,7 @@ import {
   duration,
   listOf,
   mostUsed,
+  noticeText,
   pathIn,
   whenText,
 } from './words.ts';
@@ -172,6 +173,24 @@ it('names the limit that ends first', () => {
     high: true,
   });
   expect(mostUsed([])).toBeNull();
+});
+
+it('says when the agent began to remember less', () => {
+  const at = new Date(2026, 11, 14, 15, 10).getTime();
+  // Claude also says how much it was, and the others do not.
+  for (const more of ['', ' (52k → 21k tokens)'])
+    expect(noticeText(`Conversation compacted${more}`, at)).toBe(
+      `Conversation compacted at ${clock(at)}. The agent keeps a summary.`
+    );
+  expect(
+    noticeText(
+      'Conversation cleared. The agent starts without the messages above.',
+      at
+    )
+  ).toBe(
+    `Conversation cleared at ${clock(at)}. The agent starts without the messages above.`
+  );
+  expect(noticeText('Something else', at)).toBe('Something else');
 });
 
 it('says when something was checked', () => {

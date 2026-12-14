@@ -24,7 +24,7 @@ import type {
   SessionConfig,
   Setup,
 } from './adapters/types.ts';
-import { message, newId, titleFrom, UserError } from './common.ts';
+import { message, nameMachine, newId, titleFrom, UserError } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
 import { noFolder } from './folders.ts';
 import { restartText, toPrompt } from './prompts.ts';
@@ -460,7 +460,8 @@ export function createThreads(deps: Deps) {
         'turn'
       );
     } catch (error) {
-      if (t.busy && t.turn === turn) endTurn(t, 'failed', message(error));
+      if (t.busy && t.turn === turn)
+        endTurn(t, 'failed', nameMachine(message(error), deps.machine));
     }
   };
 
