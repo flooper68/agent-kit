@@ -1119,7 +1119,8 @@ export function createThreads(deps: Deps) {
           ref: deps.refOf(o.thread.id),
         }))
       );
-      const how = await send(to.thread.id, { text }, { kind: 'restart', own });
+      const from = { kind: 'restart' as const, own, others: others.length };
+      const how = await send(to.thread.id, { text }, from);
       // It waits for a person, so whoever it works for has to know.
       if (own && how === 'queued') tell(to, 'failed');
     }

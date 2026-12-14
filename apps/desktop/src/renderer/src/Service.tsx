@@ -77,17 +77,20 @@ export function NotInstalled({
   what,
   failure: { busy: threads, output },
   again,
+  narrow = false,
 }: {
   /** `The service was not updated` */
   what: string;
   failure: Failure;
   again?: ReactNode;
+  /** Says less beside each thread, so that a small place needs no scrolling. */
+  narrow?: boolean;
 }) {
   const one = threads?.length === 1;
   return (
     <div
       role="alert"
-      className="flex min-w-0 flex-1 flex-col items-start gap-2"
+      className={`flex min-w-0 flex-1 flex-col items-start ${narrow ? 'gap-1.5' : 'gap-2'}`}
     >
       <p className="font-medium">
         {what}.
@@ -103,7 +106,11 @@ export function NotInstalled({
             {threads!.slice(0, FEW).map(({ title, why }, i) => {
               const { text, Icon, tone = 'text-muted-foreground' } = WHY[why];
               return (
-                <li key={i} className="flex items-center gap-1.5">
+                <li
+                  key={i}
+                  className="flex items-center gap-1.5"
+                  title={narrow ? `${title} ${text}` : undefined}
+                >
                   <span className={`shrink-0 ${tone}`}>
                     {Icon ? (
                       <Icon size={13} strokeWidth={2} />
@@ -112,7 +119,11 @@ export function NotInstalled({
                     )}
                   </span>
                   <span className="truncate">{title}</span>
-                  <span className="shrink-0 text-muted-foreground">
+                  <span
+                    className={
+                      narrow ? 'sr-only' : 'shrink-0 text-muted-foreground'
+                    }
+                  >
                     · {text}
                   </span>
                 </li>
@@ -124,12 +135,54 @@ export function NotInstalled({
               </li>
             )}
           </ul>
-          <p className="text-muted-foreground">
-            Try again when {one ? 'it is' : 'they are'} done.
-          </p>
+          {!narrow && (
+            <p className="text-muted-foreground">
+              Try again when {one ? 'it is' : 'they are'} done.
+            </p>
+          )}
         </>
       )}
-      {again}
+      {narrow ? (
+        <div className="mt-1 flex items-center gap-2">
+          {again}
+          {Boolean(threads?.length) && (
+            <span className="text-xs text-muted-foreground">
+              when {one ? 'it is' : 'they are'} done
+            </span>
+          )}
+        </div>
+      ) : (
+        again
+      )}
+    </div>
+  );
+}
+
+/** The update of this computer's service, beside the details of the machine. */
+export function UpdateService({ client }: { client: Client }) {
+  const { busy, failure, install } = useInstall(() => client.reconnect());
+  const button = (
+    <Button small disabled={busy} onClick={() => void install()}>
+      {busy && <Spin />}
+      {failure ? 'Try again' : 'Update the service'}
+    </Button>
+  );
+  if (failure)
+    return (
+      <NotInstalled
+        what="The service was not updated"
+        failure={failure}
+        again={button}
+        narrow
+      />
+    );
+  return (
+    <div className="flex flex-col items-start gap-2.5">
+      <p>
+        The service on this Mac is older than the app. Update it to continue.
+        That is possible only while nothing runs.
+      </p>
+      {button}
     </div>
   );
 }

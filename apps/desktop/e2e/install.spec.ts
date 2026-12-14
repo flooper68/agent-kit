@@ -85,6 +85,54 @@ test('keeps in sight which threads stand in the way of an update', async () => {
   await expect(list.last()).toHaveText('and 1 more');
 });
 
+test('shows beside the machine on the map why it was not updated', async () => {
+  mac.refusingInstaller();
+  await mac.startService();
+  ({ page } = await mac.openApp());
+  const asks = await start('Plan the release', 'ask');
+  await until(asks, { status: 'needs_you' });
+  for (const title of ['One', 'Two', 'Three', 'Four']) {
+    const id = await start(title, 'wait 600000');
+    await until(id, { status: 'working' });
+  }
+  await old((event) => {
+    if (event.type === 'hello') event.protocol -= 1;
+  });
+  await button('Settings').click();
+  await panel().getByRole('button', { name: 'Machines' }).click();
+  await panel().getByRole('radio', { name: 'Map' }).click();
+  await panel()
+    .getByRole('group', { name: 'Map of your machines' })
+    .getByRole('button', { name: /^This Mac/ })
+    .click();
+  const details = panel().getByRole('region', {
+    name: 'Details of This Mac',
+  });
+  await expect(details).not.toContainText('Works with');
+  await details.getByRole('button', { name: 'Update the service' }).click();
+
+  const refusal = details.getByRole('alert');
+  await expect(refusal).toContainText(
+    'The service was not updated. 5 threads still run something.'
+  );
+  await expect(refusal.getByRole('listitem')).toHaveCount(4);
+  await expect(refusal.getByRole('listitem').last()).toHaveText('and 2 more');
+  await expect(refusal).toContainText('Try againwhen they are done');
+  if (process.env.SHOTS)
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({
+        path: `${process.env.SHOTS}/refused-${colorScheme}.png`,
+      });
+    }
+  expect(await details.evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(
+    0
+  );
+  await expect(
+    details.getByRole('button', { name: 'Try again' })
+  ).toBeInViewport({ ratio: 1 });
+});
+
 test('says in Providers why the service was not updated', async () => {
   mac.refusingInstaller();
   await mac.startService();
