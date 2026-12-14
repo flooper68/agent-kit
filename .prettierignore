@@ -5,7 +5,7 @@ bun.lockb
 *.log
 
 .wrangler
-.astro
 tmp
-platform/apps/web/public
+# Deployed as it is
+apps/site
 .claude/settings.local.json

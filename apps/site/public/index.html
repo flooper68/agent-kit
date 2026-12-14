@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Kit · One app for all your coding agents</title>
+    <meta
+      name="description"
+      content="Agent Kit is a desktop app for running Claude Code, Codex and Antigravity sessions across your computers, and letting them work together. In development."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preload" href="/Geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/site.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="/" aria-label="Agent Kit home">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" />
+        </svg>
+        Agent Kit
+      </a>
+      <a class="quiet" href="https://github.com/flooper68/agent-kit">GitHub</a>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <span class="status"><i></i>In development</span>
+          <h1>One app for all your coding agents</h1>
+          <p class="lede">
+            Agent Kit is a desktop app for running Claude Code, Codex and
+            Antigravity sessions across your computers, and letting them work
+            together.
+          </p>
+          <p class="note">
+            A personal project. There is nothing to download yet. The source
+            is on <a href="https://github.com/flooper68/agent-kit">GitHub</a>.
+          </p>
+        </div>
+
+        <figure class="sketch" aria-label="Sketch of the thread list: threads grouped by machine, each with an agent and a status">
+          <div class="win">
+            <div class="bar"><b></b><b></b><b></b></div>
+            <div class="group">work-laptop</div>
+            <div class="row sel"><i class="s working"></i><span>Refactor the parser</span><em class="codex">Codex</em></div>
+            <div class="row child"><i class="s needs"></i><span>Review the parser change</span><em class="claude">Claude</em></div>
+            <div class="row child"><i class="s idle"></i><span>Update the docs</span><em class="agy">Antigravity</em></div>
+            <div class="group">personal-desktop</div>
+            <div class="row"><i class="s idle"></i><span>Researcher</span><em class="claude">Claude</em></div>
+            <div class="row"><i class="s working"></i><span>Nightly summary</span><em class="codex">Codex</em></div>
+            <div class="group off">coding-laptop · asleep</div>
+          </div>
+          <figcaption>A sketch of the thread list.</figcaption>
+        </figure>
+      </section>
+
+      <section class="three">
+        <article>
+          <h2>Every session in one place</h2>
+          <p>
+            One list of every thread on every machine: what is working, what
+            is waiting for you, what finished while you were away.
+          </p>
+        </article>
+        <article>
+          <h2>Agents that hand work to each other</h2>
+          <p>
+            A thread can start another thread with any agent, model or
+            machine, and is woken when it reports back. Review loops and
+            swarms are just instructions.
+          </p>
+        </article>
+        <article>
+          <h2>Your machines, your subscriptions</h2>
+          <p>
+            Agents run where they are installed, with the sign-ins already
+            there. Nothing is hosted and nothing leaves your private network.
+          </p>
+        </article>
+      </section>
+
+      <section class="how">
+        <h2>How it works</h2>
+        <ol>
+          <li>
+            <b>A small service on each machine</b> runs the agents, keeps
+            them going when the app is closed, and stores the conversations.
+          </li>
+          <li>
+            <b>The desktop app is a window</b> onto those services: the
+            chat, tool calls, approvals and questions, with notifications
+            when you are needed.
+          </li>
+          <li>
+            <b>Four actions for every agent:</b> start, send, read and stop
+            another thread.
+          </li>
+          <li>
+            <b>One rule:</b> when a thread stops working, the thread that
+            started it gets a message.
+          </li>
+        </ol>
+      </section>
+
+      <section class="not">
+        <h2>What it leaves out</h2>
+        <p>
+          No cloud runtime, no Git screens, no terminal, no workflow engine.
+          The agents already have their own tools. Agent Kit shows what they
+          do and connects them.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        Agent Kit was earlier a hosted control plane. That service was
+        retired in December 2026.
+      </p>
+    </footer>
+  </body>
+</html>
