@@ -649,9 +649,10 @@ async function open(
       requests.delete(requestId);
       if (rpcId !== undefined && answer) rpc.answer(rpcId, answer(reply));
     },
-    // Codex takes a new model or permission with the next turn's session.
+    // Codex keeps the permission of a running turn. All that is new counts with
+    // the session of the next one.
     update: async () => false,
-    hasBackgroundWork: () => false,
+    background: () => [],
     pid: rpc.pid,
     async close() {
       if (closed) return;

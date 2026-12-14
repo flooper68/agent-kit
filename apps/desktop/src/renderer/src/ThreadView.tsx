@@ -21,7 +21,7 @@ import { useAttempt, useSignal } from './hooks.ts';
 import { inOrder, isKind } from './messages.ts';
 import { ModelPicker } from './ModelPicker.tsx';
 import { ContextRing, PermissionPicker } from './Pickers.tsx';
-import { Request } from './Request.tsx';
+import { EARLY_MS, nothingFocused, Request } from './Request.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { Schedules } from './Schedules.tsx';
@@ -168,6 +168,24 @@ export function ThreadView({
     (i) =>
       i.state === 'open' && (isKind(i, 'approval') || isKind(i, 'question'))
   );
+  const request = requests[0];
+  const requestId = request?.id;
+  /** The focus was in a request that is answered now. */
+  const answered = useRef(false);
+  const [toMessage, setToMessage] = useState(0);
+  useEffect(() => {
+    if (!answered.current) return;
+    // The next one may come soon and takes the focus then. And a second Enter
+    // must not land in the message.
+    const timer = setTimeout(
+      () => {
+        answered.current = false;
+        if (!requestId && nothingFocused()) setToMessage((n) => n + 1);
+      },
+      requestId ? 0 : EARLY_MS
+    );
+    return () => clearTimeout(timer);
+  }, [requestId]);
   const queued = list.flatMap((i) =>
     i.state === 'queued' && isKind(i, 'user')
       ? firstLine(i.content.text) || 'An image'
@@ -197,6 +215,7 @@ export function ThreadView({
     agent,
     value: thread,
     disabled: !online || closed,
+    working,
     onChange: (change: object) => void call('PATCH', path, change),
   };
   const place = { client, folder: thread.folder, onHelper: setHelper };
@@ -399,17 +418,23 @@ export function ThreadView({
                 turns without you. New turns wait until you continue.
               </Banner>
             )}
-            {online && requests[0] && (
+            {online && request && (
               <Request
-                key={requests[0].id}
-                item={requests[0]}
+                key={request.id}
+                item={request}
+                focus={answered.current}
                 folder={thread.folder}
                 note={
                   requests.length > 1 ? `1 of ${requests.length}` : undefined
                 }
-                onAnswer={(answer) =>
-                  call('POST', `${path}/requests/${requests[0]!.id}`, answer)
-                }
+                onAnswer={async (answer) => {
+                  answered.current = Boolean(
+                    document.activeElement?.closest('.request')
+                  );
+                  const to = `${path}/requests/${request.id}`;
+                  if (!(await call('POST', to, answer)))
+                    answered.current = false;
+                }}
               />
             )}
             <div>
@@ -419,6 +444,7 @@ export function ThreadView({
                 draftKey={entry.key}
                 self={entry.key}
                 commands={commands}
+                focus={toMessage}
                 working={working}
                 off={!online}
                 closed={closed}

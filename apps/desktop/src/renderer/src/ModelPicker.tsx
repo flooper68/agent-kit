@@ -111,6 +111,7 @@ export function ModelPicker({
   onOpen,
   disabled,
   side = 'top',
+  working,
 }: PickerProps & {
   /** A thread keeps its agent, so there it is the only one. */
   agents: AgentInfo[];
@@ -332,6 +333,11 @@ export function ModelPicker({
                 </p>
               )}
             </div>
+            {working && (
+              <p className="shrink-0 border-t px-3.5 py-2 text-xs text-muted-foreground">
+                Counts from the next turn at the latest.
+              </p>
+            )}
             {shownAgent && !words && lines.length > 0 && usage && (
               <Popover.Close
                 title="Open Usage, Limits"
