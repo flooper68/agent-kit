@@ -7,6 +7,7 @@ import type {
 } from '@agent-kit/protocol';
 import { findProgram, runProgram } from '../../system.ts';
 import { createRecorder } from '../record.ts';
+import { startRpc, type Incoming, type RequestId, type Rpc } from '../rpc.ts';
 import type {
   AgentAdapter,
   AgentEvent,
@@ -16,7 +17,6 @@ import type {
 } from '../types.ts';
 import { changesOf, createCodexMapper, plainCommand, toLimit } from './map.ts';
 import type { InitializeParams } from './protocol/InitializeParams.ts';
-import type { RequestId } from './protocol/RequestId.ts';
 import type { Account } from './protocol/v2/Account.ts';
 import type { CommandExecutionRequestApprovalParams } from './protocol/v2/CommandExecutionRequestApprovalParams.ts';
 import type { FileChangeRequestApprovalParams } from './protocol/v2/FileChangeRequestApprovalParams.ts';
@@ -29,7 +29,6 @@ import type { ThreadResumeParams } from './protocol/v2/ThreadResumeParams.ts';
 import type { ThreadStartParams } from './protocol/v2/ThreadStartParams.ts';
 import type { ToolRequestUserInputQuestion } from './protocol/v2/ToolRequestUserInputQuestion.ts';
 import type { TurnStartParams } from './protocol/v2/TurnStartParams.ts';
-import { startRpc, type Incoming, type Rpc } from './rpc.ts';
 
 /** With no thread open for this long, the Codex process is ended. */
 const IDLE_MS = 5 * 60_000;
@@ -90,8 +89,11 @@ const boot = async (): Promise<Server> => {
     ended,
     limits: null,
     rpc: startRpc(
-      path,
-      ['app-server', '-c', 'thread_unload_delay_secs=0'],
+      {
+        name: 'Codex',
+        path,
+        args: ['app-server', '-c', 'thread_unload_delay_secs=0'],
+      },
       (message) => {
         record(message);
         if (message.method === 'account/rateLimits/updated')
