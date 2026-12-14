@@ -1337,10 +1337,16 @@ input:focus-visible,
   .file-chip {
     @apply inline-flex h-8 max-w-[300px] items-center rounded-[10px] border bg-card pr-1 text-[13px] leading-[18px];
   }
-  .file-chip button {
+  .file-chip > .name {
+    @apply flex h-full min-w-0 items-center gap-2 rounded-[10px] px-1.5 pl-[9px] text-left outline-none;
+  }
+  .file-chip:has(> .name:enabled:hover) {
+    background: hsl(var(--accent) / 0.6);
+  }
+  .file-chip button:not(.name) {
     @apply flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none;
   }
-  .file-chip button:is(:hover, :focus-visible) {
+  .file-chip button:not(.name):is(:hover, :focus-visible) {
     @apply text-foreground;
     background: hsl(var(--foreground) / 0.09);
   }
@@ -1498,6 +1504,21 @@ input:focus-visible,
   .md a {
     color: hsl(var(--info-text));
     font-weight: 400;
+  }
+  .file-link {
+    @apply rounded-[5px] outline-none;
+    color: hsl(var(--info-text));
+  }
+  .file-link:hover,
+  .md .file-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .file-link:focus-visible {
+    box-shadow: 0 0 0 2px hsl(var(--ring));
+  }
+  .file-link > code {
+    color: inherit;
   }
   .md table {
     margin: 0;

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -29,6 +30,7 @@ import { EARLY_MS, LetThrough, nothingFocused, Request } from './Request.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { onName, ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { Schedules } from './Schedules.tsx';
+import { PlaceContext } from './opening.tsx';
 import { Timeline } from './Timeline.tsx';
 import { Banner, Button, IconButton } from './ui.tsx';
 import { agentName, capital, dayAndTime, less, threadFolder } from './words.ts';
@@ -171,6 +173,19 @@ export function ThreadView({
   const [toMessage, setToMessage] = useState(0);
   const toComposer = useCallback(() => setToMessage((n) => n + 1), []);
   const [taken, setTaken] = useState(0);
+  const [unopened, setUnopened] = useState<{ text: string } | null>(null);
+  /** Where the links to files are. Beside a helper there is no composer. */
+  const [inThread, inHelper] = useMemo(() => {
+    const where = { client, thread: thread.id, folder: thread.folder };
+    return [
+      { ...where, onProblem: (text: string) => setUnopened({ text }) },
+      {
+        ...where,
+        onProblem: (text: string) =>
+          void attempt(Promise.reject(new Error(text))),
+      },
+    ];
+  }, [client, thread.id, thread.folder, attempt]);
   useEffect(() => {
     if (!answered.current) return;
     // The next one may come soon and takes the focus then. And a second Enter
@@ -322,14 +337,16 @@ export function ThreadView({
               </span>
               {toggle}
             </Header>
-            <Timeline
-              key={helper}
-              items={items}
-              within={helper!}
-              from={thread.title}
-              follow={0}
-              {...place}
-            />
+            <PlaceContext.Provider value={inHelper}>
+              <Timeline
+                key={helper}
+                items={items}
+                within={helper!}
+                from={thread.title}
+                follow={0}
+                {...place}
+              />
+            </PlaceContext.Provider>
             <p className="col-start-1 row-start-3 px-4 pb-6 pt-2 text-center text-xs text-muted-foreground">
               This helper works inside {thread.title}. Write to that thread to
               change what it does.
@@ -405,7 +422,9 @@ export function ThreadView({
           {scheduling && (
             <Schedules entry={entry} onClose={() => setScheduling(false)} />
           )}
-          <Timeline items={items} follow={follow} goTo={goTo} {...place} />
+          <PlaceContext.Provider value={inThread}>
+            <Timeline items={items} follow={follow} goTo={goTo} {...place} />
+          </PlaceContext.Provider>
           <div className="column col-start-1 row-start-3 flex flex-col gap-2 pb-4">
             <ConnectionBanner client={client} />
             {closed && (
@@ -547,6 +566,7 @@ export function ThreadView({
                 commands={commands}
                 focus={toMessage}
                 taken={taken}
+                problem={unopened}
                 working={working}
                 off={!online}
                 closed={closed}

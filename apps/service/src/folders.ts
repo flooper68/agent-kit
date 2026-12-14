@@ -1,10 +1,12 @@
-import { mkdir, readdir, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { mkdir, open, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { Folders } from '@agent-kit/protocol';
 import { UserError } from './common.ts';
 
-// The folders of this computer, for the folder picker of the app.
+// The folders of this computer, for the folder picker of the app, and the files
+// that a conversation names.
 
 /** A path as people write it: `~` is the home folder. */
 export const fromHome = (path: string) => path.replace(/^~(?=\/|$)/, homedir());
@@ -94,3 +96,46 @@ export async function makeFolder(
   });
   return listFolders(path, machine);
 }
+
+const LARGEST = 100_000_000;
+
+/**
+ * Opens a file for the app. Anything the service can read: whoever has the
+ * token of an app can start a thread that reads it too.
+ */
+export async function openFile(wanted: string, from: string, machine: string) {
+  if (!wanted || wanted.includes('\0'))
+    throw new UserError('The path of a file is missing.');
+  const asked = resolve(from, fromHome(wanted));
+  const path = toHome(asked);
+  // Without waiting: a pipe that nobody writes to would never open.
+  const file = await open(
+    asked,
+    constants.O_RDONLY | constants.O_NONBLOCK
+  ).catch((error: unknown) => {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR')
+      throw new UserError(`There is no file ${path} on ${machine}.`);
+    if (code === 'ENXIO') throw noOrdinary(path);
+    throw why(error, asked, machine);
+  });
+  try {
+    const about = await file.stat();
+    if (about.isDirectory())
+      throw new UserError(
+        `${path} is a folder on ${machine}. Only files can be opened from another machine.`
+      );
+    if (!about.isFile()) throw noOrdinary(path);
+    if (about.size > LARGEST)
+      throw new UserError(
+        `${basename(asked)} is larger than 100 MB. Open it on ${machine}.`,
+        413
+      );
+    return { size: about.size, file };
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+const noOrdinary = (path: string) =>
+  new UserError(`${path} is not an ordinary file.`);

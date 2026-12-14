@@ -404,6 +404,14 @@ export function createFakeAdapter(
               output: 'Helper result.',
             });
           }
+          case 'edit': {
+            // `edit src/list.ts` says that it changed the file, and did not.
+            const callId = id('call');
+            const input = { file_path: text, old_string: 'a', new_string: 'b' };
+            emit({ type: 'tool_started', callId, name: 'Edit', input });
+            await sleep(stepMs);
+            return emit({ type: 'tool_ended', callId, isError: false });
+          }
           case 'plan': {
             // `plan 1 Read, Write, Test`: the first is done, the second runs.
             const [, done, steps] = /^(\d+) (.+)$/.exec(text)!;

@@ -102,6 +102,14 @@ export const changesPlan = (name: string) => TOOLS[name] === PLAN;
 export const aboutPlan = (name: string) =>
   changesPlan(name) || TOOLS[name] === PLAN_READ;
 
+/** The file that the call is about, when there is one. */
+export function fileOf({ name, input }: Pick<ToolContent, 'name' | 'input'>) {
+  const key = TOOLS[toolName(name)]?.arg[0] ?? '';
+  const path = /path$/.test(key) ? text(input[key]) : '';
+  // Codex may change several in one call.
+  return path.split(', ').filter(Boolean);
+}
+
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
 export function describeTool(
