@@ -32,6 +32,16 @@ export function useClients() {
     draw((n) => n + 1);
   }, []);
 
-  useEffect(() => void refresh(), [refresh]);
+  useEffect(() => {
+    void refresh();
+    // Somebody looks at it, or the network is back: no reason to wait longer.
+    const now = () => clients.forEach((client) => client.reconnect());
+    window.addEventListener('focus', now);
+    window.addEventListener('online', now);
+    return () => {
+      window.removeEventListener('focus', now);
+      window.removeEventListener('online', now);
+    };
+  }, [refresh]);
   return { clients: [...clients.values()], known, refresh };
 }

@@ -5,9 +5,9 @@ import type {
   Question,
   RequestAnswer,
 } from '@agent-kit/protocol';
-import { Check, CircleHelp } from 'lucide-react';
+import { CircleHelp } from 'lucide-react';
 import { requestTitle, toolDetails } from './tools.ts';
-import { Button, Input } from './ui.tsx';
+import { Button, Input, Option } from './ui.tsx';
 
 type Content<K> = Extract<ItemContent, { kind: K }>;
 type Answer = (answer: RequestAnswer) => void;
@@ -152,29 +152,17 @@ function Questions({
               reply.chosen.includes(label) &&
               (question.multiSelect || !reply.own.trim());
             return (
-              <button
+              <Option
                 key={label}
-                type="button"
                 role={question.multiSelect ? 'checkbox' : 'radio'}
-                aria-checked={on}
+                on={on}
+                about={description}
                 disabled={busy}
-                className="option shrink-0"
+                className="shrink-0"
                 onClick={() => choose(label)}
               >
-                <span className="mark">
-                  {question.multiSelect && on && (
-                    <Check size={12} strokeWidth={3} />
-                  )}
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="font-medium">{label}</span>
-                  {description && (
-                    <span className="text-xs text-muted-foreground">
-                      {description}
-                    </span>
-                  )}
-                </span>
-              </button>
+                {label}
+              </Option>
             );
           })}
         </div>

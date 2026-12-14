@@ -132,9 +132,19 @@ export function ThreadMenu({
                 <MenuItem
                   icon={OctagonX}
                   note={busy}
-                  onSelect={() =>
-                    call('POST', `${path}/stop`, { children: true })
-                  }
+                  onSelect={() => {
+                    call('POST', `${path}/stop`, { children: true });
+                    // Each service reaches only its own threads.
+                    for (const child of children)
+                      if (child.client !== client && child.thread.startedAt)
+                        void attempt(
+                          child.client.call(
+                            'POST',
+                            `threads/${child.thread.id}/stop`,
+                            { children: true, withParent: true }
+                          )
+                        );
+                  }}
                 >
                   Stop with all its children
                 </MenuItem>

@@ -243,6 +243,11 @@ export type ThreadChange = Partial<
 export interface StopThread {
   /** Also stop everything the thread started. */
   children?: boolean;
+  /**
+   * Stopped together with its parent on another machine, which therefore gets no
+   * report.
+   */
+  withParent?: boolean;
 }
 
 /** What `agent-kit pair` prints: a code that works once. */
@@ -282,6 +287,8 @@ export type ServerEvent =
   | { type: 'thread_deleted'; seq: number; id: string }
   | { type: 'item'; seq: number; item: Item }
   | { type: 'machine'; machine: Machine }
+  /** Sent every few seconds. Without it the machine is asleep or unreachable. */
+  | { type: 'alive' }
   /** Streaming text. `at` is the length of the item's text before this piece. */
   | {
       type: 'delta';
@@ -290,6 +297,9 @@ export type ServerEvent =
       at: number;
       text: string;
     };
+
+/** How often a service says over the WebSocket that it is there. */
+export const ALIVE_MS = 4_000;
 
 export const DEFAULT_PORT = 4780;
 

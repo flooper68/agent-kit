@@ -1,10 +1,13 @@
 import { useState } from 'react';
+import { DropdownMenu } from '@agent-kit/ui';
+import { Ellipsis, Link2, Plus, Trash2 } from 'lucide-react';
 import type { Client } from './client.ts';
 import { useAttempt } from './hooks.ts';
+import { RemoveMachine, WorksWith } from './Machines.tsx';
 import { agentState, MachineIcon } from './places.tsx';
 import { ConnectionBanner } from './Service.tsx';
-import { WithCode } from './ui.tsx';
-import { agentName, dayAndTime } from './words.ts';
+import { Button, IconButton, MenuItem, WithCode } from './ui.tsx';
+import { agentName, dayAndTime, listOf } from './words.ts';
 
 const STATES = {
   online: ['bg-success', 'Online'],
@@ -14,11 +17,30 @@ const STATES = {
   mismatch: ['bg-warning', 'Update needed'],
 } as const;
 
-function MachineRow({ client }: { client: Client }) {
+function MachineRow({
+  client,
+  clients,
+  onChanged,
+}: {
+  client: Client;
+  clients: Client[];
+  onChanged: () => Promise<void>;
+}) {
+  const [dialog, setDialog] = useState<'connect' | 'remove' | null>(null);
+  const close = () => setDialog(null);
   const { state, machine, name, local, lastSeen } = client;
   const [dot, word] = STATES[state];
+  const others = clients.length > 1 || Boolean(machine?.peers.length);
+  const worksWith = !machine
+    ? ''
+    : machine.peers.length
+      ? `Works with ${listOf(machine.peers)}`
+      : others && 'Works with no other machine';
   const about = [
     local && 'This Mac',
+    state !== 'offline' &&
+      worksWith &&
+      (local ? worksWith.replace('W', 'w') : worksWith),
     state === 'offline' &&
       [
         lastSeen && `Last seen ${dayAndTime(lastSeen)}`,
@@ -43,7 +65,41 @@ function MachineRow({ client }: { client: Client }) {
           <i className={`h-2 w-2 rounded-full ${dot}`} />
           {word}
         </span>
+        {(others || !local) && (
+          <DropdownMenu>
+            <DropdownMenu.Trigger asChild>
+              <IconButton icon={Ellipsis} label={`Actions for ${name}`} />
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end" className="min-w-[180px]">
+              <MenuItem
+                icon={Link2}
+                disabled={state !== 'online'}
+                onSelect={() => setDialog('connect')}
+              >
+                Works with…
+              </MenuItem>
+              {!local && (
+                <>
+                  <DropdownMenu.Separator />
+                  <MenuItem
+                    icon={Trash2}
+                    danger
+                    onSelect={() => setDialog('remove')}
+                  >
+                    Remove…
+                  </MenuItem>
+                </>
+              )}
+            </DropdownMenu.Content>
+          </DropdownMenu>
+        )}
       </div>
+      {dialog === 'connect' && (
+        <WorksWith client={client} clients={clients} onClose={close} />
+      )}
+      {dialog === 'remove' && (
+        <RemoveMachine client={client} onRemoved={onChanged} onClose={close} />
+      )}
       {state === 'online' ? (
         <dl className="pl-[26px] pt-1.5">
           {machine?.agents.map((agent) => (
@@ -109,17 +165,36 @@ function WorkingAlone({ clients }: { clients: Client[] }) {
   );
 }
 
-export function Settings({ clients }: { clients: Client[] }) {
+export function Settings({
+  clients,
+  onAdd,
+  onChanged,
+}: {
+  clients: Client[];
+  onAdd: () => void;
+  onChanged: () => Promise<void>;
+}) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[672px] px-4 pb-8 pt-2">
         <h1 className="mb-5 text-xl font-semibold tracking-[-0.01em]">
           Settings
         </h1>
-        <h2 className="mb-2 text-sm font-medium">Machines</h2>
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="text-sm font-medium">Machines</h2>
+          <Button small kind="second" onClick={onAdd}>
+            <Plus size={14} strokeWidth={1.75} />
+            Add a machine
+          </Button>
+        </div>
         <ul className="card">
           {clients.map((client) => (
-            <MachineRow key={client.connection.id} client={client} />
+            <MachineRow
+              key={client.connection.id}
+              client={client}
+              clients={clients}
+              onChanged={onChanged}
+            />
           ))}
         </ul>
         <h2 className="mb-2 mt-6 text-sm font-medium">Working alone</h2>

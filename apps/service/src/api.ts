@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  ALIVE_MS,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
   type Device,
@@ -139,14 +140,13 @@ export function createApi(deps: ApiDeps) {
             kind: 'person',
           }),
         };
-      case 'POST threads/:id/stop':
-        return {
-          stopped: await threads.stop(
-            id!,
-            { kind: 'person' },
-            (await readJson<StopThread>(req)).children
-          ),
+      case 'POST threads/:id/stop': {
+        const { children, withParent } = await readJson<StopThread>(req);
+        const by = (withParent && threads.parentOf(id!)) || {
+          kind: 'person' as const,
         };
+        return { stopped: await threads.stop(id!, by, children) };
+      }
       case 'POST threads/:id/continue':
         threads.continue(id!);
         return {};
@@ -390,8 +390,10 @@ export function createApi(deps: ApiDeps) {
       alive = false;
       client.ping();
     }, 15_000);
+    const pulse = setInterval(() => send({ type: 'alive' }), ALIVE_MS);
     client.on('close', () => {
       clearInterval(ping);
+      clearInterval(pulse);
       clients.delete(client);
     });
   };
