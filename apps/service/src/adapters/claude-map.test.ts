@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { createClaudeMapper } from './claude-map.ts';
+import { createClaudeMapper, toWindows } from './claude-map.ts';
 import type { AgentEvent } from './types.ts';
 
 // Recorded with Claude Code 2.1.346. See scripts/fixture.ts.
@@ -161,4 +161,20 @@ describe('Claude messages', () => {
       },
     ]);
   });
+});
+
+it('shows the windows that Claude Code reports', () => {
+  expect(
+    toWindows({
+      five_hour: null,
+      seven_day: { utilization: 41, resets_at: '2026-12-20T10:00:00Z' },
+      model_scoped: [
+        { display_name: 'Opus', utilization: 12, resets_at: null },
+      ],
+    })
+  ).toEqual([
+    { name: 'Week', percent: 41, resetsAt: Date.UTC(2026, 11, 20, 10) },
+    { name: 'Week, Opus', percent: 12, resetsAt: null },
+  ]);
+  expect(toWindows(null)).toEqual([]);
 });

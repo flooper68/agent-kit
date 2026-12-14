@@ -5,6 +5,8 @@ import type {
   Model,
   PermissionLevel,
   Thread,
+  UsageWindow,
+  When,
 } from '@agent-kit/protocol';
 
 // Words and numbers the way the app writes them.
@@ -100,6 +102,63 @@ export function dayAndTime(time: number, now = Date.now()) {
           ? 'yesterday'
           : `on ${day.toLocaleDateString('en', Math.abs(days) < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'long' })}`;
   return `${name} at ${clock(time)}`;
+}
+
+export const DAYS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+/** `Monday to Friday at 08:30`, `Every 2 hours`. */
+export function whenText(when: When) {
+  switch (when.kind) {
+    case 'once':
+      return 'Once';
+    case 'every':
+      return when.minutes % 60
+        ? `Every ${when.minutes} minutes`
+        : when.minutes === 60
+          ? 'Every hour'
+          : `Every ${when.minutes / 60} hours`;
+    case 'days': {
+      const days = [...when.days].sort().join('');
+      const names = [1, 2, 3, 4, 5, 6, 0]
+        .filter((d) => when.days.includes(d))
+        .map((d) => DAYS[d]!);
+      const which =
+        days === '0123456'
+          ? 'Every day'
+          : days === '12345'
+            ? 'Monday to Friday'
+            : listOf(
+                names.length > 2 ? names.map((n) => n.slice(0, 3)) : names
+              );
+      return `${which} at ${when.time}`;
+    }
+  }
+}
+
+/** The limit that ends first, if any is worth a word: `62% of the week used`. */
+export function mostUsed(windows: UsageWindow[] = []) {
+  const [most] = [...windows].sort((a, b) => b.percent - a.percent);
+  return most && `${most.name} ${Math.round(most.percent)}% used`;
+}
+
+/** For a narrow column: `18:40`, `Thu 09:00`, `3 Jan 09:00`. */
+export function soon(time: number, now = Date.now()) {
+  const day = new Date(time);
+  if (day.toDateString() === new Date(now).toDateString()) return clock(time);
+  const name = day.toLocaleDateString(
+    'en-GB',
+    time - now < 6 * 86_400_000
+      ? { weekday: 'short' }
+      : { day: 'numeric', month: 'short' }
+  );
+  return `${name} ${clock(time)}`;
 }
 
 export const count = (n: number, one: string, many = `${one}s`) =>

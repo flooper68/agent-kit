@@ -5,9 +5,11 @@ import type {
   Command,
   Item,
   ItemContent,
+  NewSchedule,
   Outcome,
   RequestAnswer,
   Sender,
+  Schedule,
   SendMessage,
   ServerEvent,
   StartThread,
@@ -23,11 +25,17 @@ import type {
 import { message, newId, titleFrom, UserError } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
 import { toPrompt } from './prompts.ts';
+import { checkSchedule, nextTime } from './schedule.ts';
 
 const FLUSH_MS = 2_000;
 const STOP_MS = 10_000;
 const MAX_OUTPUT = 100_000;
 const QUEUE_ORDER = 1e9;
+/** After a reset, so that the agent's servers know of it. */
+const RESUME_MS = 60_000;
+/** When the reset has passed already and the limit is still there. */
+const RESUME_AGAIN_MS = 15 * 60_000;
+const RESUME_TEXT = 'The limit has been reset. Continue where you stopped.';
 export const RESTARTED = 'The service restarted during this turn.';
 
 export interface Deps {
@@ -42,10 +50,14 @@ export interface Deps {
   onWorking?: (count: number) => void;
   /** How many turns a tree may run without a person. 0 means no end. */
   maxTurnsAlone: () => number;
+  /** Whether threads go on by themselves after a limit was reset. */
+  continueAfterLimit: () => boolean;
   /** Gives a session its access to the agent tools, and takes it away again. */
   grantTools?: (threadId: string) => SessionConfig['tools'];
   revokeTools?: (threadId: string) => void;
   idleMs?: number;
+  /** How often it looks for messages that are due. */
+  tickMs?: number;
 }
 
 interface Live {
@@ -144,6 +156,14 @@ export function createThreads(deps: Deps) {
       save(top);
     }
     return false;
+  };
+  /** A person asked for a scheduled message, so the count begins again with it. */
+  const mayStart = (t: Live, from: Sender) => {
+    if (from.kind === 'person') return true;
+    if (from.kind !== 'schedule') return mayRunAlone(t);
+    const top = topOf(t);
+    if (!top.thread.paused) alone.delete(top.thread.id);
+    return !top.thread.paused;
   };
   const showPaused = (t: Live) => {
     t.thread.status = 'needs_you';
@@ -262,9 +282,8 @@ export function createThreads(deps: Deps) {
    * the two could go on for ever.
    */
   const askerAfter = (t: Live, from: Sender) => {
-    if (from.kind === 'person') return null;
     if (from.kind === 'report') return t.secret.asker ?? null;
-    if (from.ref === parentRef(t)) return null;
+    if (from.kind !== 'thread' || from.ref === parentRef(t)) return null;
     const fromChild =
       from.child ||
       childrenOf(t.thread.id).some((c) => deps.refOf(c.thread.id) === from.ref);
@@ -315,6 +334,7 @@ export function createThreads(deps: Deps) {
     t.thread.status = 'working';
     t.thread.statusReason = null;
     t.thread.limit = null;
+    t.thread.schedules = t.thread.schedules.filter((s) => !s.resume);
     t.thread.startedAt = Date.now();
     reportWorking();
   };
@@ -334,7 +354,7 @@ export function createThreads(deps: Deps) {
     if (t.busy || t.thread.archived || !t.thread.queued) return false;
     const [item] = db.itemsIn(t.thread.id, 'queued');
     if (!item || item.content.kind !== 'user') return false;
-    if (item.content.from.kind !== 'person' && !mayRunAlone(t)) return false;
+    if (!mayStart(t, item.content.from)) return false;
     beginTurn(t);
     t.secret.asker = askerAfter(t, item.content.from);
     item.turn = t.turn;
@@ -393,7 +413,7 @@ export function createThreads(deps: Deps) {
         t,
         {
           kind: 'notice',
-          text: `${stoppedBy.kind === 'person' ? 'You' : stoppedBy.title ? `“${stoppedBy.title}”` : 'The thread that started this'} stopped this turn`,
+          text: `${stoppedBy.kind === 'person' ? 'You' : 'title' in stoppedBy && stoppedBy.title ? `“${stoppedBy.title}”` : 'The thread that started this'} stopped this turn`,
         },
         'done'
       );
@@ -416,6 +436,8 @@ export function createThreads(deps: Deps) {
     // After a stop or a failure the queue waits for the next message.
     t.thread.status = outcome === 'failed' ? 'failed' : 'idle';
     t.thread.statusReason = outcome === 'failed' ? reason : null;
+    if (outcome === 'failed' && t.thread.limit && deps.continueAfterLimit())
+      addSchedule(t, resume(t.thread.limit.resetsAt));
     if (t.thread.paused && outcome !== 'failed') showPaused(t);
     if (!t.thread.parent && stoppedBy?.kind !== 'person')
       t.thread.unread = true;
@@ -704,6 +726,7 @@ export function createThreads(deps: Deps) {
         startedAt: null,
         usage: null,
         limit: null,
+        schedules: [],
         createdAt: now,
         updatedAt: now,
         seq: 0,
@@ -837,6 +860,67 @@ export function createThreads(deps: Deps) {
       }
   };
 
+  // --- messages at set times
+
+  /** Null when nobody knows when the limit ends. */
+  const resume = (resetsAt: number | null): NewSchedule | null =>
+    resetsAt === null
+      ? null
+      : {
+          text: RESUME_TEXT,
+          when: {
+            kind: 'once',
+            at:
+              resetsAt > Date.now()
+                ? resetsAt + RESUME_MS
+                : Date.now() + RESUME_AGAIN_MS,
+          },
+          resume: true,
+        };
+  const addSchedule = (t: Live, input: NewSchedule | null) => {
+    if (!input) return;
+    const schedule: Schedule = {
+      ...input,
+      id: newId('s'),
+      next: nextTime(input.when, Date.now()),
+    };
+    t.thread.schedules = [
+      ...t.thread.schedules.filter((s) => !(s.resume && input.resume)),
+      schedule,
+    ].sort((a, b) => a.next - b.next);
+  };
+
+  /** One message for each schedule that is due, however many times it missed. */
+  const sendDue = () => {
+    const now = Date.now();
+    for (const t of live.values()) {
+      const due = t.thread.schedules.filter((s) => s.next <= now);
+      if (!due.length) continue;
+      t.thread.schedules = t.thread.schedules
+        .flatMap((s) =>
+          s.next > now
+            ? s
+            : s.when.kind === 'once'
+              ? []
+              : { ...s, next: nextTime(s.when, now) }
+        )
+        .sort((a, b) => a.next - b.next);
+      save(t, false);
+      if (t.thread.archived) continue;
+      const waiting = db
+        .itemsIn(t.thread.id, 'queued')
+        .flatMap(({ content: c }) =>
+          c.kind === 'user' && c.from.kind === 'schedule' ? c.from.id : []
+        );
+      for (const { id, text } of due)
+        if (!waiting.includes(id))
+          void send(t.thread.id, { text }, { kind: 'schedule', id });
+        // After a failure the queue stands still until something starts it.
+        else startNext(t);
+    }
+  };
+  const tick = setInterval(sendDue, deps.tickMs ?? 15_000);
+
   // Rule 4: an agent session with nothing to do is closed.
   const idleMs = deps.idleMs ?? 15 * 60_000;
   const sweep = setInterval(
@@ -893,6 +977,25 @@ export function createThreads(deps: Deps) {
     remove,
     awaits,
     workingIn,
+    schedule: (id: string, input: NewSchedule) => {
+      const t = get(id);
+      // The time after a limit is known here, and not chosen.
+      const wanted = input.resume
+        ? resume(t.thread.limit?.resetsAt ?? null)
+        : checkSchedule(input);
+      if (!wanted) throw new UserError('This thread has no limit to wait for.');
+      addSchedule(t, wanted);
+      save(t, false);
+      return structuredClone(t.thread);
+    },
+    unschedule: (id: string, scheduleId: string) => {
+      const t = get(id);
+      t.thread.schedules = t.thread.schedules.filter(
+        (s) => s.id !== scheduleId
+      );
+      save(t, false);
+      return structuredClone(t.thread);
+    },
     /** A person lets a paused tree go on. */
     continue: (id: string) => personIsHere(get(id)),
     /** The last thing the agent said in its latest turn. */
@@ -920,6 +1023,7 @@ export function createThreads(deps: Deps) {
     },
     close: async () => {
       clearInterval(sweep);
+      clearInterval(tick);
       for (const t of live.values()) {
         if (t.stopTimer) clearTimeout(t.stopTimer);
         for (const entry of t.texts.values()) flushText(entry);

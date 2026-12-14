@@ -165,6 +165,11 @@ const menu: MenuItemConstructorOptions[] = [
         accelerator: 'CmdOrCtrl+N',
         click: command('new-thread'),
       },
+      {
+        label: 'Search…',
+        accelerator: 'CmdOrCtrl+K',
+        click: command('search'),
+      },
       { label: 'Stop', accelerator: 'CmdOrCtrl+.', click: command('stop') },
       { type: 'separator' },
       {

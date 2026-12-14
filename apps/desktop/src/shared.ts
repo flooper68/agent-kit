@@ -29,6 +29,7 @@ export interface ThreadSummary {
 
 export type MenuCommand =
   | 'new-thread'
+  | 'search'
   | 'settings'
   | 'stop'
   | 'next-thread'

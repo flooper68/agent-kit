@@ -14,6 +14,7 @@ import {
   WS_PROTOCOL,
   type Device,
   type Machine,
+  type NewSchedule,
   type Pair,
   type Paired,
   type RequestAnswer,
@@ -29,7 +30,7 @@ import type { Db } from './db.ts';
 import { newId, UserError } from './common.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
 import type { Threads } from './threads.ts';
-import type { PeerCall, Tools } from './tools.ts';
+import type { OutsideCall, PeerCall, Tools } from './tools.ts';
 
 const MAX_JSON = 2_000_000;
 const MAX_FILE = 25_000_000;
@@ -150,9 +151,23 @@ export function createApi(deps: ApiDeps) {
       case 'POST threads/:id/continue':
         threads.continue(id!);
         return {};
+      case 'POST threads/:id/schedules':
+        return threads.schedule(id!, await readJson<NewSchedule>(req));
+      case 'DELETE threads/:id/schedules/:part':
+        return threads.unschedule(id!, part!);
+      case 'GET search':
+        threads.flush();
+        return { found: db.search(url.searchParams.get('q') ?? '') };
       case 'POST threads/:id/requests/:part':
         await threads.answer(id!, part!, await readJson<RequestAnswer>(req));
         return {};
+      /** Other programs on this computer, through the command `agent-kit`. */
+      case 'POST outside':
+        return {
+          answer: await deps.tools.handleOutside(
+            await readJson<OutsideCall>(req)
+          ),
+        };
       case 'POST pairing':
         return auth.newCode();
       /** This app will not come back. */
@@ -267,7 +282,7 @@ export function createApi(deps: ApiDeps) {
     // There is no stream to open: every answer comes with its request.
     if (req.method !== 'POST')
       throw new UserError('Only POST works here.', 405);
-    const answer = await deps.tools.handle(threadId, await readJson(req));
+    const answer = await deps.tools.handleThread(threadId, await readJson(req));
     if (answer) sendJson(res, 200, answer);
     else res.writeHead(202).end();
   };

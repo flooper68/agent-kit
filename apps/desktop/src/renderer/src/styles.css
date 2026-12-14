@@ -115,6 +115,100 @@ input:focus-visible,
     @apply rounded-[14px] border bg-card;
   }
 
+  .switch {
+    @apply relative h-5 w-[34px] shrink-0 rounded-full transition-colors;
+  }
+  .switch:not([aria-checked='true']) {
+    background: hsl(var(--muted-foreground) / 0.55);
+  }
+  .switch::after {
+    content: '';
+    @apply absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-background transition-transform;
+  }
+  .switch[aria-checked='true'] {
+    @apply bg-primary;
+  }
+  .switch[aria-checked='true']::after {
+    transform: translateX(14px);
+  }
+  .switch:disabled {
+    opacity: 0.5;
+  }
+  .day {
+    @apply h-7 w-8 rounded-lg text-muted-foreground;
+  }
+  .day:hover {
+    @apply bg-accent;
+  }
+  .day[aria-pressed='true'] {
+    @apply bg-primary text-primary-foreground;
+  }
+  mark {
+    @apply rounded-[3px] text-inherit;
+    background: hsl(var(--warning) / 0.28);
+  }
+  input[type='search']::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  /* --- settings, a panel over the window */
+  .panel {
+    @apply grid overflow-hidden;
+    grid-template: 48px minmax(0, 1fr) / 200px minmax(0, 1fr);
+    grid-template-areas: 'title head' 'nav body';
+  }
+  .panel-title {
+    @apply flex items-center border-r border-sidebar-border bg-sidebar px-4 font-semibold;
+    grid-area: title;
+  }
+  .panel-nav {
+    @apply flex flex-col gap-0.5 border-r border-sidebar-border bg-sidebar px-2;
+    grid-area: nav;
+  }
+  .panel-head {
+    @apply flex min-w-0 items-center gap-2 pl-6 pr-3;
+    grid-area: head;
+  }
+  .panel-body {
+    @apply overflow-y-auto px-6 pb-6 pt-2;
+    grid-area: body;
+  }
+  @media (max-width: 759px) {
+    .panel {
+      grid-template: 48px auto minmax(0, 1fr) / auto minmax(0, 1fr);
+      grid-template-areas: 'title head' 'nav nav' 'body body';
+    }
+    .panel-title,
+    .panel-nav {
+      @apply border-r-0 bg-transparent;
+    }
+    .panel-nav {
+      @apply flex-row;
+    }
+    .panel-nav .nav {
+      @apply w-auto;
+    }
+    .panel-head {
+      @apply pl-0;
+    }
+    .panel-body {
+      @apply px-4 pb-4 pt-3;
+    }
+  }
+  .usage {
+    @apply grid min-w-0 flex-1 items-center gap-x-3 gap-y-1;
+    grid-template-columns: minmax(0, 132px) minmax(24px, 1fr) 64px 108px;
+  }
+  .meter {
+    @apply h-1 overflow-hidden rounded-full bg-border;
+  }
+  .meter i {
+    @apply block h-full rounded-full bg-muted-foreground;
+  }
+  .meter[data-high] i {
+    @apply bg-warning;
+  }
+
   /* --- sidebar */
   .nav {
     @apply flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left;
@@ -227,6 +321,19 @@ input:focus-visible,
     @apply flex gap-2.5 rounded-xl border px-3 py-2.5 text-[13px] leading-[18px];
     border-color: hsl(var(--destructive) / 0.35);
     background: hsl(var(--destructive) / 0.06);
+  }
+
+  /* The message that a search led to. */
+  .found {
+    border-radius: 8px;
+    animation: found 2.4s ease-out;
+  }
+  @keyframes found {
+    0%,
+    40% {
+      background: hsl(var(--warning) / 0.16);
+      box-shadow: 0 0 0 6px hsl(var(--warning) / 0.16);
+    }
   }
 
   /* --- above the composer */

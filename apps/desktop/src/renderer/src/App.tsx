@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelLeft, SquarePen } from 'lucide-react';
 import type { MenuCommand, ThreadSummary } from '../../shared.ts';
 import { useStored } from './hooks.ts';
-import { AddMachine } from './Machines.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
 import { NewThread } from './NewThread.tsx';
+import { Search } from './Search.tsx';
 import { Settings } from './Settings.tsx';
 import { Setup } from './Setup.tsx';
 import { Sidebar, WIDTH } from './Sidebar.tsx';
@@ -19,7 +19,7 @@ import {
   type Entry,
 } from './world.ts';
 
-type Pane = 'new' | 'needs' | 'settings';
+type Pane = 'new' | 'search' | 'needs';
 
 /** Reading a thread means having it open in the window in front. */
 function useReading(current: Entry | undefined) {
@@ -89,7 +89,11 @@ export function App() {
     window.innerWidth < 800
   );
   const [composing, setComposing] = useState(0);
-  const [adding, setAdding] = useState(false);
+  const [query, setQuery] = useState('');
+  /** The message to show, when a search led to it. */
+  const [goTo, setGoTo] = useState<string | undefined>();
+  /** The panel over the window, and where it begins. */
+  const [settings, setSettings] = useState<'open' | 'adding' | null>(null);
 
   const all = clients.flatMap((client) =>
     [...client.threads.values()].map(
@@ -101,7 +105,13 @@ export function App() {
     )
   );
   const current = all.find(({ key }) => key === selected);
-  const open = useCallback((key: string) => setSelected(key), [setSelected]);
+  const open = useCallback(
+    (key: string, itemId?: string) => {
+      setSelected(key);
+      setGoTo(itemId);
+    },
+    [setSelected]
+  );
   const show = useCallback(
     (next: Pane) => {
       setSelected(null);
@@ -142,7 +152,8 @@ export function App() {
   };
   const commands: Record<MenuCommand, () => void> = {
     'new-thread': () => show('new'),
-    settings: () => show('settings'),
+    search: () => show('search'),
+    settings: () => setSettings('open'),
     'toggle-sidebar': () => setHidden(!hidden),
     'next-thread': () => step(1),
     'previous-thread': () => step(-1),
@@ -159,7 +170,7 @@ export function App() {
     () => window.desktop.onCommand((name) => latestCommands.current[name]()),
     []
   );
-  useEffect(() => window.desktop.onOpenThread(open), [open]);
+  useEffect(() => window.desktop.onOpenThread((key) => open(key)), [open]);
 
   // A machine that never answered has nothing to show but the way to set it up.
   const first = clients[0];
@@ -206,6 +217,7 @@ export function App() {
             onResize={setWidth}
             onHide={() => setHidden(true)}
             onPane={show}
+            onSettings={() => setSettings('open')}
           />
         )}
         <main className="flex min-w-0 flex-1 flex-col">
@@ -214,34 +226,32 @@ export function App() {
               key={current.key}
               entry={current}
               before={before}
+              goTo={goTo}
               moreThanOne={clients.length > 1}
             />
           ) : (
             <>
               <Header before={before} />
-              {pane === 'settings' ? (
-                <Settings
-                  clients={clients}
-                  onAdd={() => setAdding(true)}
-                  onChanged={refresh}
-                />
+              {pane === 'search' ? (
+                <Search clients={clients} query={query} onQuery={setQuery} />
               ) : pane === 'needs' ? (
                 <NeedsYou />
               ) : (
                 <NewThread
                   key={composing}
                   clients={clients}
-                  onAddMachine={() => setAdding(true)}
+                  onAddMachine={() => setSettings('adding')}
                 />
               )}
             </>
           )}
         </main>
-        {adding && (
-          <AddMachine
+        {settings && (
+          <Settings
             clients={clients}
-            onAdded={refresh}
-            onClose={() => setAdding(false)}
+            adding={settings === 'adding'}
+            onChanged={refresh}
+            onClose={() => setSettings(null)}
           />
         )}
       </div>

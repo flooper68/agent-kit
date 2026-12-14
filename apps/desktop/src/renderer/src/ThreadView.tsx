@@ -14,9 +14,16 @@ import { ContextRing, ModelPicker, PermissionPicker } from './Pickers.tsx';
 import { Request } from './Request.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { ThreadMenu, TitleField } from './ThreadMenu.tsx';
+import { Schedules } from './Schedules.tsx';
 import { Timeline } from './Timeline.tsx';
 import { Banner, Button, IconButton } from './ui.tsx';
-import { agentName, dayAndTime, firstLine, threadFolder } from './words.ts';
+import {
+  agentName,
+  capital,
+  dayAndTime,
+  firstLine,
+  threadFolder,
+} from './words.ts';
 import { findEntry, useWorld, type Entry } from './world.ts';
 
 /** The strip that moves the window, with what the pane is about. */
@@ -55,10 +62,13 @@ const Queue = ({ texts }: { texts: string[] }) => (
 export function ThreadView({
   entry,
   before,
+  goTo,
   moreThanOne,
 }: {
   entry: Entry;
   before: ReactNode;
+  /** The message to begin at, instead of the end. */
+  goTo?: string;
   /** With several machines the header names this one. */
   moreThanOne: boolean;
 }) {
@@ -71,6 +81,7 @@ export function ThreadView({
   const [commands, setCommands] = useState<Command[]>([]);
   const [helper, setHelper] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
   const path = `threads/${thread.id}`;
   const online = client.state === 'online';
   const working = thread.startedAt !== null;
@@ -114,7 +125,8 @@ export function ThreadView({
       };
     return at;
   })();
-  const { usage, limit } = thread;
+  const { usage, limit, schedules } = thread;
+  const resume = schedules.find((s) => s.resume);
   const agent = client.machine?.agents.find((a) => a.kind === thread.agent);
   const picker = {
     agent,
@@ -208,6 +220,17 @@ export function ThreadView({
               </button>
             )}
           </div>
+          {schedules[0] && !thread.archived && (
+            <button
+              type="button"
+              title="Scheduled messages"
+              className="pick h-6 shrink-0 text-xs"
+              onClick={() => setScheduling(true)}
+            >
+              <Clock size={13} strokeWidth={1.75} />
+              {capital(dayAndTime(schedules[0].next))}
+            </button>
+          )}
           <span className="shrink-0 text-xs text-muted-foreground">
             {where}
           </span>
@@ -217,13 +240,46 @@ export function ThreadView({
             onRename={() => setRenaming(true)}
           />
         </Header>
-        <Timeline items={items} follow={follow} {...place} />
+        {scheduling && (
+          <Schedules entry={entry} onClose={() => setScheduling(false)} />
+        )}
+        <Timeline items={items} follow={follow} goTo={goTo} {...place} />
         <div className="column flex flex-col gap-2 pb-4">
           <ConnectionBanner client={client} />
           {online && limit && (
-            <Banner icon={Gauge} tone="warning">
+            <Banner
+              icon={Gauge}
+              tone="warning"
+              action={
+                resume ? (
+                  <Button
+                    small
+                    kind="second"
+                    onClick={() =>
+                      void call('DELETE', `${path}/schedules/${resume.id}`)
+                    }
+                  >
+                    Do not continue
+                  </Button>
+                ) : (
+                  limit.resetsAt &&
+                  !working && (
+                    <Button
+                      small
+                      onClick={() =>
+                        void call('POST', `${path}/schedules`, { resume: true })
+                      }
+                    >
+                      Continue then
+                    </Button>
+                  )
+                )
+              }
+            >
               {limit.text.replace(/\.?$/, '.')}
-              {limit.resetsAt && ` It resets ${dayAndTime(limit.resetsAt)}.`}
+              {resume
+                ? ` This thread continues ${dayAndTime(resume.next)}.`
+                : limit.resetsAt && ` It resets ${dayAndTime(limit.resetsAt)}.`}
             </Banner>
           )}
           {online && top.thread.paused && (

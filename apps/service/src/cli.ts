@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import type { Device, Machine, PairingCode } from '@agent-kit/protocol';
 import { control } from './control.ts';
+import { bridge, threadCommand, type ThreadOptions } from './outside.ts';
 import { install, start, stop, uninstall } from './install.ts';
 import { installRemote, updateAll } from './remote.ts';
 import { runService } from './run.ts';
@@ -13,6 +14,17 @@ const USAGE = `Agent Kit
 
   agent-kit status                  What runs here
   agent-kit logs                    Follow the service's log
+
+  agent-kit thread list [--machine <name>]
+  agent-kit thread start <message> [--wait] [--agent <kind>] [--model <id>]
+                         [--effort <level>] [--permission <level>]
+                         [--folder <path>] [--machine <name>] [--title <text>]
+                         [--name <name>]
+  agent-kit thread send <thread> <message> [--wait]
+  agent-kit thread read <thread> [--messages <count>] [--wait]
+  agent-kit thread stop <thread>
+  agent-kit mcp                     The same for programs that speak MCP, such as
+                                    \`claude mcp add agent-kit -- agent-kit mcp\`
 
   agent-kit pair                    A code to add this machine to an app, or to
                                     connect it with another machine
@@ -112,11 +124,42 @@ const commands: [
   words: string,
   least: number,
   most: number,
-  run: (args: string[], force: boolean) => Promise<void>,
+  run: (
+    args: string[],
+    force: boolean,
+    options: ThreadOptions
+  ) => Promise<void>,
 ][] = [
   ['run', 0, 0, runService],
   ['status', 0, 0, status],
   ['logs', 0, 0, logs],
+  ['mcp', 0, 0, bridge],
+  ['thread list', 0, 0, (_, __, o) => threadCommand('thread_list', {}, o)],
+  [
+    'thread start',
+    1,
+    1,
+    ([text], _, o) => threadCommand('thread_start', { message: text }, o),
+  ],
+  [
+    'thread send',
+    2,
+    2,
+    ([thread, text], _, o) =>
+      threadCommand('thread_send', { thread, message: text }, o),
+  ],
+  [
+    'thread read',
+    1,
+    1,
+    ([thread], _, o) => threadCommand('thread_read', { thread }, o),
+  ],
+  [
+    'thread stop',
+    1,
+    1,
+    ([thread], _, o) => threadCommand('thread_stop', { thread }, o),
+  ],
   ['pair', 0, 0, pair],
   ['devices', 0, 0, devices],
   ['devices revoke', 1, 1, ([which]) => revoke(which!)],
@@ -193,6 +236,16 @@ const main = async () => {
     options: {
       all: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
+      wait: { type: 'boolean' },
+      agent: { type: 'string' },
+      model: { type: 'string' },
+      effort: { type: 'string' },
+      permission: { type: 'string' },
+      folder: { type: 'string' },
+      machine: { type: 'string' },
+      title: { type: 'string' },
+      name: { type: 'string' },
+      messages: { type: 'string' },
     },
   });
   // The longest match: `service install` before `service`.
@@ -213,7 +266,8 @@ const main = async () => {
     return;
   }
   const [words, , , run] = found;
-  await run(positionals.slice(words.split(' ').length), values.force);
+  const { all: _, force, ...options } = values;
+  await run(positionals.slice(words.split(' ').length), force, options);
 };
 
 main().catch((error: unknown) => {

@@ -6,6 +6,7 @@ import {
   ArchiveRestore,
   CircleDot,
   CircleStop,
+  Clock,
   Ellipsis,
   Eraser,
   FoldVertical,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { EditAgent } from './AgentDialog.tsx';
 import { useAttempt } from './hooks.ts';
+import { Schedules } from './Schedules.tsx';
 import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
 import { count } from './words.ts';
 import { findEntry, useWorld, type Entry } from './world.ts';
@@ -44,7 +46,9 @@ export function ThreadMenu({
   const { client, thread } = entry;
   const { all } = useWorld();
   const attempt = useAttempt();
-  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
+  const [dialog, setDialog] = useState<'edit' | 'schedule' | 'delete' | null>(
+    null
+  );
   const rename = useRef(false);
   const path = `threads/${thread.id}`;
   const call = (method: string, to: string, body?: object) =>
@@ -111,6 +115,15 @@ export function ThreadMenu({
               Mark as unread
             </MenuItem>
           )}
+          {!thread.archived && (
+            <MenuItem
+              icon={Clock}
+              note={thread.schedules.length || undefined}
+              onSelect={() => setDialog('schedule')}
+            >
+              Schedule a message…
+            </MenuItem>
+          )}
           <MenuItem
             icon={thread.archived ? ArchiveRestore : Archive}
             onSelect={() => change({ archived: !thread.archived })}
@@ -175,6 +188,9 @@ export function ThreadMenu({
       </DropdownMenu>
       {dialog === 'edit' && (
         <EditAgent entry={entry} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'schedule' && (
+        <Schedules entry={entry} onClose={() => setDialog(null)} />
       )}
       {dialog === 'delete' && (
         <Dialog
