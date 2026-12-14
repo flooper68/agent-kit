@@ -86,6 +86,17 @@ export class Harness {
     this.app = null;
   }
 
+  /** Chooses from the menu bar, which the keys of a test do not reach. */
+  async menu(label: string) {
+    await this.app?.evaluate(({ Menu }, label) => {
+      const items = Menu.getApplicationMenu()!.items;
+      items
+        .flatMap((item) => item.submenu?.items ?? [])
+        .find((item) => item.label === label)!
+        .click();
+    }, label);
+  }
+
   /** Through the socket that only this user can open, like the command. */
   call<T>(method: string, path: string, body?: object): Promise<T> {
     return new Promise((resolve, reject) => {

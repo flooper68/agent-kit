@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@agent-kit/ui';
 import {
   ChevronDown,
@@ -12,6 +12,7 @@ import {
   Search,
   Settings,
   SquarePen,
+  WifiOff,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
@@ -110,6 +111,34 @@ function Mark({ below }: { below: Entry[] }) {
   return has('working') ? <Spin size={12} /> : null;
 }
 
+/** A short gap in the connection is not worth a word. */
+const PATIENCE_MS = 2000;
+const STATES = {
+  connecting: 'Connecting…',
+  offline: 'Offline',
+  refused: 'Not accepted',
+  mismatch: 'Update needed',
+  online: undefined,
+};
+const awayAt = (client: Client, now: number) =>
+  now - client.since < PATIENCE_MS ? undefined : STATES[client.state];
+
+/** Only a person can change it. */
+const asks = ({ state }: Client) => state === 'refused' || state === 'mismatch';
+
+const awayTip = ({ name, state, lastSeen }: Client) =>
+  `${name}: ${STATES[state]}${lastSeen ? `. Last seen ${dayAndTime(lastSeen)}` : ''}`;
+
+/** Beside a machine's name. */
+const Away = ({ client, text }: { client: Client; text?: string }) =>
+  text && (
+    <span
+      className={cn('-ml-0.5 shrink-0', asks(client) && 'text-warning-text')}
+    >
+      · {text}
+    </span>
+  );
+
 interface RowProps {
   entry: Entry;
   selected: boolean;
@@ -118,11 +147,22 @@ interface RowProps {
   parent?: Entry;
   /** There is more than one machine. */
   many: boolean;
+  /** Why its machine cannot be used now. */
+  away?: string;
   onOpen: () => void;
   fold?: { open: boolean; below: Entry[]; count: number; toggle: () => void };
 }
 
-function Row({ entry, selected, now, parent, many, onOpen, fold }: RowProps) {
+function Row({
+  entry,
+  selected,
+  now,
+  parent,
+  many,
+  away,
+  onOpen,
+  fold,
+}: RowProps) {
   const { client, thread } = entry;
   const line = Boolean(parent);
   const [menu, setMenu] = useState(false);
@@ -142,7 +182,9 @@ function Row({ entry, selected, now, parent, many, onOpen, fold }: RowProps) {
   ) : (
     <button
       type="button"
-      title={elsewhere ? `${thread.title} · ${elsewhere}` : thread.title}
+      title={[thread.title, away ? awayTip(client) : elsewhere]
+        .filter(Boolean)
+        .join(' · ')}
       className={cn(
         'row-open min-w-0 flex-1 truncate text-left',
         hot && 'font-medium'
@@ -158,7 +200,10 @@ function Row({ entry, selected, now, parent, many, onOpen, fold }: RowProps) {
       role="img"
       aria-label={agentName(thread.agent)}
       title={agentName(thread.agent)}
-      className="relative z-[1] shrink-0 text-foreground/75"
+      className={cn(
+        'relative z-[1] shrink-0 text-foreground/75',
+        away && 'opacity-50'
+      )}
       onClick={onOpen}
     >
       <AgentIcon kind={thread.agent} size={13} />
@@ -197,7 +242,8 @@ function Row({ entry, selected, now, parent, many, onOpen, fold }: RowProps) {
       data-selected={selected || undefined}
       data-line={line || undefined}
       aria-current={selected ? 'page' : undefined}
-      className={cn('row group', client.state !== 'online' && 'opacity-55')}
+      data-away={away ? true : undefined}
+      className="row group"
       onContextMenu={(e) => {
         e.preventDefault();
         setMenu(true);
@@ -219,8 +265,9 @@ function Row({ entry, selected, now, parent, many, onOpen, fold }: RowProps) {
           />
         )}
         {title}
+        {line && away && <span className="sr-only">{away}</span>}
         {elsewhere && calm && (
-          <span className="elsewhere shrink-0 text-xs text-muted-foreground">
+          <span className="roomy shrink-0 text-xs text-muted-foreground">
             {elsewhere}
           </span>
         )}
@@ -251,14 +298,22 @@ function Row({ entry, selected, now, parent, many, onOpen, fold }: RowProps) {
       {!line && (
         <div className="flex h-4 items-center gap-1.5 text-xs text-muted-foreground">
           {/* A long folder gets shorter before the machine does. */}
-          <span className="min-w-[22px] shrink-[100000] truncate">
+          <span
+            className={cn(
+              'min-w-[22px] shrink-[100000] truncate',
+              many && away && 'roomy'
+            )}
+          >
             {threadFolder(thread)}
           </span>
           {many && (
-            <span className="flex min-w-0 items-center gap-1">
-              <Laptop size={12} strokeWidth={2} className="shrink-0" />
-              <span className="truncate">{client.name}</span>
-            </span>
+            <>
+              <span className="flex min-w-3 items-center gap-1">
+                <Laptop size={12} strokeWidth={2} className="shrink-0" />
+                <span className="truncate">{client.name}</span>
+              </span>
+              <Away client={client} text={away} />
+            </>
           )}
           <span className="flex-1" />
           {clock}
@@ -277,7 +332,7 @@ function Section({
   onFold,
 }: {
   title: string;
-  note?: string;
+  note?: ReactNode;
   folded?: boolean;
   onFold?: () => void;
 }) {
@@ -305,14 +360,6 @@ function Section({
   );
 }
 
-const STATES = {
-  connecting: 'Connecting…',
-  offline: 'Offline',
-  refused: 'Not accepted',
-  mismatch: 'Update needed',
-  online: undefined,
-};
-
 export function Sidebar({
   clients,
   selected,
@@ -336,7 +383,16 @@ export function Sidebar({
   const [folds, setFolds] = useStored<Record<string, boolean>>('folds', {});
   const toggle = (key: string, folded: boolean) =>
     setFolds({ ...folds, [key]: !folded });
-  const now = useNow(true, all.some((e) => e.thread.startedAt) ? 1000 : 20_000);
+  // From when every machine had a heading of its own.
+  useEffect(() => {
+    const kept = Object.entries(folds).filter(([k]) => !/^machine:/.test(k));
+    setFolds(Object.fromEntries(kept));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once
+  }, []);
+  const busy =
+    all.some((e) => e.thread.startedAt) ||
+    clients.some((c) => c.state !== 'online');
+  const now = useNow(true, busy ? 1000 : 20_000);
 
   // Nothing jumps away while you point at the list.
   const pointing = useRef(false);
@@ -379,6 +435,7 @@ export function Sidebar({
             now={now}
             parent={parent}
             many={many}
+            away={awayAt(entry.client, now)}
             onOpen={() => open(key)}
             fold={
               children.length
@@ -397,8 +454,16 @@ export function Sidebar({
         </li>
       );
     });
-  const empty = (text: string) => (
-    <p className="px-2 py-0.5 text-xs text-muted-foreground">{text}</p>
+  /** These wait for you, or no row could say that they are away. */
+  const named = clients.filter(
+    (client) =>
+      many &&
+      awayAt(client, now) &&
+      (asks(client) ||
+        !all.some((e) => e.client === client && !e.thread.archived))
+  );
+  const known = clients.every(
+    (client) => client.state !== 'connecting' && !awayAt(client, now)
   );
 
   const waiting = all.filter((e) => !e.thread.archived && needsYou(e)).length;
@@ -470,28 +535,22 @@ export function Sidebar({
             </span>
           </button>
         )}
-        {clients.map((client) => {
-          const key = `machine:${client.connection.id}`;
-          const folded = folds[key] === true;
-          const own = nodes.filter((n) => n.entry.client === client);
-          const note = STATES[client.state];
-          return (
-            <div key={key}>
-              {many ? (
-                <Section
-                  title={client.name}
-                  note={note}
-                  folded={folded}
-                  onFold={() => toggle(key, folded)}
-                />
-              ) : (
-                <Section title="Threads" note={note} />
-              )}
-              {!folded &&
-                (own.length ? <ul>{rows(own)}</ul> : empty('No threads yet'))}
-            </div>
-          );
-        })}
+        <Section
+          title="Threads"
+          note={
+            !many && (
+              <span className={cn(asks(clients[0]!) && 'text-warning-text')}>
+                {awayAt(clients[0]!, now)}
+              </span>
+            )
+          }
+        />
+        <ul>{rows(nodes)}</ul>
+        {!nodes.length && known && (
+          <p className="px-2 py-0.5 text-xs text-muted-foreground">
+            No threads yet
+          </p>
+        )}
         {archived.length > 0 && (
           <>
             <Section
@@ -509,6 +568,7 @@ export function Sidebar({
                       selected={entry.key === selected}
                       now={now}
                       many={many}
+                      away={awayAt(entry.client, now)}
                       onOpen={() => open(entry.key)}
                     />
                   </li>
@@ -519,6 +579,33 @@ export function Sidebar({
         )}
       </div>
       <div className="shrink-0 p-2">
+        {named.map((client) => (
+          <button
+            key={client.connection.id}
+            type="button"
+            title={`${awayTip(client)}. Opens Settings`}
+            className="nav h-[30px] px-[9px] text-xs"
+            onClick={onSettings}
+          >
+            {asks(client) ? (
+              <CircleAlert
+                size={14}
+                strokeWidth={2}
+                className="shrink-0 text-warning-text"
+              />
+            ) : (
+              <WifiOff
+                size={14}
+                strokeWidth={2}
+                className="shrink-0 text-muted-foreground"
+              />
+            )}
+            <span className="truncate font-medium">{client.name}</span>
+            <span className="-ml-1 text-muted-foreground">
+              <Away client={client} text={awayAt(client, now)} />
+            </span>
+          </button>
+        ))}
         <button type="button" className="nav" onClick={onSettings}>
           <Settings size={16} strokeWidth={1.75} />
           Settings

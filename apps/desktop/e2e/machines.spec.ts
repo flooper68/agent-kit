@@ -173,11 +173,115 @@ test('shows a sleeping machine as offline, and comes back by itself', async () =
   await expect(machine('linux-box')).toContainText('Offline', {
     timeout: 15_000,
   });
-  await expect(row('Far away')).toHaveCSS('opacity', '0.55');
+  await expect(row('Far away')).toContainText('linux-box· Offline');
+  await expect(row('Far away')).toHaveAttribute('data-away');
   linux.wake();
   await expect(machine('linux-box')).toContainText('Online', {
     timeout: 30_000,
   });
+  await expect(row('Far away')).not.toContainText('Offline');
+  await expect(row('Far away')).not.toHaveAttribute('data-away');
+});
+
+test('has one list for all machines, the latest first', async () => {
+  const titles = () => page.locator('nav .row-open').allTextContents();
+  const start = async (h: Harness, title: string) => {
+    const { id } = await h.call<Thread>('POST', 'threads', {
+      agent: 'fake',
+      permission: 'full',
+      title,
+      message: { text: 'hi' },
+    });
+    await until(h, id, 'idle');
+    return id;
+  };
+  await addAndConnect();
+  await close();
+  await expect(page.getByText('No threads yet')).toHaveCount(1);
+  const one = await start(mac, 'One');
+  await start(linux, 'Two');
+  await start(mac, 'Three');
+  const four = await start(linux, 'Four');
+  await expect.poll(titles).toEqual(['Four', 'Three', 'Two', 'One']);
+  await expect(page.locator('nav .section')).toHaveText(['Threads']);
+  await mac.call('PATCH', `threads/${one}`, { pinned: true });
+  await expect.poll(titles).toEqual(['One', 'Four', 'Three', 'Two']);
+
+  // The keys go the same way, from one machine to the other.
+  const title = page.getByRole('heading', { level: 1 });
+  await row('One').click();
+  for (const next of ['Four', 'Three', 'Two', 'One']) {
+    await mac.menu('Next Thread');
+    await expect(title).toHaveText(next);
+  }
+
+  // Nothing moves while the pointer is on the list.
+  await row('Two').hover();
+  await linux.call('POST', `threads/${four}/messages`, { text: 'again' });
+  await until(linux, four, 'idle');
+  await start(mac, 'Five');
+  await expect(row('Five')).toBeVisible();
+  expect((await titles()).filter((t) => t !== 'Five')).toEqual([
+    'One',
+    'Four',
+    'Three',
+    'Two',
+  ]);
+  await page.getByRole('heading', { level: 1 }).hover();
+  await expect.poll(titles).toEqual(['One', 'Five', 'Four', 'Three', 'Two']);
+});
+
+test('names a machine that was away from the start', async () => {
+  await addAndConnect();
+  await close();
+  await mac.closeApp();
+  await linux.stopService();
+  ({ page } = await mac.openApp());
+  const away = page.locator('nav').getByRole('button', { name: /linux-box/ });
+  await expect(away).toHaveText('linux-box· Offline');
+  await expect(page.getByText('No threads yet')).toBeHidden();
+  await linux.startService();
+  await expect(away).toBeHidden({ timeout: 15_000 });
+  await expect(page.getByText('No threads yet')).toBeVisible();
+});
+
+test('names a machine that does not accept the app, above Settings', async () => {
+  await addAndConnect();
+  await close();
+  const away = page.locator('nav').getByRole('button', { name: /linux-box/ });
+  await expect(away).toBeHidden();
+  const { devices } = await linux.call<{ devices: Device[] }>('GET', 'devices');
+  const app = devices.find((d) => d.kind === 'app')!;
+  await linux.call('DELETE', `devices/${app.id}`);
+  await expect(away).toHaveText('linux-box· Not accepted', { timeout: 15_000 });
+  await away.click();
+  await expect(machine('linux-box')).toContainText(
+    'does not accept this app any more'
+  );
+});
+
+test('says nothing about a short gap', async () => {
+  await addAndConnect();
+  await close();
+  // Writes down every word about a connection that the list ever showed.
+  await page.evaluate(() => {
+    const seen: string[] = ((window as { seen?: string[] }).seen = []);
+    new MutationObserver(() => {
+      const text = document.querySelector('nav')!.textContent!;
+      const word = /Offline|Connecting|Not accepted/.exec(text)?.[0];
+      if (word) seen.push(word);
+    }).observe(document.querySelector('nav')!, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
+  await linux.stopService();
+  await linux.startService();
+  await page.waitForTimeout(3000);
+  expect(
+    await page.evaluate(() => (window as { seen?: string[] }).seen)
+  ).toEqual([]);
 });
 
 test('says that a machine does not accept the app any more', async () => {
@@ -208,6 +312,19 @@ test('shows a child on another machine under its parent, and stops both', async 
     },
   });
   await expect(row('Far child')).toContainText('linux-box');
+  linux.sleep();
+  await expect(row('Far child')).toHaveAttribute('data-away', 'true', {
+    timeout: 20_000,
+  });
+  await expect(row('Far child').locator('.row-open')).toHaveAttribute(
+    'title',
+    /linux-box: Offline\. Last seen/
+  );
+  await expect(row('Parent')).not.toHaveAttribute('data-away');
+  linux.wake();
+  await expect(row('Far child')).not.toHaveAttribute('data-away', 'true', {
+    timeout: 30_000,
+  });
   await row('Parent').click({ button: 'right' });
   await page
     .getByRole('menuitem', { name: 'Stop with all its children' })
