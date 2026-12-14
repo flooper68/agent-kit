@@ -5,9 +5,12 @@ import type { Mention } from './mentions.tsx';
 
 // What a person has written and not sent. It outlives the composer and the app.
 
+/** A file of a draft. A pasted text says how long it is. */
+export type Attached = Attachment & { lines?: number };
+
 export interface Written {
   text: string;
-  attachments: Attachment[];
+  attachments: Attached[];
   mentions?: Mention[];
   /** The machine that has the files: the id of its connection. */
   from?: string;
