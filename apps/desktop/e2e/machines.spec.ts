@@ -59,10 +59,13 @@ const add = async () => {
   await button('Add a machine').click();
   await fill((await linux.call<PairingCode>('POST', 'pairing')).code);
 };
+/** These tests read the machines in words. The map has its own. */
+const showList = () => page.getByRole('radio', { name: 'List' }).click();
 const addAndConnect = async () => {
   await add();
   await panel().getByRole('button', { name: 'Connect' }).click();
   await expect(panel().getByText('linux-box is added')).toBeHidden();
+  await showList();
 };
 
 test('adds a machine, works on it, and removes it', async () => {
@@ -78,6 +81,7 @@ test('adds a machine, works on it, and removes it', async () => {
     added.getByRole('checkbox', { name: 'studio-mac' })
   ).toBeChecked();
   await added.getByRole('button', { name: 'Connect' }).click();
+  await showList();
   await expect(machine('linux-box')).toContainText('Works with studio-mac');
   await expect(machine('studio-mac')).toContainText(
     'This Mac · works with linux-box'

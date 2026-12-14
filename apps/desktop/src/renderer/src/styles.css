@@ -195,6 +195,210 @@ input:focus-visible,
       @apply px-4 pb-4 pt-3;
     }
   }
+  .panel-body[data-map] {
+    @apply overflow-hidden p-0;
+  }
+  .segments {
+    @apply mr-1 flex shrink-0 rounded-[9px] bg-muted p-0.5;
+  }
+  .segments button {
+    @apply h-6 w-16 rounded-[7px] text-center text-muted-foreground;
+  }
+  .segments [aria-checked='true'] {
+    @apply bg-background font-medium text-foreground;
+    box-shadow:
+      0 0 0 1px hsl(var(--border)),
+      0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+  .dark .segments [aria-checked='true'] {
+    background: hsl(0 0% 30%);
+    box-shadow: none;
+  }
+
+  /* --- the map of the machines */
+  .map {
+    @apply relative flex min-h-0 flex-1 flex-col border-t bg-sidebar;
+  }
+  .map-view {
+    @apply min-h-0 flex-1 overflow-auto;
+  }
+  .map[data-dragging] {
+    cursor: grabbing;
+  }
+  .map .lines {
+    @apply absolute inset-0;
+  }
+  .map .above {
+    @apply pointer-events-none;
+  }
+  .map .reach,
+  .map .arc,
+  .map .glow,
+  .map .hit {
+    fill: none;
+    stroke-linecap: round;
+  }
+  .map .reach {
+    stroke: hsl(var(--muted-foreground) / 0.55);
+    stroke-width: 1.5;
+  }
+  .map .reach[data-state='away'],
+  .link[data-state='away'] .arc {
+    stroke-dasharray: 3 5;
+  }
+  .map .reach[data-state='problem'] {
+    stroke: hsl(var(--warning));
+  }
+  .link {
+    color: hsl(var(--foreground) / 0.8);
+  }
+  .link[data-state='away'] {
+    color: hsl(var(--muted-foreground) / 0.8);
+  }
+  .link[data-state='half'] {
+    color: hsl(var(--warning));
+  }
+  .link[data-state='new'] {
+    color: hsl(var(--info));
+  }
+  .link[data-dim] {
+    opacity: 0.22;
+  }
+  .link .arc {
+    stroke: currentColor;
+    stroke-width: 1.75;
+  }
+  .link[data-selected] .arc {
+    stroke-width: 3;
+  }
+  .link .glow {
+    stroke: hsl(var(--ring) / 0.2);
+    stroke-width: 12;
+    visibility: hidden;
+  }
+  .link[data-selected] .glow,
+  .link:has(.hit:hover) .glow {
+    visibility: visible;
+  }
+  .link .hit {
+    stroke: transparent;
+    stroke-width: 12;
+    pointer-events: stroke;
+    outline: none;
+  }
+  .link circle {
+    fill: currentColor;
+  }
+  .link [data-open] {
+    fill: hsl(var(--background));
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+  .map-app {
+    @apply absolute flex flex-col items-center justify-center gap-1 rounded-[14px] bg-primary text-xs font-medium text-primary-foreground;
+  }
+  .map-machine {
+    @apply absolute;
+  }
+  .map-machine > button {
+    @apply flex h-full w-full flex-col justify-center gap-[7px] rounded-[14px] border bg-card px-3 text-left shadow-card;
+  }
+  .map-machine > button > span:first-child > svg {
+    @apply text-muted-foreground;
+  }
+  .map-machine > button[data-state='away'] {
+    @apply bg-sidebar shadow-none;
+  }
+  .map-machine > button[data-state='away'] b {
+    @apply text-muted-foreground;
+  }
+  .map-machine > button[aria-pressed='true'] {
+    border-color: hsl(var(--foreground));
+    box-shadow: 0 0 0 1px hsl(var(--foreground));
+  }
+  .map-machine > button:focus-visible {
+    outline: 3px solid hsl(var(--ring) / 0.45);
+    outline-offset: 1px;
+  }
+  .map-machine > button[data-drop] {
+    border-color: hsl(var(--info));
+    box-shadow: 0 0 0 3px hsl(var(--info) / 0.2);
+  }
+  .map-machine > button[data-fade] {
+    opacity: 0.45;
+  }
+  .map-ghost {
+    @apply absolute flex h-14 items-center justify-center gap-2 rounded-[14px] border border-dashed text-muted-foreground;
+  }
+  .map-ghost:hover {
+    @apply bg-accent text-foreground;
+  }
+  .provider-mark {
+    --behind: var(--card);
+    @apply relative inline-flex shrink-0 text-foreground;
+  }
+  .provider-mark:is([data-state='absent'], [data-state='problem'])::after {
+    content: '';
+    @apply absolute -right-[3px] -top-[3px] h-[7px] w-[7px] rounded-full bg-muted-foreground;
+    box-shadow: 0 0 0 1.5px hsl(var(--behind));
+  }
+  .provider-mark[data-state='problem']::after {
+    @apply bg-warning;
+  }
+  .provider-mark[data-state='unknown'] svg {
+    filter: grayscale(1);
+    opacity: 0.5;
+  }
+  .map-details .provider-mark {
+    --behind: var(--background);
+  }
+  .map-machine > [data-state='away'] .provider-mark {
+    --behind: var(--sidebar);
+  }
+  .map-machine > [data-state='away'] .provider-mark svg {
+    opacity: 0.5;
+  }
+  .handle {
+    @apply absolute -right-2.5 z-[1] flex h-5 w-5 cursor-grab touch-none items-center justify-center rounded-full bg-background opacity-0;
+    top: calc(50% - 10px);
+    box-shadow:
+      0 0 0 1px hsl(var(--border)),
+      0 1px 3px rgba(0, 0, 0, 0.15);
+  }
+  .map-machine:hover .handle,
+  .map-machine:has(:focus-visible, [aria-pressed='true']) .handle,
+  .handle[data-on] {
+    opacity: 1;
+  }
+  .map[data-dragging] .handle:not([data-on]) {
+    opacity: 0;
+  }
+  .map-key {
+    @apply flex min-h-0 shrink-0 items-center gap-4 px-4 pb-2.5 pt-0.5 text-xs text-muted-foreground;
+  }
+  .map-key:not(:has(span:not(:empty))) {
+    @apply hidden;
+  }
+  .map-key > span:has(svg) {
+    @apply flex items-center gap-1.5;
+  }
+  .map-details {
+    @apply flex h-[236px] max-h-[60%] shrink-0 flex-col gap-2 overflow-y-auto border-t pb-3.5 pl-5 pr-3 pt-3;
+  }
+  .map-details .cols {
+    @apply grid min-h-0 flex-1 gap-7;
+    grid-template-columns: minmax(0, 1fr) 250px;
+  }
+  .map-details dl > div {
+    @apply grid gap-2.5 py-[1.5px];
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+  .map-details dt {
+    @apply text-muted-foreground;
+  }
+  .map-details dd {
+    @apply flex min-w-0;
+  }
   .usage {
     @apply grid min-w-0 flex-1 items-center gap-x-3 gap-y-1;
     grid-template-columns: minmax(0, 132px) minmax(24px, 1fr) 64px 128px;
