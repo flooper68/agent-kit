@@ -13,7 +13,7 @@ import { useNow } from './hooks.ts';
 import { JobLine, ProgramButton, Updates } from './Program.tsx';
 import { ProviderPage, ProviderModels } from './ProviderPage.tsx';
 import { MachineIcon } from './places.tsx';
-import { ConnectionBanner, useInstall } from './Service.tsx';
+import { ConnectionBanner, NotInstalled, useInstall } from './Service.tsx';
 import { SignInPage } from './SignIn.tsx';
 import {
   canSignIn,
@@ -116,25 +116,38 @@ const Card = ({
 /** In place of the providers of a machine that cannot be asked now. */
 function Away({ client }: { client: Client }) {
   const { name, state, local, lastSeen } = client;
-  const { busy, install } = useInstall(() => client.reconnect());
+  const { busy, failure, install } = useInstall(() => client.reconnect());
+  const update = (
+    <Button
+      small
+      className="mt-1.5 self-start"
+      disabled={busy}
+      onClick={() => void install()}
+    >
+      {busy && <Spin />}
+      {failure ? 'Try again' : 'Update the service'}
+    </Button>
+  );
   if (tooOld(client))
     return (
       <Card icon={CircleAlert} warn title={`${name} needs a newer service`}>
         {local ? (
           <>
             <span className="text-muted-foreground">
-              This version has no provider settings. It can be updated while no
-              thread works.
+              This version has no provider settings. It can be updated only
+              while nothing runs.
             </span>
-            <Button
-              small
-              className="mt-1.5 self-start"
-              disabled={busy}
-              onClick={() => void install()}
-            >
-              {busy && <Spin />}
-              Update the service
-            </Button>
+            {failure ? (
+              <div className="mt-2.5 flex border-t pt-3">
+                <NotInstalled
+                  what="The service was not updated"
+                  failure={failure}
+                  again={update}
+                />
+              </div>
+            ) : (
+              update
+            )}
           </>
         ) : (
           <>

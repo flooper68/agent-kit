@@ -216,7 +216,7 @@ input:focus-visible,
     }
   }
   .panel-body[data-map] {
-    @apply overflow-hidden p-0;
+    @apply flex flex-col overflow-hidden p-0;
   }
   .segments {
     @apply mr-1 flex shrink-0 rounded-[9px] bg-muted p-0.5;

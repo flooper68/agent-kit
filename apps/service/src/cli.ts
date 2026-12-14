@@ -263,6 +263,8 @@ const main = async () => {
     options: {
       all: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
+      // For the app: what runs, when that is why a command refuses.
+      json: { type: 'boolean' },
       'skip-offline': { type: 'boolean' },
       wait: { type: 'boolean' },
       agent: { type: 'string' },
@@ -294,11 +296,13 @@ const main = async () => {
     return;
   }
   const [words, , , run] = found;
-  const { all: _, force, ...options } = values;
+  const { all: _, json: __, force, ...options } = values;
   await run(positionals.slice(words.split(' ').length), force, options);
 };
 
 main().catch((error: unknown) => {
+  if (error instanceof Busy && process.argv.includes('--json'))
+    console.log(JSON.stringify({ busy: error.threads }));
   console.error(error instanceof Error ? error.message : error);
   process.exit(error instanceof Busy ? BUSY : 1);
 });
