@@ -14,7 +14,7 @@ export interface ThreadSecret {
   commands: unknown[] | null;
   /** The thread that gets the final reply in place of the parent: it asked last. */
   asker?: string | null;
-  /** The turn ended, but a command the agent started was still running. */
+  /** From before `background` of the thread itself. */
   background?: boolean;
   /** Who stopped the running turn. */
   stopped?: Sender | null;

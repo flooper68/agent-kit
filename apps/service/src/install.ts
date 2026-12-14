@@ -73,7 +73,9 @@ const checkIdle = async () => {
   const { threads } = await control<ThreadList>('GET', 'threads').catch(() => ({
     threads: [],
   }));
-  const working = threads.filter((t) => t.startedAt !== null).length;
+  const working = threads.filter(
+    (t) => t.startedAt !== null || t.background
+  ).length;
   if (working)
     throw new Error(
       `${working === 1 ? 'A thread is' : `${working} threads are`} working here. Wait for ${working === 1 ? 'it' : 'them'}, or add --force to interrupt.`

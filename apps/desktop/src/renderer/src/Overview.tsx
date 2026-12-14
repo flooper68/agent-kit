@@ -10,8 +10,8 @@ import { shortOf } from './Short.tsx';
 import { tooOld } from './standing.ts';
 import { IconButton } from './ui.tsx';
 import { useResources } from './useResources.ts';
-import { count, listOf } from './words.ts';
-import { useWorld } from './world.ts';
+import { listOf } from './words.ts';
+import { doing, useWorld, waitingForYou } from './world.ts';
 
 // The page over the window that says what runs on which machine.
 
@@ -52,7 +52,8 @@ export function Overview({
 
   const work = all.filter(
     ({ client, thread }) =>
-      client.state === 'online' && thread.startedAt !== null
+      client.state === 'online' &&
+      (thread.startedAt !== null || thread.background)
   );
   const known = useResources(
     clients,
@@ -86,8 +87,9 @@ export function Overview({
       : memory
         ? `Memory is short on ${memory}${disk && `, disk on ${disk}`}`
         : disk && `Disk is short on ${disk}`;
-  const needs = work.filter((e) => e.thread.status === 'needs_you').length;
-  const machines = new Set(work.map((e) => e.client)).size;
+  const needs = waitingForYou(all).length;
+  const active = work.filter((e) => e.thread.status !== 'needs_you');
+  const machines = new Set(active.map((e) => e.client)).size;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content
@@ -113,9 +115,7 @@ export function Overview({
         <div className="usage-body">
           <p className="mb-4 text-pretty text-[15px] leading-[22px]">
             <b className="font-semibold">
-              {work.length
-                ? `${count(work.length, 'thread')} ${work.length === 1 ? 'works' : 'work'}`
-                : 'Nothing works now'}
+              {doing(work, 0).join(', ') || 'Nothing works now'}
             </b>
             {machines > 1 && ` on ${machines} machines`}
             {needs > 0 && (

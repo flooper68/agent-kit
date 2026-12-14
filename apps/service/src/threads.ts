@@ -43,6 +43,8 @@ const RESUME_AGAIN_MS = 15 * 60_000;
 const CACHE_MS = 60 * 60_000;
 /** Only a conversation this long is worth compacting first. */
 const LONG = 200_000;
+/** So soon an agent begins its own turn after its background work. */
+const QUIET_MS = 10_000;
 const RESUME_TEXT = 'The limit has been reset. Continue where you stopped.';
 export const RESTARTED = 'The service restarted during this turn.';
 
@@ -71,6 +73,8 @@ export interface Deps {
   grantTools?: (threadId: string) => SessionConfig['tools'];
   revokeTools?: (threadId: string) => void;
   idleMs?: number;
+  /** How long it waits for a turn after background work has ended. */
+  quietMs?: number;
   /** How often it looks for messages that are due. */
   tickMs?: number;
 }
@@ -89,6 +93,8 @@ interface Live {
   stale: boolean;
   lastActive: number;
   stopTimer: NodeJS.Timeout | null;
+  /** Its background work ended, and no turn has begun yet. */
+  quietTimer: NodeJS.Timeout | null;
   texts: Map<string, { item: Item; timer: NodeJS.Timeout | null }>;
   tools: Map<string, Item>;
   /** Open request items by id, with the agent's own request id. */
@@ -217,6 +223,8 @@ export function createThreads(deps: Deps) {
 
   const register = (thread: Thread, secret: ThreadSecret) => {
     const at = db.position(thread.id);
+    if (secret.background) thread.background = true;
+    delete secret.background;
     const t: Live = {
       thread,
       secret,
@@ -229,6 +237,7 @@ export function createThreads(deps: Deps) {
       stale: false,
       lastActive: Date.now(),
       stopTimer: null,
+      quietTimer: null,
       texts: new Map(),
       tools: new Map(),
       requests: new Map(),
@@ -243,7 +252,7 @@ export function createThreads(deps: Deps) {
     const session = t.session;
     t.session = null;
     t.stale = false;
-    t.secret.background = false;
+    t.thread.background = false;
     deps.revokeTools?.(t.thread.id);
     session?.close().catch(() => {});
   };
@@ -326,7 +335,8 @@ export function createThreads(deps: Deps) {
     const to = listener(t);
     // Whoever asked once is told until nothing runs for it any more.
     if (
-      !childrenOf(t.thread.id).some((c) => c.busy) &&
+      !t.thread.background &&
+      !childrenOf(t.thread.id).some((c) => c.busy || c.thread.background) &&
       !t.secret.awaits?.length
     )
       t.secret.asker = null;
@@ -365,6 +375,9 @@ export function createThreads(deps: Deps) {
     t.secret.stopped = null;
     t.stoppedBy = null;
     t.turn++;
+    if (t.quietTimer) clearTimeout(t.quietTimer);
+    t.quietTimer = null;
+    t.thread.background = false;
     t.thread.status = 'working';
     t.thread.statusReason = null;
     t.thread.limit = null;
@@ -480,7 +493,7 @@ export function createThreads(deps: Deps) {
     t.turnItem = null;
     t.busy = false;
     t.thread.startedAt = null;
-    t.secret.background = t.session?.hasBackgroundWork() ?? false;
+    t.thread.background = t.session?.hasBackgroundWork() ?? false;
     t.lastActive = Date.now();
     reportWorking();
     if (outcome === 'completed') {
@@ -510,7 +523,7 @@ export function createThreads(deps: Deps) {
   /** For work that ended with nobody there to end the turn. */
   const fail = (t: Live, reason: string) => {
     addItem(t, { kind: 'error', text: reason }, 'done');
-    t.secret.background = false;
+    t.thread.background = false;
     t.thread.status = 'failed';
     t.thread.statusReason = reason;
     t.thread.unread = !t.thread.parent;
@@ -650,11 +663,22 @@ export function createThreads(deps: Deps) {
       case 'commands':
         t.secret.commands = event.commands;
         return save(t);
+      case 'background':
+        // During a turn its end counts.
+        if (t.busy || t.thread.background === event.running) return;
+        t.thread.background = event.running;
+        // A turn that says how it went should follow. If not, this is the end.
+        if (!event.running)
+          t.quietTimer = setTimeout(() => {
+            t.quietTimer = null;
+            if (!t.busy && !t.thread.background) tell(t, 'completed');
+          }, deps.quietMs ?? QUIET_MS);
+        return save(t);
       case 'notice':
         addItem(t, { kind: 'notice', text: event.text }, 'done');
         return;
       case 'closed': {
-        const { background } = t.secret;
+        const { background } = t.thread;
         closeSession(t);
         if (!t.busy && background) {
           fail(t, 'The agent’s process ended while it ran something.');
@@ -710,7 +734,7 @@ export function createThreads(deps: Deps) {
     )
       throw new UserError(offText(t.thread.agent), 409);
     if (from.kind === 'person') personIsHere(t);
-    if (from.kind === 'report') awaits(id, from.ref, false);
+    if (from.kind === 'report' && !from.background) awaits(id, from.ref, false);
     const session = t.session;
     if (
       input.how === 'steer' &&
@@ -893,7 +917,11 @@ export function createThreads(deps: Deps) {
       thread.pinned = false;
       t.secret.settled = true;
       if (t.busy) await stop(id, { kind: 'person' });
-      else closeSession(t);
+      else {
+        const { background } = thread;
+        closeSession(t);
+        if (background) tell(t, 'interrupted');
+      }
     }
     save(t, false);
     if (agentChanged && t.session) {
@@ -909,13 +937,13 @@ export function createThreads(deps: Deps) {
 
   /** For an agent, which must not end work by this. */
   const settle = async (id: string) => {
-    const { thread, busy, session, secret } = get(id);
+    const { thread, busy } = get(id);
     const why =
       thread.status === 'needs_you'
         ? 'waits for a person.'
         : busy
           ? 'is working. If nobody needs its work, stop it first with thread_stop.'
-          : session?.hasBackgroundWork() || secret.background
+          : thread.background
             ? 'still runs something in the background.'
             : null;
     if (why) throw new UserError(`"${thread.title}" ${why}`, 409);
@@ -924,9 +952,12 @@ export function createThreads(deps: Deps) {
 
   const remove = async (id: string) => {
     const t = get(id);
-    if (t.busy) tell(t, 'interrupted');
+    const unfinished = t.busy || t.thread.background || t.quietTimer;
+    t.thread.background = false;
+    if (unfinished) tell(t, 'interrupted');
     live.delete(id);
     if (t.stopTimer) clearTimeout(t.stopTimer);
+    if (t.quietTimer) clearTimeout(t.quietTimer);
     for (const { timer } of t.texts.values()) if (timer) clearTimeout(timer);
     closeSession(t);
     reportWorking();
@@ -1029,7 +1060,7 @@ export function createThreads(deps: Deps) {
       const inTurn =
         thread.status === 'working' ||
         (thread.status === 'needs_you' && !thread.paused);
-      if (!inTurn && !t.secret.background) continue;
+      if (!inTurn && !thread.background) continue;
       t.stoppedBy = t.secret.stopped ?? null;
       const outcome = t.stoppedBy ? 'interrupted' : 'failed';
       thread.startedAt = null;
@@ -1044,7 +1075,7 @@ export function createThreads(deps: Deps) {
         saveItem(item);
       }
       if (t.stoppedBy) {
-        t.secret.background = false;
+        thread.background = false;
         thread.status = 'idle';
         thread.statusReason = null;
         save(t);
@@ -1186,6 +1217,7 @@ export function createThreads(deps: Deps) {
       clearInterval(tick);
       for (const t of live.values()) {
         if (t.stopTimer) clearTimeout(t.stopTimer);
+        if (t.quietTimer) clearTimeout(t.quietTimer);
         for (const entry of t.texts.values()) flushText(entry);
         // When its turn ended, for `recover`.
         if (t.busy) save(t);

@@ -84,7 +84,9 @@ function useOutside(all: Entry[], selected: string | null) {
           ? 'Needs you'
           : status === 'failed'
             ? `Failed${statusReason ? `: ${statusReason}` : ''}`
-            : 'Finished';
+            : thread.background
+              ? 'Ended its turn, but still runs something'
+              : 'Finished';
       window.desktop.notify({ key, title, body });
     };
 }
