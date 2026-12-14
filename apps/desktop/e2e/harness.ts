@@ -11,6 +11,10 @@ import {
   type Page,
 } from '@playwright/test';
 import type { PairingCode } from '@agent-kit/protocol';
+import {
+  antigravityFile,
+  type Invented,
+} from '../../service/src/usage/invented.ts';
 
 const root = join(import.meta.dirname, '..');
 
@@ -40,6 +44,16 @@ export class Harness {
     const path = join(this.folder, 'home', 'history', kind, name);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  }
+
+  /** A conversation of Antigravity. Its number is in its name. */
+  conversation(number: number, answers: Invented[]) {
+    const id = `${String(number).padStart(8, '0')}-1111-4222-8333-444444444444`;
+    const folder = 'antigravity/antigravity-cli/conversations';
+    antigravityFile(
+      join(this.folder, 'home', 'history', folder, `${id}.db`),
+      answers
+    ).close();
   }
 
   /** The list of prices, as the service keeps it. */

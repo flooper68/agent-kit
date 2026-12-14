@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 import type { AgentKind, UsageRow } from '@agent-kit/protocol';
 
 /** What one answer of a model used. */
@@ -18,14 +19,17 @@ export interface Answer {
   output: number;
 }
 
-/** How one program writes down what it used, a JSON object in each line. */
-export interface Format {
+interface Files {
   kind: AgentKind;
   /** Higher after a change: files with something unreadable are read again. */
   version: number;
   /** Where the files are, under the program's own folder. */
   folders: (home: string) => string[];
   matches: (name: string) => boolean;
+}
+
+/** A program that writes a JSON object in each line. */
+export interface LineFormat extends Files {
   /** A line without any of these has nothing to count. */
   markers: string[];
   /**
@@ -37,6 +41,23 @@ export interface Format {
     memory: Record<string, unknown>
   ) => Answer[] | null;
 }
+
+/** A program that writes a database for each session. */
+export interface DatabaseFormat extends Files {
+  read: (
+    sql: DatabaseSync,
+    session: string
+  ) => {
+    answers: Answer[];
+    /** Something in it does not fit. */
+    unread: boolean;
+    /** Something in it is not finished. */
+    open: boolean;
+  };
+}
+
+/** How one program writes down what it used. */
+export type Format = LineFormat | DatabaseFormat;
 
 export const asObject = (value: unknown) =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
