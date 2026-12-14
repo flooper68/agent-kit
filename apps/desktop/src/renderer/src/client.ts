@@ -1,4 +1,5 @@
 import {
+  ALIVE_MS,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
   type Attachment,
@@ -36,6 +37,8 @@ export interface Timeline {
   changed: Signal;
 }
 
+const SILENCE_MS = ALIVE_MS * 2.5;
+
 export type ClientState =
   | 'connecting'
   | 'online'
@@ -64,6 +67,7 @@ export class Client {
   private seq = 0;
   private socket: WebSocket | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
+  private silence: ReturnType<typeof setTimeout> | null = null;
   private wait = 500;
   private closed = false;
 
@@ -87,13 +91,14 @@ export class Client {
 
   private async fetch(path: string, init: RequestInit = {}) {
     const response = await fetch(`${this.connection.url}/api/v1/${path}`, {
+      signal: AbortSignal.timeout(60_000),
       ...init,
       headers: {
         authorization: `Bearer ${this.connection.token}`,
         ...init.headers,
       },
     }).catch(() => {
-      throw new Error('The service does not answer.');
+      throw new Error(`${this.name} does not answer.`);
     });
     if (response.ok) return response;
     const body = (await response.json().catch(() => null)) as {
@@ -105,9 +110,15 @@ export class Client {
     );
   }
 
-  async call<T>(method: string, path: string, body?: object): Promise<T> {
+  async call<T>(
+    method: string,
+    path: string,
+    body?: object,
+    timeout = 60_000
+  ): Promise<T> {
     const response = await this.fetch(path, {
       method,
+      signal: AbortSignal.timeout(timeout),
       ...(body && {
         body: JSON.stringify(body),
         headers: { 'content-type': 'application/json' },
@@ -197,14 +208,17 @@ export class Client {
       if (!this.seq) {
         const list = await this.call<{ seq: number; threads: Thread[] }>(
           'GET',
-          'threads'
+          'threads',
+          undefined,
+          SILENCE_MS
         );
         this.threads.clear();
         for (const thread of list.threads) this.threads.set(thread.id, thread);
         this.seq = list.seq;
         for (const [id, timeline] of this.timelines)
           void this.loadItems(id, timeline);
-      }
+      } // A refused WebSocket does not say why, so this asks first.
+      else await this.call('GET', 'machine', undefined, SILENCE_MS);
     } catch (error) {
       const refused = (error as { status?: number }).status === 401;
       return this.lost(refused ? 'refused' : 'offline');
@@ -215,16 +229,30 @@ export class Client {
       [WS_PROTOCOL, `token.${this.connection.token}`]
     );
     this.socket = socket;
-    socket.onmessage = ({ data }) =>
+    this.listenFor(socket);
+    socket.onmessage = ({ data }) => {
+      this.listenFor(socket);
       this.receive(JSON.parse(data as string) as ServerEvent, socket);
+    };
     socket.onclose = () => {
       if (this.socket === socket)
         this.lost(this.state === 'mismatch' ? 'mismatch' : 'offline');
     };
   }
 
+  /** A machine that falls asleep does not close the connection. It is just silent. */
+  private listenFor(socket: WebSocket) {
+    if (this.silence) clearTimeout(this.silence);
+    this.silence = setTimeout(() => {
+      if (this.socket !== socket) return;
+      this.lost('offline');
+      socket.close();
+    }, SILENCE_MS);
+  }
+
   private lost(state: ClientState) {
     if (this.closed) return;
+    if (this.silence) clearTimeout(this.silence);
     this.socket = null;
     if (this.state === 'online') this.lastSeen = Date.now();
     this.state = state;
@@ -300,6 +328,7 @@ export class Client {
 
   close() {
     this.closed = true;
+    if (this.silence) clearTimeout(this.silence);
     if (this.retry) clearTimeout(this.retry);
     this.socket?.close();
   }

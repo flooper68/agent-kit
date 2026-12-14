@@ -1,0 +1,182 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Device, Item, PairingCode, Thread } from '@agent-kit/protocol';
+import { Harness } from './harness.ts';
+
+// The app with this computer's service and one that stands for another machine.
+
+let mac: Harness;
+let linux: Harness;
+let page: Page;
+
+test.beforeEach(async () => {
+  [mac, linux] = [new Harness('studio-mac'), new Harness('linux-box')];
+  await Promise.all([mac.startService(), linux.startService()]);
+  ({ page } = await mac.openApp());
+});
+test.afterEach(async () => {
+  linux.wake();
+  await mac.close();
+  await linux.close();
+});
+
+const dialog = (name: string) => page.getByRole('dialog', { name });
+const button = (name: string) =>
+  page.getByRole('button', { name, exact: true });
+const list = () => page.getByRole('navigation');
+const row = (name: string) => list().locator('.row').filter({ hasText: name });
+const settings = () => list().getByRole('button', { name: 'Settings' }).click();
+/** A machine's part of the settings, found by its own name in the first line. */
+const machine = (name: string) =>
+  page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({
+      has: page.locator('.font-medium').getByText(name, { exact: true }),
+    });
+const threads = async (h: Harness) =>
+  (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+const until = async (h: Harness, id: string, status: Thread['status']) =>
+  expect
+    .poll(async () => (await h.call<Thread>('GET', `threads/${id}`)).status)
+    .toBe(status);
+
+const fill = async (code: string) => {
+  const add = dialog('Add a machine');
+  await add.getByLabel('Address').fill(linux.address);
+  await add.getByLabel('One-time code').fill(code);
+  await add.getByRole('button', { name: 'Add' }).click();
+};
+const add = async () => {
+  await settings();
+  await button('Add a machine').click();
+  await fill((await linux.call<PairingCode>('POST', 'pairing')).code);
+};
+const addAndConnect = async () => {
+  await add();
+  await dialog('linux-box is added')
+    .getByRole('button', { name: 'Connect' })
+    .click();
+  await expect(dialog('linux-box is added')).toBeHidden();
+};
+
+test('adds a machine, works on it, and removes it', async () => {
+  await settings();
+  await button('Add a machine').click();
+  await fill('AAAA-AAAA');
+  await expect(page.getByRole('alert')).toContainText('This code is wrong');
+  await fill((await linux.call<PairingCode>('POST', 'pairing')).code);
+  const added = dialog('linux-box is added');
+  await expect(added).toContainText('Found Fake, signed in.');
+  await expect(
+    added.getByRole('checkbox', { name: 'studio-mac' })
+  ).toBeChecked();
+  await added.getByRole('button', { name: 'Connect' }).click();
+  await expect(machine('linux-box')).toContainText('Works with studio-mac');
+  await expect(machine('studio-mac')).toContainText(
+    'This Mac · works with linux-box'
+  );
+
+  // It is still there after the app was closed.
+  await mac.closeApp();
+  ({ page } = await mac.openApp());
+  await page.getByRole('button', { name: 'Machine', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'linux-box' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Machine', exact: true })
+  ).toHaveText('linux-box');
+  await page.getByLabel('Message', { exact: true }).fill('run make build');
+  await page.getByLabel('Message', { exact: true }).press('Enter');
+  await page
+    .getByRole('region', { name: 'Run a command?' })
+    .getByRole('button', { name: 'Approve' })
+    .click();
+  const [thread] = await threads(linux);
+  await until(linux, thread!.id, 'idle');
+  await expect(row('run make build')).toBeVisible();
+  expect(await threads(mac)).toEqual([]);
+
+  await settings();
+  await button('Actions for linux-box').click();
+  await page.getByRole('menuitem', { name: 'Works with…' }).click();
+  const works = dialog('linux-box works with');
+  await works.getByRole('checkbox', { name: 'studio-mac' }).click();
+  await works.getByRole('button', { name: 'Save' }).click();
+  await expect(machine('linux-box')).toContainText(
+    'Works with no other machine'
+  );
+
+  await button('Actions for linux-box').click();
+  await page.getByRole('menuitem', { name: 'Remove…' }).click();
+  await dialog('Remove linux-box?')
+    .getByRole('button', { name: 'Remove' })
+    .click();
+  await expect(row('run make build')).toBeHidden();
+  await expect
+    .poll(
+      async () => (await linux.call<{ devices: [] }>('GET', 'devices')).devices
+    )
+    .toEqual([]);
+});
+
+test('shows a sleeping machine as offline, and comes back by itself', async () => {
+  await addAndConnect();
+  const { id } = await linux.call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'full',
+    message: { text: 'Far away' },
+  });
+  await until(linux, id, 'idle');
+  await expect(row('Far away')).toBeVisible();
+  linux.sleep();
+  await expect(machine('linux-box')).toContainText('Offline', {
+    timeout: 15_000,
+  });
+  await expect(row('Far away')).toHaveCSS('opacity', '0.55');
+  linux.wake();
+  await expect(machine('linux-box')).toContainText('Online', {
+    timeout: 30_000,
+  });
+});
+
+test('says that a machine does not accept the app any more', async () => {
+  await addAndConnect();
+  const { devices } = await linux.call<{ devices: Device[] }>('GET', 'devices');
+  const app = devices.find((d) => d.kind === 'app')!;
+  await linux.call('DELETE', `devices/${app.id}`);
+  await expect(machine('linux-box')).toContainText('Not accepted', {
+    timeout: 15_000,
+  });
+  await expect(machine('linux-box')).toContainText(
+    'does not accept this app any more'
+  );
+});
+
+test('shows a child on another machine under its parent, and stops both', async () => {
+  await addAndConnect();
+  const { id } = await mac.call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'full',
+    message: {
+      text: `Parent\ncall thread_start ${JSON.stringify({
+        machine: 'linux-box',
+        title: 'Far child',
+        message: 'wait 60000',
+      })}\nwait 60000`,
+    },
+  });
+  await expect(row('Far child')).toContainText('linux-box');
+  await row('Parent').click({ button: 'right' });
+  await page
+    .getByRole('menuitem', { name: 'Stop with all its children' })
+    .click();
+  const [child] = await threads(linux);
+  await until(linux, child!.id, 'idle');
+  await until(mac, id, 'idle');
+  // Nobody wakes the parent up again.
+  await page.waitForTimeout(500);
+  const { items } = await mac.call<{ items: Item[] }>(
+    'GET',
+    `threads/${id}/items`
+  );
+  expect(items.filter((i) => i.content.kind === 'user')).toHaveLength(1);
+});

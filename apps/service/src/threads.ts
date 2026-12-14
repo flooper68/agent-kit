@@ -739,6 +739,12 @@ export function createThreads(deps: Deps) {
     return clean;
   };
 
+  /** The parent as somebody who does something to the thread. */
+  const parentOf = (id: string): Sender | null => {
+    const ref = parentRef(get(id));
+    return ref ? { kind: 'thread', ref, title: '' } : null;
+  };
+
   const stop = async (
     id: string,
     by: Sender,
@@ -747,9 +753,12 @@ export function createThreads(deps: Deps) {
     const t = get(id);
     // As if the parent had stopped them, so that their reports do not wake it.
     const parent = { kind: 'thread', ref: deps.refOf(id), title: '' } as const;
-    if (children)
+    if (children) {
       for (const child of childrenOf(id))
         await stop(child.thread.id, parent, true);
+      // The app stops those on other machines. They will not report either.
+      t.secret.awaits = [];
+    }
     if (!t.busy || t.stoppedBy) return false;
     t.stoppedBy = by;
     // An agent that does not react is closed. Its conversation is kept.
@@ -878,6 +887,7 @@ export function createThreads(deps: Deps) {
     start,
     send,
     stop,
+    parentOf,
     answer,
     change,
     remove,

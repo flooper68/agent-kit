@@ -8,6 +8,18 @@ export interface Connection {
   token: string;
 }
 
+export interface NewMachine {
+  /** What the person typed: a name in Tailscale or a whole address. */
+  address: string;
+  code: string;
+  /** The address and the name of the service on this computer. */
+  own: string | null;
+  localName: string | null;
+}
+export type AddResult =
+  | { id: string }
+  | { problem: string; field: 'address' | 'code' };
+
 export interface ThreadSummary {
   /** `<connection id>/<thread id>` */
   key: string;
@@ -27,10 +39,13 @@ export interface DesktopApi {
   platform: string;
   /** The region of this computer, such as `en-CZ`. */
   locale: string;
-  /** The services this app knows. The token of the local one is read again each time. */
+  /** The services this app knows. The token of the local one is new at every start. */
   connections(): Promise<Connection[]>;
   /** Installs the background service on this computer and starts it. */
   installService(): Promise<{ ok: boolean; output: string }>;
+  /** Lets this app into another machine, with a code from there. */
+  addMachine(machine: NewMachine): Promise<AddResult>;
+  removeMachine(id: string): Promise<void>;
   pickFolder(): Promise<string | null>;
   /** What the menu bar and the Dock show. */
   showThreads(threads: ThreadSummary[]): void;
