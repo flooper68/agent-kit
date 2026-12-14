@@ -365,6 +365,27 @@ export interface Provider extends ProviderSettings {
   found: Model[];
   /** A change waits until the threads that share the program have finished. */
   waits: boolean;
+  /** The app can sign in and out. Missing when the service is too old for it. */
+  account?: boolean;
+}
+
+/**
+ * A sign-in that goes on. The link and the code are only in the answers to the
+ * app that started it, and nowhere else.
+ */
+export interface SignIn {
+  id: string;
+  /** `taken`: another app has one open, so this one was not started. */
+  state: 'waiting' | 'checking' | 'done' | 'ended' | 'taken';
+  startedAt: number;
+  /** The page to open. */
+  url?: string;
+  /** To type on that page. Without it the page shows one to paste here. */
+  code?: string;
+  /** When the link and the code stop working. */
+  until?: number;
+  /** `waiting` with `code`: another one can be pasted. */
+  problem?: 'code' | 'devices' | 'old' | 'cancelled' | 'other';
 }
 
 /** One change. Variables and the key have their own calls. */

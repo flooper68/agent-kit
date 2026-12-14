@@ -9,6 +9,8 @@ import type {
   AgentEvent,
   SessionConfig,
   Setup,
+  SignInEvents,
+  SignInRun,
 } from './types.ts';
 
 // A scripted agent for tests and for looking at the app without a model. Each
@@ -72,15 +74,68 @@ export function createFakeAdapter(
   const { kind = 'fake', name = 'Fake' } = options;
   const opened: (SessionConfig & { setup: Setup })[] = [];
   let count = 0;
+  let signedIn = true;
+
+  /**
+   * With codes as they are for Claude: `good#code` works, one without `#` is
+   * asked for again, and others end it. The stand-in for Codex shows a code and
+   * finishes by itself. The variable FAKE_SIGN_IN changes that: `never`, or why
+   * it ends.
+   */
+  const signIn = (setup: Setup, on: SignInEvents): SignInRun => {
+    let over = false;
+    const later = (ms: number, act: () => void) =>
+      setTimeout(() => over || act(), ms).unref();
+    const end: SignInEvents['ended'] = (why) => {
+      over = true;
+      if (!why) signedIn = true;
+      on.ended(why);
+    };
+    const how = setup.env.FAKE_SIGN_IN;
+    const url = `https://${kind}.example.com/sign-in`;
+    const device = kind === 'codex';
+    later(stepMs, () => {
+      if (how === 'devices' || how === 'other') return end(how);
+      on.link(device ? { url, code: 'TEST-CODE' } : { url });
+      if (device && how !== 'never') later(stepMs * 50, () => end(null));
+    });
+    return {
+      ...(device
+        ? {}
+        : {
+            finish: (code) =>
+              void later(stepMs * 20, () =>
+                code === 'good#code'
+                  ? end(null)
+                  : code.includes('#')
+                    ? end('code')
+                    : on.refused()
+              ),
+          }),
+      cancel: () => void (over = true),
+    };
+  };
 
   const adapter: AgentAdapter & { opened: typeof opened } = {
     kind,
     opened,
+    signIn,
+    signOut: async () => {
+      signedIn = false;
+      return true;
+    },
     probe: async () => ({
       ...fakeInfo,
       kind,
       name,
       windows: fakeWindows(kind),
+      ...(signedIn
+        ? {}
+        : {
+            signedIn,
+            windows: [],
+            problem: `${name} is not signed in. Run \`${kind} login\` in a terminal on this machine.`,
+          }),
     }),
     async open(config, setup, emit) {
       opened.push({ ...config, setup });

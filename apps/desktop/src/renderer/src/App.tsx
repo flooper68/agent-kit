@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelLeft, SquarePen } from 'lucide-react';
+import type { AgentKind } from '@agent-kit/protocol';
 import type { MenuCommand, ThreadSummary } from '../../shared.ts';
 import { useActivity } from './Activity.tsx';
+import type { Client } from './client.ts';
 import { useStored } from './hooks.ts';
 import { NeedsYou } from './NeedsYou.tsx';
 import { NewThread } from './NewThread.tsx';
@@ -110,6 +112,12 @@ export function App() {
 
   const openOverview = useCallback(() => setOverview(true), []);
 
+  const openSignIn = useCallback(
+    (client: Client, kind: AgentKind) =>
+      setSettings({ machine: client.connection.id, kind, page: 'signin' }),
+    []
+  );
+
   const all = clients.flatMap((client) =>
     [...client.threads.values()].map(
       (thread): Entry => ({
@@ -138,7 +146,7 @@ export function App() {
     [setSelected, closeCard]
   );
   // Drawn again with every change of a machine, so always current.
-  const world = { all, open, openLimits, openOverview };
+  const world = { all, open, openLimits, openOverview, openSignIn };
   useReading(current);
   useOutside(all, selected);
 

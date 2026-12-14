@@ -8,6 +8,7 @@ import type {
   Question,
   ProviderSettings,
   RequestAnswer,
+  SignIn,
 } from '@agent-kit/protocol';
 
 export interface UserInput {
@@ -32,6 +33,26 @@ export interface Setup
   args: string[];
   env: Record<string, string>;
   key: string | null;
+  /** Counts the accounts used so far. A program with the old one starts again. */
+  account?: number;
+}
+
+/** Why a sign-in ended. Null: it worked. */
+export type SignInEnd = Exclude<SignIn['problem'], undefined> | null;
+
+export interface SignInEvents {
+  /** The page to open, and with Codex the code to type there. */
+  link(link: { url: string; code?: string }): void;
+  /** The code was wrong, and the program waits for another one. */
+  refused(): void;
+  ended(why: SignInEnd): void;
+}
+
+export interface SignInRun {
+  /** Gives the code that the page showed. Missing where none is needed. */
+  finish?(code: string): void;
+  /** Ends the program. Nothing is said after it. */
+  cancel(): void;
 }
 
 export interface SessionConfig {
@@ -133,4 +154,7 @@ export interface AgentAdapter {
     setup: Setup,
     emit: (event: AgentEvent) => void
   ): Promise<AgentSession>;
+  /** Both through the agent's own program, which keeps the account itself. */
+  signIn?(setup: Setup, on: SignInEvents): SignInRun;
+  signOut?(setup: Setup): Promise<boolean>;
 }

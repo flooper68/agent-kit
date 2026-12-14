@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { Thread } from '@agent-kit/protocol';
+import type { AgentKind, Thread } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
 
 /** A thread and the machine it lives on. */
@@ -80,11 +80,13 @@ export interface World {
   openLimits: () => void;
   /** The page that says what runs on each machine. */
   openOverview: () => void;
+  openSignIn: (client: Client, kind: AgentKind) => void;
 }
 export const WorldContext = createContext<World>({
   all: [],
   open: () => {},
   openLimits: () => {},
   openOverview: () => {},
+  openSignIn: () => {},
 });
 export const useWorld = () => useContext(WorldContext);
