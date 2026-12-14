@@ -52,7 +52,7 @@ it('measures again for the next question, sooner after the first', async () => {
 });
 
 it('measures this machine', async () => {
-  const measure = createMeter();
+  const { measure } = createMeter();
   expect((await measure([])).processor).toBeUndefined();
   await new Promise((r) => setTimeout(r, 200));
   const { processor, memory, disk } = await measure([]);

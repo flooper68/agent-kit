@@ -321,6 +321,8 @@ export interface Machine {
   providers?: Partial<Record<AgentKind, Provider>>;
   /** When the agents were last asked what they have. */
   checkedAt?: number | null;
+  /** What it has too little of. Missing when its service is too old to say. */
+  short?: ('memory' | 'disk')[];
 }
 
 /** A variable for the agent's process. A sensitive one never shows its value. */

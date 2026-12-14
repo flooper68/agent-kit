@@ -6,10 +6,11 @@ import { useNow } from './hooks.ts';
 import { MachineCard } from './MachineCard.tsx';
 import { waits } from './Meters.tsx';
 import { mostRoom } from './resources.ts';
+import { shortOf } from './Short.tsx';
 import { tooOld } from './standing.ts';
 import { IconButton } from './ui.tsx';
 import { useResources } from './useResources.ts';
-import { count } from './words.ts';
+import { count, listOf } from './words.ts';
 import { useWorld } from './world.ts';
 
 // The page over the window that says what runs on which machine.
@@ -65,9 +66,26 @@ export function Overview({
   );
   const measuring = asked.some((c) => waits(known[c.connection.id], now));
   const room = mostRoom(
-    asked.map(({ connection: { id } }) => ({ id, known: known[id] })),
+    asked.map((client) => ({
+      id: client.connection.id,
+      known: known[client.connection.id],
+      short: shortOf(client) !== null,
+    })),
     now
   );
+  const shortOn = (what: 'memory' | 'disk') =>
+    listOf(
+      inOrder(clients)
+        .filter((c) => c.state === 'online' && c.machine?.short?.includes(what))
+        .map((c) => c.name)
+    );
+  const [memory, disk] = [shortOn('memory'), shortOn('disk')];
+  const scarce =
+    memory && memory === disk
+      ? `Memory and disk are short on ${memory}`
+      : memory
+        ? `Memory is short on ${memory}${disk && `, disk on ${disk}`}`
+        : disk && `Disk is short on ${disk}`;
   const needs = work.filter((e) => e.thread.status === 'needs_you').length;
   const machines = new Set(work.map((e) => e.client)).size;
   return (
@@ -122,6 +140,9 @@ export function Overview({
                 </b>
                 .
               </>
+            )}
+            {scarce && (
+              <span className="font-medium text-warning-text"> {scarce}.</span>
             )}
           </p>
           <div

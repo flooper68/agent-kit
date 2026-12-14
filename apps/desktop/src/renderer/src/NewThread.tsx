@@ -8,6 +8,7 @@ import { PermissionPicker } from './Pickers.tsx';
 import { FolderPicker, MachinePicker, usePlace } from './places.tsx';
 import { latestSetups, QuickSetup } from './QuickSetup.tsx';
 import { ConnectionBanner } from './Service.tsx';
+import { ShortHint, shortOf } from './Short.tsx';
 import { Banner, Button, Spin, WithCode } from './ui.tsx';
 import { folderName, listOf } from './words.ts';
 import { keyOf, useWorld } from './world.ts';
@@ -19,7 +20,7 @@ export function NewThread({
   clients: Client[];
   onAddMachine?: () => void;
 }) {
-  const { all, open } = useWorld();
+  const { all, open, openOverview } = useWorld();
   const attempt = useAttempt();
   const chosen = usePlace(clients);
   const { client, agent, agents, place, change, chooseAgent } = chosen;
@@ -38,6 +39,7 @@ export function NewThread({
     );
   const sharing = working(client, folder);
   const online = client.state === 'online';
+  const short = shortOf(client);
   const allOff = agents.length > 0 && agents.every((a) => a.off);
   const problem = allOff
     ? `All providers are off on ${client.name}. Turn one on in Settings, Providers.`
@@ -150,6 +152,17 @@ export function NewThread({
             onAdd={onAddMachine}
           />
           <FolderPicker chosen={chosen} />
+          {short && (
+            <button
+              type="button"
+              aria-label={short}
+              title={`${short}. Opens Overview`}
+              className="ml-auto rounded px-2 hover:underline"
+              onClick={openOverview}
+            >
+              <ShortHint text={short} />
+            </button>
+          )}
         </div>
         <QuickSetup
           setups={latestSetups(all)}

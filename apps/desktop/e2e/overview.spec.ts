@@ -251,3 +251,52 @@ test('can stop a thread with those that it started', async () => {
     .click();
   await expect(card('studio-mac')).toContainText('Nothing works here');
 });
+
+test('warns about low memory and disk, and stops warning', async () => {
+  await connect();
+  const index = await start(linux, 'Rebuild the index', 'wait 60000');
+  const numbers = {
+    processor: 20,
+    disk: { free: 7e9, total: 2000e9 },
+    memory: { used: 15.1 * GB, total: 16 * GB },
+    threads: { [index.id]: { processor: 10, memory: 8.8 * GB } },
+  };
+  linux.measured(numbers);
+  const line = page.getByRole('button', {
+    name: 'linux-box · Memory and disk short',
+  });
+  // Nothing else on this page is in the way.
+  const machine = page.getByRole('button', { name: 'Machine', exact: true });
+  await machine.click();
+  await page
+    .getByRole('menuitem', { name: /linux-box Memory and disk short/ })
+    .click();
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Memory and disk short' })
+    .click();
+  await expect(overview()).toContainText(
+    'Memory and disk are short on linux-box.'
+  );
+  await expect(card('linux-box')).toContainText(
+    'Memory is short: 920 MB of 16 GB left. Rebuild the index uses the most, 8.8 GB.'
+  );
+  await expect(card('linux-box')).toContainText(
+    'Disk is short: 7 GB free. When it is full, threads fail'
+  );
+  linux.measured({ ...numbers, disk: { free: 900e9, total: 2000e9 } });
+  await expect(overview()).toContainText('Memory is short on linux-box.');
+  linux.measured({ ...numbers, disk: undefined, memory: undefined });
+  await page.keyboard.press('Escape');
+  // Not known is not the same as well.
+  await expect(
+    page.getByRole('button', { name: 'linux-box · Memory is short' })
+  ).toBeVisible();
+  linux.measured({ ...numbers, memory: { used: 4 * GB, total: 16 * GB } });
+  linux.measured({
+    disk: { free: 900e9, total: 2000e9 },
+    memory: { used: 4 * GB, total: 16 * GB },
+  });
+  await expect(page.getByText(/ short$/)).toHaveCount(0);
+  await expect(line).toBeHidden();
+});

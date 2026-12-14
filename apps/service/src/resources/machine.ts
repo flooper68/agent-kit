@@ -1,5 +1,5 @@
 import { readdir, readFile, statfs } from 'node:fs/promises';
-import { cpus, homedir, platform } from 'node:os';
+import { cpus, homedir, platform, totalmem } from 'node:os';
 import { join } from 'node:path';
 import type { Resources } from '@agent-kit/protocol';
 import { runProgram } from '../system.ts';
@@ -120,31 +120,46 @@ async function windowsDrive() {
   return linuxPath(`${drive}:\\`);
 }
 
-export interface MachineReader {
-  inWindows: boolean;
-  memory(): Promise<Memory | undefined>;
-  disk(): Promise<Disk | undefined>;
-}
+/** The pressure on memory as macOS sees it. */
+const macPressure = async () => {
+  const key = 'kern.memorystatus_vm_pressure_level';
+  const { ok, output } = await runProgram('/usr/sbin/sysctl', ['-n', key]);
+  return (ok && Number(output)) || undefined;
+};
 
-export async function createMachineReader(
-  total: number
-): Promise<MachineReader> {
-  const inWindows =
-    platform() === 'linux' && /microsoft/i.test(await text('/proc/version'));
+const MINUTE = 60_000;
+
+export function createMachineReader() {
+  const mac = platform() === 'darwin';
+  const inWindows = mac
+    ? Promise.resolve(false)
+    : text('/proc/version').then((version) => /microsoft/i.test(version));
   let drive: string | null = null;
+  // Looking for the Windows drive again and again would cost too much.
+  let failed = -Infinity;
   return {
     inWindows,
     memory: async () =>
-      platform() === 'darwin'
-        ? macMemory((await runProgram('/usr/bin/vm_stat', [])).output, total)
+      mac
+        ? macMemory(
+            (await runProgram('/usr/bin/vm_stat', [])).output,
+            totalmem()
+          )
         : linuxMemory(await text('/proc/meminfo')),
+    pressure: async () => (mac ? macPressure() : undefined),
     async disk() {
-      const own = await spaceOf(homedir());
-      if (!inWindows) return own;
-      // The Linux disk looks bigger than the drive that it lies on.
-      drive ??= await windowsDrive();
-      const below = await spaceOf(drive);
-      return below.free < own.free ? below : own;
+      const own = await spaceOf(homedir()).catch(() => undefined);
+      if (!own || !(await inWindows)) return own;
+      if (Date.now() - failed < MINUTE) return undefined;
+      try {
+        // The Linux disk looks bigger than the drive that it lies on.
+        drive ??= await windowsDrive();
+        const below = await spaceOf(drive);
+        return below.free < own.free ? below : own;
+      } catch {
+        failed = Date.now();
+        return undefined;
+      }
     },
   };
 }

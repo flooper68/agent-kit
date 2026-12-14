@@ -3,9 +3,11 @@ import {
   diskText,
   lineOf,
   memoryText,
+  totalText,
   mostRoom,
   partsOf,
   percentText,
+  shortText,
   withAnswer,
   type Known,
 } from './resources.ts';
@@ -24,9 +26,14 @@ it('writes numbers short', () => {
     '64 GB',
     '128 GB',
   ]);
+  expect([15.5, 16, 64].map((n) => totalText(n * GB))).toEqual([
+    '15.5 GB',
+    '16 GB',
+    '64 GB',
+  ]);
   expect([0, 7.04, 212, 1400].map((n) => diskText(n * 1e9))).toEqual([
     '0 GB',
-    '7.0 GB',
+    '7 GB',
     '212 GB',
     '1.4 TB',
   ]);
@@ -67,6 +74,7 @@ it('names the machine with most room', () => {
   expect(mostRoom([small, { id: 'big', known: known(85, 20, 64) }], at)).toBe(
     'small'
   );
+  expect(mostRoom([small, { ...big, short: true }], at)).toBe('small');
   expect(mostRoom([big], at)).toBeNull();
   expect(mostRoom([big, { id: 'new', known: undefined }], at)).toBe('big');
   expect(mostRoom([small, big], at + 16_000)).toBeNull();
@@ -115,4 +123,18 @@ it('never shows less than nothing, and no number that is not known', () => {
   expect(partsOf({ idle: [], threads: {} }, open)!.others).toEqual({});
   // A service that knows only the machine.
   expect(partsOf(report(5, 10, 16), open)).toBeNull();
+});
+
+it('says what is short', () => {
+  expect(
+    [undefined, [], ['memory'], ['disk'], ['memory', 'disk']].map((s) =>
+      shortText(s as never)
+    )
+  ).toEqual([
+    null,
+    null,
+    'Memory is short',
+    'Disk is short',
+    'Memory and disk short',
+  ]);
 });
