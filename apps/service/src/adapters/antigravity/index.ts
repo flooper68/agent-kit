@@ -5,7 +5,7 @@ import type {
   RequestAnswer,
 } from '@agent-kit/protocol';
 import { UserError } from '../../common.ts';
-import { findProgram, notFound, runProgram } from '../../system.ts';
+import { findProgram, notFound, runProgram, THREAD_ENV } from '../../system.ts';
 import { runAccount, signInWithLink } from '../login.ts';
 import { createRecorder } from '../record.ts';
 import { RpcError, startRpc, type Incoming, type Rpc } from '../rpc.ts';
@@ -213,7 +213,7 @@ async function open(
           ? ['--dangerously-skip-permissions']
           : []),
       ],
-      env: envOf(setup),
+      env: { ...envOf(setup), [THREAD_ENV]: config.threadId },
       cwd: config.folder,
     },
     (message) => {

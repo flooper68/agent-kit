@@ -93,6 +93,9 @@ changes anything. `--permission` (`ask`, `edits`, `auto` or `full`), `--agent`,
 `--title` names it. With `--machine`, `list` shows the threads of another
 machine.
 
+Inside a thread the command acts as that thread: what it starts are its
+children, with its folder and at most its permission.
+
 `start`, `send` and `read` take `--wait`: they print the reply when the thread
 stops. `read` shows the last 10 messages, or as many as `--messages` says.
 `settle` takes a finished thread that was started in a terminal out of the list,

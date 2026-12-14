@@ -1,8 +1,10 @@
 import { createInterface } from 'node:readline';
 import { message } from './common.ts';
 import { control } from './control.ts';
+import { THREAD_ENV } from './system.ts';
 
 // Lets programs that are no thread use Agent Kit: over MCP, or with a command.
+// Inside a thread it is that thread that asks.
 
 interface Reply {
   result?: {
@@ -16,6 +18,7 @@ const ask = async (client: string, request: object) =>
   (
     await control<{ answer: Reply | null }>('POST', 'outside', {
       client,
+      thread: process.env[THREAD_ENV],
       folder: process.cwd(),
       request,
     })
