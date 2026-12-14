@@ -30,7 +30,7 @@ const usualHome = (kind: AgentKind) =>
   ({
     claude: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
     codex: process.env.CODEX_HOME || join(homedir(), '.codex'),
-    antigravity: null,
+    antigravity: join(homedir(), '.gemini'),
     fake: null,
   })[kind];
 

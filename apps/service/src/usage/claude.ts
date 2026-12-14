@@ -1,5 +1,11 @@
 import { join } from 'node:path';
-import { asObject, count, time, type Answer, type Format } from './format.ts';
+import {
+  asObject,
+  count,
+  time,
+  type Answer,
+  type LineFormat,
+} from './format.ts';
 
 /** The advice of another model, and the summary that makes room. */
 const EXTRA = ['advisor_message', 'compaction'];
@@ -9,7 +15,7 @@ const EXTRA = ['advisor_message', 'compaction'];
  * there once for each of its parts, each time with the numbers so far, and again
  * in the files of sessions that were copied or continued.
  */
-export const claude: Format = {
+export const claude: LineFormat = {
   kind: 'claude',
   version: 1,
   folders: (home) => [join(home, 'projects')],

@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   utimesSync,
@@ -14,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { AgentKind } from '@agent-kit/protocol';
+import { antigravityFile, type Invented } from './invented.ts';
 import { createUsage, type ReadHistory } from './index.ts';
 import { scan, type Progress } from './scan.ts';
 import { openStore } from './store.ts';
@@ -264,12 +266,17 @@ it('counts the running totals of an older Codex once', async () => {
     running(5),
     running(12, 7),
   ];
-  write('sessions/a.jsonl', before);
-  write('sessions/b.jsonl', [
-    thread('t2', '0.150.0', { forked_from_id: 't1' }),
-    ...before,
-    running(112, 100),
-  ]);
+  write('sessions/a.jsonl', before, at(12));
+  // Read second: what both have belongs to the session that is read first.
+  write(
+    'sessions/b.jsonl',
+    [
+      thread('t2', '0.150.0', { forked_from_id: 't1' }),
+      ...before,
+      running(112, 100),
+    ],
+    at(11)
+  );
   const { rows, sessions } = await read('codex');
   expect(sum(rows)).toBe(112);
   expect(rows[0]).toMatchObject({ model: 'gpt-5.5', speed: 'unknown' });
@@ -445,4 +452,135 @@ it('shows nothing of a provider whose usage is off', async () => {
   expect(jobs).toHaveLength(1);
   expect(() => usage.report({ edges: [2, 1] })).toThrow('in order');
   usage.close();
+});
+
+const conversation = (n: number, answers: Invented[], app = 'cli') => {
+  const id = `0000000${n}-1111-4222-8333-444444444444`;
+  const folder = app === 'cli' ? 'antigravity-cli' : 'antigravity';
+  const path = join(home, folder, 'conversations', `${id}.db`);
+  return { path, ...antigravityFile(path, answers) };
+};
+
+it('counts the answers of Antigravity once, and every try', async () => {
+  conversation(1, [
+    { id: 'r1', at: at(10), input: 1000, cached: 500, thought: 20, said: 30 },
+    { id: 'r2', at: at(12), tries: [{ id: 'r0', input: 7, said: 1 }] },
+    // After an error there are no numbers.
+    { id: '', at: at(12), input: 0, thought: 0, said: 0 },
+  ]).close();
+  // The same answer in a conversation that goes on somewhere else.
+  conversation(
+    2,
+    [
+      { id: 'r1', at: at(10), cached: 500 },
+      { id: 'r3', at: at(30), model: 'gemini-4-argon', written: 9 },
+    ],
+    'app'
+  ).close();
+  write('antigravity-cli/conversations/conversation_summaries.db', ['text']);
+  const { rows, sessions, history, said } = await read('antigravity');
+  expect(rows).toEqual([
+    {
+      part: 0,
+      kind: 'antigravity',
+      model: 'gemini-4-hydrogen',
+      speed: 'unknown',
+      input: 2007,
+      cached: 500,
+      written: 0,
+      output: 121,
+    },
+    {
+      part: 1,
+      kind: 'antigravity',
+      model: 'gemini-4-argon',
+      speed: 'unknown',
+      input: 1000,
+      cached: 0,
+      written: 9,
+      output: 50,
+    },
+  ]);
+  expect(sessions).toBe(2);
+  expect(history.problem).toBeNull();
+  expect(said.at(-1)).toMatchObject({ done: 2, total: 2 });
+});
+
+it('reads a conversation of Antigravity that goes on, and leaves no trace', async () => {
+  const open = conversation(1, [{ id: 'r1', at: at(10) }]);
+  open.add({ id: 'r2', at: null });
+  const folder = dirname(open.path);
+  const files = () =>
+    readdirSync(folder).map((name) => {
+      const { size, mtimeMs } = statSync(join(folder, name));
+      return [name, size, mtimeMs];
+    });
+  const before = files();
+  expect(before).toHaveLength(3);
+  const first = await read('antigravity');
+  // The second has no end yet, so its numbers can still change.
+  expect(sum(first.rows)).toBe(50);
+  expect(first.history.problem).toBeNull();
+  expect(files()).toEqual(before);
+  expect(readdirSync(home).filter((n) => n.includes('copy'))).toEqual([]);
+  // Antigravity is not held up, and what it adds is found.
+  open.add({ id: 'r3', at: at(11) });
+  expect(sum((await read('antigravity')).rows)).toBe(100);
+  open.close();
+  const closed = readdirSync(folder);
+  expect(closed).toHaveLength(1);
+  expect(sum((await read('antigravity')).rows)).toBe(100);
+  expect(readdirSync(folder)).toEqual(closed);
+});
+
+it.each<[string, (file: ReturnType<typeof conversation>) => void]>([
+  [
+    'numbers that do not add up',
+    (f) => f.add({ id: 'x', at: at(9), odd: { 3: 999 } }),
+  ],
+  [
+    'a number that is a text',
+    (f) => f.add({ id: 'x', at: at(9), odd: { 2: 'much' } }),
+  ],
+  ['numbers without an answer', (f) => f.add({ id: '', at: at(9) })],
+  [
+    'another shape',
+    (f) => f.sql.exec("INSERT INTO steps (metadata) VALUES (x'4aff')"),
+  ],
+  [
+    'a text in place of a message',
+    (f) => f.sql.exec("INSERT INTO steps (metadata) VALUES ('x')"),
+  ],
+  [
+    'a part in another shape',
+    (f) => f.add({ id: 'x', at: at(9), odd: { 11: 5 } }),
+  ],
+  [
+    'two places that differ',
+    (f) => {
+      f.add({ id: 'x', at: at(9) }, { id: 'x', at: at(9), input: 7 });
+    },
+  ],
+  [
+    'a table less',
+    (f) => f.sql.exec('ALTER TABLE gen_metadata RENAME TO other'),
+  ],
+])('does not guess about Antigravity: %s', async (_, change) => {
+  const good = conversation(2, [{ id: 'r2', at: at(10) }]);
+  good.close();
+  const file = conversation(1, []);
+  change(file);
+  file.close();
+  const { rows, history } = await read('antigravity');
+  expect(sum(rows)).toBe(50);
+  expect(history.problem).toBe(Math.floor(statSync(file.path).mtimeMs));
+});
+
+it('says that an answer of Antigravity never ended', async () => {
+  const file = conversation(1, [{ id: 'r1', at: null }]);
+  file.close();
+  utimesSync(file.path, at(1) / 1000, at(1) / 1000);
+  const { rows, history } = await read('antigravity');
+  expect(rows).toEqual([]);
+  expect(history.problem).toBe(at(1));
 });

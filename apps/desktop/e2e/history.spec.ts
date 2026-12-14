@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addMachine, Harness } from './harness.ts';
-import { PRICES, claudeAnswer, codexAnswer, codexThread } from './invented.ts';
+import {
+  PRICES,
+  antigravityAnswer,
+  claudeAnswer,
+  codexAnswer,
+  codexThread,
+} from './invented.ts';
 
 // Tokens on the Usage page, from invented files.
 
@@ -36,6 +42,7 @@ test.beforeAll(async () => {
     'sessions/a.jsonl',
     codexThread('a', codexAnswer('e-1', daysAgo(1), { size: 4 }))
   );
+  other.conversation(1, [antigravityAnswer('f-1', daysAgo(1), { size: 3 })]);
   const prices: Partial<typeof PRICES> = { ...PRICES };
   delete prices['openai/gpt-6.1-sol'];
   own.prices(prices);
@@ -123,7 +130,7 @@ test('adds the machines, and keeps the numbers of one that is away', async () =>
   await addMachine(page, other, false);
   await page.keyboard.press('Escape');
   await open();
-  await total('8.3M');
+  await total('9.4M');
   await expect(usage()).toContainText(
     'Only Claude says what it wrote to the cache.'
   );
@@ -135,7 +142,12 @@ test('adds the machines, and keeps the numbers of one that is away', async () =>
     usage().getByRole('heading', { name: 'Tokens by type' }).locator('..')
   ).toContainText('Cache writeNot known');
   await codex.click();
-  await total('8.3M');
+  await total('9.4M');
+  const antigravity = usage().getByRole('button', { name: /^Antigravity/ });
+  await antigravity.click();
+  await total('1.0M');
+  await expect(usage().getByRole('table')).toContainText('Gemini 4 Hydrogen');
+  await antigravity.click();
   await radio('Cost').click();
   await expect(usage()).toContainText('Not complete: 1 model has no price');
   await expect(codex).toContainText('GPT-6.1-Sol has no price');
@@ -149,13 +161,13 @@ test('adds the machines, and keeps the numbers of one that is away', async () =>
   await expect(line(/linux-box/)).toBeChecked();
   await expect(line(/All machines/)).not.toBeChecked();
   await page.keyboard.press('Escape');
-  await total('5.2M');
-  await expect(usage()).toContainText('tokens in 2 sessions');
+  await total('6.2M');
+  await expect(usage()).toContainText('tokens in 3 sessions');
   await other.stopService();
   await expect(usage()).toContainText(
     /linux-box is offline, its numbers are from today at/
   );
-  await total('5.2M');
+  await total('6.2M');
 });
 
 test('names a machine that is too old for this', async () => {
