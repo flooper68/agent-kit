@@ -177,6 +177,7 @@ export function Dialog({
   title,
   about,
   wide,
+  className,
   onClose,
   onSubmit,
   children,
@@ -185,6 +186,7 @@ export function Dialog({
   title: string;
   about?: ReactNode;
   wide?: boolean;
+  className?: string;
   onClose: () => void;
   onSubmit?: () => void;
   children?: ReactNode;
@@ -192,7 +194,7 @@ export function Dialog({
 }) {
   return (
     <Base open onOpenChange={(open) => !open && onClose()}>
-      <Base.Content size="sm" className={wide ? 'w-[480px]' : undefined}>
+      <Base.Content size="sm" className={wide ? 'w-[480px]' : className}>
         <form
           className="contents"
           onSubmit={(e) => {
@@ -348,6 +350,35 @@ Input.displayName = 'Input';
 export const TextArea = (
   props: TextareaHTMLAttributes<HTMLTextAreaElement>
 ) => <textarea className="field" {...props} />;
+
+/** A quiet line on a page about what happened or what to know. */
+export const Strip = ({
+  icon: Icon,
+  problem,
+  children,
+  action,
+}: {
+  icon: LucideIcon;
+  problem?: boolean;
+  children: ReactNode;
+  action?: ReactNode;
+}) => (
+  <div
+    role={problem ? 'alert' : 'status'}
+    className="mb-3.5 flex items-start gap-2.5 rounded-[10px] bg-muted/75 px-3 py-[9px]"
+  >
+    <Icon
+      size={16}
+      strokeWidth={1.75}
+      className={cn(
+        'mt-px shrink-0',
+        problem ? 'text-destructive-text' : 'text-muted-foreground'
+      )}
+    />
+    <p className="min-w-0 flex-1">{children}</p>
+    {action}
+  </div>
+);
 
 const TONES = {
   warning: 'text-warning-text',
