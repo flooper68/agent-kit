@@ -179,6 +179,72 @@ export interface Command {
   argumentHint?: string;
 }
 
+/** Tokens of one kind of work in one part of the asked time. */
+export interface UsageRow {
+  /** Which part of the asked time, from 0. */
+  part: number;
+  kind: AgentKind;
+  /** As the program calls it. */
+  model: string;
+  speed: 'standard' | 'fast' | 'unknown';
+  /** Input that was not in the cache, nor written to it. */
+  input: number;
+  cached: number;
+  /** Written to the cache. Null when the program does not say it. */
+  written: number | null;
+  output: number;
+  /** Estimated in dollars. Null when the model has no price in the list. */
+  cost?: UsageCost | null;
+}
+
+/** Dollars, at the prices of a public list. Nobody paid this. */
+export interface UsageCost {
+  input: number;
+  cached: number;
+  written: number;
+  output: number;
+  /** What the same input would have cost more without the cache. */
+  saved: number;
+}
+
+/** What is known about the history of one provider on this machine. */
+export interface UsageHistory {
+  kind: AgentKind;
+  /** The owner turned it off, so nothing is read and nothing is told. */
+  off: boolean;
+  /** In the asked time. */
+  sessions: number;
+  /** The first time in the history, also before the asked time. */
+  from: number | null;
+  /** While it is read for the first time. The newest files come first. */
+  reading: { done: number; total: number; since: number | null } | null;
+  /** Something could not be read since then. `never`: nothing at all could. */
+  problem: { since: number; never: boolean } | null;
+}
+
+/** What the programs used here, also without Agent Kit. */
+export interface UsageReport {
+  /** Files are read now. Ask again for the new numbers. */
+  busy: boolean;
+  /** When the history was read last. */
+  readAt: number | null;
+  histories: UsageHistory[];
+  rows: UsageRow[];
+  /** The day of the list. Missing as long as there is none. */
+  pricesFrom?: number | null;
+}
+
+/** Body of `POST usage`. Only the app may ask. */
+export interface AskUsage {
+  /**
+   * Where the parts begin, and at last where the end is. The app knows the
+   * days of the person, and the service only times.
+   */
+  edges: number[];
+  /** Look for something new before. */
+  read?: boolean;
+}
+
 /** One limit of a subscription, such as the one for five hours. */
 export interface UsageWindow {
   name: string;

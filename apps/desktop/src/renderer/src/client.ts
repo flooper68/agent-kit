@@ -47,6 +47,8 @@ export type Reported = Pick<
 /** What a machine said about its agents, kept for when it is away. */
 type Seen = { at: number; checkedAt?: number | null; agents: Reported[] };
 const seenKey = (id: string) => `seen/${id}`;
+/** What it said last about the history of its programs. */
+export const usageKey = (id: string) => `usage/${id}`;
 
 const SILENCE_MS = ALIVE_MS * 2.5;
 
@@ -129,6 +131,7 @@ export class Client {
   /** The machine was removed from the app. */
   forget() {
     localStorage.removeItem(seenKey(this.connection.id));
+    localStorage.removeItem(usageKey(this.connection.id));
   }
 
   /** The service on this computer, and not one reached over the network. */

@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   _electron,
   expect,
@@ -34,6 +34,13 @@ export class Harness {
     /** `all` has stand-ins for Claude, Codex and Antigravity. */
     private agents: '1' | 'all' = '1'
   ) {}
+
+  /** A file in the folder of a program, as that program would write it. */
+  history(kind: 'claude', name: string, lines: unknown[]) {
+    const path = join(this.folder, 'home', 'history', kind, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  }
 
   /** Where other services and apps reach this one. */
   get address() {

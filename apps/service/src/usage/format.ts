@@ -1,0 +1,49 @@
+import type { AgentKind, UsageRow } from '@agent-kit/protocol';
+
+/** What one answer of a model used. */
+export interface Answer {
+  /** The same wherever this answer is written down. */
+  key: string;
+  session: string;
+  at: number;
+  model: string;
+  speed: UsageRow['speed'];
+  /** Not from the cache and not written to it. */
+  input: number;
+  cached: number;
+  /** Written to the cache for five minutes, and for an hour. */
+  written: number;
+  writtenHour: number;
+  /** With what the model thought. */
+  output: number;
+}
+
+/** How one program writes down what it used, a JSON object in each line. */
+export interface Format {
+  kind: AgentKind;
+  /** Higher after a change: files with something unreadable are read again. */
+  version: number;
+  /** Where the files are, under the program's own folder. */
+  folders: (home: string) => string[];
+  matches: (name: string) => boolean;
+  /** A line without any of these has nothing to count. */
+  markers: string[];
+  /** Null when the line should have numbers but does not fit. */
+  read: (line: Record<string, unknown>) => Answer[] | null;
+}
+
+export const asObject = (value: unknown) =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+/** A number of tokens, or null for everything that cannot be one. */
+export const count = (value: unknown) =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : null;
+
+export const time = (value: unknown) => {
+  const at = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(at) && at > 0 ? at : null;
+};

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Dialog } from '@agent-kit/ui';
 import { RefreshCw, X } from 'lucide-react';
 import type { Client } from './client.ts';
+import { History, UsageFilters, chosenOf, type Filter } from './History.tsx';
 import { useNow, useStored } from './hooks.ts';
 import { Limits } from './Limits.tsx';
 import { IconButton, Segments, Spin } from './ui.tsx';
+import { useUsage } from './useUsage.ts';
 import { dayAndTime } from './words.ts';
 
 // The page over the window that says what the programs used.
@@ -45,6 +47,8 @@ function useLimits(clients: Client[], on: boolean) {
   };
 }
 
+const ALL: Filter = { machines: null, kind: null, range: 30 };
+
 export function Usage({
   clients,
   start,
@@ -54,7 +58,7 @@ export function Usage({
   clients: Client[];
   /** Opens with this view, not with the last one. */
   start?: 'limits';
-  onSettings: (section: 'providers' | 'alone') => void;
+  onSettings: (section: 'machines' | 'providers' | 'alone') => void;
   onClose: () => void;
 }) {
   const [stored, setView] = useStored('usage-view', 'limits');
@@ -62,7 +66,37 @@ export function Usage({
   const view = forced ?? stored;
   const now = useNow(true, 30_000);
   const [before] = useState(() => document.activeElement as HTMLElement | null);
-  const { busy, checkedAt, ask } = useLimits(clients, view === 'limits');
+  const limits = useLimits(clients, view === 'limits');
+  const [kept, setFilter] = useStored('usage-filter', ALL);
+  // Without the machines that are not there any more.
+  const ids = kept.machines?.filter((id) =>
+    clients.some((c) => c.connection.id === id)
+  );
+  const filter = { ...kept, machines: ids?.length ? ids : null };
+  const usage = useUsage(clients, filter.range, view !== 'limits');
+  const unit = view === 'cost' ? 'cost' : 'tokens';
+  const choose = (view: string) => {
+    setForced(undefined);
+    setView(view);
+  };
+  const times =
+    view === 'limits'
+      ? [limits.checkedAt]
+      : chosenOf(usage.machines, filter).map(({ report }) => report?.readAt);
+  const known = times.filter((t) => typeof t === 'number');
+  const at = known.length
+    ? dayAndTime(Math.min(...known), now).replace(/^today /, '')
+    : null;
+  const { busy, refresh } =
+    view === 'limits' ? { busy: limits.busy, refresh: limits.ask } : usage;
+  const word =
+    view === 'limits'
+      ? busy
+        ? 'Checking'
+        : 'Check again'
+      : busy
+        ? 'Reading'
+        : 'Read again';
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content
@@ -74,7 +108,10 @@ export function Usage({
           if (!document.querySelector('[role="dialog"]')) before?.focus();
         }}
       >
-        <header className="usage-head">
+        <header
+          className="usage-head"
+          data-filters={view !== 'limits' || undefined}
+        >
           <Dialog.Title className="mr-3 text-[15px] font-semibold leading-5">
             Usage
           </Dialog.Title>
@@ -82,32 +119,42 @@ export function Usage({
             label="View"
             options={VIEWS}
             value={view}
-            onChange={(key) => {
-              setForced(undefined);
-              setView(key);
-            }}
+            onChange={choose}
           />
-          <span className="flex-1" />
-          {view === 'limits' && checkedAt && (
+          <span className="flex-1 max-[799px]:hidden" />
+          {view !== 'limits' && (
+            <div className="use-filters">
+              <UsageFilters
+                unit={unit}
+                machines={usage.machines}
+                filter={filter}
+                now={now}
+                onChange={setFilter}
+              />
+            </div>
+          )}
+          {view === 'limits' && at && (
             <span className="mr-1 text-xs text-muted-foreground max-[799px]:hidden">
-              Checked {dayAndTime(checkedAt, now).replace(/^today /, '')}
+              Checked {at}
             </span>
           )}
-          {view === 'limits' && (
-            <button
-              type="button"
-              className="icon-button"
-              aria-label={busy ? 'Checking' : 'Check again'}
-              title={busy ? 'Checking' : 'Check again'}
-              onClick={() => !busy && ask()}
-            >
-              {busy ? (
-                <Spin size={15} />
-              ) : (
-                <RefreshCw size={15} strokeWidth={1.75} />
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={word}
+            title={
+              view !== 'limits' && !busy && at
+                ? `${word}. Last read ${at}`
+                : word
+            }
+            onClick={() => !busy && refresh()}
+          >
+            {busy ? (
+              <Spin size={15} />
+            ) : (
+              <RefreshCw size={15} strokeWidth={1.75} />
+            )}
+          </button>
           <IconButton icon={X} label="Close" onClick={onClose} />
         </header>
         <div className="usage-body">
@@ -119,10 +166,18 @@ export function Usage({
               onProviders={() => onSettings('providers')}
             />
           ) : (
-            <p className="text-muted-foreground">
-              This version of Agent Kit shows the limits only. The history comes
-              with one of the next versions.
-            </p>
+            <History
+              unit={unit}
+              machines={usage.machines}
+              filter={filter}
+              now={now}
+              busy={busy}
+              problem={usage.problem}
+              onChange={setFilter}
+              onView={choose}
+              onRefresh={refresh}
+              onSettings={onSettings}
+            />
           )}
         </div>
       </Dialog.Content>
