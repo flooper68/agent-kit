@@ -187,3 +187,21 @@ test('shows a child on another machine under its parent, and stops both', async 
   );
   expect(items.filter((i) => i.content.kind === 'user')).toHaveLength(1);
 });
+
+test('may reach a machine in Tailscale, which the other tests do not need', async () => {
+  // Nobody answers there. Only a connection that the page forbids counts.
+  const forbidden = await page.evaluate(async () => {
+    const found: string[] = [];
+    document.addEventListener('securitypolicyviolation', (e) =>
+      found.push(e.blockedURI)
+    );
+    const at = 'nobody.tail0000.ts.net:4780';
+    await fetch(`https://${at}/api/v1/machine`).catch(() => {});
+    await new Promise((done) => {
+      const socket = new WebSocket(`wss://${at}/api/v1/events`);
+      socket.onerror = socket.onclose = done;
+    });
+    return found;
+  });
+  expect(forbidden).toEqual([]);
+});
