@@ -45,8 +45,8 @@ while a thread works, unless you add `--force`. Then:
 `agent-kit` alone lists all commands. They talk to the service through
 `~/.agent-kit/service.sock`, which only your user can open.
 
-For the Usage page the service reads the histories that Claude Code and Codex
-write, and keeps totals for 92 days in `~/.agent-kit/usage.db`: numbers, models
+For the Usage page the service reads the histories that Claude Code, Codex
+and Antigravity write, and keeps totals for 92 days in `~/.agent-kit/usage.db`: numbers, models
 and times, nothing of the conversations. Turn it off for each program with
 "Show how much is used". Once a day it downloads a public
 [list of prices](https://github.com/BerriAI/litellm). It sends nothing.

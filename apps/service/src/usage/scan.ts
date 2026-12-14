@@ -1,11 +1,18 @@
 import { createReadStream } from 'node:fs';
-import { open, readdir, stat, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { open, readdir, rm, type FileHandle } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { createZstdDecompress } from 'node:zlib';
 import type { AgentKind } from '@agent-kit/protocol';
+import { antigravity } from './antigravity.ts';
 import { claude } from './claude.ts';
 import { codex } from './codex.ts';
-import { asObject, type Format } from './format.ts';
+import { look, lookAt, readDatabase } from './database.ts';
+import {
+  asObject,
+  type DatabaseFormat,
+  type Format,
+  type LineFormat,
+} from './format.ts';
 import { hash, KEPT_MS, openStore, type Counted, type Store } from './store.ts';
 
 // Reads the files in which the programs write down what they used. It only
@@ -15,6 +22,7 @@ import { hash, KEPT_MS, openStore, type Counted, type Store } from './store.ts';
 export const FORMATS: Partial<Record<AgentKind, Format>> = {
   claude,
   codex,
+  antigravity,
 };
 
 const PIECE = 1_000_000;
@@ -22,6 +30,8 @@ const UNPACKED = 256_000;
 /** No line with numbers is as long as this. It is left out to save memory. */
 const LONGEST = 4 * PIECE;
 const GUARD = 64;
+/** What is not finished after this time never will be. */
+const OPEN_MS = 60 * 60_000;
 const NEWLINE = 0x0a;
 
 export interface Source {
@@ -44,12 +54,14 @@ export interface Progress {
   since: number | null;
 }
 
-interface Found {
+interface Found<F = Format> {
   path: string;
   size: number;
   mtime: number;
-  format: Format;
+  format: F;
 }
+const isDatabase = (file: Found): file is Found<DatabaseFormat> =>
+  !('markers' in file.format);
 
 async function list(folder: string, format: Format, after: number) {
   const found: Found[] = [];
@@ -67,14 +79,10 @@ async function list(folder: string, format: Format, after: number) {
       const path = join(folder, entry.name);
       if (entry.isDirectory()) await walk(path);
       else if (entry.isFile() && format.matches(entry.name)) {
-        const info = await stat(path).catch(() => null);
-        if (info && info.mtimeMs >= after)
-          found.push({
-            path,
-            size: info.size,
-            mtime: Math.floor(info.mtimeMs),
-            format,
-          });
+        const at = 'markers' in format ? look : lookAt;
+        const info = await at(path).catch(() => null);
+        if (info?.mtime && info.mtime >= after)
+          found.push({ path, size: info.size, mtime: info.mtime, format });
       }
     }
   };
@@ -95,19 +103,60 @@ async function guardAt(handle: FileHandle, at: number) {
   return hash(before);
 }
 
-/** Reads what is new in one file, and says whether it could be opened. */
-async function readFile(store: Store, file: Found, oldest: number) {
-  const { format, path } = file;
+/** What we know of a file, and whether it has to be read. */
+function knownOf(store: Store, { path, format, size, mtime }: Found) {
   const id = hash(path, 16);
   const known = store.file(id);
   const anew = known?.unread != null && known.version < format.version;
-  if (
-    known &&
-    !anew &&
-    known.size === file.size &&
-    Number(known.mtime) === file.mtime
-  )
+  const same = known?.size === size && Number(known.mtime) === mtime;
+  return { id, known, anew, done: same && !anew };
+}
+
+/**
+ * Reads a database that changed. All of it, because what it had before is not
+ * counted again.
+ */
+async function readSession(
+  store: Store,
+  file: Found<DatabaseFormat>,
+  oldest: number,
+  copies: string
+) {
+  const { format, path, size, mtime } = file;
+  const { id, done } = knownOf(store, file);
+  if (done) return true;
+  try {
+    const { answers, unread, open } = await readDatabase(path, copies, (sql) =>
+      format.read(sql, basename(path, '.db'))
+    );
+    const waits = open && Date.now() - mtime < OPEN_MS;
+    store.atOnce(() => {
+      for (const answer of answers)
+        store.add(format.kind, answer, null, oldest);
+      store.keepFile(id, format.kind, {
+        version: format.version,
+        // What waits for its end counts as changed.
+        size: waits ? -1 : size,
+        mtime,
+        at: 0,
+        guard: hash(''),
+        state: '',
+        unread: unread || (open && !waits) ? mtime : null,
+      });
+    });
     return true;
+  } catch {
+    // The program may have deleted it since it was listed.
+    const now = await lookAt(path).catch(() => null);
+    return now?.mtime === 0;
+  }
+}
+
+/** Reads what is new in one file, and says whether it could be opened. */
+async function readFile(store: Store, file: Found<LineFormat>, oldest: number) {
+  const { format, path } = file;
+  const { id, known, anew, done } = knownOf(store, file);
+  if (done) return true;
   let handle;
   try {
     handle = await open(path, 'r');
@@ -227,7 +276,10 @@ export async function scan(
   stopped: () => boolean = () => false
 ) {
   const store = openStore(job.store);
+  const copies = `${job.store}-copy`;
   try {
+    // From a reader that was stopped.
+    await rm(copies, { recursive: true, force: true });
     const oldest = Date.now() - KEPT_MS;
     store.atOnce(() => store.forget(oldest));
     const all: Found[] = [];
@@ -265,8 +317,10 @@ export async function scan(
       if (stopped()) return;
       const { kind } = file.format;
       const of = kinds.get(kind)!;
-      if (!(await readFile(store, file, oldest)))
-        of.failed = Math.min(of.failed ?? Infinity, file.mtime);
+      const read = isDatabase(file)
+        ? await readSession(store, file, oldest, copies)
+        : await readFile(store, file as Found<LineFormat>, oldest);
+      if (!read) of.failed = Math.min(of.failed ?? Infinity, file.mtime);
       done.set(kind, (done.get(kind) ?? 0) + 1);
       say(kind);
     }

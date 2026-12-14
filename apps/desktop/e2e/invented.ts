@@ -25,6 +25,8 @@ export const PRICES = {
   'anthropic/claude-haiku-5-5': price(1, 0.1, 1.2, 5),
   'openai/gpt-6.3-astra': price(6, 0.6, 0, 30),
   'openai/gpt-6.1-sol': price(2, 0.2, 0, 10),
+  'gemini/gemini-4-hydrogen': price(1.5, 0.1, 0, 8),
+  'gemini/gemini-4-argon': price(4, 0.2, 0, 20),
 };
 
 /** One answer of Claude, with `size` times some usual numbers. */
@@ -87,6 +89,21 @@ export const codexThread = (id: string, lines: unknown[]) => [
   ...lines,
 ];
 
+/** One answer of Antigravity. */
+export const antigravityAnswer = (
+  id: string,
+  at: number,
+  { size = 1, model = 'gemini-4-hydrogen' } = {}
+) => ({
+  id,
+  at,
+  model,
+  input: Math.round(40_000 * size),
+  cached: Math.round(300_000 * size),
+  thought: Math.round(2_000 * size),
+  said: Math.round(4_000 * size),
+});
+
 /** Work of some weeks, less on Saturday and Sunday. */
 export function workDays(h: Harness, days: number, seed = 1) {
   const next = random(seed);
@@ -133,5 +150,16 @@ export function workDays(h: Harness, days: number, seed = 1) {
       `sessions/${seed}-${i}.jsonl`,
       codexThread(`${seed}-${i}`, turns.flat())
     );
+    const tasks = Array.from({ length: Math.round(answers * next()) }, (_, n) =>
+      antigravityAnswer(
+        `${seed}-${i}-${n}`,
+        day.getTime() + (8 + next() * 12) * 3_600_000,
+        {
+          size: 0.4 + next(),
+          model: next() < 0.7 ? 'gemini-4-hydrogen' : 'gemini-4-argon',
+        }
+      )
+    ).filter(({ at }) => at <= Date.now());
+    h.conversation(seed * 1000 + i, tasks);
   }
 }

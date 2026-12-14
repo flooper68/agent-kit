@@ -1,5 +1,11 @@
 import { join } from 'node:path';
-import { asObject, count, time, type Answer, type Format } from './format.ts';
+import {
+  asObject,
+  count,
+  time,
+  type Answer,
+  type LineFormat,
+} from './format.ts';
 import { hash } from './store.ts';
 
 /** Since this version there is a record for each answer. */
@@ -41,7 +47,7 @@ function numbers(value: unknown) {
  * the id of the answer. Older files only have running totals: such a total is
  * the same in a copy, and in no other place.
  */
-export const codex: Format = {
+export const codex: LineFormat = {
   kind: 'codex',
   version: 1,
   folders: (home) => [join(home, 'sessions'), join(home, 'archived_sessions')],
