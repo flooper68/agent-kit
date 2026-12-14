@@ -148,6 +148,19 @@ export function mostUsed(windows: UsageWindow[] = []) {
   return most && `${most.name} ${Math.round(most.percent)}% used`;
 }
 
+/** For a narrow column: `18:40`, `Thu 09:00`, `3 Jan 09:00`. */
+export function soon(time: number, now = Date.now()) {
+  const day = new Date(time);
+  if (day.toDateString() === new Date(now).toDateString()) return clock(time);
+  const name = day.toLocaleDateString(
+    'en-GB',
+    time - now < 6 * 86_400_000
+      ? { weekday: 'short' }
+      : { day: 'numeric', month: 'short' }
+  );
+  return `${name} ${clock(time)}`;
+}
+
 export const count = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
 
