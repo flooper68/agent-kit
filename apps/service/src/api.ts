@@ -19,6 +19,7 @@ import {
   type Pair,
   type Paired,
   type RequestAnswer,
+  type Resources,
   type SendMessage,
   type ServerEvent,
   type Settings,
@@ -51,6 +52,7 @@ export interface ApiDeps {
   changeSettings: (change: Partial<Settings>) => Machine;
   providers: Providers;
   usage: Usage;
+  resources: () => Resources;
   tools: Tools;
   peers: Peers;
   peerInfo: () => PeerInfo;
@@ -122,9 +124,13 @@ export function createApi(deps: ApiDeps) {
       throw new UserError('Only the app can change these settings.', 403);
     if (resource === 'usage' && local)
       throw new UserError('Only the app can ask what was used.', 403);
+    if (resource === 'resources' && local)
+      throw new UserError('Only the app can ask what runs here.', 403);
     switch (key) {
       case 'POST usage':
         return deps.usage.report(await readJson<AskUsage>(req));
+      case 'GET resources':
+        return deps.resources();
       case 'GET machine':
         return url.searchParams.has('refresh')
           ? deps.refreshMachine()

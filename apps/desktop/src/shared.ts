@@ -31,6 +31,7 @@ export type MenuCommand =
   | 'new-thread'
   | 'search'
   | 'settings'
+  | 'overview'
   | 'usage'
   | 'stop'
   | 'next-thread'

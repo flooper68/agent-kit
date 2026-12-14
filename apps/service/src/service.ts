@@ -251,6 +251,7 @@ export async function startService(options: ServiceOptions) {
     changeSettings,
     providers,
     usage,
+    resources: () => ({ idle: threads.idle() }),
     tools,
     peers,
     peerInfo,
