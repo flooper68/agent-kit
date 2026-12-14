@@ -1,10 +1,38 @@
-import { forwardRef } from 'react';
+import { createContext, forwardRef, useContext, useState } from 'react';
+import { flushSync } from 'react-dom';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
-// DropdownMenu Root
-const DropdownMenuRoot = DropdownMenuPrimitive.Root;
+const CloseContext = createContext(() => {});
+
+/**
+ * DropdownMenu Root. It closes without fading: its button may be shown only on
+ * hover, and without it a fading menu would jump to the corner of the window.
+ */
+function DropdownMenuRoot({
+  open,
+  defaultOpen = false,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+  const [own, setOwn] = useState(defaultOpen);
+  const shown = open ?? own;
+  const change = (next: boolean) => {
+    if (next === shown) return;
+    setOwn(next);
+    onOpenChange?.(next);
+  };
+  return (
+    <CloseContext.Provider value={() => change(false)}>
+      <DropdownMenuPrimitive.Root
+        open={shown}
+        onOpenChange={change}
+        {...props}
+      />
+    </CloseContext.Provider>
+  );
+}
 
 // DropdownMenu Trigger
 export interface DropdownMenuTriggerProps
@@ -41,7 +69,7 @@ const DropdownMenuContent = forwardRef<
       sideOffset={sideOffset}
       className={cn(
         'z-50 min-w-[8rem] overflow-hidden rounded-xl bg-popover p-[5px] text-[13px] leading-[18px] text-popover-foreground shadow-pop',
-        'data-[state=open]:animate-fade-in-fast data-[state=closed]:animate-fade-out-fast',
+        'data-[state=open]:animate-fade-in-fast',
         className
       )}
       {...props}
@@ -60,21 +88,14 @@ export interface DropdownMenuItemProps
 const DropdownMenuItem = forwardRef<
   React.ComponentRef<typeof DropdownMenuPrimitive.Item>,
   DropdownMenuItemProps
->(({ className, variant = 'default', onClick, onSelect, ...props }, ref) => {
-  // Wrap onClick to delay execution, allowing the dropdown to fully close
-  // before any action (like opening a dialog) is triggered.
-  // This prevents pointer-events conflicts with Radix UI's dismissable layer.
-  const handleClick = onClick
-    ? (e: React.MouseEvent<HTMLDivElement>) => {
-        setTimeout(() => onClick(e), 0);
-      }
-    : undefined;
-
-  // Wrap onSelect similarly to prevent the same pointer-events conflicts.
-  // Radix uses onSelect as the primary event handler for menu items.
+>(({ className, variant = 'default', onSelect, ...props }, ref) => {
+  const close = useContext(CloseContext);
+  // The menu is gone before the action begins, all in one frame. A menu that is
+  // still there would take the focus back from a field or a dialog.
   const handleSelect = onSelect
     ? (e: Event) => {
-        setTimeout(() => onSelect(e), 0);
+        flushSync(close);
+        onSelect(e);
       }
     : undefined;
 
@@ -89,7 +110,6 @@ const DropdownMenuItem = forwardRef<
           'text-destructive-text focus:text-destructive-text',
         className
       )}
-      onClick={handleClick}
       onSelect={handleSelect}
       {...props}
     />
@@ -196,7 +216,7 @@ const DropdownMenuSubContent = forwardRef<
       ref={ref}
       className={cn(
         'z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg',
-        'data-[state=open]:animate-fade-in-fast data-[state=closed]:animate-fade-out-fast',
+        'data-[state=open]:animate-fade-in-fast',
         className
       )}
       {...props}

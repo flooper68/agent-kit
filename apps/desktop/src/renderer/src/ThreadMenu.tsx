@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import type { Task, ThreadChange } from '@agent-kit/protocol';
 import { DropdownMenu, useToast } from '@agent-kit/ui';
 import {
@@ -85,6 +85,7 @@ export function ThreadMenu({
   className,
   align = 'end',
   open,
+  at,
   onOpenChange,
   onRename,
 }: {
@@ -94,6 +95,8 @@ export function ThreadMenu({
   className?: string;
   align?: 'start' | 'end';
   open?: boolean;
+  /** Where the mouse asked for it, in the window. Otherwise it is at the button. */
+  at?: { x: number; y: number } | null;
   onOpenChange?: (open: boolean) => void;
   /** The title is changed where it is shown. */
   onRename: () => void;
@@ -104,7 +107,6 @@ export function ThreadMenu({
   const [dialog, setDialog] = useState<'schedule' | 'settle' | 'delete' | null>(
     null
   );
-  const rename = useRef(false);
   const path = `threads/${thread.id}`;
   const call = (method: string, to: string, body?: object) =>
     void attempt(client.call(method, to, body));
@@ -131,27 +133,37 @@ export function ThreadMenu({
     (e) => findEntry(all, e.thread.parent!, e.client)?.key === entry.key
   ).length;
 
+  const label = `Actions for ${thread.title}`;
   return (
     <>
       <DropdownMenu open={open} onOpenChange={onOpenChange}>
-        <DropdownMenu.Trigger asChild>
+        {at && (
           <IconButton
             icon={Ellipsis}
-            label={`Actions for ${thread.title}`}
+            label={label}
             className={className}
+            onClick={() => onOpenChange?.(true)}
           />
+        )}
+        <DropdownMenu.Trigger asChild>
+          {at ? (
+            <span
+              aria-label={label}
+              className="pointer-events-none fixed"
+              style={{ left: at.x, top: at.y }}
+            />
+          ) : (
+            <IconButton icon={Ellipsis} label={label} className={className} />
+          )}
         </DropdownMenu.Trigger>
         <DropdownMenu.Content
-          align={align}
+          align={at ? 'start' : align}
+          sideOffset={at ? 0 : undefined}
           className="min-w-[208px]"
-          // The title or a dialog takes the focus next, once the menu let go of it.
-          onCloseAutoFocus={(e) => {
-            e.preventDefault();
-            if (rename.current) onRename();
-            rename.current = false;
-          }}
+          // The title or a dialog has the focus already.
+          onCloseAutoFocus={(e) => e.preventDefault()}
         >
-          <MenuItem icon={Pencil} onSelect={() => (rename.current = true)}>
+          <MenuItem icon={Pencil} onSelect={onRename}>
             Rename…
           </MenuItem>
           {!thread.archived && (
@@ -300,6 +312,20 @@ export function ThreadMenu({
     </>
   );
 }
+
+/** Whether the mouse is on the letters of the name, and not only in its row. */
+export const onName = (e: MouseEvent<HTMLElement>) => {
+  const box = e.currentTarget.getBoundingClientRect();
+  const name = document.createRange();
+  name.selectNodeContents(e.currentTarget);
+  const { left, right, top, bottom } = name.getBoundingClientRect();
+  return (
+    e.clientX >= left &&
+    e.clientX <= Math.min(right, box.right) &&
+    e.clientY >= top &&
+    e.clientY <= bottom
+  );
+};
 
 /** The title as a field, until ↩ saves it or Esc leaves it. */
 export function TitleField({
