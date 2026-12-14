@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type {
   AgentInfo,
   ItemList,
@@ -192,6 +192,34 @@ test('takes an answer in your own words', async () => {
   await expect(page.getByRole('button', { name: 'Answer' })).toBeEnabled();
   await page.getByLabel('Your own answer').press('Enter');
   await expect(page.getByText('You chose Coffee.')).toBeVisible();
+});
+
+test('leaves room for the message in the smallest window', async () => {
+  await say(`run ${'make a-long-target '.repeat(60)}`);
+  await page.setViewportSize({ width: 640, height: 400 });
+  const card = page.getByRole('region', { name: 'Run a command?' });
+  const inView = async (part: Locator) => {
+    const { x, y, width, height } = (await part.boundingBox())!;
+    return x >= 0 && y >= 48 && x + width <= 640 && y + height <= 400;
+  };
+  await expect(card).toBeVisible();
+  for (const part of [
+    card,
+    card.getByRole('button', { name: 'Approve' }),
+    message(),
+    page.getByRole('button', { name: 'Permission' }),
+  ])
+    expect(await inView(part)).toBe(true);
+
+  // A message about a problem does not lie over what one writes with.
+  await page.route(/\/requests\//, (route) => route.abort());
+  await card.getByRole('button', { name: 'Approve' }).click();
+  const toast = (await page
+    .getByText(/does not answer/)
+    .last()
+    .boundingBox())!;
+  const { y } = (await message().boundingBox())!;
+  expect(toast.y + toast.height).toBeLessThan(y);
 });
 
 test('keeps an answer that is not sent yet, like a draft', async () => {

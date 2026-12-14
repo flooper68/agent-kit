@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { fold, type Found } from '@agent-kit/protocol';
+import { fold, type Found, type Search as Answer } from '@agent-kit/protocol';
 import { MessageSquareText, Search as Glass } from 'lucide-react';
 import type { Client } from './client.ts';
 import { useNow } from './hooks.ts';
@@ -42,6 +42,7 @@ export function Search({
   const words = fold(query.trim());
   const [found, setFound] = useState(new Map<string, Found>());
   const [state, setState] = useState<'ready' | 'busy'>('ready');
+  const [more, setMore] = useState(false);
   const [silent, setSilent] = useState<string[]>([]);
   const online = clients.filter((c) => c.state === 'online');
   const where = online.map((c) => c.connection.id).join();
@@ -54,23 +55,29 @@ export function Search({
       const path = `search?q=${encodeURIComponent(words)}`;
       void Promise.allSettled(
         online.map(async (client) => {
-          const answer = await client.call<{ found: Found[] }>(
+          const answer = await client.call<Answer>(
             'GET',
             path,
             undefined,
             10_000
           );
-          return answer.found.map(
-            (f) => [keyOf(client, { id: f.threadId }), f] as const
-          );
+          return {
+            more: Boolean(answer.more),
+            found: answer.found.map(
+              (f) => [keyOf(client, { id: f.threadId }), f] as const
+            ),
+          };
         })
       ).then((answers) => {
         if (!current) return;
         setFound(
           new Map(
-            answers.flatMap((a) => (a.status === 'fulfilled' ? a.value : []))
+            answers.flatMap((a) =>
+              a.status === 'fulfilled' ? a.value.found : []
+            )
           )
         );
+        setMore(answers.some((a) => a.status === 'fulfilled' && a.value.more));
         setSilent(
           online
             .filter((_, i) => answers[i]!.status === 'rejected')
@@ -133,7 +140,9 @@ export function Search({
           {[
             words &&
               (hits.length
-                ? count(hits.length, 'thread')
+                ? more
+                  ? `The latest ${hits.length} threads, there are more`
+                  : count(hits.length, 'thread')
                 : state === 'busy'
                   ? 'Searching…'
                   : 'Nothing found'),
