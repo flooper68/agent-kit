@@ -3,7 +3,15 @@ import type { Thread } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
 import { inDraft, toSent } from './mentions.tsx';
 import { describeTool, requestTitle, toolDetails } from './tools.ts';
-import { brief, dayAndTime, duration, listOf, pathIn } from './words.ts';
+import {
+  brief,
+  dayAndTime,
+  duration,
+  listOf,
+  mostUsed,
+  pathIn,
+  whenText,
+} from './words.ts';
 import { descendants, findEntry, toTree, type Entry } from './world.ts';
 
 it('writes times short', () => {
@@ -123,4 +131,27 @@ describe('the tree of threads', () => {
     expect(findEntry(all, '@reviewer')).toBe(all[1]);
     expect(findEntry(all, 'reviewer', mac)).toBeUndefined();
   });
+});
+
+it('says when a scheduled message comes', () => {
+  const days = (list: number[]) =>
+    whenText({ kind: 'days', days: list, time: '08:30' });
+  expect(days([5, 1, 2, 3, 4])).toBe('Monday to Friday at 08:30');
+  expect(days([0, 1, 2, 3, 4, 5, 6])).toBe('Every day at 08:30');
+  expect(days([0, 6])).toBe('Saturday and Sunday at 08:30');
+  expect(days([1, 3, 5])).toBe('Mon, Wed and Fri at 08:30');
+  expect(whenText({ kind: 'every', minutes: 45 })).toBe('Every 45 minutes');
+  expect(whenText({ kind: 'every', minutes: 120 })).toBe('Every 2 hours');
+});
+
+it('names the limit that ends first', () => {
+  const window = (name: string, percent: number) => ({
+    name,
+    percent,
+    resetsAt: null,
+  });
+  expect(mostUsed([window('5 hours', 12), window('Week', 61.6)])).toBe(
+    'Week 62% used'
+  );
+  expect(mostUsed([])).toBeUndefined();
 });
