@@ -90,9 +90,8 @@ export function Search({
     ? all
         .flatMap((entry): Hit[] => {
           const hit = found.get(entry.key);
-          const { title, name } = entry.thread;
-          const named = fold(`${title}\n${name ?? ''}`).includes(words);
-          return hit || named ? [{ entry, found: hit }] : [];
+          const titled = fold(entry.thread.title).includes(words);
+          return hit || titled ? [{ entry, found: hit }] : [];
         })
         .sort(
           (a, b) =>

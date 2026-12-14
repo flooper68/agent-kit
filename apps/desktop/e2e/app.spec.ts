@@ -499,45 +499,8 @@ test('shows threads that threads started, and their reports', async () => {
     .toEqual(['idle', 'idle', 'idle']);
 });
 
-test('creates a named agent, edits it and mentions it', async () => {
-  await page.getByRole('button', { name: 'New agent' }).click();
-  await page.getByLabel('Name').fill('Review/er');
-  await page.getByRole('button', { name: 'Create' }).click();
-  await expect(page.getByRole('alert')).toContainText('cannot contain');
-  await page.getByLabel('Name').fill('Reviewer');
-  await page.getByLabel('Instructions').fill('Be kind');
-  // The panels over the dialog do not close or send it.
-  const form = page.getByRole('dialog', { name: 'New agent' });
-  const folders = await folderDialog();
-  await folders.getByRole('combobox').fill(`${h.folder}/`);
-  await folders.getByRole('button', { name: /^Choose agent-kit/ }).click();
-  await expect(folders).toBeHidden();
-  await folderDialog();
-  await page.keyboard.press('Escape');
-  await expect(folders).toBeHidden();
-  // Measured first: an open panel hides the form from roles.
-  const outer = await form.boundingBox();
-  const label = await page.getByLabel('Name').boundingBox();
-  await form.getByLabel('Model').click();
-  const models = page.getByRole('dialog', { name: 'Model and effort' });
-  await models.getByRole('radio', { name: 'Small' }).click();
-  const inner = await models.boundingBox();
-  expect(inner!.x).toBeGreaterThanOrEqual(outer!.x);
-  expect(inner!.x + inner!.width).toBeLessThanOrEqual(outer!.x + outer!.width);
-  expect(inner!.y).toBeGreaterThanOrEqual(label!.y + label!.height);
-  await page.keyboard.press('Escape');
-  await expect(models).toBeHidden();
-  await page.getByRole('button', { name: 'Create' }).click();
-  await expect(title()).toHaveText('Reviewer');
-  expect((await threads())[0]).toMatchObject({
-    folder: h.folder,
-    model: 'small',
-  });
-  await menu('Reviewer', 'Edit name');
-  await expect(page.getByLabel('Instructions')).toHaveValue('Be kind');
-  await page.getByLabel('Name').fill('Critic');
-  await page.getByRole('button', { name: 'Save' }).click();
-  await expect(title()).toHaveText('Critic');
+test('mentions another thread and opens it from there', async () => {
+  await start('Critic');
   await start('hello');
   await message().pressSequentially('ask @cri');
   await expect(page.getByRole('option', { name: /Critic/ })).toBeVisible();

@@ -301,6 +301,7 @@ function OtherThread({
     : String(input.thread ?? '');
   const entry = ref ? findEntry(all, ref, client) : undefined;
   const message = firstLine(String(input.message ?? ''));
+  // `name`: from when threads could have one.
   const title = String(
     entry?.thread.title ?? input.title ?? input.name ?? input.thread ?? message
   );

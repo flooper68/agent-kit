@@ -28,10 +28,7 @@ export interface Setup {
 export function latestSetups(all: Entry[], most = 4): Setup[] {
   const setups = new Map<string, Setup>();
   const own = all
-    .filter(
-      ({ client, thread }) =>
-        client.state === 'online' && !thread.parent && !thread.name
-    )
+    .filter(({ client, thread }) => client.state === 'online' && !thread.parent)
     .sort((a, b) => b.thread.createdAt - a.thread.createdAt);
   for (const { client, thread } of own) {
     const folder = thread.ownFolder ? null : thread.folder;

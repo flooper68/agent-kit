@@ -109,16 +109,12 @@ export function ModelPicker({
   onOpen,
   disabled,
   side = 'top',
-  align = 'end',
-  className,
 }: PickerProps & {
   /** A thread keeps its agent, so there it is the only one. */
   agents: AgentInfo[];
   onAgent?: (kind: AgentKind, model: string | null) => void;
   /** Time to ask the agents what they have now. */
   onOpen: () => void;
-  align?: 'start' | 'end';
-  className?: string;
 }) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<AgentKind | 'stars' | null>(null);
@@ -223,11 +219,11 @@ export function ModelPicker({
       <Popover.Portal>
         <Popover.Content
           side={side}
-          align={align}
+          align="end"
           sideOffset={6}
           collisionPadding={8}
           aria-label="Model and effort"
-          className={cn('model-picker', className)}
+          className="model-picker"
           onKeyDown={moveFocus}
         >
           {agents.length > 1 && (

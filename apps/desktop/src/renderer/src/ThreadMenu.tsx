@@ -16,7 +16,6 @@ import {
   PinOff,
   Trash2,
 } from 'lucide-react';
-import { EditAgent } from './AgentDialog.tsx';
 import { useAttempt } from './hooks.ts';
 import { Schedules } from './Schedules.tsx';
 import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
@@ -46,9 +45,7 @@ export function ThreadMenu({
   const { client, thread } = entry;
   const { all } = useWorld();
   const attempt = useAttempt();
-  const [dialog, setDialog] = useState<'edit' | 'schedule' | 'delete' | null>(
-    null
-  );
+  const [dialog, setDialog] = useState<'schedule' | 'delete' | null>(null);
   const rename = useRef(false);
   const path = `threads/${thread.id}`;
   const call = (method: string, to: string, body?: object) =>
@@ -90,15 +87,9 @@ export function ThreadMenu({
             rename.current = false;
           }}
         >
-          {thread.name ? (
-            <MenuItem icon={Pencil} onSelect={() => setDialog('edit')}>
-              Edit name and instructions…
-            </MenuItem>
-          ) : (
-            <MenuItem icon={Pencil} onSelect={() => (rename.current = true)}>
-              Rename…
-            </MenuItem>
-          )}
+          <MenuItem icon={Pencil} onSelect={() => (rename.current = true)}>
+            Rename…
+          </MenuItem>
           {!thread.archived && (
             <MenuItem
               icon={thread.pinned ? PinOff : Pin}
@@ -186,15 +177,12 @@ export function ThreadMenu({
           </MenuItem>
         </DropdownMenu.Content>
       </DropdownMenu>
-      {dialog === 'edit' && (
-        <EditAgent entry={entry} onClose={() => setDialog(null)} />
-      )}
       {dialog === 'schedule' && (
         <Schedules entry={entry} onClose={() => setDialog(null)} />
       )}
       {dialog === 'delete' && (
         <Dialog
-          title={`Delete this ${thread.name ? 'agent' : 'thread'}?`}
+          title="Delete this thread?"
           onClose={() => setDialog(null)}
           buttons={
             <>

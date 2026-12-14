@@ -2,8 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 export interface Suggestion {
   key: string;
-  /** Shown as a heading when it differs from the one before. */
-  group?: string;
   view: ReactNode;
   take: () => void;
 }
@@ -53,27 +51,21 @@ export function Suggestions({
       aria-label={label}
       className={`menu-box bottom-[calc(100%+8px)] left-0 max-h-[250px] overflow-y-auto ${className}`}
     >
-      {list.map(({ key, group, view, take }, i) => (
-        <div key={key}>
-          {group && group !== list[i - 1]?.group && (
-            <p className="px-2 pb-1 pt-1.5 text-xs text-muted-foreground">
-              {group}
-            </p>
-          )}
-          <button
-            type="button"
-            role="option"
-            tabIndex={-1}
-            aria-selected={i === chosen}
-            className="menu-line"
-            onPointerMove={() => setAt(i)}
-            // Keeps the focus in the message.
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={take}
-          >
-            {view}
-          </button>
-        </div>
+      {list.map(({ key, view, take }, i) => (
+        <button
+          key={key}
+          type="button"
+          role="option"
+          tabIndex={-1}
+          aria-selected={i === chosen}
+          className="menu-line"
+          onPointerMove={() => setAt(i)}
+          // Keeps the focus in the message.
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={take}
+        >
+          {view}
+        </button>
       ))}
     </div>
   );
