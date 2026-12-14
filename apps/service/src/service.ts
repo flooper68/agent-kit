@@ -43,6 +43,7 @@ export interface ServiceOptions {
   /** Where other computers reach this port. */
   findAddress?: (port: number) => Promise<string | null>;
   retryMs?: number[];
+  quietMs?: number;
   cacheMs?: number;
   /** Reads what the programs wrote down about their use. Not there: nobody does. */
   readHistory?: ReadHistory;
@@ -254,6 +255,7 @@ export async function startService(options: ServiceOptions) {
     cacheMs: options.cacheMs,
     idleMs: options.idleMs,
     tickMs: options.tickMs,
+    quietMs: options.quietMs,
     maxTurnsAlone: () => settings().maxTurnsAlone,
     continueAfterLimit: () => settings().continueAfterLimit,
     onStopped: (thread, outcome, to) => tools.report(thread, outcome, to),

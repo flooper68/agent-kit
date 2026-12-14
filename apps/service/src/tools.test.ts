@@ -218,6 +218,64 @@ it('lets a thread in the middle go on, and reports it when it stops', async () =
   expect(after).toEqual([expect.stringMatching(/^Middle completed/)]);
 });
 
+it('says that a child still runs something, and reports again after it', async () => {
+  const me = await idle();
+  const a = { title: 'A', message: 'background 300 All good.' };
+  await tool(me.id, 'thread_start', a);
+  await expect.poll(() => reports(me.id)).toHaveLength(1);
+  const [child] = await childrenOf(me.id);
+  expect(child).toMatchObject({ status: 'idle', background: true });
+  const ref = { thread: child!.id };
+  const runs = 'idle · still runs something in the background';
+  expect(await tool(me.id, 'thread_list')).toContain(runs);
+  expect(await tool(me.id, 'thread_read', ref)).toContain(runs);
+  expect(lines(await items(me.id)).join()).toContain(
+    'ended its turn, but is not finished'
+  );
+  await expect.poll(() => reports(me.id)).toHaveLength(2);
+  expect((await reports(me.id))[1]).toBe('A completed: All good.');
+  expect(await thread(child!.id)).toMatchObject({ background: false });
+  expect(await tool(me.id, 'thread_read', ref)).not.toContain(runs);
+});
+
+it('reports once more when background work ends without a turn', async () => {
+  const me = await idle();
+  const a = { title: 'A', message: 'Wait for it.\nbackground 100' };
+  await tool(me.id, 'thread_start', a);
+  await expect.poll(() => reports(me.id)).toHaveLength(2);
+  const senders = (await items(me.id)).flatMap(({ content: c }) =>
+    c.kind === 'user' && c.from.kind === 'report' ? c.from : []
+  );
+  expect(senders.map((f) => f.background)).toEqual([true, undefined]);
+});
+
+it('tells who asked about both ends of the work', async () => {
+  const me = await idle();
+  const other = await idle({ title: 'Other' });
+  await tool(me.id, 'thread_send', {
+    thread: other.id,
+    message: 'background 100 All good.',
+  });
+  await expect.poll(() => reports(me.id)).toHaveLength(2);
+  expect((await reports(me.id))[1]).toBe('Other completed: All good.');
+});
+
+it('reports a child whose background work ended because it was settled or deleted', async () => {
+  const me = await idle();
+  for (const title of ['A', 'B'])
+    await tool(me.id, 'thread_start', { title, message: 'background' });
+  await expect.poll(() => reports(me.id)).toHaveLength(2);
+  const [a, b] = await childrenOf(me.id);
+  await call('PATCH', `threads/${a!.id}`, { archived: true });
+  await call('DELETE', `threads/${b!.id}`);
+  await expect.poll(() => reports(me.id)).toHaveLength(4);
+  expect((await reports(me.id)).slice(2)).toEqual([
+    expect.stringMatching(/^A interrupted/),
+    expect.stringMatching(/^B interrupted/),
+  ]);
+  expect(await thread(a!.id)).toMatchObject({ background: false });
+});
+
 it('brings a settled parent back with a report', async () => {
   const me = await idle();
   await tool(me.id, 'thread_start', { title: 'A', message: 'wait 50\nDone.' });

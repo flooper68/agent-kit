@@ -14,6 +14,7 @@ import {
   Search,
   Settings,
   SquarePen,
+  SquareTerminal,
   TriangleAlert,
   WifiOff,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import {
 } from './words.ts';
 import {
   descendants,
+  isActive,
   toTree,
   useWorld,
   waitingForYou,
@@ -73,7 +75,15 @@ export function When({
     ),
     idle: (
       <>
-        {ago(updatedAt, now)}
+        {thread.background ? (
+          <>
+            <SquareTerminal size={13} strokeWidth={2} />
+            <span className="sr-only">Runs something in the background</span>
+            {brief(now - updatedAt)}
+          </>
+        ) : (
+          ago(updatedAt, now)
+        )}
         {thread.unread && (
           <span
             role="img"
@@ -87,7 +97,11 @@ export function When({
   return (
     <span
       data-state={status}
-      title={thread.statusReason ?? undefined}
+      title={
+        thread.background
+          ? 'Its turn ended, but it still runs something in the background'
+          : (thread.statusReason ?? undefined)
+      }
       className="when"
     >
       {content[status]}
@@ -116,7 +130,14 @@ function Mark({ below }: { below: Entry[] }) {
         className="text-destructive-text"
       />
     );
-  return has('working') ? <Spin size={12} /> : null;
+  if (has('working')) return <Spin size={12} />;
+  return below.some((e) => e.thread.background) ? (
+    <SquareTerminal
+      size={12}
+      strokeWidth={2}
+      aria-label="One runs something in the background"
+    />
+  ) : null;
 }
 
 /** A short gap in the connection is not worth a word. */
@@ -430,12 +451,7 @@ export function Sidebar({
     list.map(({ entry, children, ...node }) => {
       const { key } = entry;
       const below = descendants({ entry, children, ...node });
-      const usual = below.some(
-        (e) =>
-          e.key === selected ||
-          e.thread.status === 'working' ||
-          e.thread.status === 'needs_you'
-      );
+      const usual = below.some((e) => e.key === selected || isActive(e));
       if (usual) shown.current.add(key);
       const unfolded =
         folds[key] === undefined ? shown.current.has(key) : !folds[key];

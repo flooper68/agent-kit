@@ -44,6 +44,7 @@ export const boot = async (
     cacheMs: 0,
     log: (line) => log.push(line),
     tickMs: 20,
+    quietMs: 30,
     watchMs: 10,
     signInMs,
     goneMs: 20,

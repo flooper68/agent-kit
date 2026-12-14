@@ -58,7 +58,7 @@ test('says what works on each machine, and opens it', async () => {
   await start(mac, 'Plan the release', 'run make build');
   await start(linux, 'Check the links', 'wait 60000', { agent: 'codex' });
   await expect(overview()).toContainText(
-    '3 threads work on 2 machines, 1 needs you.'
+    '2 threads work on 2 machines, 1 needs you.'
   );
   // Who needs you is first.
   const rows = card('studio-mac').getByRole('listitem');
@@ -75,6 +75,27 @@ test('says what works on each machine, and opens it', async () => {
   await expect(
     page.getByRole('main').getByText('Run a command?')
   ).toBeVisible();
+});
+
+test('shows what still runs after the turn has ended', async () => {
+  const brief = { title: 'Test run', message: 'background 8000 All good.' };
+  await start(mac, 'Boss', `call thread_start ${JSON.stringify(brief)}`, {
+    permission: 'full',
+  });
+  const row = page.locator('.row').filter({ hasText: 'Test run' });
+  await expect(row).toContainText('Runs something in the background');
+  await open();
+  await expect(overview()).toContainText('1 thread runs in the background.');
+  const line = card('studio-mac').getByRole('listitem');
+  await expect(line).toContainText(/Test run.*background\d+s/);
+  await expect(line.getByRole('button', { name: /^Stop/ })).toHaveCount(0);
+  await expect(overview()).toContainText('Nothing works now.');
+  await page.keyboard.press('Escape');
+  await expect(row).not.toContainText('Runs something');
+  await page.getByRole('button', { name: 'Boss', exact: true }).click();
+  const log = page.getByRole('log');
+  await expect(log).toContainText('still runs something in the background');
+  await expect(log).toContainText('Test run finished');
 });
 
 test('stops a turn after one question', async () => {

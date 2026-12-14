@@ -344,6 +344,12 @@ const OUTCOMES = {
   failed: { word: 'failed', Icon: CircleX, tone: 'text-destructive-text' },
 };
 
+const BACKGROUND = {
+  word: 'still runs something in the background',
+  Icon: SquareTerminal,
+  tone: '',
+};
+
 function UserMessage({
   row: { item },
   client,
@@ -354,7 +360,9 @@ function UserMessage({
   const onOpen = entry && (() => open(entry.key));
 
   if (from.kind === 'report') {
-    const { word, Icon, tone } = OUTCOMES[from.outcome];
+    const { word, Icon, tone } = from.background
+      ? BACKGROUND
+      : OUTCOMES[from.outcome];
     return (
       <Event
         icon={<Icon {...quiet} className={tone || quiet.className} />}
