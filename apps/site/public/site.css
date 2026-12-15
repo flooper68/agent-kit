@@ -156,8 +156,8 @@ h1 em {
   stroke: var(--bg);
   stroke-linejoin: round;
 }
-.os {
-  font-size: 12px;
+.hosts {
+  font-size: 14px;
   fill: var(--muted);
 }
 .programs {
@@ -257,9 +257,15 @@ h3 {
 }
 .pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 9%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4%;
   margin: 55px 0 80px;
+}
+.spotlight {
+  margin-bottom: 76px;
+}
+.details code {
+  font-size: 0.87em;
 }
 .pair > div {
   padding-top: 26px;
@@ -390,7 +396,7 @@ figcaption a:hover {
   padding: 30px 22px;
   overflow: auto;
   line-height: 1.85;
-  font-size: clamp(14px, 1.4vw, 18px);
+  font-size: clamp(14px, 1.25vw, 17px);
 }
 .shell code {
   color: #cbf9e3;
@@ -432,6 +438,12 @@ footer {
   }
   .shell pre {
     font-size: 14px;
+  }
+}
+@media (max-width: 980px) {
+  .shell pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 }
 @media (max-width: 780px) {
@@ -606,4 +618,17 @@ footer {
   padding: 0 24px;
   font-size: 16px;
   cursor: progress;
+}
+
+@media (max-width: 450px) {
+  .choices button {
+    font-size: clamp(11px, 3.2vw, 13px);
+    padding: 7px 5px;
+  }
+  .demo figcaption span + span {
+    font-size: 11px;
+  }
+  .strip {
+    align-items: start;
+  }
 }

@@ -1,31 +1,50 @@
 # Agent Kit
 
-Run **Claude Code, Codex and Antigravity** from one desktop window. Choose the machine, working directory and permissions for each thread. Keep using the command-line tools and accounts you already have.
+**[Cross Machine](#cross-machine) · [Cross Providers](#cross-providers) · [Projects](#projects)**
+
+Manage your agent fleet from one desktop window. Choose the computer, folder and provider for each agent. Keep your existing accounts and command-line setup.
 
 [Website](https://agent-kit.flooper.me/) · [Try it locally](#try-it-locally) · [Documentation](https://agent-kit.flooper.me/docs/) · [CLI and MCP](#cli-and-mcp)
 
-<a href="apps/site/public/media/handoff.mp4">
+<a href="apps/site/public/media/projects.mp4">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/media/question-dark.webp">
-    <img alt="A Codex thread on kiln asks how to handle a filename mismatch found while checking a Claude thread’s import." src="apps/site/public/media/question.webp" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/media/project-dark.webp">
+    <img alt="Night Routes, a travel guide project with an editor, a researcher and a fact checker across two machines." src="apps/site/public/media/project.webp" width="100%">
   </picture>
 </a>
 
-**[Watch the cross-machine handoff](apps/site/public/media/handoff.mp4)** · 1 min 18 s · [Transcript](apps/site/public/media/handoff.txt)
+**[Watch Projects](apps/site/public/media/projects.mp4)** · 42 seconds · [Transcript](apps/site/public/media/projects.txt)
 
-The screenshots and walkthroughs use the desktop app with scripted replies, fictional computers and example usage data.
+The screenshots and walkthroughs use the desktop app with scripted replies, fictional computers and example usage data. Projects are in development for 0.3.
 
-## Keep control of your setup
+## Cross Machine
 
-- **Switch providers in a thread.** Start with Claude and use Codex for the next turn. The new provider gets conversation messages. The previous program’s reasoning and command history stay out of the handoff.
-- **Choose which machines cooperate.** Pair each service with your window. Connect two services separately to let their threads exchange messages.
-- **Delegate a specific check.** Ask a thread on your Mac to start a Linux test on another host. Its final reply comes back to the caller. Questions and approvals go to you.
-- **Leave work running.** Close the app while the service continues on an awake machine. Schedule a follow-up or queue a message during a turn.
-- **Inspect resource use.** Check running threads, available memory, token counts and the limits each provider reports.
+In _Night Routes_, a guide to overnight trains, the researcher works on the computer with the interview notes. The editor works on the laptop with the draft. Both appear in the same window.
 
-| [Machine connections](apps/site/public/media/machines.webp)                          | [Provider selection](apps/site/public/media/switch.webp)                   | [Token history](apps/site/public/media/tokens.webp)                      |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| ![Map of two services paired with the desktop](apps/site/public/media/machines.webp) | ![Context available to a new provider](apps/site/public/media/switch.webp) | ![Example usage by day and provider](apps/site/public/media/tokens.webp) |
+Pair each service with the desktop app. Connect the services to each other when you want an agent to start work on another host and get a reply. Work continues when you close the window, as long as the machine stays awake.
+
+[Pair a machine](docs/running.md#more-machines) · [Watch a cross-machine handoff](apps/site/public/media/handoff.mp4)
+
+## Cross Providers
+
+The editor uses Claude Code, the researcher uses Codex, and the fact checker uses Antigravity. Use the same provider everywhere if you prefer. Each program uses the sign-in and configuration on its own machine.
+
+You can also change the provider of a standalone thread. The next program receives conversation messages. The previous program’s reasoning and command history stay out of the handoff.
+
+[What transfers when you switch](https://agent-kit.flooper.me/docs/threads/switch/) · [Watch a provider switch](apps/site/public/media/start.mp4)
+
+## Projects
+
+A project gives its agents a shared brief. Each agent has its own role, summary and queue. Write to the project’s head of staff or go directly to the agent responsible.
+
+The researcher is comparing two timetables. Send a correction into that topic, or queue the cabin notes as a separate assignment. The next topic starts with the project description, the agent’s role, summary and recent activity.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/media/queue-dark.webp">
+  <img alt="The researcher's active timetable comparison and queued cabin assignment, with a summary and role alongside." src="apps/site/public/media/queue.webp" width="100%">
+</picture>
+
+[Set up the example project](https://agent-kit.flooper.me/docs/night-routes/) · [Project commands](docs/running.md#projects-and-their-agents)
 
 ## Try it locally
 
@@ -42,7 +61,7 @@ AGENT_KIT_PORT=4790 \
 AGENT_KIT_FAKE=all bun run dev
 ```
 
-Open **New thread**, send `ask Which drink?`, choose an answer and press **Answer**. The scripted agent repeats your choice. Quit the window and press Ctrl+C in the terminal to stop the demo.
+Choose **Home → New project** to set up a project and add your first agent. To try a single conversation, open **New thread**, send `ask Which drink?`, choose an answer and press **Answer**. The scripted agent repeats your choice. Quit the window and press Ctrl+C in the terminal to stop the demo.
 
 For real work, [install the service and app](docs/running.md#service) and sign in to a provider on each machine that will run it.
 
@@ -64,12 +83,15 @@ A service stores its own threads and starts programs in local folders. You manag
 
 ## CLI and MCP
 
-With the service installed, run a thread in the current folder and print its reply.
+With the service installed and the project set up, address an agent by its project and name.
 
 ```sh
-agent-kit thread start "Check import paths for case mismatches" --agent codex --permission ask --wait
-agent-kit thread list
+agent-kit agent send "Night Routes/Researcher" "Check the cabin notes."
+agent-kit agent feed "Night Routes/Researcher"
+agent-kit summary "Night Routes/Researcher"
 ```
+
+For a one-off conversation, run `agent-kit thread start "Summarize the interview notes" --permission ask --wait` in the folder containing the notes.
 
 MCP clients can use `agent-kit mcp` over standard input and output. An external client can request full access. Only connect clients you trust and review their requests. See [commands and MCP configuration](docs/running.md#from-a-terminal-and-from-other-programs).
 

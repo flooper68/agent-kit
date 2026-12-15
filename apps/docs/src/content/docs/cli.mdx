@@ -5,11 +5,15 @@ group: Reference
 order: 1
 ---
 
+## Work with a project
+
+Use the [project commands](/docs/projects/cli/) to name the agent that should receive an assignment. A one-off thread can run separately from any project.
+
 ## Start a thread
 
 ```sh
 agent-kit status
-agent-kit thread start "List the import tests without editing files" --agent codex --permission ask --wait
+agent-kit thread start "List the interview files by date" --agent codex --permission ask --wait
 agent-kit thread list
 ```
 
@@ -21,7 +25,7 @@ Replace the example reference with one from the list.
 
 ```sh
 agent-kit thread read atlas/t_8f3k2a --messages 5
-agent-kit thread send atlas/t_8f3k2a "Check the path casing" --wait
+agent-kit thread send atlas/t_8f3k2a "Group them by route" --wait
 agent-kit thread stop atlas/t_8f3k2a
 agent-kit thread settle atlas/t_8f3k2a
 ```

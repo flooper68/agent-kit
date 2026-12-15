@@ -1,38 +1,38 @@
 ---
 title: 'Projects and agents'
-description: 'Group ongoing work under a named agent and keep separate topics for separate conversations.'
+description: 'A project holds a shared description and named agents. Each agent keeps its own role, working setup and summary.'
 group: Projects
 order: 1
 ---
 
 <Callout>
 
-**Preview.** These project commands are part of the work on 0.3. An earlier installation may only support ordinary threads.
+**Preview for 0.3.** The current source includes projects, agents, summaries, topics and queues. Earlier installations may only support ordinary threads.
 
 </Callout>
 
-## Create a project
+## What a project keeps
 
-Run the following from the folder the agent should use. Choose a provider that is installed and signed in on this machine.
+Use a project for work that spans several conversations. The project description gives every agent the same brief. It can describe an editorial process, a research question or a software system. [Set up a first project](/docs/night-routes/) using a travel guide as an example.
 
-```sh
-agent-kit project create Palette --description "A portable asset loader"
-agent-kit agent add Palette Maintainer --role "Maintain the loader" --agent claude
-agent-kit project list
-```
+![The current Night Routes brief and three agents with their own roles](/media/project.webp)
 
-A project agent has a name, role, folder and provider. Use the qualified name `Palette/Maintainer` if several projects have an agent with the same name.
+**Home** lists projects with the summary of each head of staff. A project page shows the current description, its agents and the lead’s summary. **Earlier versions** lets you inspect and restore a previous description.
 
-## Give the agent a topic
+## Role, provider and machine
 
-```sh
-agent-kit agent send Palette/Maintainer "Explain the import rules"
-agent-kit agent feed Palette/Maintainer
-agent-kit summary Palette/Maintainer
-```
+A named agent such as **Researcher** has a role, a provider program, a machine, a working folder and permission settings. The role says what the agent is responsible for. The program and model determine what runs the next task. You can edit an agent’s setup from its menu.
 
-Sending a new topic starts a fresh thread. One topic of an agent works at a time. Other topics wait in its queue. Use the agent page to return to an existing topic.
+Messages addressed to the project go to its **Head of staff**. This is the agent you designate to receive them. To give work directly to another agent, open it in the sidebar. A message to the project alone does not broadcast to every agent.
 
-## Keep the context short
+## What a new topic receives
 
-The summary carries information across topics. Review it after a substantial change and update facts that no longer hold. Keep credentials and temporary access codes out of it. The app synchronizes project records across its machines. Working files still live in their own folders.
+A fresh topic starts with project information, the agent’s role, its current summary and recent entries from its activity. The full history of every past conversation would be much larger. Continue an existing topic when you need its conversation in context.
+
+[Read about topics and queues](/docs/projects/topics/) or [check the project commands](/docs/projects/cli/).
+
+## What stays on a machine
+
+The app synchronizes project records across the services it knows. An offline machine can catch up when it returns. A project does not synchronize folders. Keep source material on the host that needs it, attach it to a message or manage your own file sync.
+
+Removing an agent leaves its threads in place. Remove a project only after removing its agents.

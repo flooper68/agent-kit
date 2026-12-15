@@ -1,7 +1,7 @@
 export const origin = 'https://agent-kit.flooper.me';
 export const tabs = [
   { title: 'Guide', groups: ['Overview', 'Get started', 'Work with an agent'] },
-  { title: 'Features', groups: ['Threads', 'Machines', 'Projects'] },
+  { title: 'Features', groups: ['Projects', 'Threads', 'Machines'] },
   { title: 'Build and deploy', groups: ['Develop', 'Install', 'Maintain'] },
   { title: 'Resources', groups: ['Reference', 'Help'] },
 ] as const;

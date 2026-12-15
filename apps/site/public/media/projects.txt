@@ -1,0 +1,21 @@
+Projects in Agent Kit
+
+This demonstration uses fictional machines, simulated responses and example usage data.
+
+00:00  Projects in Agent Kit
+One travel guide, three agents, two machines. Simulated responses.
+
+00:04  One brief
+The editor, researcher and fact checker work from the same description.
+00:06  Open the project for an overnight rail guide
+00:10  The editor receives messages sent to the project
+00:15  Inspect the researcher’s role, summary and recent topics
+
+00:19  Separate topics
+The researcher can finish one assignment before starting another.
+00:21  Give the researcher a new topic
+00:25  The new topic waits while the researcher is busy
+00:30  Choose a new topic or continue an existing one
+00:34  Return to the project and its latest summary
+
+00:39  Each agent keeps its role, summary and topics.

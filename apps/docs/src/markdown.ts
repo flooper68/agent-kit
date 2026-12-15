@@ -57,7 +57,7 @@ export function index(pages: Topic[]) {
   const lines = [
     '# Agent Kit',
     '',
-    '> A desktop app and a service per machine for Claude Code, Codex and Antigravity.',
+    '> Manage your agent fleet across machines and providers. Organize agents into projects with their own roles, summaries and topics.',
     '',
   ];
   for (const section of navigation(pages).sections) {

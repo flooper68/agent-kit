@@ -4,11 +4,11 @@ const motion = document.querySelector('#motion');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const buttons = document.querySelectorAll('[data-clip]');
 const posters = {
-  delegation: 'question',
+  projects: 'project',
   program: 'switch',
   machine: 'machines',
 };
-let selected = 'delegation';
+let selected = 'projects';
 let visible = false;
 let animate = !reduced.matches && !navigator.connection?.saveData;
 let watching = false;
@@ -143,7 +143,7 @@ function choose() {
   const hash = location.hash.slice(1);
   const id = Array.from(players).some((p) => p.dataset.player === hash)
     ? hash
-    : 'setup';
+    : 'projects';
   for (const item of players) {
     const active = item.dataset.player === id;
     const link = document.getElementById(item.dataset.player);

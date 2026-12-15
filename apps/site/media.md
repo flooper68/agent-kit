@@ -1,8 +1,8 @@
 # Public walkthroughs
 
-Use an isolated development window. The public examples describe a
-case-sensitive JSON import in the fictional `palette` repository. The
-services are called `atlas` and `kiln`. Their activity, provider replies,
+Use an isolated development window. The public examples feature an overnight rail
+guide made by three agents and a file import checked on two machines.
+The services are called `atlas` and `kiln`. Their activity, provider replies,
 limits and cost estimates are simulated. No live accounts are needed.
 
 ## Capture
@@ -13,7 +13,10 @@ limits and cost estimates are simulated. No live accounts are needed.
    `Harness` instances with `all`, each with its own directories and
    loopback port. Use `workDays` and `PRICES` from
    [invented.ts](../desktop/e2e/invented.ts) for the charts.
-2. Open one window and connect the other service with `addMachine`
+2. For the Projects walkthrough, use the [project fixtures](../desktop/e2e/projects.spec.ts).
+   Create the Night Routes brief, give each agent a role and summary and
+   start two topics for the researcher. Keep one working while queuing a third.
+   Open one window and connect the other service with `addMachine`
    before recording. Use a disposable checkout of the scripted provider
    for the example replies. Leave the app and installed services unchanged.
 3. Rehearse the actions in the transcripts below. Wait for a visible
@@ -33,15 +36,16 @@ limits and cost estimates are simulated. No live accounts are needed.
 
 ## Deliverables
 
-| Subject           | Shot list and transcript                | Main screens                                     |
-| ----------------- | --------------------------------------- | ------------------------------------------------ |
-| Your own setup    | [setup.txt](public/media/setup.txt)     | Model picker, Machines, Overview, Usage          |
-| Across machines   | [handoff.txt](public/media/handoff.txt) | Parent, remote child, question, report           |
-| Your first thread | [start.txt](public/media/start.txt)     | Permissions, first turn, provider change, search |
+| Subject           | Shot list and transcript                  | Main screens                                         |
+| ----------------- | ----------------------------------------- | ---------------------------------------------------- |
+| Projects          | [projects.txt](public/media/projects.txt) | Night Routes, the editor, researcher and topic queue |
+| Your own setup    | [setup.txt](public/media/setup.txt)       | Model picker, Machines, Overview, Usage              |
+| Across machines   | [handoff.txt](public/media/handoff.txt)   | Parent, remote child, question, report               |
+| Your first thread | [start.txt](public/media/start.txt)       | Permissions, first turn, provider change, search     |
 
 Keep a matching WebVTT track, accessible transcript and MP4 for each
 film. Use H.264 with 4:2:0 colour and a front-loaded MP4 index for web
-playback. Export the three inline loops without sound and include a static
+playback. Export the inline loops without sound and include a static
 alternative for reduced motion. The stills are WebP captures of the same
 scenario in light and dark themes. The social preview is 1200 × 630.
 

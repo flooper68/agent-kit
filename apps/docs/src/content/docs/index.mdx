@@ -1,40 +1,51 @@
 ---
-title: 'How Agent Kit works'
-description: 'Run Claude Code, Codex and Antigravity from one desktop window, using the programs and accounts on your own machines.'
+title: 'Organize your agent fleet'
+description: 'Group agents by project, choose where each one works and keep context between assignments.'
 group: Overview
 order: 1
 ---
 
-A thread belongs to a machine. You choose the folder, provider, model and permissions. You can close the window and leave the work running, or give the next message to a different provider.
+Agent Kit is a desktop app for managing agents on computers you control. It currently works with Claude Code, Codex and Antigravity. Each program uses its own sign-in and configuration. You can use one provider for every agent or mix them within a project.
 
-## Where the work runs
+## Cross Machine
 
-The **desktop app** connects directly to the services you pair with it. It keeps settings, drafts and access to those machines. The **service** on each computer starts the provider’s command-line program, stores the conversation and handles messages from other threads.
+Use one desktop window to reach your laptop and a second computer. Each runs its own service. [Pair both machines](/docs/machines/) with the app, then decide separately whether their agents can contact each other.
 
-![Two connected machines in the Agent Kit desktop app](/media/machines.webp)
+## Cross Providers
 
-The machines in these examples are fictional. The app is running with scripted responses.
+Choose the program for each agent. For example, the editor can use Claude Code while the researcher uses Codex and the fact checker uses Antigravity. In a standalone thread, you can [switch providers](/docs/threads/switch/) for the next turn.
 
-## What you control
+## Projects
 
-- Keep one machine, or connect more over your own Tailscale network.
-- Install and sign in to each provider independently. Keep using its CLI, tools and configuration.
-- Change the program for a thread, or ask another thread to do part of the work.
-- Choose separately which services your app can reach and which services may contact each other.
+In _Night Routes_, an editor maintains a guide to overnight trains. A researcher compares interviews with timetables. A fact checker verifies the draft. Each agent has its own role, folder, provider and summary. They share the project description.
 
-There is no hosted Agent Kit account. Providers still process requests according to their own settings and terms. Read [Data and permissions](/docs/privacy/) before working with private files.
+[![Night Routes with its current summary, three agents and shared description](/media/project.webp)](/docs/projects/)
 
-## Start here
+The [Projects preview](/docs/projects/) is part of the 0.3 development work. [Set up a project](/docs/night-routes/) or [watch the 42-second walkthrough](/#projects). The recordings use scripted agents and fictional data.
+
+## Pick the right conversation
+
+- **Write to the project** to give its designated lead a new topic.
+- **Write to an agent** to give a specific assignment to the researcher or fact checker. Start a new topic or continue an existing one.
+- **Start a standalone thread** for a one-off task that needs no project.
+
+Each topic is a thread. When a project agent starts a fresh topic, its role, summary and recent activity carry context forward. Other agents have their own topics and queues.
+
+## Choose where work runs
+
+The desktop app shows threads and projects from the services you pair with it. A service on each computer starts the provider’s program, stores the conversation and handles messages from other threads. Closing the window leaves work running while the host is awake.
+
+Provider requests can leave your network. Read [Data and permissions](/docs/privacy/) before working with private material.
+
+## Get started
 
 <Cards>
 
-- [Try the app](/docs/quickstart/) Run a scripted agent in a separate data folder.
-- [Start a thread](/docs/first-thread/) Choose a machine, model and permission level.
-- [Add a machine](/docs/machines/) Pair a second service and decide what to connect.
-- [Use the CLI](/docs/cli/) Start a thread from a terminal.
+- [Try the app](/docs/quickstart/) Explore with scripted providers and isolated data.
+- [Create a project](/docs/night-routes/) Give three agents distinct roles in a travel guide.
+- [Add a machine](/docs/machines/) Choose which services can work together.
+- [Use the CLI](/docs/cli/) Give an agent a topic and read its summary.
 
 </Cards>
 
-## Project status
-
-Agent Kit is a personal project for one owner. The source is public. There is no signed public installer, support contract or compatibility guarantee. The guides describe this checkout. [Projects and agents](/docs/projects/) are in development.
+Agent Kit is a personal project for one owner. The source is public. There is no signed public installer, support contract or compatibility guarantee.
