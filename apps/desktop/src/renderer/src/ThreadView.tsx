@@ -496,7 +496,9 @@ export function ThreadView({
             onOpen={() => setHelper(null)}
             onPlace={setFinding}
           />
-          <div className="column col-start-1 row-start-3 flex flex-col gap-2 pb-4">
+          {/* Never taller than the window below the head: a question that
+              scrolls gives the room, the composer keeps its own. */}
+          <div className="column col-start-1 row-start-3 flex max-h-[calc(100vh-3rem)] flex-col gap-2 pb-4">
             <ConnectionBanner client={client} />
             {closed && (
               <ProviderOff
