@@ -636,8 +636,20 @@ export function Sidebar({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize the sidebar"
-        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize after:absolute after:inset-y-0 after:left-[2px] after:w-[3px] after:transition-colors hover:after:bg-ring/30 active:after:bg-ring/70"
+        aria-valuenow={width}
+        aria-valuemin={WIDTH.least}
+        aria-valuemax={WIDTH.most}
+        // A stop for Tab: ← and → change the width.
+        tabIndex={0}
+        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize outline-none after:absolute after:inset-y-0 after:left-[2px] after:w-[3px] after:transition-colors hover:after:bg-ring/30 focus-visible:after:bg-ring active:after:bg-ring/70"
         onDoubleClick={() => onResize(WIDTH.usual)}
+        onKeyDown={(e) => {
+          const by =
+            e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
+          if (!by) return;
+          e.preventDefault();
+          onResize(Math.min(WIDTH.most, Math.max(WIDTH.least, width + by)));
+        }}
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))
