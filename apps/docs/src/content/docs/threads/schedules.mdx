@@ -21,6 +21,20 @@ The service uses its machine’s clock. It can deliver the message with the desk
 
 A scheduled message can bring a settled thread back. Remove the schedule to stop future delivery. Stopping a running turn is separate.
 
+## From a terminal or an agent
+
+```sh
+agent-kit thread schedule atlas/t_8f3k2a "Check the open pull requests" --every 60
+agent-kit thread schedule atlas/t_8f3k2a "Plan the week" --days mon --time 08:30
+agent-kit thread schedule atlas/t_8f3k2a "Is the build green?" --at 2026-12-17T08:30
+agent-kit thread read atlas/t_8f3k2a
+agent-kit thread unschedule atlas/t_8f3k2a s_4kq2
+```
+
+Programs that speak MCP have `thread_schedule` and `thread_unschedule`. A thread may schedule messages only for itself. `thread read` lists the schedules with their ids. A terminal, a program or a thread removes only schedules made this way; change the ones you made in the app.
+
+The schedule list in the app says who set a schedule, and the thread shows who scheduled each message. A turn that such a message starts counts as a turn without you: after as many in a row as Settings allow, the thread pauses until you continue it. Only the schedules you make in the app count as you being there.
+
 ## After a provider limit
 
 When a provider reports a reset time, a thread can continue after that limit. The service schedules a follow-up around the reset. Starting a new turn first cancels that follow-up. Check [Usage and limits](/docs/usage/) to decide whether to wait or switch programs.

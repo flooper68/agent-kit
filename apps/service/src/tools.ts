@@ -20,9 +20,11 @@ import {
   type Sender,
   type Shortcuts,
   type StartThread,
+  type Schedule,
   type Search,
   type Thread,
   type Version,
+  type When,
 } from '@agent-kit/protocol';
 import { less, LEVELS, message, UserError } from './common.ts';
 import type { Events } from './events.ts';
@@ -63,6 +65,8 @@ const THREADS_ONLY = [
 ];
 /** Only for a person, in a terminal: removing asks the person first. */
 const OUTSIDE_ONLY = ['project_remove', 'agent_remove'];
+/** Asked again after a lost answer, these give the same answer and do nothing twice. */
+const ONCE = ['thread_unsend', 'thread_schedule', 'thread_unschedule'];
 /** Threads that thread_search names at most, of each kind. */
 const SEARCH_MOST = 10;
 /** Versions of a text that project_history shows, and how much of each. */
@@ -136,6 +140,73 @@ const startOutside = start.extend({
 });
 const thread = z.string().describe('A reference such as "my-mac/t_8f3k2a"');
 const send = z.object({ thread, message: z.string() });
+const DAY_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+const scheduleFor = z
+  .string()
+  .optional()
+  .describe(
+    'A reference such as "my-mac/t_8f3k2a". A thread may leave it out: it can only be itself'
+  );
+const schedule = z.object({
+  thread: scheduleFor,
+  message: z.string(),
+  at: z
+    .string()
+    .optional()
+    .describe(
+      'Once, at this time, such as "2026-12-17T08:30": the clock of the machine of the thread'
+    ),
+  every: z
+    .number()
+    .int()
+    .min(5)
+    .optional()
+    .describe('Again and again, every so many minutes, 5 or more'),
+  days: z
+    .array(z.enum(DAY_NAMES))
+    .optional()
+    .describe('On these days, at `time`'),
+  time: z
+    .string()
+    .optional()
+    .describe('With `days`: the time, such as "08:30"'),
+});
+const unschedule = z.object({
+  thread: scheduleFor,
+  schedule: z.string().describe('Its id, as thread_read shows it'),
+});
+/** When, from the input of thread_schedule. */
+const whenOf = ({ at, every, days, time }: z.infer<typeof schedule>): When => {
+  const given = [at, every, days].filter((v) => v !== undefined).length;
+  if (given !== 1)
+    throw new UserError('Give exactly one of "at", "every" and "days".');
+  if (at !== undefined) {
+    const when = new Date(at.trim()).getTime();
+    if (Number.isNaN(when))
+      throw new UserError(`"${at}" is no time. Write it as 2026-12-17T08:30.`);
+    return { kind: 'once', at: when };
+  }
+  if (every !== undefined) return { kind: 'every', minutes: every };
+  return {
+    kind: 'days',
+    days: days!.map((d) => DAY_NAMES.indexOf(d)),
+    time: time?.trim() ?? '',
+  };
+};
+const minuteOf = (at: number) => {
+  const d = new Date(at);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+const whenWords = ({ when, next }: Schedule) =>
+  when.kind === 'once'
+    ? `once, at ${minuteOf(next)}`
+    : `${
+        when.kind === 'every'
+          ? `every ${when.minutes} minutes`
+          : `on ${when.days.map((d) => DAY_NAMES[d]).join(', ')} at ${when.time}`
+      }, next at ${minuteOf(next)}`;
+
 const read = z.object({
   thread,
   messages: z
@@ -560,6 +631,30 @@ export function createTools({
     effort?: string
   ) => checkChoices(agent, { model, effort });
 
+  /** What a call from another machine answered, by call: asked again, the same. */
+  const answered = new Map<string, Answer>();
+  const once = (id: string | undefined, run: () => Answer) => {
+    const known = id && answered.get(id);
+    if (known) return known;
+    const answer = run();
+    if (id) {
+      answered.set(id, answer);
+      if (answered.size > 100) answered.delete(answered.keys().next().value!);
+    }
+    return answer;
+  };
+  /** The thread a caller may schedule for: a thread only itself. */
+  const scheduled = (me: Caller, ref: string | undefined) => {
+    if (!ref && me.outside)
+      throw new UserError('Say which thread, with "thread".');
+    const t = find(ref ?? me.ref);
+    if (!me.outside && refOf(t.id) !== me.ref)
+      throw new UserError(
+        'A thread schedules messages only for itself. To give another thread work later, ask it to schedule a message for itself.'
+      );
+    return t;
+  };
+
   const describe = (t: Thread, me: Caller) =>
     [
       refOf(t.id),
@@ -852,28 +947,56 @@ export function createTools({
       about: () =>
         'Takes back the last message you sent to a thread while it still waits in its queue, and gives its text, to send it again changed or not at all. A message the thread already works on cannot be taken back.',
       schema: z.object({ thread }),
-      run: async (me: Caller, input: { thread: string }, id?: string) => {
-        // A call from another machine that is asked again gets the same answer.
-        const known = id && unsent.get(id);
-        if (known) return known;
-        const t = find(input.thread);
-        const result = threads.unsend(t.id, senderOf(me));
-        const answer: Answer = !result
-          ? { text: `No message of yours waits in the queue of "${t.title}".` }
-          : result.still || me.outside
+      run: async (me: Caller, input: { thread: string }, id?: string) =>
+        once(id, () => {
+          const t = find(input.thread);
+          const result = threads.unsend(t.id, senderOf(me));
+          return !result
             ? {
-                text: `Took back your message to "${t.title}". It was:\n${(result.taken.content as { text: string }).text}`,
+                text: `No message of yours waits in the queue of "${t.title}".`,
               }
-            : {
-                text: `Took back your message to "${t.title}". You get no message from it for this one. It was:\n${(result.taken.content as { text: string }).text}`,
-                reports: { ref: refOf(t.id), will: false },
-              };
-        if (id) {
-          unsent.set(id, answer);
-          if (unsent.size > 100) unsent.delete(unsent.keys().next().value!);
-        }
-        return answer;
-      },
+            : result.still || me.outside
+              ? {
+                  text: `Took back your message to "${t.title}". It was:\n${(result.taken.content as { text: string }).text}`,
+                }
+              : {
+                  text: `Took back your message to "${t.title}". You get no message from it for this one. It was:\n${(result.taken.content as { text: string }).text}`,
+                  reports: { ref: refOf(t.id), will: false },
+                };
+        }),
+    },
+
+    thread_schedule: {
+      about: (outside: boolean) =>
+        `${outside ? 'Schedules a message that a thread gets' : 'Schedules a message that you get yourself'} once at a time, every so many minutes, or on days at a time, and gives its id. The turns it starts count as turns without a person: after as many as Settings allow in a row, the thread pauses until a person continues it.${outside ? '' : ' A thread schedules only for itself.'}`,
+      schema: schedule,
+      run: async (me: Caller, input: z.infer<typeof schedule>, id?: string) =>
+        once(id, () => {
+          const t = scheduled(me, input.thread);
+          const text = input.message.trim();
+          const made = threads.scheduleBy(
+            t.id,
+            { text, when: whenOf(input) },
+            me.title
+          );
+          return {
+            text: `Scheduled for "${t.title}" (${made.id}): ${whenWords(made)}.`,
+          };
+        }),
+    },
+
+    thread_unschedule: {
+      about: (outside: boolean) =>
+        `Removes a schedule that a thread or program made with thread_schedule${outside ? '' : ', for yourself'}. Those that a person made are changed in the app.`,
+      schema: unschedule,
+      run: async (me: Caller, input: z.infer<typeof unschedule>, id?: string) =>
+        once(id, () => {
+          const t = scheduled(me, input.thread);
+          const gone = threads.unscheduleBy(t.id, input.schedule.trim());
+          return {
+            text: `Removed the schedule of "${t.title}": ${whenWords(gone)}.`,
+          };
+        }),
     },
 
     thread_read: {
@@ -931,6 +1054,14 @@ export function createTools({
           messages.length > shown.length &&
             `Showing the last ${shown.length} of ${messages.length} messages.`,
           ...shown,
+          t.schedules.length > 0 &&
+            [
+              'Scheduled:',
+              ...t.schedules.map(
+                (s) =>
+                  `- ${s.id}, ${s.resume ? 'to continue after the limit' : `by ${s.by ?? 'a person'}`}, ${whenWords(s)}: ${s.text.length > 300 ? `${s.text.slice(0, 300)}…` : s.text}`
+              ),
+            ].join('\n'),
         ]
           .filter(Boolean)
           .join('\n\n');
@@ -1816,8 +1947,6 @@ export function createTools({
     return peer;
   };
 
-  /** What thread_unsend answered to calls from other machines, by call. */
-  const unsent = new Map<string, Answer>();
   /** Calls to other machines that got no answer, with their numbers. */
   const unsure = new Map<string, string>();
 
@@ -1860,7 +1989,7 @@ export function createTools({
           error instanceof Unreachable &&
           error.unsure &&
           (name === 'thread_start' ||
-            name === 'thread_unsend' ||
+            ONCE.includes(name) ||
             (name === 'agent_send' && !topic) ||
             (sends && me.outside))
         ) {

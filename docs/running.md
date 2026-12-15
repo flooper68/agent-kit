@@ -86,6 +86,8 @@ agent-kit thread start "Run the tests and fix what fails" --wait
 agent-kit thread list
 agent-kit thread send my-mac/t_8f3k2a "Now commit it"
 agent-kit thread unsend my-mac/t_8f3k2a
+agent-kit thread schedule my-mac/t_8f3k2a "Check the build" --every 60
+agent-kit thread unschedule my-mac/t_8f3k2a s_4kq2
 agent-kit thread read my-mac/t_8f3k2a
 agent-kit thread stop my-mac/t_8f3k2a
 agent-kit thread settle my-mac/t_8f3k2a
@@ -105,13 +107,18 @@ children, with its folder and at most its permission.
 `start`, `send` and `read` take `--wait`: they print the reply when the thread
 stops. `read` shows the last 10 messages, or as many as `--messages` says.
 `unsend` takes back the last message from the terminal that still waits in
-the thread's queue, and prints it.
+the thread's queue, and prints it. `schedule` takes `--at <time>`,
+`--every <minutes>` or `--days mon,fri --time 08:30`; `read` lists the
+schedules, and `unschedule` removes one that a terminal, a program or a thread
+made. Turns that such a schedule starts count as turns without a person, so
+the limit in Settings still pauses a thread that keeps itself busy.
 `settle` takes a finished thread that was started in a terminal out of the list,
 and its next message brings it back.
 
 Programs that speak MCP get the same as tools, `thread_start` to
-`thread_settle` and `thread_unsend` (a program takes back only its own
-messages), from `agent-kit mcp`, and `thread_update`, which renames a thread
+`thread_settle`, `thread_unsend` (a program takes back only its own
+messages), `thread_schedule` and `thread_unschedule` (a thread schedules only
+for itself), from `agent-kit mcp`, and `thread_update`, which renames a thread
 they started, and `thread_context`, which says how full a thread's context is
 and sets where Claude compacts it, and `thread_search`, which finds threads by
 words in their title or messages. Threads also get `service_update`, which

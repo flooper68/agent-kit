@@ -663,7 +663,16 @@ function UserMessage({
         <div className="meta mb-1">
           <Icon size={13} strokeWidth={1.75} />
           {from.kind === 'schedule' ? (
-            'Scheduled message'
+            from.by ? (
+              <>
+                Scheduled by
+                <span className="truncate font-medium text-foreground">
+                  {from.by}
+                </span>
+              </>
+            ) : (
+              'Scheduled message'
+            )
           ) : (
             <>
               From

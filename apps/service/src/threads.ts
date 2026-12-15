@@ -281,10 +281,13 @@ export function createThreads(deps: Deps) {
     }
     return false;
   };
-  /** A person asked for a scheduled message, so the count begins again with it. */
+  /**
+   * A person asked for a scheduled message, so the count begins again with it.
+   * One that a thread or program scheduled counts as a turn without a person.
+   */
   const mayStart = (t: Live, from: Sender) => {
     if (from.kind === 'person') return true;
-    if (from.kind !== 'schedule') return mayRunAlone(t);
+    if (from.kind !== 'schedule' || from.by) return mayRunAlone(t);
     const top = topOf(t);
     if (!top.thread.paused) setAlone(top, 0);
     return !top.thread.paused;
@@ -1962,7 +1965,10 @@ export function createThreads(deps: Deps) {
           },
           resume: true,
         };
-  const addSchedule = (t: Live, input: NewSchedule | null) => {
+  const addSchedule = (
+    t: Live,
+    input: (NewSchedule & Pick<Schedule, 'by'>) | null
+  ) => {
     if (!input) return;
     const schedule: Schedule = {
       ...input,
@@ -1973,6 +1979,7 @@ export function createThreads(deps: Deps) {
       ...t.thread.schedules.filter((s) => !(s.resume && input.resume)),
       schedule,
     ].sort((a, b) => a.next - b.next);
+    return schedule;
   };
 
   /** One message for each schedule that is due, however many times it missed. */
@@ -1998,9 +2005,13 @@ export function createThreads(deps: Deps) {
         .flatMap(({ content: c }) =>
           c.kind === 'user' && c.from.kind === 'schedule' ? c.from.id : []
         );
-      for (const { id, text } of due)
+      for (const { id, text, by } of due)
         if (!waiting.includes(id))
-          void send(t.thread.id, { text }, { kind: 'schedule', id });
+          void send(
+            t.thread.id,
+            { text },
+            { kind: 'schedule', id, ...(by && { by }) }
+          );
         // After a failure the queue stands still until something starts it.
         else startNext(t);
     }
@@ -2272,6 +2283,32 @@ export function createThreads(deps: Deps) {
       addSchedule(t, wanted);
       save(t, false);
       return structuredClone(t.thread);
+    },
+    /** A schedule made through a tool, by the thread or program `by`. */
+    scheduleBy: (id: string, input: NewSchedule, by: string) => {
+      const t = get(id);
+      const schedule = addSchedule(t, {
+        ...checkSchedule({ ...input, resume: false }),
+        by,
+      })!;
+      save(t, false);
+      return structuredClone(schedule);
+    },
+    /** Only one made through a tool. Gives it. */
+    unscheduleBy: (id: string, scheduleId: string) => {
+      const t = get(id);
+      const schedule = t.thread.schedules.find((s) => s.id === scheduleId);
+      if (!schedule)
+        throw new UserError(
+          `"${t.thread.title}" has no schedule ${scheduleId}.`
+        );
+      if (!schedule.by)
+        throw new UserError(
+          'A person made this schedule: it is changed or removed in the app.'
+        );
+      t.thread.schedules = t.thread.schedules.filter((s) => s !== schedule);
+      save(t, false);
+      return structuredClone(schedule);
     },
     unschedule: (id: string, scheduleId: string) => {
       const t = get(id);

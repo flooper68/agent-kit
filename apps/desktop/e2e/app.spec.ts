@@ -1042,6 +1042,47 @@ test('shows a scheduled message and one from outside as such', async () => {
   await expect(log()).toContainText('Scheduled message', { timeout: 20_000 });
 });
 
+test('says who scheduled a message through a tool', async () => {
+  await start('hello');
+  const [{ id }] = (await threads()) as [Thread];
+  const schedule = (args: object) =>
+    h.call('POST', 'outside', {
+      client: 'Claude Code',
+      request: {
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'thread_schedule',
+          arguments: { thread: id, ...args },
+        },
+      },
+    });
+  await schedule({ message: 'say every hour', every: 60 });
+  await page.locator('[data-tip="Scheduled messages"]').click();
+  const dialog = page.getByRole('dialog', { name: 'Scheduled messages' });
+  const list = dialog.getByRole('list', { name: 'Scheduled' });
+  await expect(list).toContainText('say every hour');
+  await expect(list).toContainText('Every hour');
+  await expect(list).toContainText('set by Claude Code');
+  if (process.env.SHOTS) {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.SHOTS}/schedule-by.png` });
+  }
+  await dialog
+    .getByRole('button', { name: 'Close', exact: true })
+    .first()
+    .click();
+  await schedule({ message: 'say now', at: new Date().toISOString() });
+  // The service looks every 15 seconds.
+  await expect(log()).toContainText(/Scheduled by\s*Claude Code/, {
+    timeout: 20_000,
+  });
+  if (process.env.SHOTS) {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.SHOTS}/scheduled-by.png` });
+  }
+});
+
 test('continues after a limit, when asked or by itself', async () => {
   await start('limit');
   await page.getByRole('button', { name: 'Continue after the reset' }).click();

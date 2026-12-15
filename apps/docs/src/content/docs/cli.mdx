@@ -27,13 +27,14 @@ Replace the example reference with one from the list.
 agent-kit thread read atlas/t_8f3k2a --messages 5
 agent-kit thread send atlas/t_8f3k2a "Group them by route" --wait
 agent-kit thread unsend atlas/t_8f3k2a
+agent-kit thread schedule atlas/t_8f3k2a "Check the new files" --every 60
 agent-kit thread stop atlas/t_8f3k2a
 agent-kit thread settle atlas/t_8f3k2a
 agent-kit thread context atlas/t_8f3k2a
 agent-kit thread search "timetable"
 ```
 
-`unsend` takes back your last message while it still waits in the thread's queue, and prints it, so you can send it again changed. Use `stop` only to interrupt active work. Use `settle` after the work is finished. A terminal can settle threads started from a terminal and their descendants, subject to the service’s checks.
+`unsend` takes back your last message while it still waits in the thread's queue, and prints it, so you can send it again changed. `schedule` sends the thread a message later: see [Scheduled messages](/docs/threads/schedules/). Use `stop` only to interrupt active work. Use `settle` after the work is finished. A terminal can settle threads started from a terminal and their descendants, subject to the service’s checks.
 
 `context` says how full a thread's context is and, for Claude, what it holds. Add `400K`, `1M` or `auto` to set where Claude compacts a thread that the terminal started, from the next start of its session.
 

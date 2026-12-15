@@ -75,6 +75,8 @@ it('describes the tools', async () => {
     'thread_start',
     'thread_send',
     'thread_unsend',
+    'thread_schedule',
+    'thread_unschedule',
     'thread_read',
     'thread_list',
     'thread_stop',
@@ -1031,4 +1033,66 @@ it('lets a thread that waits only for a held message go back to idle', async () 
   expect(await status()).toBe('needs_you');
   await tool(low.id, 'thread_unsend', { thread: worker.id });
   expect(await status()).toBe('idle');
+});
+
+it('schedules messages for itself, whose turns count as without a person', async () => {
+  const me = await idle({ title: 'Clock' });
+  const other = await idle();
+  expect(
+    await tool(me.id, 'thread_schedule', {
+      thread: other.id,
+      message: 'x',
+      every: 5,
+    })
+  ).toContain('A thread schedules messages only for itself.');
+  expect(await tool(me.id, 'thread_schedule', { message: 'x' })).toContain(
+    'Give exactly one of "at", "every" and "days".'
+  );
+  const made = await tool(me.id, 'thread_schedule', {
+    message: 'tick',
+    days: ['mon', 'fri'],
+    time: '08:30',
+  });
+  expect(made).toMatch(
+    /^Scheduled for "Clock" \(s_\w+\): on mon, fri at 08:30, next at \d{4}-\d\d-\d\d 08:30\.$/
+  );
+  const id = made.match(/\((s_\w+)\)/)![1]!;
+  expect(await tool(me.id, 'thread_read', { thread: me.id })).toContain(
+    `Scheduled:\n- ${id}, by Clock, on mon, fri at 08:30`
+  );
+  // What a person scheduled stays theirs.
+  const { schedules } = await call<Thread>(
+    'POST',
+    `threads/${me.id}/schedules`,
+    { text: 'mine', when: { kind: 'every', minutes: 60 } }
+  );
+  const theirs = schedules.find((s) => !s.by)!.id;
+  expect(
+    await tool(me.id, 'thread_unschedule', { schedule: theirs })
+  ).toContain('A person made this schedule');
+  expect(await tool(me.id, 'thread_unschedule', { schedule: id })).toMatch(
+    /^Removed the schedule of "Clock": on mon, fri at 08:30/
+  );
+  await call('DELETE', `threads/${me.id}/schedules/${theirs}`);
+
+  // Its own messages do not begin the count again, as a person's do.
+  await call('PATCH', 'machine', { maxTurnsAlone: 2 });
+  for (let i = 0; i < 3; i++) {
+    await tool(me.id, 'thread_schedule', {
+      message: `say ${i}`,
+      at: new Date().toISOString(),
+    });
+    await quiet();
+  }
+  expect(await thread(me.id)).toMatchObject({
+    paused: true,
+    status: 'needs_you',
+  });
+  const said = (await items(me.id)).flatMap(({ content: c }) =>
+    c.kind === 'user' && c.from.kind === 'schedule' ? [c.from.by] : []
+  );
+  expect(said).toEqual(['Clock', 'Clock', 'Clock']);
+  await call('PATCH', 'machine', { maxTurnsAlone: 0 });
+  await call('POST', `threads/${me.id}/continue`);
+  await quiet();
 });
