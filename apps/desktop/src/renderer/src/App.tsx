@@ -15,6 +15,7 @@ import { choosePlace } from './places.tsx';
 import { Previews } from './Preview.tsx';
 import { AgentPage } from './AgentPage.tsx';
 import { Home, ProjectPage } from './Projects.tsx';
+import { InboxPage } from './Inbox.tsx';
 import {
   memberOf,
   outbox,
@@ -38,11 +39,11 @@ import { IconButton } from './ui.tsx';
 import { Usage } from './Usage.tsx';
 import { useClients } from './useClients.ts';
 import { Dot } from './When.tsx';
-import { count } from './words.ts';
 import {
   descendants,
   keyOf,
   nextWaiting,
+  opensInInbox,
   toTree,
   waitingForYou,
   WorldContext,
@@ -96,6 +97,14 @@ function useOutside(clients: Client[], all: Entry[], selected: string | null) {
       const { status, title, statusReason, unread, parent } = thread;
       const key = keyOf(client, thread);
       if (document.hasFocus() && selectedNow.current === key) return;
+      // An agent wrote to you: its thread stays idle.
+      const { ask } = thread;
+      if (before && ask && ask.at !== before.ask?.at && !thread.archived)
+        return window.desktop.notify({
+          key,
+          title,
+          body: `${ask.wanted ? 'Asks you' : 'Tells you'}: ${ask.text.slice(0, 200)}`,
+        });
       if (before?.status === status || status === 'working') return;
       // The parent gets a report about a child that ended.
       if (parent && status !== 'needs_you') return;
@@ -185,10 +194,10 @@ export function App() {
     [setSelected, setPage, closeCard]
   );
   const show = useCallback(
-    (next: 'new' | 'home') => {
+    (next: 'new' | 'home' | 'inbox') => {
       setSelected(null);
       closeCard();
-      if (next === 'home') return setPage({ kind: 'home' });
+      if (next !== 'new') return setPage({ kind: next });
       setPage(null);
       setComposing((n) => n + 1);
     },
@@ -248,14 +257,20 @@ export function App() {
     const at = selected ? keys.indexOf(selected) : by > 0 ? -1 : 0;
     open(keys[(at + by + keys.length) % keys.length]!);
   };
-  /** To the thread that waits longest for a person, then to the one after it. */
+  /**
+   * To what waits longest for a person, then to the one after it, in the order
+   * of the Inbox: a message of an agent beside the list, the rest in its thread.
+   */
   const goWaiting = () => {
-    const next = nextWaiting(all, selected);
-    if (!next) return void addToast({ message: 'No thread needs you.' });
+    const at = page?.kind === 'inbox' ? (page.key ?? null) : selected;
+    const next = nextWaiting(all, at);
+    if (!next) return void addToast({ message: 'Nothing waits for you.' });
     setSettings(null);
     setOverview(false);
     setUsage(null);
-    open(next.key);
+    if (opensInInbox(next))
+      return showPage({ kind: 'inbox', key: next.entry.key });
+    open(next.entry.key);
     setToRequest((came.current += 1));
   };
   const toPanel = (panel: 'settings' | 'usage' | 'overview' | null) => {
@@ -335,6 +350,14 @@ export function App() {
       step(-1);
     },
     'next-waiting': goWaiting,
+    'go-home': () => {
+      toPanel(null);
+      show('home');
+    },
+    'go-inbox': () => {
+      toPanel(null);
+      show('inbox');
+    },
     message: () => {
       toPanel(null);
       messageField()?.focus();
@@ -372,6 +395,8 @@ export function App() {
     const ids: (CommandId | false)[] = [
       'new-thread',
       waitingForYou(all).length > 0 && 'next-waiting',
+      'go-inbox',
+      'go-home',
       'overview',
       Boolean(field) && 'message',
       Boolean(current) && 'find',
@@ -419,7 +444,7 @@ export function App() {
   const away =
     known && (!first || ['offline', 'refused'].includes(first.state));
   const waiting = hidden ? waitingForYou(all).length : 0;
-  const needs = `${count(waiting, 'thread')} ${waiting === 1 ? 'needs' : 'need'} you`;
+  const needs = `${waiting} ${waiting === 1 ? 'waits' : 'wait'} for your answer`;
   const before = useMemo(
     () =>
       hidden ? (
@@ -480,8 +505,8 @@ export function App() {
                   current
                     ? null
                     : page
-                      ? page.kind === 'home'
-                        ? 'home'
+                      ? page.kind === 'home' || page.kind === 'inbox'
+                        ? page.kind
                         : null
                       : 'new'
                 }
@@ -532,6 +557,13 @@ export function App() {
                   project={shownProject}
                   before={before}
                   now={now}
+                />
+              ) : page?.kind === 'inbox' ? (
+                <InboxPage
+                  before={before}
+                  now={now}
+                  openKey={page.key}
+                  onNext={goWaiting}
                 />
               ) : page ? (
                 <Home before={before} now={now} />

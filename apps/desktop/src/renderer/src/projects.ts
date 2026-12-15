@@ -232,6 +232,8 @@ export const ofAgent = (projects: Project[]) => {
 /** The project, the agent, or the projects as a whole. */
 export type Page =
   | { kind: 'home' }
+  /** With the key of the thread whose message is open beside the list. */
+  | { kind: 'inbox'; key?: string }
   | { kind: 'project'; id: string }
   | { kind: 'member'; id: string };
 

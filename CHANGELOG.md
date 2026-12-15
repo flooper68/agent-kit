@@ -39,6 +39,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 - An agent of a project can ask or tell you something with `ask_owner` and goes
   on with its next message meanwhile; the answer comes into the thread that
   asked. The question shows in the agent's feed.
+- The Inbox lists what waits for you from all projects and threads, the
+  longest wait first: questions of agents with their answers as buttons,
+  requests, and failed threads. A failed topic of an agent can start again from
+  there. Home says how many wait and shows the first five, and ⌘J goes through
+  them in the same order. A question of an agent is also a card in its thread.
 
 ### Fixed
 

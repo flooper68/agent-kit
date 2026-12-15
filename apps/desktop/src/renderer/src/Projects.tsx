@@ -66,7 +66,9 @@ import {
   firstLine,
   folderName,
 } from './words.ts';
-import { keyOf, useWorld, type Entry } from './world.ts';
+import { InboxLine, useOpenEntry } from './Inbox.tsx';
+import { looked } from './looked.ts';
+import { inbox, keyOf, useWorld, waits, type Entry } from './world.ts';
 
 // Projects in the app: the sidebar section, Home, the page of a project and
 // the dialogs that change them. Each change has its tool for the agents and its
@@ -304,7 +306,10 @@ export function ProjectsSection({
               {open && project.members.length > 0 && (
                 <ul className="kids">
                   {project.members.map((member) => {
-                    const newest = threadsOf(all, member)[0];
+                    // A topic that waits for you shows before a newer one.
+                    const mine = threadsOf(all, member);
+                    const newest =
+                      mine.find((e) => e.thread.ask?.wanted) ?? mine[0];
                     return (
                       <li key={member.id}>
                         <div
@@ -367,89 +372,149 @@ export function ProjectsSection({
 
 export function Home({ before, now }: { before: ReactNode; now: number }) {
   const { all } = useWorld();
-  const { projects, showPage } = useProjects();
-  const { clients } = useProjects();
+  const { projects, showPage, clients } = useProjects();
   const [ask, setAsk] = useState<Ask | null>(null);
+  const openEntry = useOpenEntry();
+  const entries = inbox(all);
+  const waiting = entries.filter(waits);
+  const agentsWorking = new Set(
+    all
+      .filter((e) => e.thread.member && e.thread.status === 'working')
+      .map((e) => e.thread.member)
+  ).size;
+  const top = [
+    waiting.length
+      ? `${count(waiting.length, 'message')} ${waiting.length === 1 ? 'waits' : 'wait'} for your answer, the oldest since ${dayAndTime(waiting[0]!.at, now)}.`
+      : 'Nothing waits for you.',
+    projects.length > 0 &&
+      `${count(projects.length, 'project')}, ${agentsWorking === 0 ? 'no agent works' : agentsWorking === 1 ? '1 agent works' : `${agentsWorking} agents work`}.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
     <>
       <Header before={before}>
         <House size={16} strokeWidth={1.75} className="text-muted-foreground" />
         <h1 className="font-medium">Home</h1>
       </Header>
-      {projects.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center px-6 pb-24">
-          <div className="max-w-[440px]">
-            <h2 className="text-xl font-semibold leading-7 tracking-[-0.01em]">
-              No project yet
-            </h2>
-            <p className="mt-3 text-muted-foreground">
-              A project is a description and a few agents that work on it. Each
-              agent has a role and keeps its own summary. Your ordinary threads
-              stay as they are.
-            </p>
-            <Button className="mt-4" onClick={() => setAsk({ kind: 'new' })}>
-              <Plus size={14} strokeWidth={2} />
-              New project
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-2">
-          <div className="page-label">
-            Projects
-            <span className="ml-auto font-normal">
-              In the words of each head of staff
-            </span>
-          </div>
-          <ul className="card overflow-hidden">
-            {projects.map((project) => {
-              const head = project.members.find((m) => m.id === project.head);
-              const summary = head && summaryOf(clients, head);
-              const working = project.members.filter((m) =>
-                threadsOf(all, m).some((e) => e.thread.status === 'working')
-              ).length;
-              return (
-                <li key={project.id} className="list-line">
-                  <button
-                    type="button"
-                    className="flex w-full items-start gap-3 px-3 py-2.5 text-left"
-                    onClick={() =>
-                      showPage({ kind: 'project', id: project.id })
-                    }
-                  >
-                    <Boxes
-                      {...icon}
-                      className="mt-0.5 shrink-0 text-muted-foreground"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-baseline gap-2">
-                        <b className="font-medium">{project.name}</b>
-                        {summary && (
-                          <span className="text-xs text-muted-foreground">
-                            by {head.name} · {ago(summary.at, now)}
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-2">
+        <div className="mx-auto max-w-[760px]">
+          <p className="mb-4 text-[15px]">{top}</p>
+          {entries.length > 0 && (
+            <>
+              <div className="page-label">
+                Waiting for you
+                <button
+                  type="button"
+                  className="ml-auto font-normal hover:text-foreground"
+                  onClick={() => showPage({ kind: 'inbox' })}
+                >
+                  Open the Inbox
+                </button>
+              </div>
+              <div className="card mb-5 p-1" aria-label="Waiting for you">
+                {entries.slice(0, 5).map((item) => (
+                  <InboxLine
+                    key={item.entry.key}
+                    item={item}
+                    now={now}
+                    onOpen={() => openEntry(item)}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+          {projects.length === 0 ? (
+            <div className="mt-8 max-w-[440px]">
+              <h2 className="text-xl font-semibold leading-7 tracking-[-0.01em]">
+                No project yet
+              </h2>
+              <p className="mt-3 text-muted-foreground">
+                A project is a description and a few agents that work on it.
+                Each agent has a role and keeps its own summary. Your ordinary
+                threads stay as they are.
+              </p>
+              <Button className="mt-4" onClick={() => setAsk({ kind: 'new' })}>
+                <Plus size={14} strokeWidth={2} />
+                New project
+              </Button>
+            </div>
+          ) : (
+            <>
+              <div className="page-label">
+                Projects
+                <span className="ml-auto font-normal">
+                  In the words of each head of staff
+                </span>
+              </div>
+              <ul className="card overflow-hidden">
+                {projects.map((project) => {
+                  const head = project.members.find(
+                    (m) => m.id === project.head
+                  );
+                  const summary = head && summaryOf(clients, head);
+                  const working = project.members.filter((m) =>
+                    threadsOf(all, m).some((e) => e.thread.status === 'working')
+                  ).length;
+                  const theirs = waiting.filter((i) =>
+                    project.members.some((m) => m.id === i.entry.thread.member)
+                  ).length;
+                  return (
+                    <li key={project.id} className="list-line">
+                      <button
+                        type="button"
+                        className="flex w-full items-start gap-3 px-3 py-2.5 text-left"
+                        onClick={() =>
+                          showPage({ kind: 'project', id: project.id })
+                        }
+                      >
+                        <Boxes
+                          {...icon}
+                          className="mt-0.5 shrink-0 text-muted-foreground"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-baseline gap-2">
+                            <b className="font-medium">{project.name}</b>
+                            {summary && (
+                              <span className="text-xs text-muted-foreground">
+                                by {head.name} · {ago(summary.at, now)}
+                              </span>
+                            )}
                           </span>
-                        )}
-                      </span>
-                      <span className="block truncate text-[13px] text-muted-foreground">
-                        {summary
-                          ? firstLine(summary.text)
-                          : head
-                            ? `No summary yet. ${head.name} writes it.`
-                            : 'No agents yet.'}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {working
-                        ? `${working} of ${count(project.members.length, 'agent')} ${working === 1 ? 'works' : 'work'}`
-                        : 'No agent works'}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+                          <span className="block truncate text-[13px] text-muted-foreground">
+                            {summary
+                              ? firstLine(summary.text)
+                              : head
+                                ? `No summary yet. ${head.name} writes it.`
+                                : 'No agents yet.'}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 flex-col items-end text-xs text-muted-foreground">
+                          <span>
+                            {working
+                              ? `${working} of ${count(project.members.length, 'agent')} ${working === 1 ? 'works' : 'work'}`
+                              : 'No agent works'}
+                          </span>
+                          {theirs > 0 && (
+                            <span className="text-warning-text">
+                              {theirs} {theirs === 1 ? 'waits' : 'wait'} for you
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+          {looked.at && (
+            <p className="mt-5 text-xs text-muted-foreground">
+              You last looked {dayAndTime(looked.at, now)}
+            </p>
+          )}
         </div>
-      )}
+      </div>
       <Asked ask={ask} onClose={() => setAsk(null)} />
     </>
   );

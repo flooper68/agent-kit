@@ -50,7 +50,7 @@ import {
   toolDetails,
   toolName,
 } from './tools.ts';
-import { CopyButton, Spin, WithCode } from './ui.tsx';
+import { Button, CopyButton, Spin, WithCode } from './ui.tsx';
 import {
   agentName,
   clock,
@@ -81,6 +81,63 @@ const small = { size: 14, strokeWidth: 1.75 } as const;
  * left.
  */
 const Opened = createContext<Map<string, boolean>>(new Map());
+
+/** The question of an agent that waits for the person, and how to answer it. */
+export interface Asking {
+  /** The tool call of the question that still waits. */
+  open?: string;
+  answer?: (text: string) => Promise<void>;
+}
+const AskingContext = createContext<Asking>({});
+
+/** An agent of a project asked or told you, after which its topic went on. */
+function AskCard({ row }: { row: RowOf<'ask'> }) {
+  const { open, answer } = useContext(AskingContext);
+  const [busy, setBusy] = useState(false);
+  const { input } = row.item.content;
+  const answers = Array.isArray(input.answers) ? input.answers.map(String) : [];
+  const wanted = input.wanted !== false;
+  const waiting = open === row.key;
+  return (
+    <div
+      aria-label="To you"
+      className={cn(
+        'card px-3.5 py-2.5 text-[13px] leading-5',
+        waiting && wanted && 'border-warning-text/40'
+      )}
+    >
+      <p className="mb-0.5 text-xs text-muted-foreground">
+        {waiting ? 'To you · Also in your Inbox' : 'To you'}
+      </p>
+      <p className="whitespace-pre-wrap break-words">
+        {String(input.text ?? '')}
+      </p>
+      {waiting && wanted && answer && answers.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {answers.map((words) => (
+            <Button
+              key={words}
+              small
+              kind="second"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void answer(words).finally(() => setBusy(false));
+              }}
+            >
+              {words}
+            </Button>
+          ))}
+        </div>
+      )}
+      {row.answeredAt !== undefined && wanted && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          You answered at {clock(row.answeredAt)}
+        </p>
+      )}
+    </div>
+  );
+}
 /**
  * What Find opened to show its place, and the step of that place. It folds
  * again when Find moves on, unless the person opened it too.
@@ -904,6 +961,8 @@ function RowBody(props: { row: Row } & Place) {
       return <OtherThread {...props} row={row} />;
     case 'visual':
       return <VisualRow {...props} row={row} />;
+    case 'ask':
+      return <AskCard row={row} />;
     case 'approval':
       return <OldApproval row={row} />;
     case 'question':
@@ -1091,6 +1150,8 @@ function reveal(range: Range) {
   }
 }
 
+const NO_ASKING: Asking = {};
+
 /** How many rows are added at once, and how many are drawn at most. */
 const STEP = 100;
 const MOST = 400;
@@ -1102,9 +1163,12 @@ export function Timeline({
   follow,
   goTo,
   found,
+  asking,
   ...place
 }: {
   items: Items;
+  /** The question to you that waits, in a thread of an agent. */
+  asking?: Asking;
   /** Only what the helper behind this tool call did. */
   within?: string;
   /** The title of the thread that gave the helper its task. */
@@ -1215,29 +1279,33 @@ export function Timeline({
       onStart={onStart}
     >
       <Opened.Provider value={opened}>
-        <Shown.Provider value={shown}>
-          {isKind(task, 'tool') &&
-            typeof task.content.input.prompt === 'string' && (
-              <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13px] leading-5">
-                <p className="mb-0.5 text-xs text-muted-foreground">
-                  Task from {from}
-                </p>
-                {task.content.input.prompt}
-              </div>
-            )}
-          {drawn.map((row, i) => (
-            <RowView
-              key={row.key}
-              row={row}
-              className={cn(
-                spacing(row, rows[start + i - 1]),
-                row.key === goTo && 'found',
-                row.key === found?.item && row.kind !== 'steps' && 'found-here'
+        <AskingContext.Provider value={asking ?? NO_ASKING}>
+          <Shown.Provider value={shown}>
+            {isKind(task, 'tool') &&
+              typeof task.content.input.prompt === 'string' && (
+                <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13px] leading-5">
+                  <p className="mb-0.5 text-xs text-muted-foreground">
+                    Task from {from}
+                  </p>
+                  {task.content.input.prompt}
+                </div>
               )}
-              {...place}
-            />
-          ))}
-        </Shown.Provider>
+            {drawn.map((row, i) => (
+              <RowView
+                key={row.key}
+                row={row}
+                className={cn(
+                  spacing(row, rows[start + i - 1]),
+                  row.key === goTo && 'found',
+                  row.key === found?.item &&
+                    row.kind !== 'steps' &&
+                    'found-here'
+                )}
+                {...place}
+              />
+            ))}
+          </Shown.Provider>
+        </AskingContext.Provider>
       </Opened.Provider>
     </Log>
   );

@@ -918,6 +918,33 @@ input:focus-visible,
   .nav {
     @apply flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left;
   }
+  /* The Inbox: the list, and beside it the open message. */
+  .inbox {
+    @apply flex min-h-0 flex-1;
+  }
+  .inbox-list {
+    @apply flex w-[340px] shrink-0 flex-col border-r pt-2;
+  }
+  .inbox-open {
+    @apply flex min-w-0 flex-1 flex-col;
+  }
+  /* In a narrow window they take turns. */
+  @media (max-width: 799px) {
+    .inbox-list {
+      @apply w-full border-r-0;
+    }
+    .inbox[data-open] .inbox-list,
+    .inbox:not([data-open]) .inbox-open {
+      @apply hidden;
+    }
+  }
+  .inbox-line {
+    @apply flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] leading-[18px];
+  }
+  .inbox-line:hover,
+  .inbox-line[aria-current] {
+    @apply bg-accent;
+  }
   .nav:hover,
   .nav[aria-current],
   .icon-button[aria-current] {
