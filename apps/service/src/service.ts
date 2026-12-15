@@ -427,6 +427,7 @@ export async function startService(options: ServiceOptions) {
   const life = createFeed({
     threads: () => threads.list(),
     items: (id) => db.items(id),
+    search: (...args) => db.searchIn(...args),
   });
   const updates = createUpdates({
     home,

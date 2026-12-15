@@ -60,6 +60,8 @@ import type { OutsideCall, PeerCall, Tools } from './tools.ts';
 const MAX_JSON = 2_000_000;
 /** An app that lost its connection for this long is gone. */
 const GONE_MS = 10_000;
+/** Lines for one search on the page of an agent. */
+const HISTORY_HITS = 50;
 
 export interface ApiDeps {
   db: Db;
@@ -308,6 +310,11 @@ export function createApi(deps: ApiDeps) {
         const before = url.searchParams.get('before');
         return deps.projects.feed(id!, before ? Number(before) : undefined);
       }
+      case 'GET members/:id/search':
+        threads.flush();
+        return deps.projects.search(id!, url.searchParams.get('q') ?? '', {
+          limit: HISTORY_HITS,
+        });
       case 'GET members/:id/summary':
         return deps.projects.summary(id!);
       case 'PUT members/:id/summary': {

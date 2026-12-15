@@ -95,12 +95,20 @@ const MIGRATIONS = [
 
 const MOST_FOUND = 50;
 
-/** About two lines of text with the words in them. */
-const around = (text: string, words: string) => {
+/** About two lines of text with the words in them, or `size` characters. */
+const around = (text: string, words: string, size = 200) => {
+  const lead = Math.round(size * 0.3);
   const at = fold(text).indexOf(words);
-  const from = at < 60 ? 0 : text.lastIndexOf(' ', at - 40) + 1;
-  const part = text.slice(Math.max(from, at - 60), at + words.length + 140);
-  return `${at < 60 ? '' : '…'}${part}`.replace(/\s+/g, ' ');
+  const from = at < lead ? 0 : text.lastIndexOf(' ', at - lead + 20) + 1;
+  const part = text.slice(
+    Math.max(from, at - lead),
+    at + words.length + size - lead
+  );
+  const cut = at + words.length + size - lead < text.length ? '…' : '';
+  return `${at < lead ? '' : '…'}${part}${size > 200 ? cut : ''}`.replace(
+    /\s+/g,
+    ' '
+  );
 };
 
 type Row = Record<string, string | number | null>;
@@ -305,6 +313,34 @@ export function openDb(path: string) {
         count: row.count as number,
       }));
       return { found, more: rows.length > MOST_FOUND };
+    },
+
+    /** Every message of these threads that has the words, the newest first. */
+    searchIn(threadIds: string[], words: string, limit: number, size = 200) {
+      const wanted = fold(words.trim());
+      if (!wanted || !threadIds.length) return { lines: [], more: false };
+      const rows = all(
+        `SELECT thread_id, id, kind, created_at, content FROM items
+         WHERE thread_id IN (${threadIds.map(() => '?').join()})
+           AND kind IN ('user', 'text') AND state NOT IN ('queued', 'cancelled')
+           AND json_extract(content, '$.parentCall') IS NULL
+           AND instr(fold(json_extract(content, '$.text')), ?) > 0
+         ORDER BY created_at DESC, ord DESC LIMIT ${limit + 1}`,
+        ...threadIds,
+        wanted
+      );
+      const lines = rows.slice(0, limit).map((row) => {
+        const content = JSON.parse(row.content as string) as ItemContent;
+        const text = 'text' in content ? content.text : '';
+        return {
+          threadId: row.thread_id as string,
+          itemId: row.id as string,
+          content,
+          text: around(text.normalize('NFC'), wanted, size),
+          createdAt: row.created_at as number,
+        };
+      });
+      return { lines, more: rows.length > limit };
     },
 
     /** Everything stored after change number `after`, oldest first. */

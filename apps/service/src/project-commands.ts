@@ -88,6 +88,9 @@ export const agentFeed = ([agent]: string[]) => tool('agent_feed', { agent });
 export const agentSend = ([agent, message]: string[]) =>
   tool('agent_send', { agent, message });
 
+export const agentSearch = ([agent, query]: string[]) =>
+  tool('history_search', { agent, query });
+
 export const summaryRead = ([agent]: string[]) =>
   tool('summary_read', { agent });
 

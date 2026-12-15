@@ -1,5 +1,6 @@
 import type {
   AgentKind,
+  HistorySearch,
   Lately,
   LatelyEntry,
   Member,
@@ -108,7 +109,7 @@ export const ENTRY_LONGEST = 300;
 
 /** The part from the app, the same for every agent. The place to tune. */
 export const HOW_IT_WORKS =
-  'You are one agent of this project. This thread is one topic. When the topic is done, or when you learned something that your next thread must know, write your summary again with `summary_write`. It replaces the old one, so write all of it. Your next thread starts with it and with nothing else from this one. When you need the person, ask with `ask_owner` and end your turn: the answer comes into this thread, and meanwhile you take your next message. To give work to another agent of the project, or to ask it something, use `agent_send` with its name: its answer comes into this thread too.';
+  'You are one agent of this project. This thread is one topic. Your earlier topics are not in this thread: search them with `history_search` when you need what was said or decided. When the topic is done, or when you learned something that your next thread must know, write your summary again with `summary_write`. It replaces the old one, so write all of it. Your next thread starts with it and with nothing else from this one. When you need the person, ask with `ask_owner` and end your turn: the answer comes into this thread, and meanwhile you take your next message. To give work to another agent of the project, or to ask it something, use `agent_send` with its name: its answer comes into this thread too.';
 
 const cut = (text: string, longest: number) =>
   text.length > longest ? `${text.slice(0, longest - 1)}…` : text;
@@ -398,6 +399,21 @@ export function createProjects(deps: {
     return deps.life?.().feed(memberId, before) ?? { topics: [], more: false };
   };
 
+  /** The lines of the topics of an agent here that have the words. */
+  const search = (
+    memberId: string,
+    words: string,
+    options: { skip?: string; limit: number; size?: number }
+  ): HistorySearch => {
+    const { member } = known(memberId);
+    return (
+      deps.life?.().history(memberId, member.name, words, options) ?? {
+        hits: [],
+        more: false,
+      }
+    );
+  };
+
   /** A topic of an agent starts with the agent's choices, whatever was sent. */
   const forStart = (input: StartThread): StartThread & { of?: Found } => {
     if (input.member === undefined) return input;
@@ -438,6 +454,7 @@ export function createProjects(deps: {
     summaries,
     removed,
     feed,
+    search,
     paused,
     lately,
   };

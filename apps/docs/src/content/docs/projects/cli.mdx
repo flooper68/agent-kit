@@ -24,10 +24,11 @@ The first agent becomes head of staff. Use a qualified name such as `Night Route
 ```sh
 agent-kit agent send "Night Routes/Researcher" "Check the cabin notes."
 agent-kit agent feed "Night Routes/Researcher"
+agent-kit agent search "Night Routes/Researcher" "Zurich"
 agent-kit summary "Night Routes/Researcher"
 ```
 
-Each `agent send` opens a new topic. The feed lists recent work, newest first. For a follow-up in an existing conversation, open its topic in the app or use [thread commands](/docs/cli/).
+Each `agent send` opens a new topic. The feed lists recent work, newest first; `agent search` finds the lines of its topics that have the words. For a follow-up in an existing conversation, open its topic in the app or use [thread commands](/docs/cli/).
 
 ## Change a role or summary
 

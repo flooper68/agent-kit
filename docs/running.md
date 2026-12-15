@@ -172,7 +172,9 @@ thread of the head of staff. Threads of an agent are not under Threads: the
 page of the agent shows them as its topics, oldest on top, with its summary,
 which you can edit, and its role beside them. Each thread of an agent shows
 what it started with, folded, and the way back to its agent and project.
-`agent feed` and `agent_feed` give the same topics as text.
+`agent feed` and `agent_feed` give the same topics as text. A field above the
+feed searches its topics (`GET members/:id/search`); an agent searches its own
+earlier topics with `history_search`, and `agent search` does it in a terminal.
 
 ## More machines
 

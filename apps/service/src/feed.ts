@@ -1,12 +1,14 @@
 import type {
   Feed,
   FeedEntry,
+  HistorySearch,
   Item,
   LatelyEntry,
   Sender,
   Thread,
   Waiting,
 } from '@agent-kit/protocol';
+import type { Db } from './db.ts';
 import { ENTRY_LONGEST } from './projects.ts';
 
 // The life of an agent: its threads, newest first, each told in a few lines.
@@ -40,6 +42,12 @@ const senderOf = (from: Sender): string | null | undefined => {
     default:
       return 'title' in from ? from.title : undefined;
   }
+};
+
+/** Who wrote a message, for a line found: null for the person. */
+const whoWrote = (from: Sender) => {
+  const who = senderOf(from);
+  return who === undefined ? 'Agent Kit' : who;
 };
 
 /**
@@ -167,6 +175,7 @@ export const entryLine = (entry: FeedEntry, name: string) => {
 export function createFeed(deps: {
   threads: () => Thread[];
   items: (threadId: string) => Item[];
+  search?: Db['searchIn'];
 }) {
   const of = (member: string) =>
     deps
@@ -216,6 +225,40 @@ export function createFeed(deps: {
         })
       )
       .sort((a, b) => a.at - b.at);
+
+  /**
+   * The lines of the topics of an agent that have the words, the newest first.
+   * `name` is who wrote the agent's own lines.
+   */
+  const history = (
+    member: string,
+    name: string,
+    words: string,
+    { skip, limit, size }: { skip?: string; limit: number; size?: number }
+  ): HistorySearch => {
+    const topics = new Map(
+      of(member)
+        .filter((t) => t.id !== skip)
+        .map((t) => [t.id, t])
+    );
+    const { lines, more } = deps.search?.(
+      [...topics.keys()],
+      words,
+      limit,
+      size
+    ) ?? { lines: [], more: false };
+    return {
+      hits: lines.map((line) => ({
+        thread: line.threadId,
+        topic: topics.get(line.threadId)!.title,
+        item: line.itemId,
+        from: line.content.kind === 'user' ? whoWrote(line.content.from) : name,
+        text: line.text,
+        at: line.createdAt,
+      })),
+      more,
+    };
+  };
 
   /** Topics of an agent, newest first, older than `before` when given. */
   const feed = (member: string, before?: number): Feed => {
@@ -302,5 +345,5 @@ export function createFeed(deps: {
     return rows;
   };
 
-  return { feed, latest, messages };
+  return { feed, latest, messages, history };
 }
