@@ -41,7 +41,7 @@ import type { Events, Reasons } from './events.ts';
 import { isPicture, type Files } from './files.ts';
 import { noFolder } from './folders.ts';
 import { isInside } from './places.ts';
-import { restartText, toPrompt, withFiles } from './prompts.ts';
+import { handover, restartText, toPrompt, withFiles } from './prompts.ts';
 import type { Providers } from './providers.ts';
 import { checkSchedule, nextTime } from './schedule.ts';
 
@@ -520,8 +520,8 @@ export function createThreads(deps: Deps) {
     reportWorking();
   };
   const showTurn = (t: Live) => {
-    const { model } = t.thread;
-    t.turnItem = addItem(t, { kind: 'turn', model }, 'open');
+    const { model, agent } = t.thread;
+    t.turnItem = addItem(t, { kind: 'turn', model, agent }, 'open');
   };
   const closeTurn = (item: Item, outcome: Outcome, endedAt: number) => {
     if (item.content.kind !== 'turn') return;
@@ -553,6 +553,11 @@ export function createThreads(deps: Deps) {
     if (!mayStart(t, item.content.from)) return false;
     const compactFirst = returnsLate(t) && !/^\//.test(item.content.text);
     beginTurn(t);
+    // A command works only at the start: what was said comes with the next message.
+    const given =
+      t.secret.handover && !/^\//.test(item.content.text)
+        ? handOver(t, item)
+        : null;
     t.secret.asker = askerAfter(t, item.content.from);
     t.secret.resumed =
       item.content.from.kind === 'restart' && item.content.from.own;
@@ -565,12 +570,55 @@ export function createThreads(deps: Deps) {
     save(t);
     const { from } = item.content;
     const hears = from.kind === 'thread' && from.ref === listener(t);
+    const prompt = toPrompt(item.content, hears);
     void run(
       t,
-      toAgent(toPrompt(item.content, hears), item.content.attachments),
-      compactFirst
+      toAgent(
+        given ? `${given}\n\n${prompt}` : prompt,
+        item.content.attachments
+      ),
+      compactFirst,
+      Boolean(given)
     );
     return true;
+  };
+
+  /**
+   * What the agent that took over gets before the message, and the line in the
+   * chat where it begins. The line comes once, the text until a turn started.
+   */
+  const handOver = (t: Live, message: Message) => {
+    const { from, after, shown } = t.secret.handover!;
+    const items = db
+      .items(t.thread.id)
+      .filter(
+        (i) =>
+          i.state === 'done' && i.order > (after ?? 0) && i.id !== message.id
+      );
+    const { text, count, all } = handover(items, {
+      from,
+      since: after !== null,
+      ref: deps.refOf(t.thread.id),
+      nameOf,
+      pathOf: (a) => files.pathOf(a),
+    });
+    if (!shown) {
+      const name = nameOf(t.thread.agent);
+      const got = (n: number) => (n === 1 ? '1 message' : `${n} messages`);
+      addItem(
+        t,
+        {
+          kind: 'notice',
+          text:
+            after === null
+              ? `${name} works here now. It got ${all ? 'all messages' : `the last ${got(count)}`}, without ${nameOf(from)}'s thoughts and commands.`
+              : `${name} works here again. ${count ? `It got the ${got(count)} since then.` : ''}`.trim(),
+        },
+        'done'
+      );
+      t.secret.handover = { from, after, shown: true };
+    }
+    return text;
   };
 
   /** A message as an agent gets it: pictures to see, and every file as a path. */
@@ -597,7 +645,8 @@ export function createThreads(deps: Deps) {
   const run = async (
     t: Live,
     given: ReturnType<typeof toAgent>,
-    compactFirst: boolean
+    compactFirst: boolean,
+    handedOver = false
   ) => {
     const turn = t.turn;
     try {
@@ -606,6 +655,11 @@ export function createThreads(deps: Deps) {
       if (!t.busy || t.turn !== turn) return;
       if (t.stoppedBy) return endTurn(t, 'interrupted');
       await session.send({ ...given, compactFirst }, 'turn');
+      // Given only now: after a failed start it comes again.
+      if (handedOver) {
+        t.secret.handover = null;
+        save(t, false);
+      }
     } catch (error) {
       if (t.busy && t.turn === turn)
         endTurn(
@@ -1396,6 +1450,7 @@ export function createThreads(deps: Deps) {
     const { thread } = t;
     const before = thread.permission;
     const wasArchived = thread.archived;
+    if (input.agent && input.agent !== thread.agent) changeAgent(t, input);
     const chosen = pick(input);
     const changed = (Object.keys(chosen) as (keyof typeof chosen)[]).filter(
       (key) => chosen[key] !== thread[key]
@@ -1435,6 +1490,55 @@ export function createThreads(deps: Deps) {
         childrenOf(id).map((child) => lower(child.thread.id, permission))
       );
     return structuredClone(thread);
+  };
+
+  /**
+   * Another agent goes on with the thread from its next message. Each agent
+   * keeps its own conversation, and gets what it missed.
+   */
+  const changeAgent = (t: Live, input: ThreadChange) => {
+    const { thread, secret } = t;
+    const before = thread.agent;
+    const agent = input.agent!;
+    const [was, next] = [nameOf(before), nameOf(agent)];
+    if (!adapters.has(agent))
+      throw new UserError(`${next} is not available on ${deps.machine}.`, 409);
+    if (providers.isOff(agent)) throw new UserError(offText(agent), 409);
+    if (t.busy || t.requests.size)
+      throw new UserError(
+        `${was} works here now. Stop it first, then ${next} can go on.`,
+        409
+      );
+    if (thread.background || thread.tasks?.length)
+      throw new UserError(
+        `${was} still runs something in the background. Wait for it, or choose Restart agent in the menu of the thread.`,
+        409
+      );
+    closeSession(t);
+    const sessions = (secret.sessions ??= {});
+    // One that never had its turn here knows no more than before.
+    if (!secret.handover && secret.sessionId)
+      sessions[before] = { sessionId: secret.sessionId, order: t.order };
+    const own = sessions[agent];
+    const from = secret.handover?.from ?? before;
+    // Back to where it was, with nothing new: as if it had never gone.
+    secret.handover =
+      own && own.order >= t.order
+        ? null
+        : { from, after: own ? own.order : null };
+    secret.sessionId = own?.sessionId ?? null;
+    delete sessions[agent];
+    secret.commands = null;
+    Object.assign(thread, {
+      agent,
+      model: input.model ?? null,
+      effort: input.effort ?? null,
+      fast: false,
+      usage: null,
+      limit: null,
+    });
+    thread.schedules = thread.schedules.filter((s) => !s.resume);
+    t.stale = false;
   };
 
   /** For an agent, which must not end work by this. */

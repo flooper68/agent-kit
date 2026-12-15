@@ -6,7 +6,12 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { AgentKind, Command, SendMessage } from '@agent-kit/protocol';
+import type {
+  AgentKind,
+  Command,
+  SendMessage,
+  Thread,
+} from '@agent-kit/protocol';
 import { cn } from '@agent-kit/ui';
 import {
   ArrowLeft,
@@ -151,7 +156,23 @@ export function ThreadView({
 
   const call = (method: string, to: string, body?: object) =>
     attempt(client.call(method, to, body));
+  /** Another agent, chosen for the next message. Until then nothing changed. */
+  const [next, setNext] = useState<
+    | (Partial<Choices> & {
+        agent: AgentKind;
+      })
+    | null
+  >(null);
   const send = async (message: SendMessage) => {
+    if (next) {
+      const changed = await client.call<Thread>('PATCH', path, next);
+      // An older service does not know it.
+      if (changed.agent !== next.agent)
+        throw new Error(
+          `Update Agent Kit on ${client.name} to change the agent.`
+        );
+      setNext(null);
+    }
     // In a service before settled threads its message would wait.
     if (thread.archived) await client.call('PATCH', path, { archived: false });
     await client.once(`${path}/messages`, message);
@@ -281,6 +302,19 @@ export function ThreadView({
           })
         );
   };
+  // Another agent may take over; one that is off only if it works here.
+  const agents = (client.machine?.agents ?? []).filter(
+    (a) => !a.off || a.kind === thread.agent
+  );
+  const here = agentName(thread.agent);
+  const locked =
+    working || thread.status === 'needs_you'
+      ? (kind: AgentKind) =>
+          `${here} works here now. Stop it first, then ${agentName(kind)} can go on.`
+      : thread.background || thread.tasks?.length
+        ? () =>
+            `${here} still runs something in the background. Wait for it, or choose Restart agent in the menu of the thread.`
+        : null;
   const picker = {
     agent,
     value: thread,
@@ -623,8 +657,27 @@ export function ThreadView({
                     )}
                     <ModelPicker
                       {...picker}
+                      {...(next && {
+                        agent: agents.find((a) => a.kind === next.agent),
+                        value: { ...thread, fast: false, ...next },
+                        onChange: (change: Partial<Choices>) =>
+                          setNext({ ...next, ...change }),
+                      })}
                       conversation={list.some((i) => isKind(i, 'turn'))}
-                      agents={agent ? [agent] : []}
+                      agents={agents}
+                      // Another agent may be the way out of a problem.
+                      disabled={!online}
+                      own={thread.agent}
+                      locked={locked}
+                      onAgent={(kind, model) => {
+                        setNext(
+                          kind === thread.agent
+                            ? null
+                            : { agent: kind, model, effort: null }
+                        );
+                        if (kind === thread.agent && model !== thread.model)
+                          void choose({ model, effort: null });
+                      }}
                       onOpen={() => client.refresh()}
                     />
                   </>

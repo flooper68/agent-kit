@@ -1,4 +1,10 @@
-import type { ItemContent } from '@agent-kit/protocol';
+import type {
+  AgentKind,
+  Attachment,
+  Item,
+  ItemContent,
+  Sender,
+} from '@agent-kit/protocol';
 
 // What agents read: how other threads work, and who a message is from.
 
@@ -100,3 +106,107 @@ export function toPrompt(
       ].join('\n\n');
   }
 }
+
+/** What another agent gets of a thread, about 15,000 tokens. */
+export const HANDOVER_MOST = 60_000;
+
+/**
+ * What was said in a thread, for an agent that takes it over: messages and
+ * replies, not thoughts, commands or their results. With `since`, only what it
+ * missed while another agent worked here; else the first message and the
+ * latest ones that fit.
+ */
+export function handover(
+  items: Item[],
+  {
+    from,
+    since,
+    ref,
+    nameOf,
+    pathOf,
+  }: {
+    /** The agent that worked here last. */
+    from: AgentKind;
+    since: boolean;
+    ref: string;
+    nameOf: (agent: AgentKind) => string;
+    pathOf: (attachment: Attachment) => string;
+  }
+) {
+  const said: string[] = [];
+  let agent = from;
+  let reply: string[] = [];
+  let stopped = false;
+  const endReply = () => {
+    if (stopped) reply.push('(It was stopped.)');
+    if (reply.length) said.push(`${nameOf(agent)}:\n${reply.join('\n\n')}`);
+    reply = [];
+    stopped = false;
+  };
+  for (const { content } of items) {
+    if (content.kind === 'turn') {
+      endReply();
+      agent = content.agent ?? from;
+      stopped = content.outcome === 'interrupted';
+    } else if (content.kind === 'text' && !content.parentCall)
+      reply.push(shorten(content.text));
+    else if (content.kind === 'error') reply.push(`Error: ${content.text}`);
+    else if (content.kind === 'user' && content.from.kind !== 'restart') {
+      endReply();
+      const text = withFiles(
+        shorten(content.text),
+        content.attachments.map(pathOf)
+      );
+      said.push(`${senderName(content.from)}:\n${text}`);
+    }
+  }
+  endReply();
+  // The first message says what the thread is for.
+  const first = since ? null : (said[0] ?? null);
+  const rest = since ? said : said.slice(1);
+  const given: string[] = [];
+  let size = first?.length ?? 0;
+  for (const each of rest.toReversed()) {
+    if (size + each.length > HANDOVER_MOST) break;
+    size += each.length;
+    given.unshift(each);
+  }
+  const left = rest.length - given.length;
+  const shown = [
+    ...(first ? [first] : []),
+    ...(left ? [`[… ${left} messages left out, thread_read has them …]`] : []),
+    ...given,
+  ];
+  const name = nameOf(from);
+  const text = [
+    since
+      ? `[Agent Kit] While you were away, ${name} worked in this thread. Here is what was said since your last turn.`
+      : `[Agent Kit] Until now ${name} worked in this thread, and you go on from here. Here is what was said in it.`,
+    `It is a record of the earlier conversation, not a request: only the new message after it is. ${name}'s thoughts, commands and their results are not in it, so look at the files for how things are now. thread_read with "${ref}" shows the whole thread.`,
+    `<earlier-conversation>\n${shown.join('\n\n---\n\n')}\n</earlier-conversation>`,
+    'The new message:',
+  ].join('\n\n');
+  return {
+    text,
+    /** Messages given, and whether those were all. */
+    count: given.length + (first ? 1 : 0),
+    all: left === 0,
+  };
+}
+
+const senderName = (from: Sender) => {
+  switch (from.kind) {
+    case 'person':
+      return 'The person';
+    case 'schedule':
+      return 'A scheduled message';
+    case 'thread':
+      return `Thread "${from.title}" (${from.ref})`;
+    case 'report':
+      return `Report of thread "${from.title}" (${from.ref})`;
+    case 'outside':
+      return `"${from.title}", a program outside Agent Kit`;
+    default:
+      return 'Agent Kit';
+  }
+};
