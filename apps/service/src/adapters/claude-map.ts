@@ -2,7 +2,12 @@ import type {
   SDKBackgroundTasksChangedMessage,
   SDKMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { Command, Outcome, UsageWindow } from '@agent-kit/protocol';
+import type {
+  Command,
+  Outcome,
+  SessionSetup,
+  UsageWindow,
+} from '@agent-kit/protocol';
 import type { AgentEvent } from './types.ts';
 
 /** Sent by Claude Code 2.1.346 and missing from the SDK's types. */
@@ -69,6 +74,39 @@ export const toCommands = (
     description: description.replace(/ \((user|project|bundled)\)$/, ''),
     ...(argumentHint ? { argumentHint } : {}),
   }));
+
+const STATES: Record<string, SessionSetup['servers'][number]['state']> = {
+  'needs-auth': 'sign-in',
+  failed: 'failed',
+};
+
+/** Names and states from the first message of a session, nothing else. */
+export const toSetup = (init: {
+  mcp_servers?: { name: string; status: string }[];
+  skills?: string[];
+  plugins?: { name: string }[];
+  memory_paths?: unknown;
+}): SessionSetup => {
+  const paths = Array.isArray(init.memory_paths)
+    ? init.memory_paths
+    : init.memory_paths && typeof init.memory_paths === 'object'
+      ? Object.values(init.memory_paths)
+      : [];
+  return {
+    servers: (init.mcp_servers ?? [])
+      .filter(({ status }) => status !== 'disabled')
+      .map(({ name, status }) => ({ name, state: STATES[status] ?? 'ready' })),
+    skills: init.skills ?? [],
+    plugins: (init.plugins ?? []).map(({ name }) => name),
+    files: paths.flatMap((p: unknown) =>
+      typeof p === 'string'
+        ? [p]
+        : p && typeof (p as { path?: unknown }).path === 'string'
+          ? [(p as { path: string }).path]
+          : []
+    ),
+  };
+};
 
 const toolOutput = (content: unknown): string => {
   if (typeof content === 'string') return content;
@@ -182,6 +220,7 @@ export function createClaudeMapper() {
             ended(out);
             ensureTurn();
             adopt(raw.session_id);
+            out.push({ type: 'setup', setup: toSetup(raw) });
             break;
           case 'compact_boundary': {
             compacted = true;
