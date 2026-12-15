@@ -26,7 +26,8 @@ export interface MarkdownParts {
   link?: ComponentType<{ href?: string; title?: string; children?: ReactNode }>;
   /** Code in a line. */
   code?: ComponentType<{ children?: ReactNode }>;
-  /** Targets that are no address of the web, and that `link` knows. */
+  picture?: ComponentType<{ src?: string; alt?: string }>;
+  /** Targets that are no address of the web, and that these parts know. */
   keeps?: (target: string) => boolean;
 }
 
@@ -55,7 +56,7 @@ export const MarkdownRenderer = memo(
       // Use theme context for reactive dark mode detection
       const { resolvedTheme } = useTheme();
       const isDark = resolvedTheme === 'dark';
-      const { link: Link, code: Code } = parts ?? {};
+      const { link: Link, code: Code, picture: Picture } = parts ?? {};
       // The same ones while the text grows, so that nothing in it starts again.
       const components = useMemo<Components>(
         () => ({
@@ -74,6 +75,7 @@ export const MarkdownRenderer = memo(
             );
           },
           img({ node: _, title, alt, ...rest }) {
+            if (Picture) return <Picture src={rest.src} alt={alt} />;
             return <img alt={alt} data-tip={title} {...rest} />;
           },
           code({ className, children, ...codeProps }) {
@@ -121,17 +123,15 @@ export const MarkdownRenderer = memo(
             );
           },
         }),
-        [isDark, Link, Code]
+        [isDark, Link, Code, Picture]
       );
 
       return (
         <div ref={ref} className={cn(proseClasses, className)} {...props}>
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
-            urlTransform={(url, key) =>
-              key === 'href' && parts?.keeps?.(url)
-                ? url
-                : defaultUrlTransform(url)
+            urlTransform={(url) =>
+              parts?.keeps?.(url) ? url : defaultUrlTransform(url)
             }
             components={components}
           >

@@ -6,6 +6,7 @@ const policy = [
   "default-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
+  'media-src blob:',
   "font-src 'self' data:",
   'connect-src http://127.0.0.1:* ws://127.0.0.1:* https://*.ts.net:* wss://*.ts.net:*',
 ].join('; ');

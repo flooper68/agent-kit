@@ -140,7 +140,9 @@ export interface DialogContentProps
   showOverlay?: boolean;
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
   onPointerDownOutside?: (event: Event) => void;
+  onOpenAutoFocus?: (event: Event) => void;
   onCloseAutoFocus?: (event: Event) => void;
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
 }
 
 const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
@@ -153,7 +155,9 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
       showOverlay = true,
       onEscapeKeyDown,
       onPointerDownOutside,
+      onOpenAutoFocus,
       onCloseAutoFocus,
+      onKeyDown,
     },
     ref
   ) => {
@@ -165,7 +169,9 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
           className={cn(contentVariants({ position, size }), className)}
           onEscapeKeyDown={onEscapeKeyDown}
           onPointerDownOutside={onPointerDownOutside}
+          onOpenAutoFocus={onOpenAutoFocus}
           onCloseAutoFocus={onCloseAutoFocus}
+          onKeyDown={onKeyDown}
         >
           {children}
         </DialogPrimitive.Content>

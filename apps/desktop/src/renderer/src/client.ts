@@ -270,6 +270,26 @@ export class Client {
     return (await this.fetch(`files/${id}`, { signal })).blob();
   }
 
+  /** A file that an agent named, as it is now. */
+  async fileAt(thread: string, path: string, limit = Infinity) {
+    const stop = new AbortController();
+    const response = await this.fetch(
+      `threads/${thread}/file?path=${encodeURIComponent(path)}`,
+      { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(FILE_MS)]) }
+    ).catch((error: Error & { status?: number }) => {
+      if (error.status === 404)
+        error.message = `Update Agent Kit on ${this.name} to open its files.`;
+      throw error;
+    });
+    if (Number(response.headers.get('content-length')) > limit) {
+      stop.abort();
+      throw Object.assign(new Error('It is too large.'), { status: 413 });
+    }
+    return response.blob().catch(() => {
+      throw new Error(`${this.name} does not answer.`);
+    });
+  }
+
   /** An address the page can show. Kept, because images do not change. */
   image(id: string) {
     let url = this.images.get(id);
