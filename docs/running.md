@@ -144,7 +144,8 @@ without agents, `agent remove` an agent, whose threads stay. `agent pause
 start nothing, their messages wait; `agent resume` and `project resume` let them
 go on (`paused` in `agent_update` and `project_update`). `project lately
 <project>` tells who wrote to whom in the topics of the project here, and what
-agents changed (`project_lately`).
+agents changed (`project_lately`). `thread list --project <project>` lists the
+threads of a project, helpers too (`project` in `thread_list`).
 
 Agents have the same as tools: `project_list`, `project_create`,
 `project_update`, `agent_add`, `agent_update`, `summary_read`, `agent_feed`, and
