@@ -1,0 +1,77 @@
+import { threadCommand } from './outside.ts';
+
+// `agent-kit project`, `agent-kit agent` and `agent-kit summary`: what the app
+// does with projects, for a person in a terminal. They are the agents' tools,
+// asked as a program outside Agent Kit. Inside a thread the thread asks, with
+// what it may do. The app brings a change to the other machines.
+
+export interface ProjectOptions {
+  name?: string;
+  description?: string;
+  role?: string;
+  folder?: string;
+  agent?: string;
+  model?: string;
+  effort?: string;
+  permission?: string;
+}
+
+const tool = (name: string, input: object) =>
+  threadCommand(
+    name,
+    Object.fromEntries(
+      Object.entries(input).filter(([, value]) => value !== undefined)
+    ),
+    {}
+  );
+
+export const projectList = () => tool('project_list', {});
+
+export const projectCreate = ([name]: string[], o: ProjectOptions) =>
+  tool('project_create', { name, description: o.description });
+
+export const projectUpdate = ([project]: string[], o: ProjectOptions) =>
+  tool('project_update', {
+    project,
+    name: o.name,
+    description: o.description,
+  });
+
+export const projectRemove = ([project]: string[]) =>
+  tool('project_remove', { project });
+
+export const agentAdd = ([project, name]: string[], o: ProjectOptions) =>
+  tool('agent_add', {
+    project,
+    name,
+    role: o.role ?? '',
+    folder: o.folder,
+    agent: o.agent,
+    model: o.model,
+    effort: o.effort,
+    permission: o.permission,
+  });
+
+export const agentUpdate = ([agent]: string[], o: ProjectOptions) =>
+  tool('agent_update', {
+    agent,
+    name: o.name,
+    role: o.role,
+    folder: o.folder,
+    program: o.agent,
+    model: o.model,
+    effort: o.effort,
+    permission: o.permission,
+  });
+
+export const agentRemove = ([agent]: string[]) =>
+  tool('agent_remove', { agent });
+
+export const agentSend = ([agent, message]: string[]) =>
+  tool('agent_send', { agent, message });
+
+export const summaryRead = ([agent]: string[]) =>
+  tool('summary_read', { agent });
+
+export const summaryWrite = ([agent, text]: string[]) =>
+  tool('summary_write', { agent, text });

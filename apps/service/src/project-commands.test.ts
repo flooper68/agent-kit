@@ -1,0 +1,105 @@
+import { execFile } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Machine, ProjectHistory } from '@agent-kit/protocol';
+import { expect, it } from 'vitest';
+import { call, home, items, lines, until } from './harness.ts';
+
+/** `agent-kit` in a terminal, against the service of the tests. */
+const run = (...words: string[]) =>
+  new Promise<string>((resolve) =>
+    execFile(
+      process.execPath,
+      [
+        '--disable-warning=ExperimentalWarning',
+        fileURLToPath(new URL('cli.ts', import.meta.url)),
+        ...words,
+      ],
+      {
+        cwd: home,
+        env: { PATH: process.env.PATH, HOME: home, AGENT_KIT_HOME: home },
+      },
+      (_, out, errors) => resolve(out + errors)
+    )
+  );
+const projects = async () =>
+  (await call<Machine>('GET', 'machine')).projects ?? [];
+
+it('does what the app does with projects, from a terminal', async () => {
+  expect(await run('project', 'list')).toBe('There is no project yet.\n');
+  expect(
+    await run('project', 'create', 'Parser', '--description', 'A parser.')
+  ).toMatch(/^Created Parser \(p_\w+\)\.\n$/);
+  const work = join(home, 'work');
+  mkdirSync(work);
+  expect(
+    await run(
+      'agent',
+      'add',
+      'Parser',
+      'Builder',
+      '--role',
+      'Builds it.',
+      '--folder',
+      'work',
+      '--agent',
+      'fake',
+      '--permission',
+      'full'
+    )
+  ).toMatch(/^Added Builder \(m_\w+\): fake, permission "full", on test in /);
+  // The second agent starts with the program and permission of the first.
+  await run('agent', 'add', 'Parser', 'Reviewer', '--folder', 'work');
+  const [parser] = await projects();
+  const [builder, reviewer] = parser!.members;
+  expect(builder).toMatchObject({
+    folder: work,
+    agent: 'fake',
+    permission: 'full',
+    machine: 'test',
+  });
+  expect(reviewer).toMatchObject({ agent: 'fake', permission: 'full' });
+  expect(parser!.head).toBe(builder!.id);
+
+  expect(
+    await run('agent', 'update', 'Parser/Builder', '--role', 'Builds more.')
+  ).toMatch(/^Changed Builder: /);
+  expect(
+    (await call<ProjectHistory>('GET', `projects/${parser!.id}/history`)).roles[
+      builder!.id
+    ]!.map((v) => [v.text, v.by])
+  ).toEqual([
+    ['Builds more.', 'A terminal'],
+    ['Builds it.', 'A terminal'],
+  ]);
+  await run('project', 'update', 'Parser', '--description', 'A new parser.');
+  expect((await projects())[0]!.description).toBe('A new parser.');
+
+  expect(await run('summary', 'Builder')).toBe('Builder has no summary yet.\n');
+  expect(await run('summary', 'write', 'Builder', 'Done so far.')).toBe(
+    'Builder gets it with its next thread.\n'
+  );
+  expect(await run('summary', 'Builder')).toMatch(
+    /^Done so far\.\n\n\(by the person, .*; 0 earlier\)\n$/
+  );
+
+  const sent = await run('agent', 'send', 'Builder', 'role');
+  const id = /^Started test\/(t_\w+) for Builder\.\n$/.exec(sent)![1]!;
+  await until(id, 'idle');
+  expect(lines(await items(id)).join('\n')).toContain('Done so far.');
+
+  expect(await run('project', 'remove', 'Parser')).toBe(
+    'Remove the agents of the project first.\n'
+  );
+  expect(await run('agent', 'remove', 'Builder')).toBe(
+    'Removed Builder from Parser. Its threads stay, under Threads.\n'
+  );
+  expect((await projects())[0]!.head).toBe(reviewer!.id);
+  await run('agent', 'remove', 'Reviewer');
+  expect(await run('project', 'remove', 'Parser')).toBe('Removed Parser.\n');
+  expect(await projects()).toEqual([]);
+  expect(await run('agent', 'remove', 'Nobody')).toBe(
+    'There is no agent Nobody.\n'
+  );
+}, 30_000);

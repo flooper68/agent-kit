@@ -1,0 +1,155 @@
+import type { Member, Project } from '@agent-kit/protocol';
+import { newId, UserError } from './common.ts';
+import { readProject } from './projects.ts';
+
+// The changes that the app, the agents and `agent-kit` make to a project. Each
+// gives the whole new record, which the service checks and keeps when newer.
+
+export type MemberFields = Partial<Omit<Member, 'id'>>;
+
+const later = (project: Project, now: number) =>
+  Math.max(now, project.updated + 1);
+/** Checked as the route checks what an app sends. */
+const checked = (project: Project) => readProject(project, project.id);
+
+export const newProject = (
+  name: string,
+  description = '',
+  now = Date.now()
+): Project =>
+  checked({
+    id: newId('p'),
+    name,
+    description,
+    head: null,
+    members: [],
+    updated: now,
+  });
+
+export const changeProject = (
+  project: Project,
+  change: { name?: string; description?: string },
+  now = Date.now()
+) =>
+  checked({
+    ...project,
+    ...(change.name !== undefined && { name: change.name }),
+    ...(change.description !== undefined && {
+      description: change.description,
+    }),
+    updated: later(project, now),
+  });
+
+/** The first agent of a project is its head of staff. */
+export const addMember = (
+  project: Project,
+  fields: Omit<Member, 'id'>,
+  now = Date.now()
+) => {
+  const member: Member = { id: newId('m'), ...fields };
+  if (
+    project.members.some(
+      (m) => m.name.toLowerCase() === member.name.trim().toLowerCase()
+    )
+  )
+    throw new UserError(`${project.name} already has an agent ${member.name}.`);
+  const next = checked({
+    ...project,
+    head: project.head ?? member.id,
+    members: [...project.members, member],
+    updated: later(project, now),
+  });
+  return { project: next, member: next.members.at(-1)! };
+};
+
+export const changeMember = (
+  project: Project,
+  id: string,
+  fields: MemberFields,
+  now = Date.now()
+) =>
+  checked({
+    ...project,
+    members: project.members.map((m) =>
+      m.id === id
+        ? {
+            ...m,
+            ...Object.fromEntries(
+              Object.entries(fields).filter(([, v]) => v !== undefined)
+            ),
+          }
+        : m
+    ),
+    updated: later(project, now),
+  });
+
+/** Its threads stay. A removed head of staff hands over to the next agent. */
+export const removeMember = (
+  project: Project,
+  id: string,
+  now = Date.now()
+) => {
+  const members = project.members.filter((m) => m.id !== id);
+  return checked({
+    ...project,
+    members,
+    head: project.head === id ? (members[0]?.id ?? null) : project.head,
+    updated: later(project, now),
+  });
+};
+
+const same = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** By its id or its name. */
+export const findProject = (projects: Project[], which: string) => {
+  const found =
+    projects.find((p) => p.id === which) ??
+    projects.filter((p) => same(p.name, which));
+  if (!Array.isArray(found)) return found;
+  if (found.length === 1) return found[0]!;
+  throw new UserError(
+    found.length
+      ? `${found.length} projects are called ${which}. Use the id.`
+      : `There is no project ${which}. Projects: ${projects.map((p) => `${p.name} (${p.id})`).join(', ') || 'none yet'}.`,
+    found.length ? 400 : 404
+  );
+};
+
+/** An agent by its id, its name, or "Project/Name". */
+export const findMember = (projects: Project[], which: string) => {
+  const slash = which.lastIndexOf('/');
+  const within =
+    slash > 0 ? [findProject(projects, which.slice(0, slash))] : projects;
+  const name = slash > 0 ? which.slice(slash + 1) : which;
+  const all = within.flatMap((project) =>
+    project.members.map((member) => ({ project, member }))
+  );
+  const found =
+    all.find(({ member }) => member.id === which) ??
+    all.filter(({ member }) => same(member.name, name));
+  if (!Array.isArray(found)) return found;
+  if (found.length === 1) return found[0]!;
+  throw new UserError(
+    found.length
+      ? `${found.length} agents are called ${name}. Write "Project/${name}" or use the id.`
+      : `There is no agent ${which}.`,
+    found.length ? 400 : 404
+  );
+};
+
+/** One line for each agent, for people and agents alike. */
+export const describe = (projects: Project[]) =>
+  projects.length
+    ? projects
+        .map((p) =>
+          [
+            `${p.name} (${p.id})${p.description.trim() ? `: ${p.description.trim().split('\n')[0]}` : ''}`,
+            ...p.members.map(
+              (m) =>
+                `  - ${m.name} (${m.id})${p.head === m.id ? ', head of staff' : ''}: ${m.agent}${m.model ? ` ${m.model}` : ''}, ${m.permission}, on ${m.machine} in ${m.folder}`
+            ),
+          ].join('\n')
+        )
+        .join('\n')
+    : 'There is no project yet.';

@@ -11,10 +11,12 @@ import {
   parseKeys,
   type AgentInfo,
   type Machine,
+  type Member,
   type Outcome,
   type PermissionLevel,
   type Sender,
   type Shortcuts,
+  type StartThread,
   type Thread,
 } from '@agent-kit/protocol';
 import { less, LEVELS, message, UserError } from './common.ts';
@@ -29,10 +31,28 @@ import {
 } from './peers.ts';
 import { isInside, isWorktreeOf } from './places.ts';
 import { INSTRUCTIONS, INSTRUCTIONS_OUTSIDE, shorten } from './prompts.ts';
+import {
+  addMember,
+  changeMember,
+  changeProject,
+  describe as describeProjects,
+  findMember,
+  findProject,
+  newProject,
+  removeMember,
+} from './project-changes.ts';
 import { SUMMARY_LONGEST, type Projects } from './projects.ts';
 import type { Threads } from './threads.ts';
 
 // What agents can do with other threads, offered as an MCP server.
+
+/** Tools that a program outside Agent Kit does not get. */
+const THREADS_ONLY = ['app_shortcut', 'show_visual'];
+/**
+ * Only for a person, in a terminal: removing asks the person first, and agents
+ * writing to agents come with step 4 of version 0.3.
+ */
+const OUTSIDE_ONLY = ['project_remove', 'agent_remove', 'agent_send'];
 
 /** In seconds. Many MCP clients give up on a call after a minute. */
 const MAX_WAIT = 50;
@@ -150,12 +170,63 @@ const shortcut = z.object({
 });
 
 const summary = z.object({
+  agent: z
+    .string()
+    .optional()
+    .describe('Only from outside Agent Kit: whose summary'),
   text: z
     .string()
     .describe(
       `Your whole summary, at most ${SUMMARY_LONGEST.toLocaleString('en')} characters. It replaces the one before`
     ),
 });
+
+const level = z
+  .enum(['ask', 'edits', 'auto', 'full'])
+  .optional()
+  .describe(
+    'What its threads may do without asking. Default, and the most you can give: the same as you. In a folder that is not yours, not a Git worktree of your repository, and where no person allowed as much, it is "ask"'
+  );
+const projectCreate = z.object({
+  name: z.string().describe('A short name'),
+  description: z
+    .string()
+    .optional()
+    .describe(
+      'What the project is, where things are, and its rules. Every thread of its agents starts with it'
+    ),
+});
+const projectRef = z.string().describe('The project, by its name or id');
+const projectUpdate = z.object({
+  project: projectRef,
+  name: z.string().optional(),
+  description: z.string().optional().describe('The whole new description'),
+});
+const agentAdd = z.object({
+  project: projectRef,
+  name: z.string().describe('A short name, such as "Reviewer"'),
+  role: z
+    .string()
+    .describe('What it does and how. Every thread of the agent starts with it'),
+  folder: z
+    .string()
+    .optional()
+    .describe('Where its threads work, on this machine. Default: your folder'),
+  agent: z
+    .enum(['claude', 'codex', 'antigravity', 'fake'])
+    .optional()
+    .describe('The program. Default: yours'),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  permission: level,
+});
+const agentRef = z
+  .string()
+  .describe('The agent, by its id, its name, or "Project/Name"');
+const agentUpdate = agentAdd
+  .omit({ project: true })
+  .partial()
+  .extend({ agent: agentRef, program: agentAdd.shape.agent });
 
 /** The thread that uses a tool, here or on another machine. */
 export interface Caller {
@@ -227,7 +298,10 @@ export interface ToolDeps {
   event: Events['event'];
   /** The person's own keys of the app. */
   shortcuts: { get(): Shortcuts | null; set(next: Shortcuts): void };
-  projects: Pick<Projects, 'writeSummary'>;
+  projects: Pick<
+    Projects,
+    'writeSummary' | 'list' | 'put' | 'remove' | 'summary'
+  >;
 }
 
 export type Tools = ReturnType<typeof createTools>;
@@ -401,6 +475,69 @@ export function createTools({
     (me.folder !== null &&
       (isInside(folder, me.folder) || isWorktreeOf(folder, me.folder))) ||
     threads.isAllowedIn(folder, level);
+
+  /** Removing asks the person first: until the Inbox, threads may not. */
+  const personOnly = (me: Caller) => {
+    if (!me.outside)
+      throw new UserError(
+        'Only the person removes projects and agents, in the app or with `agent-kit`. Ask them.',
+        403
+      );
+  };
+  /** Who changed it, as the earlier versions keep it. */
+  const byOf = (me: Caller) => (me.outside ? me.title : (me.member ?? me.ref));
+  /** In the caller's thread, so that the person sees who changed what. */
+  const tell = (me: Caller, did: string) => {
+    if (!me.outside) threads.note(idOf(me.ref), did);
+  };
+  const changed = (input: object, names: string[]) =>
+    names
+      .filter((n) => (input as Record<string, unknown>)[n] !== undefined)
+      .join(', ') || 'nothing';
+  const about = (m: Member) =>
+    `${m.agent}${m.model ? ` ${m.model}` : ''}, permission "${m.permission}", on ${m.machine} in ${toHome(m.folder)}.`;
+
+  /**
+   * Program, model, folder and permission of an agent here, never with more
+   * permission than the caller has, and "ask" in a folder it may not use.
+   */
+  const choices = (
+    me: Caller,
+    input: {
+      agent?: Member['agent'];
+      model?: string;
+      effort?: string;
+      folder?: string;
+      permission?: PermissionLevel;
+    },
+    now: Pick<Member, 'agent' | 'model' | 'effort' | 'folder' | 'permission'>,
+    /** Only program or model change: what it has stays. */
+    keepLevel = false
+  ) => {
+    const kind = input.agent ?? now.agent;
+    const info = machine().agents.find((a) => a.kind === kind);
+    if (!info)
+      throw new UserError(`${kind} is not available on ${machine().name}.`);
+    const model = input.model ?? now.model;
+    const effort = input.effort ?? now.effort;
+    if (input.model || input.effort)
+      checkModel(info, model ?? 'default', effort ?? undefined);
+    const folder = resolve(
+      me.folder ?? homedir(),
+      fromHome(input.folder ?? now.folder)
+    );
+    if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
+      throw noFolder(folder, machine().name);
+    const wanted = input.permission ?? now.permission;
+    const given =
+      !me.outside && less(me.permission, wanted) ? me.permission : wanted;
+    const permission = keepLevel
+      ? now.permission
+      : mayUse(me, folder, given)
+        ? given
+        : 'ask';
+    return { agent: kind, model, effort, folder, permission };
+  };
 
   const tools = {
     thread_start: {
@@ -676,16 +813,209 @@ export function createTools({
       },
     },
 
-    summary_write: {
+    project_list: {
       about: () =>
-        'Writes your summary again, as an agent of a project. Your next thread starts with it and with nothing else from this one, so write all you need: what you know, what is done, what is open. It replaces the old one, which is kept for the person.',
+        'Lists the projects and their agents: an agent of a project has a role and a summary, and every message to it opens a fresh thread. Removing a project or an agent is for the person, in the app.',
+      schema: z.object({}),
+      run: async () => ({ text: describeProjects(projects.list()) }),
+    },
+
+    project_create: {
+      about: () =>
+        'Creates a project, without agents. Add them with agent_add. Only when a person asks for it, or when your role says so. The person sees that you made it.',
+      schema: projectCreate,
+      run: async (me: Caller, input: z.infer<typeof projectCreate>) => {
+        const project = projects.put(
+          newProject(input.name, input.description ?? ''),
+          byOf(me)
+        );
+        tell(me, `created the project “${project.name}”.`);
+        return {
+          text: `Created ${project.name} (${project.id}).${me.outside ? '' : ' Add its agents with agent_add.'}`,
+        };
+      },
+    },
+
+    project_update: {
+      about: () =>
+        'Renames a project or writes its description again. The earlier description is kept, and the person sees that you changed it.',
+      schema: projectUpdate,
+      run: async (me: Caller, input: z.infer<typeof projectUpdate>) => {
+        const before = findProject(projects.list(), input.project);
+        const project = projects.put(changeProject(before, input), byOf(me));
+        tell(
+          me,
+          `changed the project “${project.name}”: ${changed(input, ['name', 'description'])}.`
+        );
+        return { text: `Changed ${project.name}.` };
+      },
+    },
+
+    agent_add: {
+      about: () =>
+        `Adds an agent to a project, on ${machine().name}. Its threads work in its folder with its program and model. It never gets more permission than you have. The first agent of a project is its head of staff.`,
+      schema: agentAdd,
+      run: async (me: Caller, input: z.infer<typeof agentAdd>) => {
+        const project = findProject(projects.list(), input.project);
+        // A thread gives its own; for a person the first agent is the model.
+        const first = project.members[0];
+        const base = me.outside
+          ? {
+              agent:
+                first?.agent ??
+                machine().agents.find((a) => !a.problem)?.kind ??
+                'claude',
+              model: first?.model ?? null,
+              effort: first?.effort ?? null,
+              permission: first?.permission ?? 'ask',
+            }
+          : {
+              agent: me.agent ?? 'claude',
+              model: me.model,
+              effort: me.effort,
+              permission: me.permission,
+            };
+        const other = input.agent && input.agent !== base.agent;
+        const fields = choices(me, input, {
+          ...base,
+          ...(other && { model: null, effort: null }),
+          folder: me.folder ?? homedir(),
+        });
+        const { project: next, member } = addMember(project, {
+          name: input.name,
+          role: input.role,
+          machine: machine().name,
+          ...fields,
+        });
+        projects.put(next, byOf(me));
+        tell(me, `added the agent “${member.name}” to “${next.name}”.`);
+        return {
+          text: `Added ${member.name} (${member.id}): ${about(member)}`,
+        };
+      },
+    },
+
+    agent_update: {
+      about: () =>
+        'Changes an agent of a project: its name, role, folder, program, model or permission. It never gets more permission than you have. The earlier role is kept, and the person sees that you changed it.',
+      schema: agentUpdate,
+      run: async (me: Caller, input: z.infer<typeof agentUpdate>) => {
+        const { project, member } = findMember(projects.list(), input.agent);
+        const { agent: _, program, name, role, ...rest } = input;
+        const where = Object.keys(rest).length > 0 || program !== undefined;
+        if (where && !isHere(member.machine))
+          throw new UserError(
+            `${member.name} works on ${member.machine}. Change its folder, program, model or permission from a thread there, or ask the person.`,
+            403
+          );
+        const fields = where
+          ? choices(
+              me,
+              { ...rest, agent: program },
+              {
+                agent: member.agent,
+                model:
+                  program && program !== member.agent ? null : member.model,
+                effort:
+                  program && program !== member.agent ? null : member.effort,
+                folder: member.folder,
+                permission: member.permission,
+              },
+              rest.permission === undefined && rest.folder === undefined
+            )
+          : {};
+        const next = projects.put(
+          changeMember(project, member.id, { name, role, ...fields }),
+          byOf(me)
+        );
+        const now = next.members.find((m) => m.id === member.id)!;
+        tell(
+          me,
+          `changed the agent “${now.name}”: ${changed(input, ['name', 'role', 'folder', 'program', 'model', 'effort', 'permission'])}.`
+        );
+        return { text: `Changed ${now.name}: ${about(now)}` };
+      },
+    },
+
+    summary_write: {
+      about: (outside: boolean) =>
+        outside
+          ? 'Writes the summary of an agent of a project again. Its next thread starts with it.'
+          : 'Writes your summary again, as an agent of a project. Your next thread starts with it and with nothing else from this one, so write all you need: what you know, what is done, what is open. It replaces the old one, which is kept for the person.',
       schema: summary,
       run: async (me: Caller, input: z.infer<typeof summary>) => {
-        if (me.outside || !me.member || !isHere(machineOf(me.ref)))
+        if (me.outside) {
+          if (!input.agent) throw new UserError('Which agent? Give "agent".');
+          const { member } = findMember(projects.list(), input.agent);
+          projects.writeSummary(member.id, input.text, 'owner');
+          return { text: `${member.name} gets it with its next thread.` };
+        }
+        if (!me.member || !isHere(machineOf(me.ref)))
           throw new UserError('Only a thread of an agent has a summary.', 403);
         projects.writeSummary(me.member, input.text, 'agent', idOf(me.ref));
         return {
           text: 'Saved. Your next thread starts with it.',
+        };
+      },
+    },
+
+    summary_read: {
+      about: () =>
+        'Reads the summary of an agent of a project, and how many earlier ones there are.',
+      schema: z.object({ agent: agentRef }),
+      run: async (_: Caller, input: { agent: string }) => {
+        const { member } = findMember(projects.list(), input.agent);
+        const { current, earlier } = projects.summary(member.id);
+        if (!current) return { text: `${member.name} has no summary yet.` };
+        const by = current.by === 'owner' ? 'the person' : member.name;
+        return {
+          text: `${current.text}\n\n(by ${by}, ${new Date(current.at).toISOString()}; ${earlier.length} earlier)`,
+        };
+      },
+    },
+
+    agent_send: {
+      about: () =>
+        'Writes to an agent of a project. Each message opens a new topic: a fresh thread that starts with its role and summary.',
+      schema: z.object({ agent: agentRef, message: z.string() }),
+      run: async (me: Caller, input: { agent: string; message: string }) => {
+        const { member } = findMember(projects.list(), input.agent);
+        if (!input.message.trim()) throw new UserError('The message is empty.');
+        const t = await threads.start(
+          {
+            member: member.id,
+            message: { text: input.message },
+          } as StartThread,
+          senderOf(me)
+        );
+        return {
+          text: `Started ${refOf(t.id)} for ${member.name}.`,
+          about: { ref: refOf(t.id), working: true },
+        };
+      },
+    },
+
+    project_remove: {
+      about: () => 'Removes a project that has no agents any more.',
+      schema: z.object({ project: projectRef }),
+      run: async (me: Caller, input: { project: string }) => {
+        personOnly(me);
+        const project = findProject(projects.list(), input.project);
+        projects.remove(project.id);
+        return { text: `Removed ${project.name}.` };
+      },
+    },
+
+    agent_remove: {
+      about: () =>
+        'Removes an agent from its project. Its threads stay, under Threads.',
+      schema: z.object({ agent: agentRef }),
+      run: async (me: Caller, input: { agent: string }) => {
+        personOnly(me);
+        const { project, member } = findMember(projects.list(), input.agent);
+        projects.put(removeMember(project, member.id), byOf(me));
+        return {
+          text: `Removed ${member.name} from ${project.name}. Its threads stay, under Threads.`,
         };
       },
     },
@@ -961,9 +1291,10 @@ export function createTools({
             tools: Object.entries(tools)
               .filter(
                 ([name]) =>
-                  (name !== 'summary_write' || Boolean(me.member)) &&
-                  (!outside ||
-                    (name !== 'app_shortcut' && name !== 'show_visual'))
+                  (name !== 'summary_write' || outside || Boolean(me.member)) &&
+                  (outside
+                    ? !THREADS_ONLY.includes(name)
+                    : !OUTSIDE_ONLY.includes(name))
               )
               .map(([name, tool]) => ({
                 name,

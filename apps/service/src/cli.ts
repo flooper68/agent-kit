@@ -15,6 +15,7 @@ import {
   waitUntilRunning,
 } from './install.ts';
 import { BUSY, installRemote, updateAll } from './remote.ts';
+import * as project from './project-commands.ts';
 import { runService } from './run.ts';
 import { logFile, servicePort } from './system.ts';
 import { publishProblem } from './tailscale.ts';
@@ -34,6 +35,21 @@ const USAGE = `Agent Kit
   agent-kit thread read <thread> [--messages <count>] [--wait]
   agent-kit thread stop <thread>
   agent-kit thread settle <thread>  Take a finished one out of the list
+  agent-kit project list            Projects and their agents
+  agent-kit project create <name> [--description <text>]
+  agent-kit project update <project> [--name <text>] [--description <text>]
+  agent-kit project remove <project>  Only one without agents
+  agent-kit agent add <project> <name> [--role <text>] [--folder <path>]
+                      [--agent <kind>] [--model <id>] [--effort <level>]
+                      [--permission <level>]     On this machine
+  agent-kit agent update <agent> [--name <text>] [--role <text>] [the same]
+  agent-kit agent remove <agent>    Its threads stay
+  agent-kit agent send <agent> <message>
+                                    Opens a new topic: a fresh thread
+  agent-kit summary <agent>         Its summary
+  agent-kit summary write <agent> <text>
+                                    An agent is its id, its name or
+                                    "Project/Name"
   agent-kit mcp                     The same for programs that speak MCP, such as
                                     \`claude mcp add agent-kit -- agent-kit mcp\`
 
@@ -142,7 +158,8 @@ const commands: [
   run: (
     args: string[],
     force: boolean,
-    options: ThreadOptions & { 'skip-offline'?: boolean }
+    options: ThreadOptions &
+      project.ProjectOptions & { 'skip-offline'?: boolean }
   ) => Promise<void>,
 ][] = [
   ['run', 0, 0, runService],
@@ -183,6 +200,16 @@ const commands: [
     1,
     ([thread], _, o) => threadCommand('thread_settle', { thread }, o),
   ],
+  ['project list', 0, 0, project.projectList],
+  ['project create', 1, 1, (a, _, o) => project.projectCreate(a, o)],
+  ['project update', 1, 1, (a, _, o) => project.projectUpdate(a, o)],
+  ['project remove', 1, 1, project.projectRemove],
+  ['agent add', 2, 2, (a, _, o) => project.agentAdd(a, o)],
+  ['agent update', 1, 1, (a, _, o) => project.agentUpdate(a, o)],
+  ['agent remove', 1, 1, project.agentRemove],
+  ['agent send', 2, 2, project.agentSend],
+  ['summary', 1, 1, project.summaryRead],
+  ['summary write', 2, 2, project.summaryWrite],
   ['version', 0, 0, version],
   ['pair', 0, 0, pair],
   ['devices', 0, 0, devices],
@@ -288,6 +315,9 @@ const main = async () => {
       machine: { type: 'string' },
       title: { type: 'string' },
       messages: { type: 'string' },
+      name: { type: 'string' },
+      description: { type: 'string' },
+      role: { type: 'string' },
     },
   });
   // The longest match: `service install` before `service`.
