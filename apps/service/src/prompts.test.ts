@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Item, ItemContent } from '@agent-kit/protocol';
-import { handover, HANDOVER_MOST } from './prompts.ts';
+import { handover, HANDOVER_MOST, toPrompt } from './prompts.ts';
 
 const item = (order: number, content: ItemContent): Item => ({
   id: `i${order}`,
@@ -127,4 +127,21 @@ it("says which replies are another agent's, in both directions", () => {
     'You did not write the replies of Codex in it: Codex did.'
   );
   expect(back.text).not.toContain('earlier session');
+});
+
+it('runs a command that a person scheduled, and none that a tool did', () => {
+  const scheduled = (by?: string) =>
+    toPrompt(
+      {
+        kind: 'user',
+        from: { kind: 'schedule', id: 's_1', ...(by && { by }) },
+        text: '/clear',
+        attachments: [],
+      },
+      false
+    );
+  expect(scheduled()).toBe('/clear');
+  expect(scheduled('Claude Code')).toBe(
+    '[Agent Kit] Scheduled message, set by "Claude Code" with thread_schedule.\n\n/clear'
+  );
 });

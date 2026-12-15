@@ -35,6 +35,11 @@ const USAGE = `Agent Kit
                          [--folder <path>] [--machine <name>] [--title <text>]
   agent-kit thread send <thread> <message> [--wait]
   agent-kit thread unsend <thread>  Take back your message that still waits
+  agent-kit thread schedule <thread> <message> --at <time> | --every <minutes>
+                            | --days mon,fri --time 08:30
+                                    A message that it gets later; its turns
+                                    count as turns without you
+  agent-kit thread unschedule <thread> <id>
   agent-kit thread read <thread> [--messages <count>] [--wait]
   agent-kit thread stop <thread>
   agent-kit thread settle <thread>  Take a finished one out of the list
@@ -219,6 +224,33 @@ const commands: [
       threadCommand('thread_send', { thread, message: text }, o),
   ],
   [
+    'thread schedule',
+    2,
+    2,
+    ([thread, text], _, { every, days, ...o }) =>
+      threadCommand(
+        'thread_schedule',
+        {
+          thread,
+          message: text,
+          ...(every !== undefined && { every: minutes(every) }),
+          ...(days !== undefined && {
+            days: String(days)
+              .split(',')
+              .map((d) => d.trim().toLowerCase().slice(0, 3)),
+          }),
+        },
+        o
+      ),
+  ],
+  [
+    'thread unschedule',
+    2,
+    2,
+    ([thread, schedule], _, o) =>
+      threadCommand('thread_unschedule', { thread, schedule }, o),
+  ],
+  [
     'thread unsend',
     1,
     1,
@@ -381,6 +413,14 @@ const commands: [
   ],
 ];
 
+/** `--every`, as a number of minutes. */
+const minutes = (given: string | boolean) => {
+  const n = Number(given);
+  if (!Number.isInteger(n))
+    throw new Error('Write --every as whole minutes, such as 60.');
+  return n;
+};
+
 const main = async () => {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -406,6 +446,10 @@ const main = async () => {
       description: { type: 'string' },
       role: { type: 'string' },
       head: { type: 'boolean' },
+      at: { type: 'string' },
+      every: { type: 'string' },
+      days: { type: 'string' },
+      time: { type: 'string' },
     },
   });
   // The longest match: `service install` before `service`.
