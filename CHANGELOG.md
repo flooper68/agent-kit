@@ -6,6 +6,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Fixed
+
+- A diagram in a reply is drawn also when it arrived in pieces; before, it
+  could stay as code.
+- Security updates of the libraries that draw replies (DOMPurify, Mermaid,
+  KaTeX) and of the tools.
+
 ### Added
 
 - Topics: an agent works on one topic at a time, and the next message waits in

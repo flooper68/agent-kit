@@ -35,9 +35,9 @@ export const MermaidDiagram = memo(
       }
       let isMounted = true;
 
+      // Not bound to the container: after a failed try, such as a diagram
+      // that is still arriving, the code block stands in its place.
       const renderDiagram = async () => {
-        if (!containerRef.current) return;
-
         const theme = isDark ? 'dark' : 'default';
 
         // Only reinitialize mermaid if theme changed

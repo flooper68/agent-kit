@@ -344,6 +344,9 @@ export function createFakeAdapter(
           }
           case 'wait':
             return sleep(Number(text));
+          case 'block':
+            // `block "a\nb"` says text of several lines in one reply.
+            return say(JSON.parse(text) as string, live);
           case 'role':
             // What the session was told to keep, for tests.
             return say(config.instructions ?? 'No instructions.', live);
