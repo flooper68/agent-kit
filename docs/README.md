@@ -193,6 +193,11 @@ bun run --cwd apps/desktop package
 ditto "apps/desktop/dist/mac-arm64/Agent Kit.app" "/Applications/Agent Kit.app"
 ```
 
+**A new version.** When a version of Agent Kit closes, `bun run set-version 0.3.0`
+gives it to the service, the app and the command, which read it from their
+`package.json`. `agent-kit version`, `agent-kit status` and Diagnostics in the app
+show it.
+
 Quit the app before you replace it. It contains the service and can install it.
 It has no Apple developer identity. Tokens of other machines are encrypted with a
 key in the keychain, so macOS asks for your password once after each new version

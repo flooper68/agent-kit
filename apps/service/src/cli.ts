@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import type { Device, Machine, PairingCode } from '@agent-kit/protocol';
+import packageJson from '../package.json' with { type: 'json' };
 import { control } from './control.ts';
 import { bridge, threadCommand, type ThreadOptions } from './outside.ts';
 import {
@@ -22,6 +23,7 @@ import { readHistory } from './usage/process.ts';
 const USAGE = `Agent Kit
 
   agent-kit status                  What runs here
+  agent-kit version                 The version of this command and the service
   agent-kit logs                    Follow the service's log
 
   agent-kit thread list [--machine <name>]
@@ -78,6 +80,15 @@ const status = async () => {
   );
   if (found.peers.length)
     console.log(`  Works with: ${found.peers.join(', ')}`);
+};
+
+/** Says the service's version only where it differs, or when it does not run. */
+const version = async () => {
+  console.log(`Agent Kit ${packageJson.version}`);
+  const found = await control<Machine>('GET', 'machine').catch(() => null);
+  if (!found) console.log('The service does not run here.');
+  else if (found.version !== packageJson.version)
+    console.log(`The service here has ${found.version}.`);
 };
 
 const logs = async () => {
@@ -172,6 +183,7 @@ const commands: [
     1,
     ([thread], _, o) => threadCommand('thread_settle', { thread }, o),
   ],
+  ['version', 0, 0, version],
   ['pair', 0, 0, pair],
   ['devices', 0, 0, devices],
   ['devices revoke', 1, 1, ([which]) => revoke(which!)],

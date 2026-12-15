@@ -185,6 +185,10 @@ export function DiagnosticsSection({
 }) {
   const { facts, reasons } = useFacts(clients);
   const [removing, setRemoving] = useState<Client | null>(null);
+  const [app, setApp] = useState<string | null>(null);
+  useEffect(() => {
+    window.desktop.appVersion().then(setApp, () => {});
+  }, []);
   const rows = clients
     .map((client) => {
       const id = client.connection.id;
@@ -265,6 +269,11 @@ export function DiagnosticsSection({
           </li>
         ))}
       </ul>
+      {app && (
+        <p className="px-1 text-xs text-muted-foreground">
+          This app: version {app} · protocol {PROTOCOL_VERSION}
+        </p>
+      )}
       {removing && (
         <RemoveMachine
           client={removing}
