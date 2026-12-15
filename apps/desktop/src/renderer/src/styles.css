@@ -962,6 +962,9 @@ input:focus-visible,
   .project-fold {
     @apply inline-flex w-4 shrink-0 justify-center text-muted-foreground hover:text-foreground;
   }
+  .queue-line {
+    @apply rounded-lg border px-2.5 py-1.5;
+  }
   .member-row {
     @apply cursor-default;
   }

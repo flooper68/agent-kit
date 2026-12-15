@@ -41,7 +41,7 @@ import { FindBar, type FindPlace } from './FindBar.tsx';
 import { useRestart } from './restart.tsx';
 import { Banner, Button, IconButton } from './ui.tsx';
 import { agentName, capital, dayAndTime, less, threadFolder } from './words.ts';
-import { memberOf, useProjects } from './projects.ts';
+import { memberOf, threadsOf, useProjects } from './projects.ts';
 import { findEntry, threadsBelow, useWorld, type Entry } from './world.ts';
 import type { Choices } from './choices.ts';
 
@@ -126,6 +126,12 @@ export function ThreadView({
   const { projects, showPage } = useProjects();
   const of = memberOf(projects, thread.member);
   const { all, open } = useWorld();
+  /** Another topic of the same agent works: this one waits for it. */
+  const worksOn =
+    of &&
+    threadsOf(all, of.member).find(
+      (e) => e.thread.id !== thread.id && e.thread.status === 'working'
+    );
   const attempt = useAttempt();
   const items = client.timeline(thread.id);
   useSignal(items.changed);
@@ -655,7 +661,15 @@ export function ThreadView({
                 messages={queued.filter((i) => !held.includes(i))}
                 working={working}
                 closed={closed}
-                stands={online && !closed && !working && !top.thread.paused}
+                stands={
+                  online &&
+                  !closed &&
+                  !working &&
+                  !top.thread.paused &&
+                  (worksOn
+                    ? `Waits in the queue of ${of!.member.name}. It starts when “${worksOn.thread.title}” ends or waits.`
+                    : true)
+                }
                 onEdit={edit}
                 onUnsure={(item) => (unsure.current = item)}
                 onLeave={toComposer}

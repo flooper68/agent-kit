@@ -493,6 +493,23 @@ export interface Topic {
 export interface Feed {
   topics: Topic[];
   more: boolean;
+  /** The waiting messages of all its topics, the oldest first. */
+  queue?: Waiting[];
+}
+
+/** A message that waits in the queue of an agent. */
+export interface Waiting {
+  /** The item, in `thread`. */
+  id: string;
+  thread: string;
+  /** The title of its topic. */
+  topic: string;
+  /** Who wrote it, null for the person. */
+  from: string | null;
+  sender: Sender['kind'];
+  /** Its first line. */
+  text: string;
+  at: number;
 }
 
 /** A summary and the ones it replaced, the newest first. */
