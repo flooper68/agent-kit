@@ -1,5 +1,6 @@
 import type {
   Feed,
+  HistorySearch,
   Lately,
   Item,
   Member,
@@ -411,4 +412,78 @@ it('gives a helper of a topic the project, and no agent', async () => {
   expect(said.kind === 'tool' && said.output).toContain(
     `test/${helper.id} · "Count the lines."`
   );
+});
+
+it('searches the earlier topics of an agent, for the person and for the agent', async () => {
+  await put([member('m_lead', 'Lead'), member('m_rev', 'Reviewer')]);
+  const earlier = await topic('m_lead', 'The lexer keeps tabs as spaces.');
+  await until(earlier.id, 'idle');
+  const long = `${'x '.repeat(400)}tabs end. ${'y '.repeat(400)}`;
+  const longer = await topic('m_lead', long);
+  await until(longer.id, 'idle');
+  const reviewer = await topic('m_rev', 'Tabs are fine.');
+  await until(reviewer.id, 'idle');
+  const plain = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    message: { text: 'tabs here too' },
+  });
+  await until(plain.id, 'idle');
+
+  // The person: every line of the agent's topics, the newest first.
+  const found = await call<HistorySearch>(
+    'GET',
+    'members/m_lead/search?q=TABS'
+  );
+  expect(found.hits.map((h) => [h.thread, h.from])).toEqual([
+    [longer.id, 'Lead'],
+    [longer.id, null],
+    [earlier.id, 'Lead'],
+    [earlier.id, null],
+  ]);
+  expect(found.hits[3]).toMatchObject({
+    topic: 'The lexer keeps tabs as spaces.',
+    text: 'The lexer keeps tabs as spaces.',
+  });
+
+  // The agent: not the topic that asks, and each line cut.
+  const asking = await topic(
+    'm_lead',
+    'use history_search {"query":"tabs","limit":3}'
+  );
+  await until(asking.id, 'idle');
+  const said = (await items(asking.id)).flatMap(({ content: c }) =>
+    c.kind === 'tool' && c.name.endsWith('history_search') ? [c.output!] : []
+  );
+  const lines = said[0]!.split('\n');
+  expect(lines[0]).toMatch(
+    new RegExp(
+      `^- \\d{4}-.*, Lead, in ".*" \\(test/${longer.id}\\): …x x .*tabs end\\. y .*…$`
+    )
+  );
+  expect(lines[0]!.length).toBeLessThan(450);
+  expect(lines.filter((l) => l.startsWith('- '))).toHaveLength(3);
+  expect(said[0]).toContain('There are older lines too');
+  expect(said[0]).not.toContain(asking.id);
+
+  // Another agent's topics and ordinary threads are not searched.
+  expect(
+    (await call<HistorySearch>('GET', 'members/m_rev/search?q=tabs')).hits.map(
+      (h) => [h.thread, h.from]
+    )
+  ).toEqual([
+    [reviewer.id, 'Reviewer'],
+    [reviewer.id, null],
+  ]);
+});
+
+it('gives history_search only to a topic of an agent', async () => {
+  const plain = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    message: { text: 'use history_search {"query":"tabs"}' },
+  });
+  await until(plain.id, 'idle');
+  const output = (await items(plain.id)).flatMap(({ content: c }) =>
+    c.kind === 'tool' ? [`${c.isError ? 'error: ' : ''}${c.output ?? ''}`] : []
+  );
+  expect(output[0]).toMatch(/^error: /);
 });

@@ -54,6 +54,9 @@ pause` / `project pause`, or with `paused` in `agent_update` and
   project with its agent, topic or helper, who started it and its state.
   Threads that a topic starts belong to its project. `thread_list` and
   `agent-kit thread list` take `project`.
+- Search the topics of an agent from a field above its feed, grouped by topic;
+  a line opens its topic. The agent searches its own earlier topics with
+  `history_search`, and `agent-kit agent search` does it from a terminal.
 - `agent_send` reaches agents of the project on other linked machines. It
   says when the machines are not linked, the other one is away, or its Agent
   Kit is older. A message from an agent with less access waits in the queue on
