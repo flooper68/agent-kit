@@ -31,6 +31,7 @@ import { createSignIns } from './signins.ts';
 import { databaseFile, socketFile } from './system.ts';
 import { createThreads } from './threads.ts';
 import { createTools } from './tools.ts';
+import { createUpdates, SENDER, type Launch } from './updates.ts';
 import { createUsage, type ReadHistory } from './usage/index.ts';
 import packageJson from '../package.json' with { type: 'json' };
 import { createFeed } from './feed.ts';
@@ -74,6 +75,8 @@ export interface ServiceOptions {
   sources?: Partial<Record<AgentKind, Source>>;
   /** How long their newest versions are known. */
   keepMs?: number;
+  /** Whether an agent may update Agent Kit from here, and how it starts. */
+  updates?: { allowed: boolean; launch?: Launch; everyMs?: number };
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -389,6 +392,7 @@ export async function startService(options: ServiceOptions) {
     event,
     onWorking: (count) => {
       options.onWorking?.(count);
+      void updates.tick();
       programs.check();
       // The last Codex thread may have let a change through.
       const waits = codexWaits();
@@ -422,7 +426,18 @@ export async function startService(options: ServiceOptions) {
     threads: () => threads.list(),
     items: (id) => db.items(id),
   });
+  const updates = createUpdates({
+    home,
+    allowed: options.updates?.allowed ?? false,
+    version: packageJson.version,
+    thread: (id) => threads.find(id) ?? undefined,
+    send: (id, text) => threads.send(id, { text }, SENDER),
+    note: (id, text) => threads.notice(id, text),
+    launch: options.updates?.launch,
+    log,
+  });
   const tools = createTools({
+    updates,
     threads,
     peers,
     machine,
@@ -534,6 +549,12 @@ export async function startService(options: ServiceOptions) {
       .catch((error) => log(`probe failed: ${error}`));
   const firstProbe = probe();
   const timer = setInterval(probe, PROBE_MS);
+  // An update that was asked for before a restart, or that has ended.
+  void updates.tick();
+  const updating = setInterval(
+    () => void updates.tick(),
+    options.updates?.everyMs ?? 2_000
+  );
 
   return {
     port,
@@ -546,6 +567,7 @@ export async function startService(options: ServiceOptions) {
     close: async () => {
       events.stop();
       clearInterval(timer);
+      clearInterval(updating);
       peers.close();
       usage.close();
       signIns.close();

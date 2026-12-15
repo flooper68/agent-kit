@@ -17,7 +17,7 @@ import {
 import { BUSY, installRemote, updateAll } from './remote.ts';
 import * as project from './project-commands.ts';
 import { runService } from './run.ts';
-import { logFile, servicePort } from './system.ts';
+import { logFile, servicePort, THREAD_ENV } from './system.ts';
 import { publishProblem } from './tailscale.ts';
 import { readHistory } from './usage/process.ts';
 
@@ -75,9 +75,10 @@ const USAGE = `Agent Kit
   agent-kit service check           Whether threads work here, and which
   agent-kit install <ssh name> [name] [--force]
                                     Install the service on another machine
-  agent-kit update --all [--skip-offline] [--force]
-                                    Give all of those this version, or none while
-                                    something runs on one of them
+  agent-kit update --all [--skip-offline] [--no-wait] [--force]
+                                    Give all of those this version. It waits
+                                    while a thread works on one of them; inside
+                                    a thread it starts when the turn has ended
   agent-kit run                     Run the service in this terminal`;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -325,13 +326,33 @@ const commands: [
     'update',
     0,
     0,
-    (_, force, o) => updateAll({ force, skipOffline: !!o['skip-offline'] }),
+    (_, force, o) =>
+      // Inside a thread it would wait for its own turn: the service starts it
+      // when that turn has ended, from this checkout.
+      process.env[THREAD_ENV]
+        ? force || o.wait === false
+          ? Promise.reject(
+              new Error(
+                'Inside a thread the update always waits, and never ends a turn: leave out --force and --no-wait.'
+              )
+            )
+          : threadCommand(
+              'service_update',
+              { folder: process.cwd(), skip_offline: !!o['skip-offline'] },
+              {}
+            )
+        : updateAll({
+            force,
+            skipOffline: !!o['skip-offline'],
+            wait: o.wait !== false,
+          }),
   ],
 ];
 
 const main = async () => {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
+    allowNegative: true,
     options: {
       all: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },

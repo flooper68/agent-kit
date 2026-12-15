@@ -2122,6 +2122,9 @@ export function createThreads(deps: Deps) {
   return {
     askedByPerson,
     note,
+    /** A line in the thread from the service itself. */
+    notice: (id: string, text: string) =>
+      void addItem(get(id), { kind: 'notice', text }, 'done'),
     /** Call once, before anyone can connect. */
     recover,
     start,
