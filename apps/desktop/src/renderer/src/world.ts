@@ -144,32 +144,80 @@ const standsStill = (
   return !works(key);
 };
 
-/**
- * The threads that go on only when a person does something: first those with
- * a request, then those that failed, and the longest wait first.
- */
-export function waitingForYou(all: Entry[]) {
-  let found: Map<string, Entry[]> | undefined;
-  const started = () => (found ??= startedBy(all));
-  const failed = (e: Entry) => Number(e.thread.status === 'failed');
-  return all
-    .filter(
-      (e) =>
-        e.client.state === 'online' &&
-        !e.thread.archived &&
-        (e.thread.status === 'needs_you' || standsStill(e, all, started))
-    )
-    .sort(
-      (a, b) => failed(a) - failed(b) || a.thread.updatedAt - b.thread.updatedAt
-    );
+/** What the Inbox holds of a thread, and how it opens. */
+export type InboxKind =
+  /** Its agent asked you with `ask_owner`, and waits for your answer. */
+  | 'asked'
+  /** An approval, or a question of its program, in an open turn. */
+  | 'request'
+  /** It failed, and nobody will wake it. */
+  | 'failed'
+  /** Its agent only told you something. */
+  | 'told';
+
+export interface InboxEntry {
+  entry: Entry;
+  kind: InboxKind;
+  /** Since when it waits. */
+  at: number;
 }
 
-/** The one after the open thread, round and round. */
+const inboxKind = (
+  e: Entry,
+  all: Entry[],
+  started: () => Map<string, Entry[]>
+): InboxKind | null => {
+  const { thread } = e;
+  if (thread.status === 'needs_you') return 'request';
+  if (thread.ask?.wanted) return 'asked';
+  if (standsStill(e, all, started)) return 'failed';
+  if (thread.ask) return 'told';
+  return null;
+};
+
+/** Whether an entry waits for an answer, and is counted by the amber dot. */
+export const waits = ({ kind }: InboxEntry) => kind !== 'told';
+
+/**
+ * Everything that waits for a person, on the machines that are here: first
+ * what waits for an answer, then what only tells, the longest wait first.
+ */
+export function inbox(all: Entry[]): InboxEntry[] {
+  let found: Map<string, Entry[]> | undefined;
+  const started = () => (found ??= startedBy(all));
+  return all
+    .flatMap((entry): InboxEntry[] => {
+      if (entry.client.state !== 'online' || entry.thread.archived) return [];
+      const kind = inboxKind(entry, all, started);
+      if (!kind) return [];
+      const { ask, updatedAt } = entry.thread;
+      const at = kind === 'asked' || kind === 'told' ? ask!.at : updatedAt;
+      return [{ entry, kind, at }];
+    })
+    .sort((a, b) => Number(!waits(a)) - Number(!waits(b)) || a.at - b.at);
+}
+
+/** The threads that go on only when a person does something. */
+export const waitingForYou = (all: Entry[]) =>
+  inbox(all)
+    .filter(waits)
+    .map((i) => i.entry);
+
+/** The one after the open one, round and round, in the order of the Inbox. */
 export function nextWaiting(all: Entry[], open: string | null) {
-  const waiting = waitingForYou(all);
-  const at = waiting.findIndex((e) => e.key === open);
+  const waiting = inbox(all).filter(waits);
+  const at = waiting.findIndex((i) => i.entry.key === open);
   return waiting[(at + 1) % waiting.length];
 }
+
+/**
+ * An agent's message, and a failure of an agent's thread, open beside the
+ * list of the Inbox. The rest opens in its thread.
+ */
+export const opensInInbox = ({ kind, entry }: InboxEntry) =>
+  kind === 'asked' ||
+  kind === 'told' ||
+  (kind === 'failed' && entry.thread.member !== undefined);
 
 /** What every screen may need to know about the other threads. */
 export interface World {

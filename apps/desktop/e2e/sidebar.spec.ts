@@ -366,7 +366,7 @@ test('keeps its head in order, with and without the buttons of a Mac', async () 
       'Show the sidebar',
       'New thread',
       'Search',
-      '1 thread needs you',
+      '1 waits for your answer',
     ]);
     await show.click();
   }

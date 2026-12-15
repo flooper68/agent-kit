@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { Thread } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
 import { dotOf, marksOf } from './When.tsx';
-import { nextWaiting, waitingForYou, type Entry } from './world.ts';
+import {
+  inbox,
+  nextWaiting,
+  opensInInbox,
+  waitingForYou,
+  type Entry,
+} from './world.ts';
 
 const at = (state: Client['state']) =>
   ({ state, name: 'mac', machine: { name: 'mac' } }) as unknown as Client;
@@ -27,6 +33,9 @@ const entry = (id: string, thread: Partial<Thread>, client = here): Entry => ({
 const keys = (all: Entry[]) => waitingForYou(all).map((e) => e.key);
 
 describe('who needs you', () => {
+  const ask = (text: string, at: number, wanted = true) => ({
+    ask: { text, wanted, at },
+  });
   const all = [
     entry('failed late', { status: 'failed', updatedAt: 2 }),
     entry('asks late', { status: 'needs_you', updatedAt: 9 }),
@@ -36,24 +45,59 @@ describe('who needs you', () => {
     entry('its parent was told', { status: 'failed', parent: 'works' }),
     entry('away', { status: 'needs_you' }, at('offline')),
     entry('settled', { status: 'needs_you', archived: true }),
+    entry('agent asked', { member: 'm1', ...ask('Merge?', 5) }),
+    entry('agent told', { member: 'm1', ...ask('Done.', 0, false) }),
+    entry('told and settled', { archived: true, ...ask('Done.', 0, false) }),
   ];
-  const order = ['asks early', 'asks late', 'failed early', 'failed late'];
+  const order = [
+    'failed early',
+    'failed late',
+    'agent asked',
+    'asks early',
+    'asks late',
+  ];
 
-  it('has those that ask first, and the longest wait first', () => {
+  it('has the longest wait first, and what only tells after it', () => {
     expect(keys(all)).toEqual(order);
+    expect(inbox(all).map((i) => [i.entry.key, i.kind])).toEqual([
+      ['failed early', 'failed'],
+      ['failed late', 'failed'],
+      ['agent asked', 'asked'],
+      ['asks early', 'request'],
+      ['asks late', 'request'],
+      ['agent told', 'told'],
+    ]);
+  });
+
+  it('opens a message of an agent beside the list, the rest in its thread', () => {
+    const where = inbox([
+      ...all,
+      entry('agent failed', { status: 'failed', member: 'm1', updatedAt: 3 }),
+    ]).map((i) => [i.entry.key, opensInInbox(i)]);
+    expect(Object.fromEntries(where)).toEqual({
+      'failed early': false,
+      'failed late': false,
+      'agent failed': true,
+      'agent asked': true,
+      'asks early': false,
+      'asks late': false,
+      'agent told': true,
+    });
   });
 
   it('goes round and round, from the open thread', () => {
-    const next = (open: string | null) => nextWaiting(all, open)?.key;
+    const next = (open: string | null) => nextWaiting(all, open)?.entry.key;
     expect([null, 'works', ...order].map(next)).toEqual([
-      'asks early',
+      'failed early',
+      'failed early',
+      'failed late',
+      'agent asked',
       'asks early',
       'asks late',
       'failed early',
-      'failed late',
-      'asks early',
     ]);
     expect(nextWaiting([entry('idle', {})], null)).toBeUndefined();
+    expect(nextWaiting([all[9]!], null)).toBeUndefined();
   });
 });
 
@@ -75,6 +119,13 @@ describe('the dot of a thread', () => {
     expect(dot({ unread: true })).toEqual({ kind: 'unread', text: 'Not read' });
     expect(dot({ status: 'working', unread: true })).toBeNull();
     expect(dot({})).toBeNull();
+    expect(dot({ ask: { text: 'Merge it?', wanted: true, at: 1 } })).toEqual({
+      kind: 'needs',
+      text: 'Waits for you: Merge it',
+    });
+    expect(
+      dot({ ask: { text: 'Done.', wanted: false, at: 1 }, unread: true })
+    ).toEqual({ kind: 'unread', text: 'Not read' });
   });
 
   it('cuts a long reason', () => {

@@ -44,6 +44,8 @@ export const COMMANDS = [
     accelerator: 'CmdOrCtrl+J',
     agent: true,
   },
+  { id: 'go-home', label: 'Go to Home', menu: 'Home' },
+  { id: 'go-inbox', label: 'Go to Inbox', menu: 'Inbox' },
   {
     id: 'next-thread',
     label: 'Next thread',
@@ -174,6 +176,8 @@ export const groupOf = (id: string): Group => {
       'new-thread',
       'search',
       'next-waiting',
+      'go-home',
+      'go-inbox',
       'next-thread',
       'previous-thread',
     ].includes(id)

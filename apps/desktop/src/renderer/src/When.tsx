@@ -21,6 +21,12 @@ export function dotOf(thread: Thread) {
   const { status, statusReason, unread } = thread;
   if (status === 'needs_you')
     return { kind: 'needs', text: about('Needs you', statusReason) } as const;
+  // An agent asked you, after its turn: the thread is idle, but waits.
+  if (thread.ask?.wanted)
+    return {
+      kind: 'needs',
+      text: about('Waits for you', thread.ask.text),
+    } as const;
   if (status === 'failed' && !resumeOf(thread))
     return { kind: 'failed', text: about('Failed', statusReason) } as const;
   return unread && status === 'idle'
