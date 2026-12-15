@@ -416,6 +416,7 @@ export function ThreadView({
               entry={entry}
               selected
               onRename={() => setRenaming(true)}
+              published
             />
             {!helperItem && toggle}
           </Header>

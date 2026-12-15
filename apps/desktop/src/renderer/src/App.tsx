@@ -12,7 +12,10 @@ import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
 import { Previews } from './Preview.tsx';
 import { Failed, Safe } from './Safe.tsx';
-import { Search } from './Search.tsx';
+import { Search, type Possible } from './Search.tsx';
+import { openActions } from './actions.ts';
+import { ATTACH, attachButton, messageField } from './composing.ts';
+import type { CommandId } from '../../commands.ts';
 import { Settings, type Section, type Start } from './Settings.tsx';
 import { forgetFailure } from './Service.tsx';
 import { Setup } from './Setup.tsx';
@@ -32,8 +35,6 @@ import {
   WorldContext,
   type Entry,
 } from './world.ts';
-
-type Pane = 'new' | 'search';
 
 /** Reading a thread means having it open in the window in front. */
 function useReading(current: Entry | undefined) {
@@ -102,7 +103,7 @@ function useOutside(clients: Client[], all: Entry[], selected: string | null) {
 export function App() {
   const { clients, known, refresh } = useClients();
   const [selected, setSelected] = useStored<string | null>('selected', null);
-  const [pane, setPane] = useState<Pane>('new');
+  const [searching, setSearching] = useState(false);
   const [width, setWidth] = useStored('sidebar-width', WIDTH.usual);
   const [hidden, setHidden] = useStored(
     'sidebar-hidden',
@@ -162,11 +163,10 @@ export function App() {
     [setSelected, closeCard]
   );
   const show = useCallback(
-    (next: Pane) => {
+    (_next: 'new') => {
       setSelected(null);
-      setPane(next);
       closeCard();
-      if (next === 'new') setComposing((n) => n + 1);
+      setComposing((n) => n + 1);
     },
     [setSelected, closeCard]
   );
@@ -201,42 +201,124 @@ export function App() {
   /** To the thread that waits longest for a person, then to the one after it. */
   const goWaiting = () => {
     const next = nextWaiting(all, selected);
-    if (!next) return addToast({ message: 'No thread needs you.' });
+    if (!next) return void addToast({ message: 'No thread needs you.' });
     setSettings(null);
     setOverview(false);
     setUsage(null);
     open(next.key);
     setToRequest((came.current += 1));
   };
+  const toPanel = (panel: 'settings' | 'usage' | 'overview' | null) => {
+    if (panel !== 'settings') setSettings(null);
+    if (panel !== 'usage') setUsage(null);
+    if (panel !== 'overview') setOverview(false);
+  };
+  /** What the menu of the open thread offers. */
+  const ofThread = (id: CommandId) => () => {
+    const action = openActions()?.actions.find((a) => a.id === id);
+    if (action && !action.why && !action.disabled) action.run();
+  };
+  const toComposer = (what: 'files' | 'folder') => () =>
+    window.dispatchEvent(new CustomEvent(ATTACH, { detail: what }));
   const commands: Record<MenuCommand, () => void> = {
-    'new-thread': () => show('new'),
-    search: () => show('search'),
+    'new-thread': () => {
+      toPanel(null);
+      show('new');
+    },
+    search: () => setSearching(!searching),
     settings: () => {
-      setUsage(null);
-      setOverview(false);
+      toPanel('settings');
       setSettings(lastSection.current);
     },
+    'settings-machines': () => {
+      toPanel('settings');
+      setSettings('machines');
+    },
+    'settings-providers': () => {
+      toPanel('settings');
+      setSettings('providers');
+    },
+    'settings-alone': () => {
+      toPanel('settings');
+      setSettings('alone');
+    },
+    'add-machine': () => {
+      toPanel('settings');
+      setSettings('add');
+    },
     overview: () => {
-      setSettings(null);
-      setUsage(null);
+      toPanel('overview');
       setOverview(true);
     },
     usage: () => {
-      setSettings(null);
-      setOverview(false);
+      toPanel('usage');
       setUsage('open');
     },
     'toggle-sidebar': () => setHidden(!hidden),
     'toggle-activity': () => current && activity.toggle(),
-    'next-thread': () => step(1),
-    'previous-thread': () => step(-1),
+    'next-thread': () => {
+      toPanel(null);
+      step(1);
+    },
+    'previous-thread': () => {
+      toPanel(null);
+      step(-1);
+    },
     'next-waiting': goWaiting,
+    message: () => {
+      toPanel(null);
+      messageField()?.focus();
+    },
+    'attach-files': toComposer('files'),
+    'attach-folder': toComposer('folder'),
     stop: () => {
       if (current)
         current.client
           .call('POST', `threads/${current.thread.id}/stop`)
           .catch(() => {});
     },
+    'stop-all': ofThread('stop-all'),
+    rename: ofThread('rename'),
+    pin: ofThread('pin'),
+    unread: ofThread('unread'),
+    schedule: ofThread('schedule'),
+    settle: ofThread('settle'),
+    compact: ofThread('compact'),
+    clear: ofThread('clear'),
+    delete: ofThread('delete'),
+    parent: () => {
+      toPanel(null);
+      ofThread('parent')();
+    },
+  };
+  /** What the palette offers besides the actions of the open thread. */
+  const possible = (): Possible[] => {
+    const field = messageField();
+    const ids: (CommandId | false)[] = [
+      'new-thread',
+      waitingForYou(all).length > 0 && 'next-waiting',
+      'overview',
+      Boolean(field) && 'message',
+      Boolean(field) && !attachButton()?.disabled && 'attach-files',
+      Boolean(field) && !attachButton()?.disabled && 'attach-folder',
+      all.length > 1 && 'next-thread',
+      all.length > 1 && 'previous-thread',
+      'toggle-sidebar',
+      Boolean(current) && 'toggle-activity',
+      'usage',
+      'settings',
+      'settings-machines',
+      'settings-providers',
+      'settings-alone',
+      'add-machine',
+    ];
+    return ids
+      .filter((id): id is CommandId => Boolean(id))
+      .map((id) => ({
+        id,
+        run: () => latestCommands.current[id](),
+        context: id.startsWith('settings-') ? 'Settings' : undefined,
+      }));
   };
   const latestCommands = useRef(commands);
   latestCommands.current = commands;
@@ -280,7 +362,7 @@ export function App() {
             icon={Glass}
             label="Search"
             keys={keysOf('search')}
-            onClick={() => show('search')}
+            onClick={() => setSearching(true)}
           />
           {waiting > 0 && (
             <button
@@ -315,11 +397,12 @@ export function App() {
             <Sidebar
               clients={clients}
               selected={selected}
-              pane={current ? null : pane}
+              pane={current ? null : 'new'}
               width={width}
               onResize={setWidth}
               onHide={() => setHidden(true)}
               onPane={show}
+              onSearch={() => setSearching(true)}
               onSettings={() => setSettings(lastSection.current)}
               onOverview={openOverview}
               onUsage={() => setUsage('open')}
@@ -351,15 +434,11 @@ export function App() {
             ) : (
               <>
                 <Header before={before} />
-                {pane === 'search' ? (
-                  <Search clients={clients} query={query} onQuery={setQuery} />
-                ) : (
-                  <NewThread
-                    key={composing}
-                    clients={clients}
-                    onAddMachine={() => setSettings('add')}
-                  />
-                )}
+                <NewThread
+                  key={composing}
+                  clients={clients}
+                  onAddMachine={() => setSettings('add')}
+                />
               </>
             )}
           </main>
@@ -393,6 +472,16 @@ export function App() {
                 setSettings(section);
               }}
               onClose={() => setUsage(null)}
+            />
+          )}
+          {searching && (
+            <Search
+              clients={clients}
+              selected={current ? selected : null}
+              query={query}
+              possible={possible()}
+              onQuery={setQuery}
+              onClose={() => setSearching(false)}
             />
           )}
         </div>
