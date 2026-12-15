@@ -14,6 +14,7 @@ import { Signal, type Client } from './client.ts';
 import { useSignal } from './hooks.ts';
 import { Banner, Button, CopyButton, Spin } from './ui.tsx';
 import { count } from './words.ts';
+import { computer } from './computer.ts';
 
 type Failure = Extract<Installed, { ok: false }>;
 
@@ -180,8 +181,8 @@ export function UpdateService({ client }: { client: Client }) {
   return (
     <div className="flex flex-col items-start gap-2.5">
       <p>
-        The service on this Mac is older than the app. Update it to continue.
-        That is possible only while nothing runs.
+        The service on this {computer()} is older than the app. Update it to
+        continue. That is possible only while nothing runs.
       </p>
       {button}
     </div>
@@ -211,8 +212,9 @@ export function ConnectionBanner({ client }: { client: Client }) {
   if (state === 'mismatch' && older === 'app')
     return (
       <Banner icon={Download} tone="warning">
-        This app is older than the service on {local ? 'this Mac' : name}.
-        Install the new version of the app to continue.
+        This app is older than the service on{' '}
+        {local ? `this ${computer()}` : name}. Install the new version of the
+        app to continue.
       </Banner>
     );
   const update = state === 'mismatch';
@@ -248,13 +250,14 @@ export function ConnectionBanner({ client }: { client: Client }) {
       >
         {local ? (
           <>
-            The service on this Mac is older than the app. Update it to
+            The service on this {computer()} is older than the app. Update it to
             continue. That is possible only while nothing runs.
           </>
         ) : (
           <>
             The service on {name} is older than the app. Run{' '}
-            <code>agent-kit update --all</code> in a terminal on this Mac.
+            <code>agent-kit update --all</code> in a terminal on this{' '}
+            {computer()}.
           </>
         )}
       </Banner>
@@ -263,8 +266,8 @@ export function ConnectionBanner({ client }: { client: Client }) {
     return (
       <Banner icon={Unplug} tone="warning" action={fix('Start the service')}>
         {state === 'refused'
-          ? 'The service on this Mac does not accept this app. Starting it again repairs this.'
-          : 'The service on this Mac is not running. Agents cannot work until it starts.'}
+          ? `The service on this ${computer()} does not accept this app. Starting it again repairs this.`
+          : `The service on this ${computer()} is not running. Agents cannot work until it starts.`}
       </Banner>
     );
   if (state === 'refused')

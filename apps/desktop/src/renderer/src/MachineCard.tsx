@@ -33,6 +33,7 @@ import { useStop } from './ThreadMenu.tsx';
 import { Button, IconButton, MenuItem, Spin } from './ui.tsx';
 import { agentName, brief, count, dayAndTime } from './words.ts';
 import { doing, type Entry } from './world.ts';
+import { computer } from './computer.ts';
 
 // One machine on the page Overview.
 
@@ -494,7 +495,7 @@ export function MachineCard({
           <span className="text-warning-text">Update needed</span>
         ) : (
           [
-            client.local && 'This Mac',
+            client.local && `This ${computer()}`,
             inWindows && 'Linux in Windows',
             battery &&
               `Battery ${battery.charging ? 'charging, ' : ''}${Math.round(battery.percent)}%`,

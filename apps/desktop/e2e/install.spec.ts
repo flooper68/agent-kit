@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { PairingCode, ServerEvent, Thread } from '@agent-kit/protocol';
-import { Harness } from './harness.ts';
+import { Harness, COMPUTER } from './harness.ts';
 
 // Why the service of this computer was not updated, or not set up.
 
@@ -103,10 +103,10 @@ test('shows beside the machine on the map why it was not updated', async () => {
   await panel().getByRole('radio', { name: 'Map' }).click();
   await panel()
     .getByRole('group', { name: 'Map of your machines' })
-    .getByRole('button', { name: /^This Mac/ })
+    .getByRole('button', { name: new RegExp(`^This ${COMPUTER}`) })
     .click();
   const details = panel().getByRole('region', {
-    name: 'Details of This Mac',
+    name: `Details of This ${COMPUTER}`,
   });
   await expect(details).not.toContainText('Works with');
   await details.getByRole('button', { name: 'Update the service' }).click();
@@ -178,10 +178,10 @@ test('keeps in sight why this Mac was not set up', async () => {
     await button('Settings').click();
     const failure = panel().getByRole('alert');
     await expect(failure).toBeHidden();
-    await button('Set up this Mac').click();
-    await expect(failure).toContainText('This Mac was not set up.');
+    await button(`Set up this ${COMPUTER}`).click();
+    await expect(failure).toContainText(`This ${COMPUTER} was not set up.`);
     await expect(failure).toContainText('No Node.js 24 was found.');
-    await expect(button('Set up this Mac')).toBeEnabled();
+    await expect(button(`Set up this ${COMPUTER}`)).toBeEnabled();
 
     // Also above the map, and after a look at something else.
     await panel().getByRole('radio', { name: 'Map' }).click();

@@ -15,6 +15,7 @@ import {
 } from '@agent-kit/protocol';
 import type { Connection } from '../../shared.ts';
 import { readStored } from './hooks.ts';
+import { computer } from './computer.ts';
 
 /** Something React can watch: it changes, and says so at most 30 times a second. */
 export class Signal {
@@ -185,7 +186,7 @@ export class Client {
     return (
       this.machine?.name ??
       (this.local
-        ? 'This Mac'
+        ? `This ${computer()}`
         : (localStorage.getItem(`machine-name:${this.connection.id}`) ??
           this.connection.id))
     );

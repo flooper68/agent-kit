@@ -33,6 +33,7 @@ import {
   WithCode,
 } from './ui.tsx';
 import { agentName, checkedText, dayAndTime } from './words.ts';
+import { computer } from './computer.ts';
 
 // How Claude, Codex and Antigravity are set up on each machine.
 
@@ -153,7 +154,7 @@ function Away({ client }: { client: Client }) {
           <>
             <span className="text-muted-foreground">
               This version has no provider settings. Run this in a terminal on
-              this Mac:
+              this {computer()}:
             </span>
             <div className="mt-1.5 flex items-center rounded-lg bg-code py-1 pl-3 pr-1.5">
               <code className="flex-1">agent-kit update --all</code>

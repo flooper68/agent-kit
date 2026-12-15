@@ -41,6 +41,10 @@ import {
 import { Button, IconButton, MenuItem, Spin } from './ui.tsx';
 import { ago, agentName, count, listOf, threadFolder } from './words.ts';
 import { refOf, useWorld, type Entry } from './world.ts';
+import { computer } from './computer.ts';
+
+/** The keys that steer a turn that runs. */
+const STEER = window.desktop?.platform === 'darwin' ? '⌘↩' : 'Ctrl+Enter';
 
 /** The rest is only counted. */
 const MOST_PROBLEMS = 3;
@@ -279,7 +283,7 @@ export function Composer({
     setProblems(
       folders.length && !client.local
         ? [
-            `${folders.length > 1 ? 'These folders are' : 'This folder is'} on this Mac, and the thread runs on ${client.name}.`,
+            `${folders.length > 1 ? 'These folders are' : 'This folder is'} on this ${computer()}, and the thread runs on ${client.name}.`,
           ]
         : []
     );
@@ -589,7 +593,7 @@ export function Composer({
           >
             <MenuItem
               icon={Paperclip}
-              note={client.local ? undefined : 'from this Mac'}
+              note={client.local ? undefined : `from this ${computer()}`}
               onSelect={() => files.current?.click()}
             >
               Files…
@@ -631,11 +635,11 @@ export function Composer({
               small
               aria-label="Steer"
               data-tip="Give it to the agent now"
-              data-tip-keys="⌘↩"
+              data-tip-keys={STEER}
               disabled={busy || off || closed}
               onClick={() => void send('steer')}
             >
-              Steer <span className="font-normal opacity-60">⌘↩</span>
+              Steer <span className="font-normal opacity-60">{STEER}</span>
             </Button>
             <Button
               kind="second"

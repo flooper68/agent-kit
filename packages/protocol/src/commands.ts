@@ -202,6 +202,18 @@ const SIGNS: Record<string, string> = {
   Right: '→',
   Plus: '+',
 };
+const NAMES: Record<string, string> = {
+  CmdOrCtrl: 'Ctrl',
+  Ctrl: 'Ctrl',
+  Alt: 'Alt',
+  Shift: 'Shift',
+};
+const ARROWS: Record<string, string> = {
+  Up: '↑',
+  Down: '↓',
+  Left: '←',
+  Right: '→',
+};
 const KEY =
   /^([A-Z0-9]|F([1-9]|1[0-9])|Up|Down|Left|Right|Plus|[-=[\]\\;',./`])$/;
 
@@ -226,8 +238,21 @@ export function parseKeys(text: string) {
 export function keysText(accelerator: string | null | undefined) {
   const parsed = accelerator ? parseKeys(accelerator) : null;
   if (!parsed) return undefined;
-  return [...parsed.mods, parsed.key].map((p) => SIGNS[p] ?? p).join('');
+  if (onMac)
+    return [...parsed.mods, parsed.key].map((p) => SIGNS[p] ?? p).join('');
+  const mods = ['Ctrl', 'Alt', 'Shift'].filter((name) =>
+    parsed.mods.some((m) => NAMES[m] === name)
+  );
+  return [...mods, ARROWS[parsed.key] ?? parsed.key].join('+');
 }
+
+let onMac = true;
+/** Keys are written with signs on a Mac, and with their names elsewhere. */
+export function writeKeysFor(platform: string) {
+  onMac = platform === 'darwin';
+}
+/** What to press with a key so that it is a command: `⌘` or `Ctrl`. */
+export const commandKey = () => (onMac ? '⌘' : 'Ctrl+');
 
 /** The key of each command: the person's, else the default when nobody took it. */
 export function keysOfAll(own: Shortcuts['keys'] = {}) {
@@ -280,7 +305,9 @@ export function shortcutProblem(
     !mods.includes('CmdOrCtrl') &&
     !mods.includes('Ctrl')
   )
-    return { problem: 'Add ⌘ or ⌃. Otherwise you could not type it any more.' };
+    return {
+      problem: `Add ${onMac ? '⌘ or ⌃' : 'Ctrl'}. Otherwise you could not type it any more.`,
+    };
   if (RESERVED.includes(text))
     return { problem: `${shown} is needed by the system.` };
   const all = keysOfAll(own);
