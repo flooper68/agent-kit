@@ -56,6 +56,16 @@ export const restartText = (
     .filter(Boolean)
     .join('\n\n');
 
+/** `a`, `a and b`, `a, b and c`. */
+export const listed = (parts: string[]) =>
+  parts.length > 1
+    ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+    : (parts[0] ?? '');
+
+/** For the agent's next turn, when a restart ended what it left running. */
+export const endedText = (titles: string[]) =>
+  `While no turn ran, the service restarted. That ended what you had left running in the background${titles.length ? `: ${titles.map((t) => `“${t}”`).join(', ')}` : ''}. It does not run any more.`;
+
 /** After the text, because a command works only at its start. */
 export const withFiles = (text: string, paths: string[]) =>
   [

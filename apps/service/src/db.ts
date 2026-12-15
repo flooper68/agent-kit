@@ -46,6 +46,8 @@ export interface ThreadSecret {
    * from that item on, or null for all. `shown`: the line in the chat is there.
    */
   handover?: { from: AgentKind; after: number | null; shown?: boolean } | null;
+  /** What a restart ended while no turn ran. The agent hears it next time. */
+  ended?: string[];
   /** Who gave the title. Missing: the first words, or from before it was kept. */
   titledBy?: 'person' | 'agent';
 }
