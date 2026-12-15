@@ -233,7 +233,7 @@ const commands: [
         {
           thread,
           message: text,
-          ...(every !== undefined && { every: Number(every) }),
+          ...(every !== undefined && { every: minutes(every) }),
           ...(days !== undefined && {
             days: String(days)
               .split(',')
@@ -412,6 +412,14 @@ const commands: [
           }),
   ],
 ];
+
+/** `--every`, as a number of minutes. */
+const minutes = (given: string | boolean) => {
+  const n = Number(given);
+  if (!Number.isInteger(n))
+    throw new Error('Write --every as whole minutes, such as 60.');
+  return n;
+};
 
 const main = async () => {
   const { values, positionals } = parseArgs({

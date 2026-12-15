@@ -1048,6 +1048,20 @@ it('schedules messages for itself, whose turns count as without a person', async
   expect(await tool(me.id, 'thread_schedule', { message: 'x' })).toContain(
     'Give exactly one of "at", "every" and "days".'
   );
+  // A date alone would be midnight somewhere else.
+  for (const at of ['2030-12-17', 'tomorrow'])
+    expect(
+      await tool(me.id, 'thread_schedule', { message: 'x', at })
+    ).toContain('is no time. Write it as 2026-12-17T08:30');
+  expect(
+    await tool(me.id, 'thread_schedule', {
+      message: 'x',
+      at: '2020-01-01T08:30',
+    })
+  ).toContain('This time has passed.');
+  expect(
+    await tool(me.id, 'thread_unschedule', { schedule: 's_none' })
+  ).toContain('"Clock" has no schedule s_none.');
   const made = await tool(me.id, 'thread_schedule', {
     message: 'tick',
     days: ['mon', 'fri'],

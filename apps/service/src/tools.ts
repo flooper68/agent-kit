@@ -140,6 +140,8 @@ const startOutside = start.extend({
 });
 const thread = z.string().describe('A reference such as "my-mac/t_8f3k2a"');
 const send = z.object({ thread, message: z.string() });
+/** A date and time, with seconds and a zone if wanted. */
+const AT = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?$/;
 const DAY_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 const scheduleFor = z
   .string()
@@ -180,10 +182,15 @@ const whenOf = ({ at, every, days, time }: z.infer<typeof schedule>): When => {
   const given = [at, every, days].filter((v) => v !== undefined).length;
   if (given !== 1)
     throw new UserError('Give exactly one of "at", "every" and "days".');
+  if (time !== undefined && days === undefined)
+    throw new UserError('"time" goes with "days".');
   if (at !== undefined) {
-    const when = new Date(at.trim()).getTime();
+    // A date alone would be midnight in UTC, not here.
+    const when = AT.test(at.trim()) ? new Date(at.trim()).getTime() : NaN;
     if (Number.isNaN(when))
-      throw new UserError(`"${at}" is no time. Write it as 2026-12-17T08:30.`);
+      throw new UserError(
+        `"${at}" is no time. Write it as 2026-12-17T08:30, on the clock of the machine of the thread.`
+      );
     return { kind: 'once', at: when };
   }
   if (every !== undefined) return { kind: 'every', minutes: every };
@@ -968,7 +975,7 @@ export function createTools({
 
     thread_schedule: {
       about: (outside: boolean) =>
-        `${outside ? 'Schedules a message that a thread gets' : 'Schedules a message that you get yourself'} once at a time, every so many minutes, or on days at a time, and gives its id. The turns it starts count as turns without a person: after as many as Settings allow in a row, the thread pauses until a person continues it.${outside ? '' : ' A thread schedules only for itself.'}`,
+        `${outside ? 'Schedules a message that a thread gets' : 'Schedules a message that you get yourself'} once at a given time, every so many minutes, or on days at a time, and gives its id. The turns it starts count as turns without a person: after as many as Settings allow in a row, the thread pauses until a person continues it.${outside ? '' : ' A thread schedules only for itself.'}`,
       schema: schedule,
       run: async (me: Caller, input: z.infer<typeof schedule>, id?: string) =>
         once(id, () => {

@@ -287,7 +287,8 @@ export function createThreads(deps: Deps) {
    */
   const mayStart = (t: Live, from: Sender) => {
     if (from.kind === 'person') return true;
-    if (from.kind !== 'schedule' || from.by) return mayRunAlone(t);
+    if (from.kind !== 'schedule' || from.by !== undefined)
+      return mayRunAlone(t);
     const top = topOf(t);
     if (!top.thread.paused) setAlone(top, 0);
     return !top.thread.paused;
@@ -638,14 +639,22 @@ export function createThreads(deps: Deps) {
     return next ? startNext(next) : false;
   };
 
+  /** Whose message can start with a command for the program: the person's. */
+  const commands = (from: Sender) =>
+    from.kind === 'person' ||
+    (from.kind === 'schedule' && from.by === undefined);
   /** Rule 2: the next queued message starts the next turn. */
   const startNext = (t: Live) => {
     if (t.busy || t.thread.archived || !t.thread.queued) return false;
     const [item] = waiting(t);
     if (!item) return false;
     if (t.thread.member && deps.paused?.(t.thread.member)) return false;
+    // A command works only at the start, and only from a person.
+    const command =
+      commands(item.content.from) && /^\//.test(item.content.text);
     const fresh =
       t.thread.member &&
+      command &&
       item.content.text.trim() === '/clear' &&
       deps.freshText?.(t.thread.member);
     if (fresh) {
@@ -662,10 +671,9 @@ export function createThreads(deps: Deps) {
       return false;
     }
     if (!mayStart(t, item.content.from)) return false;
-    const compactFirst = returnsLate(t) && !/^\//.test(item.content.text);
+    const compactFirst = returnsLate(t) && !command;
     beginTurn(t);
-    // A command works only at the start: what was said comes with the next message.
-    const command = /^\//.test(item.content.text);
+    // What was said comes with the next message after a command.
     const given =
       [
         t.secret.handover && !command && handOver(t, item),
@@ -2010,7 +2018,7 @@ export function createThreads(deps: Deps) {
           void send(
             t.thread.id,
             { text },
-            { kind: 'schedule', id, ...(by && { by }) }
+            { kind: 'schedule', id, ...(by !== undefined && { by }) }
           );
         // After a failure the queue stands still until something starts it.
         else startNext(t);
@@ -2302,9 +2310,11 @@ export function createThreads(deps: Deps) {
         throw new UserError(
           `"${t.thread.title}" has no schedule ${scheduleId}.`
         );
-      if (!schedule.by)
+      if (schedule.by === undefined)
         throw new UserError(
-          'A person made this schedule: it is changed or removed in the app.'
+          schedule.resume
+            ? 'This one continues the thread after its limit: it is removed in the app.'
+            : 'A person made this schedule: it is changed or removed in the app.'
         );
       t.thread.schedules = t.thread.schedules.filter((s) => s !== schedule);
       save(t, false);
