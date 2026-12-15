@@ -144,6 +144,12 @@ const readOutside = read.extend({
 });
 const list = z.object({
   children: z.boolean().optional().describe('Only threads you started'),
+  project: z
+    .string()
+    .optional()
+    .describe(
+      'Only the threads of this project, by its name or id: the topics of its agents and the helpers they started'
+    ),
   machine,
 });
 const stop = z.object({ thread });
@@ -502,6 +508,7 @@ export function createTools({
       t.background && 'still runs something in the background',
       t.archived && 'settled',
       t.queued && `${t.queued} queued`,
+      t.project && (t.member ? 'a topic of an agent' : 'a helper of a topic'),
       callerOf(t).parent === me.ref && 'started by you',
       refOf(t.id) === me.ref && 'this is you',
     ]
@@ -839,11 +846,15 @@ export function createTools({
         }`,
       schema: list,
       run: async (me: Caller, input: z.infer<typeof list>) => {
+        const project =
+          input.project && findProject(projects.list(), input.project).id;
         const all = threads
           .list()
           .filter(
             (t) =>
-              !t.archived && (!input.children || callerOf(t).parent === me.ref)
+              !t.archived &&
+              (!input.children || callerOf(t).parent === me.ref) &&
+              (!project || t.project === project)
           )
           .sort((a, b) => b.updatedAt - a.updatedAt);
         if (!all.length) return { text: 'There are none.' };

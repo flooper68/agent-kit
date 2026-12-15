@@ -37,6 +37,8 @@ Agents of one project give each other work with `agent_send` and the name of the
 
 The page of a project shows **Lately**: who wrote to whom, such as "You to Lead", "Lead to Reviewer" and "Reviewer to Lead", and what agents changed, such as "Lead changed the role of Reviewer", the newest on top. A row opens its topic.
 
+The tab **All threads** lists every thread of the project: the topics of its agents, and the helpers that they started, with the agent, who started it and its state, the latest active on top.
+
 To stop an agent for a while, choose **Pause the agent** in its menu, or **Pause the project** in the menu of the project for all of them. It finishes the turn it is in and starts nothing more; messages wait in its queue, and a pause mark stands at its name. **Resume** starts the oldest waiting message. Work that the agent started in the background before the pause can still end in a turn of its own. Agents can pause each other too, with `agent_update`, if they run on the same machine; a paused project can only be resumed by you.
 
 ## Your Inbox
