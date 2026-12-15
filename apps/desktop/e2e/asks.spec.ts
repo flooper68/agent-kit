@@ -146,4 +146,39 @@ test('a failed topic of an agent starts again from the Inbox', async () => {
     .toBe(1);
   const again = (await threads()).find((t) => !t.archived)!;
   expect(again.member).toBe('m_builder');
+
+  // It fails again: Leave it only settles it.
+  await page.getByRole('button', { name: /^From the app/ }).click();
+  await open.getByRole('button', { name: 'Leave it' }).click();
+  await expect
+    .poll(async () => (await threads()).filter((t) => t.archived).length)
+    .toBe(2);
+  await expect(page.getByText('Nothing waits for you')).toBeVisible();
+});
+
+test('a message that only tells stays while it is read, and goes after', async () => {
+  const side = await builder();
+  await write(
+    'use ask_owner {"text":"The lexer is merged.","wanted":false}\nTold.'
+  );
+  await expect.poll(async () => (await threads())[0]?.ask).toBeTruthy();
+  const [topic] = await threads();
+  const inbox = side.getByRole('button', { name: /^Inbox/ });
+  // It waits for no answer, so it is not counted.
+  await expect(inbox).toHaveAccessibleName('Inbox');
+  await inbox.click();
+  await expect(page.getByText('1 only tells you something')).toBeVisible();
+  await page
+    .getByRole('list', { name: 'Waiting for you' })
+    .getByRole('button')
+    .first()
+    .click();
+  const open = page.getByRole('article', { name: 'From Builder' });
+  await expect(open).toContainText('The lexer is merged.');
+  // A change of the thread draws the page again; the message stays.
+  await h.call('PATCH', `threads/${topic!.id}`, { title: 'Lexer merged' });
+  await expect(open).toContainText('In Lexer merged');
+  expect((await threads())[0]!.ask).toBeTruthy();
+  await side.getByRole('button', { name: 'Home' }).click();
+  await expect.poll(async () => (await threads())[0]!.ask ?? null).toBeNull();
 });

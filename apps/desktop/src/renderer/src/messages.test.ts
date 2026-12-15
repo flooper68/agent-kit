@@ -206,8 +206,12 @@ describe('toRows', () => {
       'end',
     ]);
     expect(rows.find((r) => r.kind === 'ask')).not.toHaveProperty('answeredAt');
+    const compact = user('/compact');
+    expect(
+      toRows([...before, compact]).find((r) => r.kind === 'ask')
+    ).not.toHaveProperty('answeredAt');
     const answer = user('Yes');
-    const after = toRows([...before, answer, turn()]);
+    const after = toRows([...before, compact, answer, turn()]);
     expect(after.find((r) => r.kind === 'ask')).toMatchObject({
       answeredAt: answer.createdAt,
     });

@@ -379,9 +379,13 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
   // A question of an agent is answered by the person's next message.
   rows.forEach((row, i) => {
     if (row.kind !== 'ask') return;
-    const reply = rows
-      .slice(i + 1)
-      .find((r) => r.kind === 'user' && r.item.content.from.kind === 'person');
+    const reply = rows.slice(i + 1).find(
+      (r) =>
+        r.kind === 'user' &&
+        r.item.content.from.kind === 'person' &&
+        // The service keeps the question open over these.
+        !/^\/(compact|clear)\b/.test(r.item.content.text.trim())
+    );
     if (reply?.kind === 'user') row.answeredAt = reply.item.createdAt;
   });
   return rows;

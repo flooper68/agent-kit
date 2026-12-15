@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useToast } from '@agent-kit/ui';
 import { ArrowLeft, Inbox as Tray } from 'lucide-react';
 import { keysOf } from './keys.ts';
-import type { Project } from '@agent-kit/protocol';
+import type { Item, Project } from '@agent-kit/protocol';
 import { memberOf, useProjects } from './projects.ts';
 import { Header } from './ThreadView.tsx';
 import { Button, TextArea } from './ui.tsx';
@@ -131,17 +131,32 @@ async function answer(entry: Entry, text: string) {
 
 /** A topic of an agent that failed, opened again with its first message. */
 async function startAgain({ client, thread }: Entry) {
-  const { items } = await client.call<{
-    items: { content: { kind: string; text?: string } }[];
-  }>('GET', `threads/${thread.id}/items`);
-  const first = items.find((i) => i.content.kind === 'user')?.content.text;
-  if (!first) throw new Error('This topic has no first message to send again.');
-  await client.start({
-    agent: thread.agent,
-    member: thread.member,
-    message: { text: first },
-  });
-  await client.call('PATCH', `threads/${thread.id}`, { archived: true });
+  const { items } = await client.call<{ items: Item[] }>(
+    'GET',
+    `threads/${thread.id}/items`
+  );
+  // The person's first message, with its files.
+  const first = items.find(
+    (i) => i.content.kind === 'user' && i.content.from.kind === 'person'
+  )?.content;
+  if (first?.kind !== 'user')
+    throw new Error('This topic has no first message of yours to send again.');
+  // Settled first, so that a second click cannot start it twice.
+  const path = `threads/${thread.id}`;
+  await client.call('PATCH', path, { archived: true });
+  try {
+    await client.start({
+      agent: thread.agent,
+      member: thread.member,
+      message: {
+        text: first.text,
+        attachments: first.attachments.map((a) => a.id),
+      },
+    });
+  } catch (error) {
+    await client.call('PATCH', path, { archived: false }).catch(() => {});
+    throw error;
+  }
 }
 
 function Message({
@@ -319,14 +334,17 @@ export function InboxPage({
   const [sent, setSent] = useState<{ key: string; at: number } | null>(null);
 
   // A message that only tells you something has been read once opened.
+  // The entries are made anew with each change, so it goes by the key.
   const told = shown?.kind === 'told' ? shown.entry : null;
+  const toldNow = useRef(told);
+  toldNow.current = told ?? toldNow.current;
   useEffect(() => {
-    if (!told) return;
+    const { client, thread } = toldNow.current ?? {};
+    if (!told || !client || !thread) return;
     return () =>
-      void told.client
-        .call('DELETE', `threads/${told.thread.id}/ask`)
-        .catch(() => {});
-  }, [told]);
+      void client.call('DELETE', `threads/${thread.id}/ask`).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per message
+  }, [told?.key]);
 
   const list = useRef<HTMLDivElement>(null);
   const onKey = (e: KeyboardEvent) => {
@@ -346,6 +364,8 @@ export function InboxPage({
     const onEsc = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || document.querySelector('[role="dialog"]'))
         return;
+      // Esc in the box of an answer leaves the words where they are.
+      if ((e.target as HTMLElement).closest('textarea, input')) return;
       back();
     };
     window.addEventListener('keydown', onEsc);
