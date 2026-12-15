@@ -437,10 +437,45 @@ export function createTools({
           .list()
           .flatMap((p) => p.members)
           .find((m) => m.id === member)?.name;
+  /** The agent that agent_send writes to, and its project. */
+  const receiverOf = (me: Caller, agent: string) => {
+    if (me.outside) return findMember(projects.list(), agent);
+    const project = projects
+      .list()
+      .find((p) => p.members.some((m) => m.id === me.member));
+    if (!me.member || !project)
+      throw new UserError(
+        isHere(machineOf(me.ref))
+          ? 'Only a topic of an agent of a project writes to the agents of its project. Use thread_start or thread_send.'
+          : `${machine().name} does not know the project of your agent yet. Open the app, and it writes the project to every machine.`,
+        403
+      );
+    // "Project/Name" names an agent of this project too.
+    const [, inProject, bare] = /^(.+?)\s*\/\s*(.+)$/.exec(agent.trim()) ?? [];
+    const wanted =
+      inProject && bare && same(inProject, project.name) ? bare : agent;
+    const member = project.members.find(
+      (m) => m.id === wanted.trim() || same(m.name, wanted)
+    );
+    if (!member)
+      throw new UserError(
+        `${project.name} has no agent "${agent}". Its agents: ${project.members.map((m) => m.name).join(', ')}.`,
+        404
+      );
+    if (member.id === me.member)
+      throw new UserError('You cannot send a message to yourself.');
+    return { project, member };
+  };
   const senderOf = ({ ref, title, outside, member }: Caller): Sender => {
     if (outside) return { kind: 'outside', title };
     const agent = agentName(member);
-    return { kind: 'thread', ref, title, ...(agent && { agent }) };
+    return {
+      kind: 'thread',
+      ref,
+      title,
+      ...(agent && { agent }),
+      ...(agent && member && { member }),
+    };
   };
   const nameOf = (from: Sender) => {
     switch (from.kind) {
@@ -1190,7 +1225,7 @@ export function createTools({
               `## Queue · ${queue.length}`,
               ...queue.map(
                 (w) =>
-                  `- ${w.from ?? 'The person'}, in “${w.topic}” (${refOf(w.thread)}): ${w.text}`
+                  `- ${w.from ?? 'The person'}, in “${w.topic}” (${refOf(w.thread)})${w.held ? ', until a person lets it through' : ''}: ${w.text}`
               ),
             ].join('\n') + '\n\n'
           : '';
@@ -1242,8 +1277,13 @@ export function createTools({
         id?: string
       ) => {
         if (!input.message.trim()) throw new UserError('The message is empty.');
+        const { project, member } = receiverOf(me, input.agent);
+        if (!isHere(member.machine))
+          throw new UserError(
+            `${machine().name} and the machine that wrote do not agree where ${member.name} works. Open the app: it writes the project to every machine again.`,
+            409
+          );
         if (me.outside) {
-          const { member } = findMember(projects.list(), input.agent);
           const t = await threads.start(
             {
               member: member.id,
@@ -1256,35 +1296,6 @@ export function createTools({
             about: { ref: refOf(t.id), working: true },
           };
         }
-        const project = projects
-          .list()
-          .find((p) => p.members.some((m) => m.id === me.member));
-        if (!me.member || !project)
-          throw new UserError(
-            'Only a topic of an agent of a project writes to the agents of its project. Use thread_start or thread_send.',
-            403
-          );
-        // "Project/Name" names an agent of this project too.
-        const [, inProject, bare] =
-          /^(.+?)\s*\/\s*(.+)$/.exec(input.agent.trim()) ?? [];
-        const wanted =
-          inProject && bare && same(inProject, project.name)
-            ? bare
-            : input.agent;
-        const member = project.members.find(
-          (m) => m.id === wanted.trim() || same(m.name, wanted)
-        );
-        if (!member)
-          throw new UserError(
-            `${project.name} has no agent "${input.agent}". Its agents: ${project.members.map((m) => m.name).join(', ')}.`,
-            404
-          );
-        if (member.id === me.member)
-          throw new UserError('You cannot send a message to yourself.');
-        if (!isHere(member.machine))
-          throw new UserError(
-            `${member.name} works on ${member.machine}. Writing to an agent on another machine is not possible yet.`
-          );
         let held = less(me.permission, member.permission);
         let ref: string;
         if (input.topic) {
@@ -1296,11 +1307,22 @@ export function createTools({
           const first = threads
             .items(to.id)
             .find((i) => i.content.kind === 'user')?.content;
-          const opener =
+          const from =
             first?.kind === 'user' && first.from.kind === 'thread'
-              ? threads.find(idOf(first.from.ref))?.member
+              ? first.from
               : undefined;
-          if (opener !== me.member)
+          // A topic opened from another machine: the thread or the name of its agent.
+          const opened =
+            from &&
+            (from.ref === me.ref ||
+              (isHere(machineOf(from.ref))
+                ? threads.find(idOf(from.ref))?.member === me.member
+                : from.member
+                  ? from.member === me.member
+                  : // From a service before the id went along.
+                    Boolean(from.agent) &&
+                    same(from.agent!, agentName(me.member) ?? '')));
+          if (!opened)
             throw new UserError(
               `Your agent did not open ${refOf(to.id)}. Write to ${member.name} without topic, and a new topic starts.`,
               403
@@ -1555,6 +1577,29 @@ export function createTools({
     return peer;
   };
 
+  /** The other machine that a call goes to, for agent_send the machine of the agent. */
+  const peerOf = (
+    me: Caller,
+    name: string,
+    input: ReturnType<typeof check>
+  ) => {
+    if (name !== 'agent_send') return peerFor(input);
+    // A call from another machine is for an agent here.
+    if (!isHere(machineOf(me.ref))) return null;
+    const { agent } = input as unknown as { agent: string };
+    const { member } = receiverOf(me, agent);
+    if (isHere(member.machine)) return null;
+    const there = currentName(member.machine);
+    const peer = peers
+      .list()
+      .find((p) => p.toLowerCase() === there.toLowerCase());
+    if (!peer)
+      throw new UserError(
+        `${member.name} works on ${there}. ${machine().name} and ${there} are not linked. The person links them in Settings, Machines.`
+      );
+    return peer;
+  };
+
   /** Calls to other machines that got no answer, with their numbers. */
   const unsure = new Map<string, string>();
 
@@ -1564,7 +1609,7 @@ export function createTools({
     name: string,
     input: ReturnType<typeof check>
   ): Promise<Answer> => {
-    const peer = peerFor(input);
+    const peer = peerOf(me, name, input);
     let answer: Answer;
     if (!peer) answer = await run(me, name, input);
     else {
@@ -1576,14 +1621,29 @@ export function createTools({
       ]);
       const id = unsure.get(call) ?? peers.newMessageId();
       const ask: PeerCall = { caller: me, name, input, id };
+      const { topic } = input as { topic?: string };
+      // agent_send into a topic is a message to a thread that exists.
+      const sends =
+        name === 'thread_send' || (name === 'agent_send' && Boolean(topic));
       try {
         answer = await peers.call<Answer>(peer, ask);
         unsure.delete(call);
       } catch (error) {
         if (
+          error instanceof UserError &&
+          !(error instanceof Unreachable) &&
+          error.message === `There is no tool ${name}.`
+        )
+          throw new UserError(
+            `Agent Kit on ${peer} must be updated: it does not know ${name} yet.`,
+            409
+          );
+        if (
           error instanceof Unreachable &&
           error.unsure &&
-          (name === 'thread_start' || (name === 'thread_send' && me.outside))
+          (name === 'thread_start' ||
+            (name === 'agent_send' && !topic) ||
+            (sends && me.outside))
         ) {
           unsure.set(call, id);
           throw new UserError(
@@ -1592,15 +1652,17 @@ export function createTools({
           );
         }
         // Nobody outside would hear that it was delivered later, or that it was not.
-        if (
-          !(error instanceof Unreachable) ||
-          name !== 'thread_send' ||
-          me.outside
-        )
+        if (!(error instanceof Unreachable) || !sends || me.outside)
           throw error;
         // The same id: it may have arrived although the answer did not.
         const { message: text } = input as z.infer<typeof send>;
-        const to = input.thread!.trim().replace(/^@/, '');
+        const to = (topic ?? input.thread!).trim().replace(/^@/, '');
+        // An agent's topic: there, it is held as when the machine answers.
+        const receiver = topic
+          ? receiverOf(me, (input as unknown as { agent: string }).agent).member
+          : null;
+        if (receiver && machineOf(to) !== peer)
+          throw new UserError(`${to} is not a topic of ${receiver.name}.`);
         const toParent = to === me.parent;
         const from = { ...senderOf(me), ...(toParent && { child: true }) };
         peers.post(peer, {
@@ -1608,7 +1670,11 @@ export function createTools({
           to: idOf(to),
           text,
           from,
-          permission: me.permission,
+          // Less than its agent: the receiver then holds it.
+          permission:
+            receiver && less(me.permission, receiver.permission)
+              ? LEVELS[0]
+              : me.permission,
         } as PeerMessage);
         return {
           text: `${error.message} Your message waits here and is delivered when ${peer} is back.${toParent ? '' : ` ${WAKES_YOU}`}`,
@@ -1624,7 +1690,7 @@ export function createTools({
     const input = check(name, given, me.outside);
     const until = Date.now() + (input.wait ?? 0) * 1000;
     // Another machine is asked less often.
-    const pause = peerFor(input) ? 3_000 : 500;
+    const pause = peerOf(me, name, input) ? 3_000 : 500;
     for (;;) {
       const answer = await callOnce(me, name, input);
       const left = until - Date.now();
