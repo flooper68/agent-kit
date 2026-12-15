@@ -1,0 +1,26 @@
+---
+title: 'Linux and WSL'
+description: 'Use Linux as a host for threads and connect from the desktop app.'
+group: Install
+order: 2
+parent: install
+---
+
+## Native Linux
+
+Install the tools you want the agent to use under the same user that runs the service. Check `systemctl --user status` before [installing the service](/docs/install/). A shell over SSH may have a different PATH from an interactive terminal.
+
+## Windows through WSL
+
+Use a Linux distribution with systemd. If necessary, enable it in the distribution’s `/etc/wsl.conf`, keeping the other settings in place.
+
+```ini
+[boot]
+systemd=true
+```
+
+Save active work in all WSL distributions before running `wsl --shutdown` from Windows. Reopen the distribution and verify its user service manager. Install the provider programs inside that Linux environment.
+
+## Check the connection
+
+Run `agent-kit status` in Linux. Use the reported Tailscale address in the app. Test again after a Windows sign-in. The installer can add a Windows startup script for WSL, but automatic startup after login is unverified. If it is offline, start the distribution manually and check the service.

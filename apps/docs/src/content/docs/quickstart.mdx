@@ -1,0 +1,45 @@
+---
+title: 'Try Agent Kit locally'
+description: 'Use the scripted providers to explore the app without signing in or installing a background service.'
+group: Get started
+order: 1
+---
+
+Use a Mac with Git, Bun 1.3 and Node.js 24. This runs the desktop window and service from a source checkout. On Linux, see [Development](/docs/develop/) for the display requirements.
+
+## Start an isolated session
+
+```sh
+git clone https://github.com/flooper68/agent-kit.git
+cd agent-kit
+bun install
+AGENT_KIT_HOME="$PWD/tmp/demo/service" \
+AGENT_KIT_APP_DATA="$PWD/tmp/demo/app" \
+AGENT_KIT_MACHINE=demo \
+AGENT_KIT_PORT=4790 \
+AGENT_KIT_FAKE=all bun run dev
+```
+
+Run the command from the repository root. The temporary service listens on port 4790. Use a free port if it is taken. Both the app and service will reuse their demo folders the next time you run this command.
+
+## See a question
+
+<Steps>
+
+1. Open **New thread** and leave the folder empty.
+2. Enter `ask Which drink?` and send the message.
+3. Pick one of the offered answers, then choose **Answer**. The thread repeats your choice.
+
+</Steps>
+
+The scripted programs recognize a few test instructions. They echo ordinary messages. This mode exercises the app without calling a model.
+
+## Explore Projects
+
+Open **Home** and choose **New project**. Follow [Set up your first project](/docs/night-routes/) to give the editor, researcher and fact checker separate roles. The scripted programs let you try the controls. They will not analyze real documents.
+
+## Stop the demo
+
+Quit the window and press Ctrl+C in the terminal running the development command. Closing a window alone leaves the service running.
+
+For real work, [install the service](/docs/install/), [check your providers](/docs/providers/) and [start a thread](/docs/first-thread/).

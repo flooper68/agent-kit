@@ -3,122 +3,486 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agent Kit · One app for all your coding agents</title>
+    <title>Agent Kit · Cross Machine · Cross Providers · Projects</title>
     <meta
       name="description"
-      content="Agent Kit is a desktop app for running Claude Code, Codex and Antigravity sessions across your computers, and letting them work together. In development."
+      content="Manage your agent fleet across machines and providers. Group agents into projects with a shared brief, individual roles and separate topic queues."
     />
-    <meta name="color-scheme" content="light dark" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preload" href="/Geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="canonical" href="https://agent-kit.flooper.me/" />
+    <meta
+      property="og:title"
+      content="Agent Kit · Cross Machine · Cross Providers · Projects"
+    />
+    <meta
+      property="og:description"
+      content="Organize your agent fleet by project. Choose the machine, folder and provider for each agent."
+    />
+    <meta
+      property="og:image"
+      content="https://agent-kit.flooper.me/media/share.png"
+    />
+    <meta
+      property="og:image:alt"
+      content="One project with three agents running across two machines and three providers."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.svg" />
+    <link
+      rel="preload"
+      href="/Geist.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/site.css" />
+    <script src="/theme.js"></script>
+    <script src="/site.js" defer></script>
   </head>
   <body>
-    <header class="top">
-      <a class="brand" href="/" aria-label="Agent Kit home">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" />
-        </svg>
-        Agent Kit
-      </a>
-      <a class="quiet" href="https://github.com/flooper68/agent-kit">GitHub</a>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="wrap">
+      <a class="brand" href="/"
+        ><img src="/favicon.svg" width="28" height="28" alt="" /> Agent Kit</a
+      >
+      <nav aria-label="Main">
+        <a href="#how">How it works</a>
+        <a href="#walkthroughs">Walkthroughs</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/flooper68/agent-kit"
+          >GitHub <span aria-hidden="true">↗</span></a
+        >
+        <button class="theme icon" aria-label="Switch light or dark theme">
+          ◐
+        </button>
+      </nav>
     </header>
-
-    <main>
-      <section class="hero">
-        <div>
-          <span class="status"><i></i>In development</span>
-          <h1>One app for all your coding agents</h1>
-          <p class="lede">
-            Agent Kit is a desktop app for running Claude Code, Codex and
-            Antigravity sessions across your computers, and letting them work
-            together.
-          </p>
-          <p class="note">
-            A personal project. There is nothing to download yet. The source
-            is on <a href="https://github.com/flooper68/agent-kit">GitHub</a>.
+    <main id="main">
+      <div class="wrap">
+        <section class="intro">
+          <div>
+            <h1 aria-label="Your agent fleet, on your machines.">
+              Your agent fleet,<br />on <em>your machines.</em>
+            </h1>
+            <p>
+              Choose where each agent runs and which provider it uses. Group
+              agents into projects with a shared brief, individual roles and
+              separate conversations.
+            </p>
+            <div class="links">
+              <a class="primary" href="/docs/quickstart/"
+                >Try locally <span aria-hidden="true">→</span></a
+              >
+              <a href="#projects" class="watch"
+                ><svg
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  width="19"
+                  height="19"
+                  aria-hidden="true"
+                >
+                  <circle cx="10" cy="10" r="8.5" stroke-width="1.5" />
+                  <path d="M8 6.5 14 10 8 13.5Z" fill="currentColor" />
+                </svg>
+                Watch Projects <small>0:42</small></a
+              >
+            </div>
+          </div>
+          <svg
+            class="map"
+            viewBox="0 0 470 320"
+            role="img"
+            aria-labelledby="diagram-title"
+          >
+            <title id="diagram-title">
+              Night Routes connects an editor using Claude Code on atlas, a
+              researcher using Codex on kiln and a fact checker using
+              Antigravity on atlas.
+            </title>
+            <g class="wires">
+              <path
+                d="M75 160H121C188 160 147 58 214 58H246M121 160H246M121 160C188 160 147 262 214 262H246"
+              />
+            </g>
+            <rect
+              x="18"
+              y="130"
+              width="60"
+              height="60"
+              rx="15"
+              class="map-logo"
+            />
+            <path
+              d="M34 160H45C54 160 51 148 62 148M45 160C54 160 51 172 62 172"
+              fill="none"
+              stroke="#dcfff0"
+              stroke-width="4"
+              stroke-linecap="round"
+            />
+            <g fill="#dcfff0">
+              <circle cx="34" cy="160" r="5" />
+              <circle cx="62" cy="148" r="5" />
+              <circle cx="62" cy="172" r="5" />
+            </g>
+            <g class="ports">
+              <circle cx="246" cy="58" r="6" />
+              <circle cx="246" cy="160" r="6" />
+              <circle cx="246" cy="262" r="6" />
+            </g>
+            <g class="programs">
+              <text x="0" y="218">Night Routes</text>
+              <text x="268" y="54">Editor</text>
+              <text x="268" y="156">Researcher</text>
+              <text x="268" y="258">Fact checker</text>
+            </g>
+            <g class="hosts">
+              <text x="268" y="78">Claude Code · atlas</text>
+              <text x="268" y="180">Codex · kiln</text>
+              <text x="268" y="282">Antigravity · atlas</text>
+            </g>
+          </svg>
+        </section>
+        <figure
+          class="demo"
+          aria-label="Desktop preview with simulated replies"
+        >
+          <div class="strip" hidden>
+            <div class="choices" role="group" aria-label="Desktop previews">
+              <button
+                data-clip="machine"
+                aria-pressed="false"
+                data-summary="Connect atlas and kiln to the same app. Choose whether their agents can work together."
+              >
+                Cross Machine
+              </button>
+              <button
+                data-clip="program"
+                aria-pressed="false"
+                data-summary="See which messages will reach Codex before switching from Claude Code."
+              >
+                Cross Providers
+              </button>
+              <button
+                data-clip="projects"
+                aria-pressed="true"
+                data-summary="Night Routes · The researcher queues a second assignment while comparing timetables."
+              >
+                Projects
+              </button>
+            </div>
+            <button id="motion" class="icon" aria-label="Play preview">
+              ▶
+            </button>
+          </div>
+          <div class="window">
+            <video
+              id="preview"
+              poster="/media/project.webp"
+              preload="none"
+              playsinline
+              muted
+              loop
+              aria-describedby="description"
+              width="1600"
+              height="900"
+            ></video>
+          </div>
+          <figcaption>
+            <span id="description" aria-live="polite"
+              >Night Routes · The researcher queues a second assignment while
+              comparing timetables.</span
+            ><span>Development build · Simulated replies</span>
+          </figcaption>
+        </figure>
+      </div>
+      <section class="wrap details" id="how">
+        <div class="heading">
+          <p class="label">How it works</p>
+          <h2>One project, three agents</h2>
+          <p>
+            In <em>Night Routes</em>, an editor, a researcher and a fact checker
+            are preparing a guide to overnight trains. You decide which tools
+            and files each one can use.
           </p>
         </div>
-
-        <figure class="sketch" aria-label="Sketch of the thread list: threads grouped by machine, each with an agent and a status">
-          <div class="win">
-            <div class="bar"><b></b><b></b><b></b></div>
-            <div class="group">work-laptop</div>
-            <div class="row sel"><i class="s working"></i><span>Refactor the parser</span><em class="codex">Codex</em></div>
-            <div class="row child"><i class="s needs"></i><span>Review the parser change</span><em class="claude">Claude</em></div>
-            <div class="row child"><i class="s idle"></i><span>Update the docs</span><em class="agy">Antigravity</em></div>
-            <div class="group">personal-desktop</div>
-            <div class="row"><i class="s idle"></i><span>Researcher</span><em class="claude">Claude</em></div>
-            <div class="row"><i class="s working"></i><span>Nightly summary</span><em class="codex">Codex</em></div>
-            <div class="group off">coding-laptop · asleep</div>
+        <div class="pair">
+          <div>
+            <h3>Cross Machine</h3>
+            <p>
+              Keep the interviews on <code>kiln</code> and the draft on
+              <code>atlas</code>. Each machine runs its own service. Pair both
+              with your app, then decide whether agents can send work between
+              them.
+            </p>
+            <a href="/docs/machines/">Connect machines →</a>
           </div>
-          <figcaption>A sketch of the thread list.</figcaption>
-        </figure>
+          <div>
+            <h3>Cross Providers</h3>
+            <p>
+              Run the editor with Claude Code, the researcher with Codex and the
+              fact checker with Antigravity. Each uses its own sign-in. You can
+              also switch providers in a standalone thread.
+            </p>
+            <a href="/docs/threads/switch/">See what transfers →</a>
+          </div>
+          <div>
+            <h3>Projects</h3>
+            <p>
+              Give all three agents a shared brief. Each keeps its own role,
+              summary and topic queue. Write to the project’s lead or give the
+              researcher a new assignment directly.
+            </p>
+            <a href="/docs/night-routes/">Set up a project →</a>
+          </div>
+        </div>
+        <div class="split spotlight">
+          <div>
+            <p class="label">Projects · 0.3 preview</p>
+            <h3>Pick up the next assignment</h3>
+            <p>
+              The researcher is comparing two timetables. Queue a separate
+              question about cabins, or add a correction to the topic already in
+              progress.
+            </p>
+            <p>
+              A new topic starts with the project brief, the agent’s role, its
+              latest summary and recent activity. The earlier conversations are
+              still there when you need the details.
+            </p>
+            <a href="/docs/projects/topics/">How topics and queues work →</a>
+          </div>
+          <figure>
+            <a
+              href="/media/queue.webp"
+              aria-label="Open full-size example of the researcher’s queue"
+              ><img
+                class="screen"
+                data-dark="/media/queue-dark.webp"
+                src="/media/queue.webp"
+                alt="The researcher on kiln has one active topic and another waiting in the queue"
+                width="2560"
+                height="1440"
+                loading="lazy"
+            /></a>
+            <figcaption>
+              Night Routes · <a href="#projects">Watch the example →</a>
+            </figcaption>
+          </figure>
+        </div>
+        <div class="split">
+          <div>
+            <h3>Inspect what runs where</h3>
+            <p>
+              See which threads need your input, how busy a host is and when a
+              provider’s limit resets. Compare token counts by machine and
+              provider.
+            </p>
+            <p>
+              Provider requests still go to the services you configure. Agent
+              Kit has no hosted control plane.
+            </p>
+            <a href="/docs/privacy/">Data and permissions →</a>
+          </div>
+          <figure>
+            <a
+              href="/media/tokens.webp"
+              aria-label="Open full-size example usage chart"
+              ><img
+                class="screen"
+                data-dark="/media/tokens-dark.webp"
+                src="/media/tokens.webp"
+                alt="Usage for two example hosts, grouped by provider over 30 days"
+                width="2560"
+                height="1440"
+                loading="lazy"
+            /></a>
+            <figcaption>
+              Example usage data · <a href="/docs/usage/">Read the charts →</a>
+            </figcaption>
+          </figure>
+        </div>
       </section>
-
-      <section class="three">
-        <article>
-          <h2>Every session in one place</h2>
-          <p>
-            One list of every thread on every machine: what is working, what
-            is waiting for you, what finished while you were away.
-          </p>
-        </article>
-        <article>
-          <h2>Agents that hand work to each other</h2>
-          <p>
-            A thread can start another thread with any agent, model or
-            machine, and is woken when it reports back. Review loops and
-            swarms are just instructions.
-          </p>
-        </article>
-        <article>
-          <h2>Your machines, your subscriptions</h2>
-          <p>
-            Agents run where they are installed, with the sign-ins already
-            there. Nothing is hosted and nothing leaves your private network.
-          </p>
-        </article>
+      <section class="band" id="walkthroughs">
+        <div class="wrap">
+          <div class="heading">
+            <p class="label">Walkthroughs</p>
+            <h2>Inside the desktop app</h2>
+            <p>
+              Four recordings of the development build with fictional machines,
+              scripted responses and example usage data. Each includes captions
+              and a text transcript.
+            </p>
+          </div>
+          <div class="films">
+            <nav aria-label="Choose a walkthrough">
+              <a id="projects" href="#projects" aria-current="true"
+                ><strong>Projects</strong><small>0:42</small
+                ><span
+                  >Open Night Routes, inspect the researcher’s summary and queue
+                  a new topic.</span
+                ></a
+              >
+              <a id="setup" href="#setup"
+                ><strong>Your own setup</strong><small>1:08</small
+                ><span>Check providers, connections and usage.</span></a
+              >
+              <a id="handoff" href="#handoff"
+                ><strong>Across machines</strong><small>1:18</small
+                ><span
+                  >Reproduce a file path error on Linux and answer a question
+                  from the remote thread.</span
+                ></a
+              >
+              <a id="first-thread" href="#first-thread"
+                ><strong>Your first thread</strong><small>2:08</small
+                ><span
+                  >Set permissions, send a message and switch providers.</span
+                ></a
+              >
+            </nav>
+            <div class="players">
+              <figure data-player="projects">
+                <video
+                  controls
+                  playsinline
+                  preload="none"
+                  width="1920"
+                  height="1080"
+                  poster="/media/project.webp"
+                  aria-label="Projects in Agent Kit"
+                  src="/media/projects.mp4"
+                >
+                  <track
+                    kind="captions"
+                    src="/media/projects.vtt"
+                    srclang="en"
+                    label="English"
+                  />
+                </video>
+                <figcaption>
+                  <a href="/media/projects.txt">Read transcript</a
+                  ><a href="/media/projects.mp4" download>Download MP4 ↓</a>
+                </figcaption>
+              </figure>
+              <figure data-player="setup">
+                <video
+                  controls
+                  playsinline
+                  preload="none"
+                  width="1920"
+                  height="1080"
+                  poster="/media/machines.webp"
+                  aria-label="Your own setup"
+                  src="/media/setup.mp4"
+                >
+                  <track
+                    kind="captions"
+                    src="/media/setup.vtt"
+                    srclang="en"
+                    label="English"
+                  />
+                </video>
+                <figcaption>
+                  <a href="/media/setup.txt">Read transcript</a
+                  ><a href="/media/setup.mp4" download>Download MP4 ↓</a>
+                </figcaption>
+              </figure>
+              <figure data-player="handoff">
+                <video
+                  controls
+                  playsinline
+                  preload="none"
+                  width="1920"
+                  height="1080"
+                  poster="/media/question.webp"
+                  aria-label="Across machines"
+                  src="/media/handoff.mp4"
+                >
+                  <track
+                    kind="captions"
+                    src="/media/handoff.vtt"
+                    srclang="en"
+                    label="English"
+                  />
+                </video>
+                <figcaption>
+                  <a href="/media/handoff.txt">Read transcript</a
+                  ><a href="/media/handoff.mp4" download>Download MP4 ↓</a>
+                </figcaption>
+              </figure>
+              <figure data-player="first-thread">
+                <video
+                  controls
+                  playsinline
+                  preload="none"
+                  width="1920"
+                  height="1080"
+                  poster="/media/new.webp"
+                  aria-label="Your first thread"
+                  src="/media/start.mp4"
+                >
+                  <track
+                    kind="captions"
+                    src="/media/start.vtt"
+                    srclang="en"
+                    label="English"
+                  />
+                </video>
+                <figcaption>
+                  <a href="/media/start.txt">Read transcript</a
+                  ><a href="/media/start.mp4" download>Download MP4 ↓</a>
+                </figcaption>
+              </figure>
+            </div>
+          </div>
+        </div>
       </section>
-
-      <section class="how">
-        <h2>How it works</h2>
-        <ol>
-          <li>
-            <b>A small service on each machine</b> runs the agents, keeps
-            them going when the app is closed, and stores the conversations.
-          </li>
-          <li>
-            <b>The desktop app is a window</b> onto those services: the
-            chat, tool calls, approvals and questions, with notifications
-            when you are needed.
-          </li>
-          <li>
-            <b>Four actions for every agent:</b> start, send, read and stop
-            another thread.
-          </li>
-          <li>
-            <b>One rule:</b> when a thread stops working, the thread that
-            started it gets a message.
-          </li>
-        </ol>
+      <section class="wrap split terminal">
+        <div>
+          <p class="label">CLI and MCP</p>
+          <h2>Address an agent by name</h2>
+          <p>
+            Use the project and agent names to send the researcher a new topic.
+            Read the feed to see progress or use the same tools from an MCP
+            client.
+          </p>
+          <div class="links">
+            <a href="/docs/projects/cli/">Project commands →</a
+            ><a href="/docs/mcp/">MCP tools →</a>
+          </div>
+        </div>
+        <div class="shell">
+          <div>
+            <span>Terminal</span><button aria-live="polite">Copy</button>
+          </div>
+          <pre><code>agent-kit agent send "Night Routes/Researcher" \
+  "Check the cabin notes."
+agent-kit agent feed "Night Routes/Researcher"</code></pre>
+        </div>
       </section>
-
-      <section class="not">
-        <h2>What it leaves out</h2>
-        <p>
-          No cloud runtime, no Git screens, no terminal, no workflow engine.
-          The agents already have their own tools. Agent Kit shows what they
-          do and connects them.
-        </p>
+      <section class="wrap try">
+        <div>
+          <h2>Try it from source</h2>
+          <p>
+            Agent Kit is a personal project for one owner. Run a scripted
+            session with Bun and Node.js, without a provider account. There’s no
+            public installer.
+          </p>
+        </div>
+        <a class="primary" href="/docs/quickstart/"
+          >Run the local demo <span aria-hidden="true">→</span></a
+        >
       </section>
     </main>
-
-    <footer>
-      <p>
-        Agent Kit was earlier a hosted control plane. That service was
-        retired in December 2026.
-      </p>
+    <footer class="wrap">
+      <a class="brand" href="/"
+        ><img src="/favicon.svg" width="22" height="22" alt="" />Agent Kit</a
+      >
+      <nav aria-label="More">
+        <a href="/docs/">Docs</a><a href="/llms.txt">llms.txt</a
+        ><a href="https://github.com/flooper68/agent-kit">GitHub ↗</a>
+      </nav>
     </footer>
   </body>
 </html>

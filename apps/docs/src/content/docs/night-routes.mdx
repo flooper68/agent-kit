@@ -1,0 +1,56 @@
+---
+title: 'Set up your first project'
+description: 'Create a guide to overnight trains with an editor, a researcher and a fact checker.'
+group: Get started
+order: 2
+---
+
+<Callout>
+
+**Projects preview.** Use a development build with **Home → Projects**. You can explore the controls in [scripted mode](/docs/quickstart/). For actual research, use a configured provider and your own source documents.
+
+</Callout>
+
+## Write the shared brief
+
+Select **Home → New project**. Name it **Night Routes**. Give the project a short description that will still make sense next month.
+
+```text
+Write a field guide to overnight trains in Europe. Compare cabins,
+boarding times and accessibility. Cite the source for every claim.
+```
+
+Choose **Create**. Every project agent receives the description when starting a new topic. Keep facts that change during a task in the agent’s summary.
+
+## Choose the agents
+
+Use **Add an agent** for each role. Choose a machine, a folder that exists there, a provider and a permission level. Start with **Ask first**. You can put all three on the same machine and use one provider. The example uses two machines to keep the interview files where they already live.
+
+| Agent        | Role                                                  | Example setup        |
+| ------------ | ----------------------------------------------------- | -------------------- |
+| Editor       | Plan each edition and edit the route notes            | Claude Code on atlas |
+| Researcher   | Compare interviews and timetables, citing each source | Codex on kiln        |
+| Fact checker | Check claims in the draft against the sources         | Antigravity on atlas |
+
+The first agent becomes **Head of staff**. A message to the project opens a topic for that agent. To change the recipient, open another agent’s menu and choose **Make head of staff**.
+
+![Project overview with the editor as head of staff](/media/project.webp)
+
+## Assign work directly
+
+Open **Researcher** and send a message. Put the source material in the agent’s working folder first, or attach the relevant files.
+
+```text
+Compare the Sunday departures in the two Zurich timetables.
+List the source and date for each time. Flag any disagreement.
+```
+
+Now choose **New topic** and send `Check the cabin notes.` If the researcher is still working, the new topic waits in its queue. The editor and fact checker can work on their own topics at the same time.
+
+![Researcher with one active topic, another in the queue, a role and a summary](/media/queue.webp)
+
+## Return to the project
+
+Open **Night Routes** to read the editor’s summary. Ask the editor to review the researcher’s findings and list any remaining gaps. Project records sync across connected machines through the app. Source files still need to be accessible to the agent doing the reading.
+
+[Watch the example](/#projects) or [create a project from a terminal](/docs/projects/cli/).

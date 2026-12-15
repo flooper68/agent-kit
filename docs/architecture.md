@@ -23,12 +23,13 @@ A Bun workspace (`apps/*`, `packages/*`).
 apps/
   service/      background service and the `agent-kit` command
   desktop/      Electron app: main process, preload, React renderer
-  site/         static landing page
+  site/         homepage, media and assembled static site
+  docs/         public MDX guides, search and Markdown pages at /docs/
   storybook/    to view the chat components by themselves
 packages/
   ui/           chat components (React 18, Tailwind 3), used in part
   protocol/     shared types
-docs/           short: how to run, test, install and update; points here for the rest
+docs/           contributor documentation and processes
 ```
 
 Files of the service (`apps/service/src`):

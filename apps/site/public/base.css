@@ -1,0 +1,129 @@
+@font-face {
+  font-family: Geist;
+  src: url('/Geist.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Geist Mono;
+  src: url('/GeistMono.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --bg: #fcfcfa;
+  --surface: #fff;
+  --soft: #f2f3f0;
+  --ink: #191c1b;
+  --muted: #636865;
+  --line: #dedfda;
+  --accent: #116751;
+  --tint: #e1f3ea;
+  --mono: 'Geist Mono', monospace;
+  --shadow: 0 12px 40px #10281e1a, 0 2px 6px #10281e0a;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #131615;
+  --surface: #1a1e1c;
+  --soft: #222725;
+  --ink: #eef1ee;
+  --muted: #a9b0ab;
+  --line: #333a36;
+  --accent: #77debb;
+  --tint: #1b3c32;
+  --shadow: 0 12px 40px #0005;
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  scroll-padding-top: 76px;
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  font:
+    16px/1.6 Geist,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+button,
+summary {
+  cursor: pointer;
+}
+a:hover,
+button:hover {
+  color: var(--accent);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.brand {
+  font-weight: 620;
+  letter-spacing: -0.04em;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 17px;
+}
+.brand span {
+  color: var(--muted);
+  font-weight: 450;
+  letter-spacing: -0.02em;
+}
+.icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  font: 19px/1 system-ui;
+}
+.icon:hover {
+  background: var(--soft);
+}
+.skip {
+  position: fixed;
+  top: -150px;
+  background: var(--surface);
+  padding: 10px;
+  z-index: 50;
+}
+.skip:focus {
+  top: 0;
+}
+code,
+pre,
+kbd {
+  font-family: var(--mono);
+}
+[hidden] {
+  display: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}

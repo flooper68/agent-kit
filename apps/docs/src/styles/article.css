@@ -1,0 +1,182 @@
+.prose {
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.prose h2 {
+  font-size: 25px;
+  line-height: 1.28;
+  margin: 40px 0 12px;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+}
+.prose h3 {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+  margin: 28px 0 8px;
+}
+.prose p,
+.prose pre,
+.prose ul,
+.prose ol {
+  margin: 0 0 18px;
+}
+.prose li + li {
+  margin-top: 6px;
+}
+.prose ul,
+.prose ol {
+  padding-left: 24px;
+}
+.prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.prose img {
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  display: block;
+}
+.prose code {
+  font-size: 0.875em;
+  background: var(--soft);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+.prose pre {
+  padding: 18px 62px 18px 18px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--soft);
+  line-height: 1.6;
+}
+.prose pre code {
+  padding: 0;
+}
+.prose table {
+  border-collapse: collapse;
+  font-size: 14px;
+  width: 100%;
+  margin: 16px 0 28px;
+}
+th,
+td {
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+th {
+  background: var(--soft);
+}
+.code {
+  position: relative;
+}
+.code button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 12px;
+  padding: 3px 7px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.callout {
+  padding: 14px 18px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--tint);
+  margin: 22px 0;
+}
+.callout.warning {
+  background: var(--soft);
+  border-color: #c5872e;
+}
+.callout > :last-child,
+.variant > :last-child {
+  margin-bottom: 0;
+}
+.cards ul {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  padding: 0;
+  gap: 12px;
+}
+.cards li,
+.cards li + li {
+  margin: 0;
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.cards li:hover,
+.pager a:hover {
+  border-color: var(--accent);
+}
+.cards a {
+  display: block;
+  font-weight: 580;
+  font-size: 16px;
+  text-decoration: none;
+  margin-bottom: 6px;
+  color: var(--ink);
+}
+.cards a:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.steps ol {
+  counter-reset: step;
+  list-style: none;
+  padding-left: 0;
+}
+.steps li {
+  position: relative;
+  padding-left: 40px;
+  min-height: 36px;
+}
+.steps li:before {
+  counter-increment: step;
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  width: 28px;
+  text-align: center;
+  border-radius: 50%;
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 550;
+}
+.variants {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 20px 0;
+}
+.controls {
+  display: flex;
+  gap: 14px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.controls button {
+  font-size: 14px;
+  color: var(--muted);
+  padding: 8px 0;
+}
+.controls [aria-pressed='true'] {
+  color: var(--accent);
+  border-bottom: 2px solid;
+}
+.variant {
+  padding: 18px;
+}

@@ -8,6 +8,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Added
 
+- A website and searchable guides for managing an agent fleet across machines, providers and projects, with desktop walkthroughs and Markdown copies of each guide.
 - Topics: an agent works on one topic at a time, and the next message waits in
   its queue until the topic ends or waits.
 - A message to an agent whose program is signed out waits until it is signed in

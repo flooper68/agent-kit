@@ -1,0 +1,26 @@
+Your own setup
+
+This demonstration uses fictional machines, simulated responses and example usage data.
+
+00:00  Your own setup
+Choose the program and the machine for each thread. Simulated replies and machine data.
+
+00:05  Programs
+Each machine uses its own provider sign-ins.
+00:07  Open Model to see the programs available on this machine
+00:13  Codex can read messages from the existing thread
+00:19  Escape keeps this thread on Claude
+
+00:25  Machines
+The desktop app and the services have separate connections.
+00:27  Open Settings to see which machines are connected
+00:33  Select kiln to inspect its connection
+00:38  Overview shows running threads and available memory
+
+00:44  Usage
+Compare token counts and check the limits each program reports.
+00:46  Open Usage to compare estimated costs
+00:53  Switch to Tokens for a daily breakdown
+00:58  Check reset times under Limits
+
+01:04  One desktop window. Two independent services.

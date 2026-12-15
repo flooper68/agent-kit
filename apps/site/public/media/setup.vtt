@@ -1,0 +1,47 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.300
+Your own setup
+Choose the program and the machine for each thread. Simulated replies and machine data.
+
+00:00:05.300 --> 00:00:07.300
+Programs
+Each machine uses its own provider sign-ins.
+
+00:00:07.300 --> 00:00:13.567
+Open Model to see the programs available on this machine
+
+00:00:13.567 --> 00:00:19.833
+Codex can read messages from the existing thread
+
+00:00:19.833 --> 00:00:25.233
+Escape keeps this thread on Claude
+
+00:00:25.700 --> 00:00:27.700
+Machines
+The desktop app and the services have separate connections.
+
+00:00:27.700 --> 00:00:33.100
+Open Settings to see which machines are connected
+
+00:00:33.100 --> 00:00:38.500
+Select kiln to inspect its connection
+
+00:00:38.500 --> 00:00:43.900
+Overview shows running threads and available memory
+
+00:00:44.367 --> 00:00:46.367
+Usage
+Compare token counts and check the limits each program reports.
+
+00:00:46.367 --> 00:00:53.267
+Open Usage to compare estimated costs
+
+00:00:53.267 --> 00:00:58.667
+Switch to Tokens for a daily breakdown
+
+00:00:58.667 --> 00:01:04.400
+Check reset times under Limits
+
+00:01:04.867 --> 00:01:07.867
+One desktop window. Two independent services.

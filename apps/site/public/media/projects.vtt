@@ -1,0 +1,42 @@
+WEBVTT
+
+00:00:00.135 --> 00:00:04.520
+In Agent Kit, one project
+can span machines and providers.
+
+00:00:04.920 --> 00:00:06.430
+Here’s Night Routes.
+
+00:00:06.880 --> 00:00:10.550
+Three agents share a brief
+for an overnight rail guide.
+
+00:00:11.030 --> 00:00:14.950
+Project messages go to the editor,
+who uses Claude Code.
+
+00:00:15.400 --> 00:00:18.860
+The researcher runs Codex
+on a second machine.
+
+00:00:19.900 --> 00:00:21.460
+Let’s add a topic.
+
+00:00:21.980 --> 00:00:25.330
+We’ll ask the researcher
+to check the cabin notes.
+
+00:00:26.180 --> 00:00:29.700
+That work queues up behind
+the timetable comparison.
+
+00:00:30.360 --> 00:00:33.990
+For a follow-up, we can pick
+an existing topic instead.
+
+00:00:35.000 --> 00:00:38.870
+Back in Night Routes, the editor’s
+summary shows what’s left.
+
+00:00:39.590 --> 00:00:42.330
+Each agent keeps its own context.

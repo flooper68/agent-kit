@@ -1,0 +1,36 @@
+---
+title: 'Update connected machines'
+description: 'Keep the desktop app and services on compatible protocol versions.'
+group: Maintain
+order: 1
+---
+
+## Check for work
+
+```sh
+agent-kit version
+agent-kit service check
+```
+
+Check each machine. Exit code 3 from `service check` means work is active. Finish pending questions and background work first. Check provider processes independently if a program could still be working.
+
+## Update the services
+
+Build the new service from the revision you intend to run. From the machine used for installation, run the update with the new build.
+
+```sh
+bun run --cwd apps/service build
+node apps/service/dist/agent-kit.js update --all
+```
+
+The command asks the machines installed from here about pending work. If one is busy or unreachable, resolve it and try again. A separately installed machine needs its own update. Skipping offline machines can leave incompatible versions.
+
+<Callout tone="warning">
+
+Forcing an update interrupts work. Avoid downgrading with messages awaiting a decision. Older versions can handle the queue differently.
+
+</Callout>
+
+## Update the app
+
+Rebuild the [macOS app](/docs/install/mac/) from the same revision. Quit and replace your copy, reopen it and check **Settings → Diagnostics**. If the protocol versions differ, the app will refuse the connection.
