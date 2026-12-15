@@ -92,8 +92,9 @@ test('shows the code of Codex, and notices the end by itself', async () => {
 
 test('running threads take the new account with their next start', async () => {
   await restart();
-  const { id } = await start('wait 60\ndone');
-  const other = await start('wait 60\ndone', { agent: 'codex' });
+  // They still run after the sign-in, also on a busy machine.
+  const { id } = await start('wait 1500\ndone');
+  const other = await start('wait 1500\ndone', { agent: 'codex' });
   await expect.poll(() => fake.opened.length + codex.opened.length).toBe(2);
   await paste(await begin(), 'good#code');
   await becomes(await begin('codex'), 'codex').toMatchObject({ state: 'done' });
