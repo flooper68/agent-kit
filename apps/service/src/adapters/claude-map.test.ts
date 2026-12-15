@@ -138,6 +138,46 @@ describe('Claude messages', () => {
     expect(new Set(said.map((e) => 'id' in e && e.id)).size).toBe(1);
   });
 
+  it('keeps a helper one entry while it waits for a command of its own', () => {
+    // Recorded with Claude Code 2.1.346: the helper runs `sleep 30` in the
+    // background, ends its own turn to wait, and goes on when it is over.
+    const events = replay('helperwaits');
+    const lists = of(events, 'background').map((e) =>
+      e.tasks.map((t) => `${t.kind} ${t.title}`)
+    );
+    const helper = 'helper Sleep 30 seconds helper';
+    // Never its command in place of it, and gone only at its end.
+    expect(lists.filter((l) => l.some((t) => t.startsWith('command')))).toEqual(
+      []
+    );
+    expect(lists.at(-1)).toEqual([]);
+    expect(
+      lists.slice(0, -1).every((l) => l.join() === helper || !l.length)
+    ).toBe(true);
+    const agent = of(events, 'tool_started').find((e) => e.name === 'Agent')!;
+    expect(of(events, 'background').at(-2)!.tasks[0]!.callId).toBe(
+      agent.callId
+    );
+    // It ends once, at its real end, after its last words.
+    const ends = of(events, 'task_ended');
+    expect(ends).toHaveLength(1);
+    const end = events.indexOf(ends[0]!);
+    const last = events.findLastIndex(
+      (e) => e.type === 'text_ended' && e.parentCall
+    );
+    expect(end).toBeGreaterThan(last);
+    // Its words and steps stay its own.
+    const own = events.filter(
+      (e) =>
+        (e.type === 'text_ended' || e.type === 'tool_started') && !e.parentCall
+    );
+    expect(
+      own.map((e) =>
+        'text' in e ? e.text : e.type === 'tool_started' && e.name
+      )
+    ).not.toContain('helper done');
+  });
+
   it('ends a stopped turn as interrupted and runs the next one', () => {
     expect(brief(replay('interrupt'))).toEqual([
       'session',
