@@ -2,7 +2,7 @@
 
 What each version of Agent Kit brought, for the people who use it. The form
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
-`0.x` for now. How a version is closed: [docs/processes/release.md](docs/processes/release.md).
+`0.x.y` for now; tags start with `v0.2.1`. How a version is closed: [docs/processes/release.md](docs/processes/release.md).
 
 ## [Unreleased]
 
@@ -32,7 +32,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 - A restart names what it ended in the background, also without a turn.
 - A mentioned thread keeps the `@` in its title.
 
-## [0.2.0] - 2026-12-15
+## 0.2.0 - 2026-12-15
 
 ### Added
 
@@ -51,7 +51,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 - A separate model for thread titles.
 - The service, the app and the `agent-kit` command carry one version.
 
-## [0.1] - 2026-12-14
+## 0.1.0 - 2026-12-14
 
 ### Added
 
