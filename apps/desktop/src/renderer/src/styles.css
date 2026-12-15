@@ -39,6 +39,11 @@ input:focus-visible,
 }
 
 :root {
+  /* The parts of a context: messages, MCP tools, system tools, system prompt. */
+  --cx-1: #257de0;
+  --cx-2: #f47230;
+  --cx-3: #00b894;
+  --cx-4: #f2a600;
   /* Each provider in a chart. Also told apart without colour, by the order. */
   --use-claude: #c8603c;
   --use-codex: #2f6fd0;
@@ -49,6 +54,10 @@ input:focus-visible,
   --part-4: 0 0% 12%;
 }
 .dark {
+  --cx-1: #338ced;
+  --cx-2: #e76624;
+  --cx-3: #00a888;
+  --cx-4: #d28e05;
   --use-claude: #dd7a55;
   --use-codex: #5a92f0;
   --use-antigravity: #b04fa6;
@@ -1328,6 +1337,7 @@ input:focus-visible,
     @apply flex min-h-[30px] w-full min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] leading-[18px];
   }
   .activity button[data-row]:hover,
+  .activity button[data-row][data-state='open'],
   .activity [data-on] {
     background: hsl(var(--accent) / 0.6);
   }
@@ -1380,6 +1390,78 @@ input:focus-visible,
   .thread-card li:focus-within .more,
   .thread-card .more[data-state='open'] {
     @apply opacity-100;
+  }
+
+  /* --- context: what the context of a thread holds */
+  .context-card {
+    @apply z-50 max-h-[var(--radix-popover-content-available-height)] w-[380px] overflow-y-auto rounded-xl border bg-popover px-3.5 pb-2.5 pt-3 text-[13px] leading-[18px] shadow-pop;
+  }
+  .context-card .title {
+    @apply mb-1.5 font-semibold;
+  }
+  .context-card .used {
+    @apply flex items-baseline justify-between;
+  }
+  .context-card .used b {
+    @apply text-[15px] font-semibold leading-5;
+  }
+  .context-meter {
+    @apply mt-2 flex h-2 gap-0.5 overflow-hidden rounded bg-muted;
+  }
+  .context-meter > i {
+    @apply block h-full shrink-0 first:rounded-l last:rounded-r;
+  }
+  .context-meter > i[data-one] {
+    background: hsl(var(--foreground) / 0.45);
+  }
+  .context-meter > i[data-buffer],
+  .context-card .square[data-kind='buffer'] {
+    background: repeating-linear-gradient(
+      135deg,
+      hsl(var(--muted-foreground) / 0.55) 0 1px,
+      transparent 1px 3px
+    ) !important;
+  }
+  .context-card .compact-at {
+    @apply mt-3 flex flex-col gap-1;
+  }
+  .context-card .pick-small {
+    @apply flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-accent disabled:opacity-50;
+  }
+  .context-card .parts {
+    @apply mt-2 border-t pt-2;
+  }
+  .context-card .part {
+    @apply grid h-[26px] w-full grid-cols-[16px_1fr_60px_64px] items-center gap-1 text-left;
+  }
+  .context-card .part > :nth-child(3),
+  .context-card .part > :nth-child(4) {
+    @apply text-right;
+  }
+  .context-card .part.inner {
+    @apply pl-6;
+  }
+  .context-card .part.fold {
+    @apply rounded-md hover:bg-accent/60;
+  }
+  .context-card .square {
+    @apply block h-2.5 w-2.5 rounded-[3px];
+  }
+  .context-card .square[data-kind='free'],
+  .context-card .square[data-kind='deferred'] {
+    @apply border border-muted-foreground/40;
+  }
+  .context-card .square[data-kind='free'] {
+    @apply bg-muted;
+  }
+  .context-card .group-title {
+    @apply pb-0.5 text-xs text-muted-foreground;
+  }
+  .context-card footer {
+    @apply -mx-3.5 mt-2 flex items-center gap-3 border-t px-3.5 pt-2.5;
+  }
+  .context-card footer button {
+    @apply flex items-center gap-1.5;
   }
 
   /* --- conversation */

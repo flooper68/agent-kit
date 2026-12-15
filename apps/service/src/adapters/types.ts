@@ -2,6 +2,7 @@ import type {
   AgentInfo,
   AgentKind,
   Command,
+  ContextDetail,
   ContextUse,
   Limit,
   Outcome,
@@ -65,6 +66,8 @@ export interface SessionConfig {
   effort: string | null;
   /** Always said, so that the agent's own setting does not count. */
   fast: boolean;
+  /** Claude: the window it compacts at, in place of the provider's setting. */
+  compactAt?: number | null;
   permission: PermissionLevel;
   instructions: string | null;
   /** The agent's own id for this conversation, to continue it. */
@@ -167,6 +170,8 @@ export interface AgentSession {
   update(change: SessionChange): Promise<boolean>;
   /** Ends one thing that runs in the background. */
   endTask?(id: string): Promise<void>;
+  /** What the context is made of now. Only an agent that says it. */
+  context?(): Promise<ContextDetail>;
   /** The number of its process, if the agent says it. */
   pid?(): number | undefined;
   close(): Promise<void>;

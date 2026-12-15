@@ -35,6 +35,9 @@ const USAGE = `Agent Kit
   agent-kit thread read <thread> [--messages <count>] [--wait]
   agent-kit thread stop <thread>
   agent-kit thread settle <thread>  Take a finished one out of the list
+  agent-kit thread context <thread> [auto|<tokens>]
+                                    How full its context is; Claude: what it
+                                    holds, and where it compacts (400K)
   agent-kit project list            Projects and their agents
   agent-kit project create <name> [--description <text>]
   agent-kit project update <project> [--name <text>] [--description <text>]
@@ -152,6 +155,17 @@ const peers = async () => {
   console.log(list.length ? list.join('\n') : 'No machine is connected.');
 };
 
+/** "400K", "1M" or "400000" as tokens. */
+const tokensOf = (text: string) => {
+  const [, number, unit] = /^(\d+(?:\.\d+)?)([kKmM]?)$/.exec(text.trim()) ?? [];
+  if (!number) {
+    console.error(`"${text}" is no number of tokens, nor "auto".`);
+    process.exit(2);
+  }
+  const times = { k: 1000, m: 1_000_000 }[unit!.toLowerCase()] ?? 1;
+  return Math.round(Number(number) * times);
+};
+
 /** Every command, with how many words may follow it. */
 const commands: [
   words: string,
@@ -201,6 +215,22 @@ const commands: [
     1,
     1,
     ([thread], _, o) => threadCommand('thread_settle', { thread }, o),
+  ],
+  [
+    'thread context',
+    1,
+    2,
+    ([thread, at], _, o) =>
+      threadCommand(
+        'thread_context',
+        {
+          thread,
+          ...(at !== undefined && {
+            compact_at: at === 'auto' ? 'auto' : tokensOf(at),
+          }),
+        },
+        o
+      ),
   ],
   ['project list', 0, 0, project.projectList],
   ['project create', 1, 1, (a, _, o) => project.projectCreate(a, o)],

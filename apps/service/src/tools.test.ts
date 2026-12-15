@@ -88,6 +88,7 @@ it('describes the tools', async () => {
     'agent_feed',
     'app_shortcut',
     'thread_update',
+    'thread_context',
   ]);
 });
 
@@ -809,6 +810,45 @@ it('gives the lower permission also after a restart', async () => {
   await service.close();
   await boot();
   expect(await thread(a!.id)).toMatchObject({ permission: 'edits' });
+});
+
+it('tells an agent its context, and where it compacts from the next session', async () => {
+  const me = await idle();
+  const context = (input: object = {}) => tool(me.id, 'thread_context', input);
+  expect(await context()).toContain('Context: 116.5K of 400K tokens (29%).');
+  expect(await context()).toContain(
+    '- MCP tools, not loaded: 702.4K (not loaded'
+  );
+  expect(await context({ compact_at: 200_000 })).toContain(
+    '"hi" compacts at 200K tokens from the next start of its session.'
+  );
+  expect(await thread(me.id)).toMatchObject({ compactAt: 200_000 });
+  const notices = (await items(me.id)).flatMap((i) =>
+    i.content.kind === 'notice' ? [i.content.text] : []
+  );
+  expect(notices).toEqual([
+    'Auto-compact at 200K tokens, from the next start of the session. Changed by Fake.',
+  ]);
+  // The open session keeps its window; the next one takes the new one.
+  const opened = fake.opened.length;
+  await call('POST', `threads/${me.id}/messages`, { text: 'again' });
+  await settle();
+  expect(fake.opened.length).toBe(opened + 1);
+  expect(fake.opened.at(-1)).toMatchObject({ compactAt: 200_000 });
+  // A person sets it back, and an agent cannot set it too small.
+  await call('PATCH', `threads/${me.id}`, { compactAt: null });
+  expect((await thread(me.id)).compactAt).toBeUndefined();
+  await expect(
+    call('PATCH', `threads/${me.id}`, { compactAt: 5_000 })
+  ).rejects.toThrow(/compactAt/);
+  expect(await context({ compact_at: 5_000 })).toMatch(/^error: .*100000/);
+  // Any thread can be read; only one's own or those below can be changed.
+  const other = await idle();
+  expect(await context({ thread: other.id })).toContain('Context: 116.5K');
+  expect(await context({ thread: other.id, compact_at: 'auto' })).toContain(
+    'so it is not yours'
+  );
+  expect(await context({ compact_at: 1_000_000 })).toContain('at 1M tokens');
 });
 
 it('lets an agent rename and pin its own thread, and rename those it started', async () => {
