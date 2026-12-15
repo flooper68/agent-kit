@@ -95,6 +95,13 @@ export function createAuth(db: Db, onRevoked: (deviceId: string) => void) {
       );
       return toDevice(row);
     },
+    /** An app that only listened was there until now. */
+    seen: (id: string) =>
+      void db.run(
+        'UPDATE devices SET last_seen = ? WHERE id = ?',
+        Date.now(),
+        id
+      ),
     devices: () =>
       db.all('SELECT * FROM devices ORDER BY created_at').map(toDevice),
     /** The token stops working at once, also on an open connection. */
