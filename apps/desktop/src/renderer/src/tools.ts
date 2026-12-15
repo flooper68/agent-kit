@@ -208,3 +208,59 @@ export function requestTitle(
   }
   return /[?.]$/.test(title) ? title : `${title}?`;
 }
+
+/** What a step was, for the line that folds them: in this order when equal. */
+const KINDS = [
+  ['edit', 'edits'],
+  ['command', 'commands'],
+  ['file read', 'files read'],
+  ['search', 'searches'],
+  ['page', 'pages'],
+  ['call', 'calls'],
+] as const;
+const KIND_OF = new Map<Verbs | undefined, number>([
+  [EDIT, 0],
+  [RUN, 1],
+  [SEARCH, 3],
+  [FETCH, 4],
+]);
+
+/** "6 commands, 4 files read, 2 edits": at most three, most first. */
+export function stepKinds(
+  names: string[],
+  thoughts: number,
+  most = 3
+): string[] {
+  const counts = KINDS.map(() => 0);
+  for (const name of names) {
+    const known = TOOLS[toolName(name)];
+    const i =
+      known?.icon === FilePlus
+        ? 0
+        : known?.verbs[0] === 'Read'
+          ? 2
+          : (KIND_OF.get(known?.verbs) ?? 5);
+    counts[i]!++;
+  }
+  const said = KINDS.map(([one, many], i) => ({
+    n: counts[i]!,
+    words: counts[i] === 1 ? one : many,
+  }))
+    .filter(({ n }) => n > 0)
+    .sort((a, b) => b.n - a.n)
+    .map(({ n, words }) => `${n} ${words}`);
+  // Thoughts are named last, when there is room.
+  if (thoughts)
+    said.push(`${thoughts} ${thoughts === 1 ? 'thought' : 'thoughts'}`);
+  return said.slice(0, most);
+}
+
+/** JSON that is whole and can be read gets lines and indents. */
+export const readable = (text: string, short?: boolean) => {
+  if (short || !/^\s*[[{]/.test(text)) return text;
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+};
