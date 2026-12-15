@@ -1,5 +1,7 @@
 // Types shared by the service and the app, and the few lines both need.
 
+import type { Shortcuts } from './commands.ts';
+
 /** The service and the app compare this number when they connect. */
 export const PROTOCOL_VERSION = 4;
 
@@ -493,6 +495,8 @@ export interface Settings {
    * An older service does not have it.
    */
   titleModel?: TitleModel | null;
+  /** The person's own keys. Null: none changed. An older service does not have it. */
+  shortcuts?: Shortcuts | null;
 }
 
 export interface TitleModel {
@@ -746,3 +750,5 @@ export function findIn(items: Iterable<Item>, words: string): FindResult {
   result.helpers = helpers.size;
   return result;
 }
+
+export * from './commands.ts';

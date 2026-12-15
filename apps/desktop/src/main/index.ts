@@ -1,5 +1,13 @@
-import { commandOf, type CommandId } from '../commands.ts';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  COMMANDS,
+  commandOf,
+  groupOf,
+  keysOfAll,
+  type CommandId,
+  type Shortcuts,
+} from '../commands.ts';
 import {
   app,
   BrowserWindow,
@@ -80,6 +88,8 @@ function createWindow() {
     created.webContents.send('window', state);
   };
   created.webContents.on('did-finish-load', tell);
+  // A recording of keys that was not ended must not keep the menu deaf.
+  created.on('blur', () => created.webContents.setIgnoreMenuShortcuts(false));
   created.on('enter-full-screen', tell);
   created.on('leave-full-screen', tell);
   created.on('show', tell);
@@ -173,19 +183,58 @@ function drawStatus() {
   );
 }
 
+// --- the keys, the person's own where they chose them
+
+const keysFile = () => join(app.getPath('userData'), 'shortcuts.json');
+/** The last ones, so that they count before a machine answers. */
+const savedKeys = (): Shortcuts['keys'] => {
+  try {
+    return JSON.parse(readFileSync(keysFile(), 'utf8')) as Shortcuts['keys'];
+  } catch {
+    return {};
+  }
+};
+let keys: Record<string, string> = {};
+
 /** An entry of the menu bar, as the list of commands says it. */
 const item = (id: CommandId): MenuItemConstructorOptions => {
-  const { label, menu, accelerator } = commandOf(id);
-  return { label: menu ?? label, accelerator, click: command(id) };
+  const { label, menu } = commandOf(id)!;
+  return { label: menu ?? label, accelerator: keys[id], click: command(id) };
 };
+/** A command that has a key only because the person gave it one. */
+const extra = (shown: CommandId[], groups: string[]) =>
+  COMMANDS.filter(
+    (c) => keys[c.id] && !shown.includes(c.id) && groups.includes(groupOf(c.id))
+  ).map((c) => item(c.id));
 
-const menu: MenuItemConstructorOptions[] = [
+const IN_APP: CommandId[] = ['settings'];
+const IN_THREAD: CommandId[] = [
+  'new-thread',
+  'search',
+  'message',
+  'stop',
+  'find',
+  'find-next',
+  'find-previous',
+  'next-thread',
+  'previous-thread',
+  'next-waiting',
+];
+const IN_VIEW: CommandId[] = [
+  'toggle-sidebar',
+  'toggle-activity',
+  'overview',
+  'usage',
+];
+
+const menu = (): MenuItemConstructorOptions[] => [
   {
     label: app.name,
     submenu: [
       { role: 'about' },
       { type: 'separator' },
       item('settings'),
+      ...extra(IN_APP, ['Settings']),
       { type: 'separator' },
       { role: 'hide' },
       { role: 'hideOthers' },
@@ -209,6 +258,7 @@ const menu: MenuItemConstructorOptions[] = [
       item('next-thread'),
       item('previous-thread'),
       item('next-waiting'),
+      ...extra(IN_THREAD, ['Threads', 'This thread']),
       { type: 'separator' },
       { role: 'close' },
     ],
@@ -221,6 +271,7 @@ const menu: MenuItemConstructorOptions[] = [
       item('toggle-activity'),
       item('overview'),
       item('usage'),
+      ...extra(IN_VIEW, ['View']),
       { type: 'separator' },
       { role: 'resetZoom' },
       { role: 'zoomIn' },
@@ -278,10 +329,22 @@ else {
     drawStatus();
   });
   ipcMain.on('notify', (_, notice) => notify(notice));
+  ipcMain.on('set-shortcuts', (_, own: Shortcuts['keys']) => {
+    const next = keysOfAll(own);
+    if (JSON.stringify(next) === JSON.stringify(keys)) return;
+    keys = next;
+    writeFileSync(keysFile(), JSON.stringify(own));
+    Menu.setApplicationMenu(Menu.buildFromTemplate(menu()));
+  });
+  // While Settings waits for new keys, they go to the window and not to the menu.
+  ipcMain.on('record-keys', (_, on: boolean) =>
+    window?.webContents.setIgnoreMenuShortcuts(on)
+  );
 
   void removeOldCopies();
   void app.whenReady().then(() => {
-    Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+    keys = keysOfAll(savedKeys());
+    Menu.setApplicationMenu(Menu.buildFromTemplate(menu()));
     const icon = nativeImage.createFromDataURL(trayIcon);
     icon.addRepresentation({ scaleFactor: 2, dataURL: trayIcon2x });
     icon.setTemplateImage(true);

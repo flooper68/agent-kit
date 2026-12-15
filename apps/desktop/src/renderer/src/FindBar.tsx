@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { FindResult, FoundIn } from '@agent-kit/protocol';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
-import { keysOf } from '../../commands.ts';
+import { keysOf } from './keys.ts';
 import type { Client } from './client.ts';
 import { messageField } from './composing.ts';
 import { IconButton } from './ui.tsx';
