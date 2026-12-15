@@ -54,6 +54,8 @@ it('tells a thread: messages, the last words of each turn, the work between', ()
     ),
     item(2, { kind: 'turn', model: null, endedAt: 20 }, 10),
     item(2, { kind: 'text', text: 'Yes.' }, 11),
+    // A command for the program is no part of the topic.
+    item(3, { kind: 'user', from, text: '/clear', attachments: [] }, 12),
     item(
       0,
       { kind: 'user', from, text: 'And then?', attachments: [] },
