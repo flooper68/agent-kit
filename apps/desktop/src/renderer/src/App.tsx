@@ -7,6 +7,7 @@ import { useActivity } from './Activity.tsx';
 import type { Client } from './client.ts';
 import { useStored } from './hooks.ts';
 import { keysOf } from './keys.ts';
+import { useShortcuts } from './Shortcuts.tsx';
 import { NewThread } from './NewThread.tsx';
 import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
@@ -103,6 +104,7 @@ function useOutside(clients: Client[], all: Entry[], selected: string | null) {
 
 export function App() {
   const { clients, known, refresh } = useClients();
+  useShortcuts(clients);
   const [selected, setSelected] = useStored<string | null>('selected', null);
   const [searching, setSearching] = useState(false);
   const [width, setWidth] = useStored('sidebar-width', WIDTH.usual);
@@ -255,6 +257,10 @@ export function App() {
       toPanel('settings');
       setSettings('alone');
     },
+    'settings-shortcuts': () => {
+      toPanel('settings');
+      setSettings('shortcuts');
+    },
     'add-machine': () => {
       toPanel('settings');
       setSettings('add');
@@ -329,6 +335,7 @@ export function App() {
       'settings-providers',
       'settings-threads',
       'settings-alone',
+      'settings-shortcuts',
       'add-machine',
     ];
     return ids

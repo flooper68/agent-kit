@@ -19,6 +19,7 @@ import {
   Laptop,
   MessageSquare,
   Monitor,
+  Keyboard,
   Moon,
   PanelLeft,
   PanelRight,
@@ -31,6 +32,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { commandOf, type CommandId } from '../../commands.ts';
+import { keysOf } from './keys.ts';
 import { openActions } from './actions.ts';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
@@ -68,6 +70,7 @@ const ICONS: Partial<Record<CommandId, LucideIcon>> = {
   'settings-providers': Blocks,
   'settings-threads': MessageSquare,
   'settings-alone': Moon,
+  'settings-shortcuts': Keyboard,
   'add-machine': Plus,
 };
 const QUICK: CommandId[] = ['new-thread', 'next-waiting', 'overview'];
@@ -103,7 +106,7 @@ interface Group {
 }
 
 /** The words where they stand in the text, capitals and accents aside. */
-function Marked({ text, words }: { text: string; words: string }) {
+export function Marked({ text, words }: { text: string; words: string }) {
   const at = words ? fold(text).indexOf(words) : -1;
   if (at < 0) return <>{text}</>;
   const end = at + words.length;
@@ -225,8 +228,8 @@ export function Search({
           label: a.label,
           icon: a.icon,
           context: thread!.title,
-          keys: commandOf(a.id).keys,
-          ends: a.ends ?? Boolean(commandOf(a.id).ends),
+          keys: keysOf(a.id),
+          ends: a.ends ?? Boolean(commandOf(a.id)!.ends),
           run: a.run,
         })
       ),
@@ -239,7 +242,8 @@ export function Search({
           )
       )
       .map((p): Command => {
-        const { label, keys, ends } = commandOf(p.id);
+        const { label, ends } = commandOf(p.id)!;
+        const keys = keysOf(p.id);
         return {
           kind: 'command',
           key: `command/${p.id}`,

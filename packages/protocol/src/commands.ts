@@ -1,0 +1,304 @@
+// Everything that can be done by name: the menu bar, the tooltips, the keys,
+// the palette and the agents' tool read it here. A new command is written once,
+// in this list.
+
+export interface Command {
+  id: string;
+  /** In the window, and in the palette. */
+  label: string;
+  /** In the menu bar of a Mac, where words begin with capitals. */
+  menu?: string;
+  /** Its key by default, in Electron's words: `CmdOrCtrl+Shift+U`. */
+  accelerator?: string;
+  /** It ends or removes something, so the palette never marks it first. */
+  ends?: true;
+  /** Needs an open thread, and it then means that one. */
+  thread?: true;
+}
+
+/** The groups of Settings, Shortcuts. */
+export const GROUPS = ['Threads', 'This thread', 'View', 'Settings'] as const;
+export type Group = (typeof GROUPS)[number];
+
+export const COMMANDS = [
+  {
+    id: 'new-thread',
+    label: 'New thread',
+    menu: 'New Thread',
+    accelerator: 'CmdOrCtrl+N',
+  },
+  {
+    id: 'search',
+    label: 'Search',
+    menu: 'Search…',
+    accelerator: 'CmdOrCtrl+K',
+  },
+  {
+    id: 'next-waiting',
+    label: 'Next thread that needs you',
+    menu: 'Next Thread That Needs You',
+    accelerator: 'CmdOrCtrl+J',
+  },
+  {
+    id: 'next-thread',
+    label: 'Next thread',
+    menu: 'Next Thread',
+    accelerator: 'CmdOrCtrl+Alt+Down',
+  },
+  {
+    id: 'previous-thread',
+    label: 'Previous thread',
+    menu: 'Previous Thread',
+    accelerator: 'CmdOrCtrl+Alt+Up',
+  },
+  {
+    id: 'message',
+    label: 'Go to the message',
+    menu: 'Go to the Message',
+    accelerator: 'CmdOrCtrl+L',
+  },
+  {
+    id: 'stop',
+    label: 'Stop',
+    menu: 'Stop',
+    accelerator: 'CmdOrCtrl+.',
+    ends: true,
+    thread: true,
+  },
+  {
+    id: 'stop-all',
+    label: 'Stop with all its children',
+    ends: true,
+    thread: true,
+  },
+  {
+    id: 'find',
+    label: 'Find in this thread…',
+    menu: 'Find in Thread…',
+    accelerator: 'CmdOrCtrl+F',
+    thread: true,
+  },
+  {
+    id: 'find-next',
+    label: 'Find the next place',
+    menu: 'Find Next',
+    accelerator: 'CmdOrCtrl+G',
+    thread: true,
+  },
+  {
+    id: 'find-previous',
+    label: 'Find the place before',
+    menu: 'Find Previous',
+    accelerator: 'Shift+CmdOrCtrl+G',
+    thread: true,
+  },
+  { id: 'rename', label: 'Rename…', thread: true },
+  { id: 'pin', label: 'Pin', thread: true },
+  { id: 'unread', label: 'Mark as unread', thread: true },
+  { id: 'schedule', label: 'Schedule a message…', thread: true },
+  { id: 'settle', label: 'Settle', ends: true, thread: true },
+  { id: 'compact', label: 'Compact', thread: true },
+  { id: 'clear', label: 'Clear', ends: true, thread: true },
+  { id: 'restart', label: 'Restart agent', ends: true, thread: true },
+  { id: 'delete', label: 'Delete…', ends: true, thread: true },
+  { id: 'parent', label: 'Open the parent', thread: true },
+  { id: 'attach-files', label: 'Attach files…' },
+  { id: 'attach-folder', label: 'Attach a folder…' },
+  {
+    id: 'toggle-sidebar',
+    label: 'Show or hide the sidebar',
+    menu: 'Toggle Sidebar',
+    accelerator: 'CmdOrCtrl+B',
+  },
+  {
+    id: 'toggle-activity',
+    label: 'Show or hide the activity',
+    menu: 'Toggle Activity',
+    accelerator: 'CmdOrCtrl+Alt+B',
+  },
+  {
+    id: 'overview',
+    label: 'Overview',
+    menu: 'Overview…',
+    accelerator: 'CmdOrCtrl+Shift+U',
+  },
+  {
+    id: 'usage',
+    label: 'Usage',
+    menu: 'Usage…',
+    accelerator: 'CmdOrCtrl+U',
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    menu: 'Settings…',
+    accelerator: 'CmdOrCtrl+,',
+  },
+  { id: 'settings-machines', label: 'Machines' },
+  { id: 'settings-providers', label: 'Providers' },
+  { id: 'settings-threads', label: 'Threads' },
+  { id: 'settings-alone', label: 'Working alone' },
+  { id: 'settings-shortcuts', label: 'Shortcuts' },
+  { id: 'add-machine', label: 'Add a machine…' },
+] as const satisfies readonly Command[];
+
+export type CommandId = (typeof COMMANDS)[number]['id'];
+
+export const commandOf = (id: string): Command | undefined =>
+  COMMANDS.find((c) => c.id === id);
+
+export const groupOf = (id: string): Group => {
+  if (id === 'settings' || id.startsWith('settings-') || id === 'add-machine')
+    return 'Settings';
+  if (['toggle-sidebar', 'toggle-activity', 'overview', 'usage'].includes(id))
+    return 'View';
+  if (
+    [
+      'new-thread',
+      'search',
+      'next-waiting',
+      'next-thread',
+      'previous-thread',
+    ].includes(id)
+  )
+    return 'Threads';
+  return 'This thread';
+};
+
+// --- the person's own keys
+
+/** What a person changed: only the changes. `null` takes the key away. */
+export interface Shortcuts {
+  /** When it was changed, so that the newest one wins on every machine. */
+  at: number;
+  keys: Record<string, string | null>;
+}
+
+const MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'CmdOrCtrl'] as const;
+const SIGNS: Record<string, string> = {
+  Ctrl: '⌃',
+  Alt: '⌥',
+  Shift: '⇧',
+  CmdOrCtrl: '⌘',
+  Up: '↑',
+  Down: '↓',
+  Left: '←',
+  Right: '→',
+  Plus: '+',
+};
+const KEY =
+  /^([A-Z0-9]|F([1-9]|1[0-9])|Up|Down|Left|Right|Plus|[-=[\]\\;',./`])$/;
+
+/** `CmdOrCtrl+Shift+U`, with its parts in a fixed order. Null when it is no key. */
+export function parseKeys(text: string) {
+  if (typeof text !== 'string' || text.length > 40) return null;
+  const parts = text.split('+');
+  // `+` itself is written Plus, so the last part is the key.
+  const key = parts.pop()!;
+  if (!KEY.test(key)) return null;
+  const mods = parts.map((p) =>
+    p === 'Cmd' || p === 'Command' ? 'CmdOrCtrl' : p
+  );
+  if (!mods.every((m) => (MODIFIERS as readonly string[]).includes(m)))
+    return null;
+  if (new Set(mods).size !== mods.length) return null;
+  const ordered = MODIFIERS.filter((m) => mods.includes(m));
+  return { mods: ordered, key, text: [...ordered, key].join('+') };
+}
+
+/** As a person reads it: `⇧⌘U`. */
+export function keysText(accelerator: string | null | undefined) {
+  const parsed = accelerator ? parseKeys(accelerator) : null;
+  if (!parsed) return undefined;
+  return [...parsed.mods, parsed.key].map((p) => SIGNS[p] ?? p).join('');
+}
+
+/** The key of each command: the person's, else the default when nobody took it. */
+export function keysOfAll(own: Shortcuts['keys'] = {}) {
+  const result: Record<string, string> = {};
+  const taken = new Set(
+    Object.values(own).filter((k): k is string => Boolean(k))
+  );
+  for (const { id, accelerator } of COMMANDS as readonly Command[]) {
+    const mine = Object.hasOwn(own, id) ? own[id] : undefined;
+    const given = accelerator && parseKeys(accelerator)!.text;
+    if (mine) result[id] = mine;
+    else if (mine === undefined && given && !taken.has(given))
+      result[id] = given;
+  }
+  return result;
+}
+
+/** Needed by the system or for writing. */
+const RESERVED = [
+  'CmdOrCtrl+Q',
+  'CmdOrCtrl+W',
+  'CmdOrCtrl+H',
+  'CmdOrCtrl+M',
+  'CmdOrCtrl+C',
+  'CmdOrCtrl+X',
+  'CmdOrCtrl+V',
+  'CmdOrCtrl+A',
+  'CmdOrCtrl+Z',
+  'Shift+CmdOrCtrl+Z',
+  'CmdOrCtrl+R',
+  'CmdOrCtrl+Plus',
+  'CmdOrCtrl+-',
+  'CmdOrCtrl+0',
+  'Ctrl+CmdOrCtrl+F',
+  ...'ABDEFHKNPT'.split('').map((k) => `Ctrl+${k}`),
+];
+
+/** Why these keys cannot be given to `id`. Null when they can. */
+export function shortcutProblem(
+  id: string,
+  keys: string,
+  own: Shortcuts['keys'] = {}
+): { problem: string; usedBy?: string } | null {
+  const parsed = parseKeys(keys);
+  if (!parsed) return { problem: 'These are no keys.' };
+  const { mods, key, text } = parsed;
+  const shown = keysText(text)!;
+  if (
+    !/^F\d/.test(key) &&
+    !mods.includes('CmdOrCtrl') &&
+    !mods.includes('Ctrl')
+  )
+    return { problem: 'Add ⌘ or ⌃. Otherwise you could not type it any more.' };
+  if (RESERVED.includes(text))
+    return { problem: `${shown} is needed by the system.` };
+  const all = keysOfAll(own);
+  const usedBy = Object.keys(all).find(
+    (other) => other !== id && all[other] === text
+  );
+  if (usedBy)
+    return {
+      problem: `${shown} is ${commandOf(usedBy)!.label.replace(/…$/, '')}.`,
+      usedBy,
+    };
+  return null;
+}
+
+/** What a service keeps: the form and the size, nothing about what the commands do. */
+export function checkShortcuts(value: unknown): Shortcuts {
+  const { at, keys } = (value ?? {}) as Partial<Shortcuts>;
+  if (
+    typeof at !== 'number' ||
+    !Number.isFinite(at) ||
+    !keys ||
+    typeof keys !== 'object' ||
+    Object.keys(keys).length > 200
+  )
+    throw new Error('These are no shortcuts.');
+  const clean: Shortcuts['keys'] = {};
+  for (const [id, each] of Object.entries(keys)) {
+    if (!/^[a-z0-9-]{1,60}$/.test(id)) throw new Error(`${id} is no command.`);
+    if (each === null) clean[id] = null;
+    else {
+      const parsed = parseKeys(String(each));
+      if (!parsed) throw new Error(`${String(each)} are no keys.`);
+      clean[id] = parsed.text;
+    }
+  }
+  return { at, keys: clean };
+}
