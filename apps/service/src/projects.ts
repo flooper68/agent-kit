@@ -1,0 +1,192 @@
+import type {
+  AgentKind,
+  Member,
+  Project,
+  ProjectHistory,
+  StartThread,
+  Version,
+} from '@agent-kit/protocol';
+import { LEVELS, UserError } from './common.ts';
+import type { Db } from './db.ts';
+
+// Projects and their agents. The app writes the same record to every machine;
+// each machine keeps it whole and starts the threads of its own agents.
+
+const KINDS: AgentKind[] = ['claude', 'codex', 'antigravity', 'fake'];
+const ID = /^[\w-]{1,64}$/;
+/** Earlier texts of a description or a role that are kept, beside the current one. */
+export const KEPT_VERSIONS = 20;
+const LONGEST = { name: 100, text: 20_000, members: 50 };
+
+const text = (value: unknown, what: string, longest = LONGEST.text) => {
+  if (typeof value !== 'string') throw new UserError(`${what} must be a text.`);
+  if (value.length > longest)
+    throw new UserError(`${what} can have ${longest} characters.`);
+  return value;
+};
+const name = (value: unknown, what: string) => {
+  const found = text(value, what, LONGEST.name).trim();
+  if (!found) throw new UserError(`${what} is empty.`);
+  return found;
+};
+const id = (value: unknown, what: string) => {
+  if (typeof value !== 'string' || !ID.test(value))
+    throw new UserError(`${what} must be letters, digits, _ or -.`);
+  return value;
+};
+const textOrNull = (value: unknown, what: string) =>
+  value === null || value === undefined ? null : text(value, what);
+
+const readMember = (input: unknown): Member => {
+  const m = (input ?? {}) as Record<string, unknown>;
+  const agent = m.agent as AgentKind;
+  if (!KINDS.includes(agent))
+    throw new UserError(`"agent" must be one of: ${KINDS.join(', ')}.`);
+  const permission = m.permission as Member['permission'];
+  if (!LEVELS.includes(permission))
+    throw new UserError(`"permission" must be one of: ${LEVELS.join(', ')}.`);
+  return {
+    id: id(m.id, 'The id of an agent'),
+    name: name(m.name, 'The name of an agent'),
+    role: text(m.role, 'A role'),
+    machine: name(m.machine, 'The machine of an agent'),
+    folder: name(m.folder, 'The folder of an agent'),
+    agent,
+    model: textOrNull(m.model, '"model"'),
+    effort: textOrNull(m.effort, '"effort"'),
+    permission,
+  };
+};
+
+/** What an app may send as a project. Anything else is refused with a reason. */
+export const readProject = (input: unknown, at: string): Project => {
+  const p = (input ?? {}) as Record<string, unknown>;
+  if (p.id !== at)
+    throw new UserError('The id of the project is not its address.');
+  if (!Array.isArray(p.members))
+    throw new UserError('"members" must be a list.');
+  if (p.members.length > LONGEST.members)
+    throw new UserError(`A project can have ${LONGEST.members} agents.`);
+  const members = p.members.map(readMember);
+  if (new Set(members.map((m) => m.id)).size < members.length)
+    throw new UserError('Two agents have the same id.');
+  const head = p.head ?? null;
+  if (head !== null && !members.some((m) => m.id === head))
+    throw new UserError('The head of staff is not an agent of the project.');
+  if (typeof p.updated !== 'number' || !Number.isFinite(p.updated))
+    throw new UserError('"updated" must be a time.');
+  return {
+    id: id(p.id, 'The id of a project'),
+    name: name(p.name, 'The name of a project'),
+    description: text(p.description ?? '', 'A description'),
+    head: head as string | null,
+    members,
+    updated: p.updated,
+  };
+};
+
+export interface Found {
+  project: Project;
+  member: Member;
+}
+
+export type Projects = ReturnType<typeof createProjects>;
+
+export function createProjects(deps: {
+  db: Db;
+  /** The names of this machine, now and before. */
+  names: () => string[];
+  onChange: () => void;
+}) {
+  const { db } = deps;
+  const key = (id: string) => `project/${id}`;
+  const descriptionKey = (project: string) => `history/${project}/description`;
+  const roleKey = (member: string) => `history/${member}/role`;
+
+  const list = (): Project[] =>
+    db
+      .metaWith('project/')
+      .map(({ value }) => JSON.parse(value) as Project)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  const get = (id: string) => {
+    const value = db.getMeta(key(id));
+    return value ? (JSON.parse(value) as Project) : null;
+  };
+
+  const versions = (k: string) =>
+    JSON.parse(db.getMeta(k) ?? '[]') as Version[];
+  /** Keeps the new text when it differs from the one before. */
+  const keep = (k: string, text: string, at: number, by: string) => {
+    const before = versions(k);
+    if (before[0]?.text === text) return;
+    const next = [{ text, at, by }, ...before].slice(0, KEPT_VERSIONS + 1);
+    db.setMeta(k, JSON.stringify(next));
+  };
+
+  /** A newer record replaces the one here. An older one changes nothing. */
+  const put = (project: Project, by = 'owner') => {
+    const now = get(project.id);
+    if (now && now.updated >= project.updated) return now;
+    db.transaction(() => {
+      const at = project.updated;
+      keep(descriptionKey(project.id), project.description, at, by);
+      for (const m of project.members) keep(roleKey(m.id), m.role, at, by);
+      db.setMeta(key(project.id), JSON.stringify(project));
+    });
+    deps.onChange();
+    return project;
+  };
+
+  const remove = (id: string) => {
+    const now = get(id);
+    if (!now) return;
+    if (now.members.length)
+      throw new UserError('Remove the agents of the project first.', 409);
+    db.deleteMeta(key(id));
+    db.deleteMeta(descriptionKey(id));
+    deps.onChange();
+  };
+
+  const history = (id: string): ProjectHistory => {
+    const project = get(id);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    return {
+      description: versions(descriptionKey(id)),
+      roles: Object.fromEntries(
+        project.members.map((m) => [m.id, versions(roleKey(m.id))])
+      ),
+    };
+  };
+
+  /** An agent whose threads run on this machine. */
+  const member = (memberId: string): Found | null => {
+    const names = deps.names();
+    for (const project of list()) {
+      const found = project.members.find((m) => m.id === memberId);
+      if (found && names.includes(found.machine))
+        return { project, member: found };
+    }
+    return null;
+  };
+
+  /** A topic of an agent starts with the agent's choices, whatever was sent. */
+  const forStart = (input: StartThread): StartThread & { of?: Found } => {
+    if (input.member === undefined) return input;
+    const found = member(input.member);
+    if (!found)
+      throw new UserError('This machine does not know the agent.', 404);
+    const { agent, model, effort, permission, folder } = found.member;
+    return {
+      ...input,
+      agent,
+      model,
+      effort,
+      permission,
+      folder,
+      fast: false,
+      of: found,
+    };
+  };
+
+  return { list, get, put, remove, history, member, forStart };
+}
