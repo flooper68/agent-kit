@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   query,
   type EffortLevel,
@@ -17,7 +18,12 @@ import type {
 } from '@agent-kit/protocol';
 import { UserError, within } from '../common.ts';
 import { agentEnv, findProgram, notFound, THREAD_ENV } from '../system.ts';
-import { createClaudeMapper, toCommands, toWindows } from './claude-map.ts';
+import {
+  createClaudeMapper,
+  instructionFiles,
+  toCommands,
+  toWindows,
+} from './claude-map.ts';
 import { runAccount, signInWithLink } from './login.ts';
 import { startGuarded } from './guard.ts';
 import { createRecorder } from './record.ts';
@@ -394,6 +400,12 @@ async function open(
           // The size is asked for before the turn ends, while the process is surely there.
           if (event.type === 'turn_ended')
             await within(usage(), 3_000, '').catch(() => {});
+          if (event.type === 'setup')
+            event.setup.files = instructionFiles(
+              config.folder,
+              setup.home ?? join(homedir(), '.claude'),
+              event.setup.files
+            );
           emit(event);
         }
       }

@@ -105,42 +105,67 @@ export const toSetup = (
     authStatus?: string;
     toolsError?: string | null;
   }[],
-  skills: { skills: { name: string; enabled: boolean }[] }[],
+  skills: {
+    skills: {
+      name: string;
+      enabled: boolean;
+      interface?: { displayName?: string | null } | null;
+    }[];
+  }[],
   plugins: {
-    plugins: { name: string; installed: boolean; enabled: boolean }[];
+    plugins: {
+      id?: string;
+      name: string;
+      installed: boolean;
+      enabled: boolean;
+      interface?: { displayName?: string | null } | null;
+    }[];
   }[],
   files: string[]
-): SessionSetup => ({
-  servers: servers
-    .filter(({ runtimeStatus }) => runtimeStatus !== 'disabled')
-    .map(({ name, runtimeStatus, authStatus, toolsError }) => ({
-      name,
-      state:
-        runtimeStatus === 'authenticationRequired' ||
-        authStatus === 'notLoggedIn'
-          ? 'sign-in'
-          : runtimeStatus === 'failed' || toolsError
-            ? 'failed'
-            : 'ready',
-    })),
-  skills: [
-    ...new Set(
-      skills.flatMap((entry) =>
-        (entry.skills ?? []).filter((s) => s.enabled).map((s) => s.name)
-      )
-    ),
-  ],
-  plugins: [
-    ...new Set(
-      plugins.flatMap((m) =>
-        (m.plugins ?? [])
-          .filter((p) => p.installed && p.enabled)
-          .map((p) => p.name)
-      )
-    ),
-  ],
-  files,
-});
+): SessionSetup => {
+  const installed = plugins.flatMap((m) =>
+    (m.plugins ?? []).filter((p) => p.installed && p.enabled)
+  );
+  // Plugins of apps are named by an id; their display name is what a person knows.
+  const labels = new Map<string, string>();
+  for (const p of installed) {
+    const label = p.interface?.displayName || p.name;
+    labels.set(p.name, label);
+    if (p.id) labels.set(p.id, label);
+  }
+  const skillName = (s: {
+    name: string;
+    interface?: { displayName?: string | null } | null;
+  }) => {
+    if (s.interface?.displayName) return s.interface.displayName;
+    const at = s.name.lastIndexOf(':');
+    const owner = at > 0 ? labels.get(s.name.slice(0, at)) : undefined;
+    return owner ? `${owner}:${s.name.slice(at + 1)}` : s.name;
+  };
+  return {
+    servers: servers
+      .filter(({ runtimeStatus }) => runtimeStatus !== 'disabled')
+      .map(({ name, runtimeStatus, authStatus, toolsError }) => ({
+        name,
+        state:
+          runtimeStatus === 'authenticationRequired' ||
+          authStatus === 'notLoggedIn'
+            ? 'sign-in'
+            : runtimeStatus === 'failed' || toolsError
+              ? 'failed'
+              : 'ready',
+      })),
+    skills: [
+      ...new Set(
+        skills.flatMap((entry) =>
+          (entry.skills ?? []).filter((s) => s.enabled).map(skillName)
+        )
+      ),
+    ],
+    plugins: [...new Set(installed.map((p) => labels.get(p.name)!))],
+    files,
+  };
+};
 
 export const toUsage = (usage: ThreadTokenUsage) =>
   usage.modelContextWindow

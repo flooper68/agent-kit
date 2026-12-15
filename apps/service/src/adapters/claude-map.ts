@@ -8,6 +8,8 @@ import type {
   SessionSetup,
   UsageWindow,
 } from '@agent-kit/protocol';
+import { existsSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import type { AgentEvent } from './types.ts';
 
 /** Sent by Claude Code 2.1.346 and missing from the SDK's types. */
@@ -106,6 +108,63 @@ export const toSetup = (init: {
           : []
     ),
   };
+};
+
+/** Where an administrator puts the instructions for everyone on the computer. */
+const POLICY: Record<string, string> = {
+  darwin: '/Library/Application Support/ClaudeCode/CLAUDE.md',
+  linux: '/etc/claude-code/CLAUDE.md',
+  win32: 'C:\\Program Files\\ClaudeCode\\CLAUDE.md',
+};
+
+const listRules = (dir: string) => {
+  try {
+    return readdirSync(dir)
+      .filter((name) => name.endsWith('.md'))
+      .sort();
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * The instruction files Claude Code loads for a folder, as far as they exist:
+ * the administrator's, the user's, then from below the top of the disk down to
+ * the folder, each with its rules. Its first message names only the memory
+ * folders; one counts as its index file. Files a file imports with `@` are
+ * not named.
+ */
+export const instructionFiles = (
+  folder: string,
+  config: string,
+  memory: string[],
+  disk: {
+    exists: (path: string) => boolean;
+    list: (dir: string) => string[];
+    platform: string;
+  } = { exists: existsSync, list: listRules, platform: process.platform }
+): string[] => {
+  const dirs: string[] = [];
+  // Up to the top of the disk, which itself is left out, as Claude Code does.
+  for (let dir = resolve(folder); dirname(dir) !== dir; dir = dirname(dir))
+    dirs.unshift(dir);
+  const rules = (dir: string) =>
+    disk.list(join(dir, 'rules')).map((name) => join(dir, 'rules', name));
+  const files = [
+    ...(POLICY[disk.platform] ? [POLICY[disk.platform]!] : []),
+    join(config, 'CLAUDE.md'),
+    ...rules(config),
+    ...dirs.flatMap((dir) => [
+      join(dir, 'CLAUDE.md'),
+      join(dir, '.claude', 'CLAUDE.md'),
+      ...rules(join(dir, '.claude')),
+      join(dir, 'CLAUDE.local.md'),
+    ]),
+    ...memory.map((path) =>
+      path.endsWith('/') ? join(path, 'MEMORY.md') : path
+    ),
+  ];
+  return [...new Set(files)].filter((file) => disk.exists(file));
 };
 
 const toolOutput = (content: unknown): string => {
