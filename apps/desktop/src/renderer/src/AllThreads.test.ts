@@ -31,6 +31,8 @@ it('lists the topics and their helpers, the latest active first', () => {
       entry('helper', 30, { project: 'p_parser', parent: 'topic' }),
       entry('deeper', 20, { project: 'p_parser', parent: 'helper' }),
       entry('other', 40, {}),
+      // Started before helpers had a project: found by its topic.
+      entry('older', 5, { parent: 'topic' }),
     ],
     project
   );
@@ -38,5 +40,6 @@ it('lists the topics and their helpers, the latest active first', () => {
     ['helper', 'Lead', 'Helper', 'topic'],
     ['deeper', 'Lead', 'Helper', 'helper'],
     ['topic', 'Lead', 'Topic', null],
+    ['older', 'Lead', 'Helper', 'topic'],
   ]);
 });

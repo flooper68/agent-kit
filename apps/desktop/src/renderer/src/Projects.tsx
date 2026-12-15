@@ -862,7 +862,14 @@ export function ProjectPage({
   const { clients } = useProjects();
   const [ask, setAsk] = useState<Ask | null>(null);
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState<'overview' | 'threads'>('overview');
+  // Kept, so that it is still there after a row was opened.
+  const [tabs, setTabs] = useStored<Record<string, 'overview' | 'threads'>>(
+    'project-tabs',
+    {}
+  );
+  const tab = tabs[project.id] ?? 'overview';
+  const setTab = (next: 'overview' | 'threads') =>
+    setTabs({ ...tabs, [project.id]: next });
   const head = project.members.find((m) => m.id === project.head);
   const summary = head && summaryOf(clients, head);
   const client = head && clientOf(clients, head);

@@ -16,17 +16,22 @@ export interface ThreadRow {
 /** The threads of a project on all machines, the latest active first. */
 export function threadsOfProject(all: Entry[], project: Project): ThreadRow[] {
   const names = new Map(project.members.map((m) => [m.id, m.name]));
-  const mine = (e: Entry) =>
-    e.thread.project === project.id ||
-    (e.thread.member !== undefined && names.has(e.thread.member));
-  /** The agent of the nearest topic above a thread. */
-  const agentOf = (e: Entry, seen = new Set<Entry>()): string | null => {
-    if (e.thread.member) return names.get(e.thread.member) ?? null;
+  /** The nearest topic at or above a thread, on any machine. */
+  const topicOf = (e: Entry, seen = new Set<Entry>()): Entry | null => {
+    if (e.thread.member) return e;
     const parent = e.thread.parent && findEntry(all, e.thread.parent, e.client);
     if (!parent || seen.has(parent)) return null;
     seen.add(parent);
-    return agentOf(parent, seen);
+    return topicOf(parent, seen);
   };
+  const agentOf = (e: Entry) => {
+    const member = topicOf(e)?.thread.member;
+    return (member && names.get(member)) ?? null;
+  };
+  // Helpers on another machine, or from before helpers had a project, are
+  // found by the topic above them.
+  const mine = (e: Entry) =>
+    e.thread.project === project.id || agentOf(e) !== null;
   return all
     .filter(mine)
     .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt)
@@ -67,7 +72,7 @@ export function AllThreads({
           <th>Agent</th>
           <th>Kind</th>
           <th>Started by</th>
-          <th>State</th>
+          <th>Activity</th>
         </tr>
       </thead>
       <tbody>
