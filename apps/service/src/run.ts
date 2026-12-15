@@ -1,4 +1,10 @@
-import { statSync, truncateSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fakeSources } from './adapters/fake-programs.ts';
@@ -15,6 +21,7 @@ import {
   createKeepAwake,
   logFile,
   machineName,
+  nameFile,
   serviceHome,
   servicePort,
 } from './system.ts';
@@ -59,10 +66,16 @@ export async function runService() {
   } catch {
     // There is no log yet.
   }
+  // A new name of the computer must not rename the machine.
+  if (!existsSync(nameFile()) && !process.env.AGENT_KIT_MACHINE) {
+    mkdirSync(serviceHome(), { recursive: true, mode: 0o700 });
+    writeFileSync(nameFile(), machineName());
+  }
   const service = await startService({
     home: serviceHome(),
     port: servicePort(),
     machineName: machineName(),
+    onRename: (name) => writeFileSync(nameFile(), name),
     adapters: process.env.AGENT_KIT_FAKE
       ? fakes(process.env.AGENT_KIT_FAKE)
       : realAdapters,

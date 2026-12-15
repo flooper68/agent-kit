@@ -18,6 +18,8 @@ export interface NewMachine {
   /** The address and the name of the service on this computer. */
   own: string | null;
   localName: string | null;
+  /** Stored machines that have another name now: their id is not their name. */
+  renamed?: string[];
 }
 export type AddResult =
   | { id: string }

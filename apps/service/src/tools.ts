@@ -229,9 +229,19 @@ export function createTools({
   const idOf = (ref: string) => ref.slice(ref.indexOf('/') + 1);
   /** A reference without a machine is about this one. */
   const machineOf = (ref: string) =>
-    ref.includes('/') ? ref.slice(0, ref.indexOf('/')) : machine().name;
-  const isHere = (name: string) =>
-    name.toLowerCase() === machine().name.toLowerCase();
+    ref.includes('/')
+      ? currentName(ref.slice(0, ref.indexOf('/')))
+      : machine().name;
+  /** Old names of this machine count too: agents remember addresses. */
+  const isHere = (name: string) => {
+    const { name: now, formerNames = [] } = machine();
+    return [now, ...formerNames].some(
+      (each) => each.toLowerCase() === name.toLowerCase()
+    );
+  };
+  /** The present name of a machine, also when it is called by an old one. */
+  const currentName = (name: string) =>
+    isHere(name) ? machine().name : (peers.current(name) ?? name);
 
   /** Accepts `machine/id` and `id`. */
   const find = (reference: string) => {
@@ -668,7 +678,7 @@ export function createTools({
   const peerFor = (input: { machine?: string; thread?: string }) => {
     const name = input.thread
       ? machineOf(input.thread.trim().replace(/^@/, ''))
-      : input.machine?.trim();
+      : input.machine?.trim() && currentName(input.machine.trim());
     if (!name || isHere(name)) return null;
     const peer = peers
       .list()
@@ -768,19 +778,22 @@ export function createTools({
     if (machineOf(String(ask.caller?.ref)) !== peer)
       throw new UserError('A machine can only speak for its own threads.', 403);
     const input = check(ask.name, ask.input, ask.caller.outside);
-    return run({ ...ask.caller, folder: null }, ask.name, input, ask.id);
+    const ref = `${peer}/${idOf(ask.caller.ref)}`;
+    return run({ ...ask.caller, ref, folder: null }, ask.name, input, ask.id);
   };
 
   /** A report or a message that waited for this machine. */
   const receive = async (
     peer: string,
-    { id, to, text, from, permission = 'ask' }: PeerMessage
+    { id, to, text, from: sent, permission = 'ask' }: PeerMessage
   ) => {
     if (
-      (from.kind !== 'thread' && from.kind !== 'report') ||
-      machineOf(from.ref) !== peer
+      (sent.kind !== 'thread' && sent.kind !== 'report') ||
+      machineOf(sent.ref) !== peer
     )
       throw new UserError('A machine can only speak for its own threads.', 403);
+    // Stored with the name it has now, whatever it was called when it was sent.
+    const from = { ...sent, ref: `${peer}/${idOf(sent.ref)}` };
     const thread = find(to);
     const held =
       from.kind === 'thread' &&
