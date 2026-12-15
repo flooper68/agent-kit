@@ -382,6 +382,7 @@ export function createThreads(deps: Deps) {
         folder,
         model,
         effort,
+        fast: Boolean(t.thread.fast),
         permission,
         instructions,
         sessionId: t.secret.sessionId,
@@ -1229,6 +1230,7 @@ export function createThreads(deps: Deps) {
         agent: input.agent,
         model: input.model ?? null,
         effort: input.effort ?? null,
+        ...(input.fast && { fast: true }),
         permission: input.permission ?? 'ask',
         folder,
         ownFolder: !input.folder,
@@ -1766,6 +1768,7 @@ const pick = (input: ThreadChange) => {
   const out: Omit<ThreadChange, 'withParent'> = {};
   if (input.model !== undefined) out.model = input.model;
   if (input.effort !== undefined) out.effort = input.effort;
+  if (input.fast !== undefined) out.fast = Boolean(input.fast);
   if (input.permission !== undefined) out.permission = input.permission;
   if (input.instructions !== undefined)
     out.instructions = input.instructions || null;

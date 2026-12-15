@@ -5,6 +5,8 @@ import type { AgentInfo, PermissionLevel } from '@agent-kit/protocol';
 export interface Choices {
   model: string | null;
   effort: string | null;
+  /** Only for one thread, and never remembered. */
+  fast?: boolean;
   permission: PermissionLevel;
 }
 

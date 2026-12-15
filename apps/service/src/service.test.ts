@@ -910,3 +910,26 @@ it('restarts an agent that waits for an answer, or runs something in the backgro
     lines(await items(behind.id)).filter((l) => l === RESTARTED_AGENT)
   ).toHaveLength(2);
 });
+
+it('says fast or not to each session, and only the person turns it on', async () => {
+  const t = await start('speed', { fast: true, model: 'small' });
+  await until(t.id, 'idle');
+  expect(await thread(t.id)).toMatchObject({ fast: true });
+  expect(fake.opened.map((o) => o.fast)).toEqual([true]);
+  // Off counts from the next turn, with a session that is told so.
+  await call('PATCH', `threads/${t.id}`, { fast: false });
+  await say(t.id, 'speed');
+  await until(t.id, 'idle');
+  expect(fake.opened.map((o) => o.fast)).toEqual([true, false]);
+  expect(lines(await items(t.id)).filter((l) => l.startsWith('text:'))).toEqual(
+    ['text:Fast.', 'text:Normal speed.']
+  );
+  // Without the choice it is off, and said so.
+  const other = await start('speed');
+  await until(other.id, 'idle');
+  expect((await thread(other.id)).fast).toBeUndefined();
+  expect(fake.opened.at(-1)!.fast).toBe(false);
+  await expect(
+    call('PATCH', `threads/${t.id}`, { fast: 'yes' })
+  ).rejects.toThrow('"fast" must be true or false.');
+});

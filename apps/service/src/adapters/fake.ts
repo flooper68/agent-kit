@@ -33,7 +33,12 @@ export const fakeInfo: AgentInfo = {
   windows: [{ name: '5 hours', percent: 40, minutes: 300, resetsAt: null }],
   problem: null,
   models: [
-    { id: 'small', name: 'Small', efforts: ['low', 'high'] },
+    {
+      id: 'small',
+      name: 'Small',
+      efforts: ['low', 'high'],
+      fast: 'Twice as fast. Costs more.',
+    },
     { id: 'large', name: 'Large', efforts: [] },
   ],
   permissions: ['ask', 'edits', 'auto', 'full'],
@@ -310,6 +315,9 @@ export function createFakeAdapter(
           }
           case 'wait':
             return sleep(Number(text));
+          case 'speed':
+            // What the session was told, for tests.
+            return say(config.fast ? 'Fast.' : 'Normal speed.', live);
           case 'think': {
             const textId = id('reasoning');
             emit({ type: 'reasoning_delta', id: textId, text });
