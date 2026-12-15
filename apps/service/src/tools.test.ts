@@ -73,6 +73,7 @@ it('describes the tools', async () => {
     'thread_list',
     'thread_stop',
     'thread_settle',
+    'thread_update',
   ]);
 });
 
@@ -749,4 +750,54 @@ it('gives the lower permission also after a restart', async () => {
   await service.close();
   await boot();
   expect(await thread(a!.id)).toMatchObject({ permission: 'edits' });
+});
+
+it('lets an agent rename and pin its own thread, and rename those it started', async () => {
+  const me = await idle();
+  const before = await thread(me.id);
+  const update = (input: object, by = me.id) =>
+    tool(by, 'thread_update', input);
+  expect(await update({ title: 'Plan the week' })).toBe(
+    'Renamed "hi" to "Plan the week".'
+  );
+  expect(await update({ pinned: true })).toBe('Pinned "Plan the week".');
+  const after = await thread(me.id);
+  // No activity: the list keeps its order, and nobody is told.
+  expect(after).toMatchObject({ pinned: true, unread: before.unread });
+  expect(after.updatedAt).toBe(before.updatedAt);
+  const notices = (await items(me.id)).flatMap((i) =>
+    i.content.kind === 'notice' ? [i.content.text] : []
+  );
+  expect(notices).toEqual(['Renamed by Fake. It was “hi”.', 'Pinned by Fake']);
+
+  await tool(me.id, 'thread_start', { title: 'Helper', message: 'hi' });
+  await quiet();
+  const [child] = await childrenOf(me.id);
+  expect(
+    await update({
+      thread: child!.id,
+      title: `Read ${'every '.repeat(20)}file`,
+    })
+  ).toMatch(/^Renamed "Helper" to "Read every .{60,80}…"\.$/);
+  expect((await items(child!.id)).at(-1)!.content).toMatchObject({
+    text: 'Renamed by “Plan the week”. It was “Helper”.',
+  });
+  expect(await update({ thread: child!.id, pinned: true })).toBe(
+    'error: Only your own thread can be pinned.'
+  );
+  // A child is not at the top of the list.
+  expect(await update({ pinned: true }, child!.id)).toContain(
+    'Only a thread at the top of the list has a pin'
+  );
+
+  // Others are not its own, and a person's title stays.
+  const other = await idle();
+  expect(await update({ thread: other.id, title: 'Mine' })).toContain(
+    'not yours to change'
+  );
+  await call('PATCH', `threads/${me.id}`, { title: 'Named by a person' });
+  expect(await update({ title: 'Better' })).toBe(
+    'error: A person named this thread. Ask them to rename it.'
+  );
+  expect(await update({})).toBe('error: Give a title, pinned, or both.');
 });

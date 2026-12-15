@@ -103,8 +103,15 @@ describe('a program outside Agent Kit', () => {
       },
     });
     expect(answer.answer.result.isError).toBe(true);
+    const renamed = await use('thread_update', {
+      thread: mine,
+      title: 'Mine, renamed',
+    });
+    expect(renamed.content[0]!.text).toBe('Renamed "Mine" to "Mine, renamed".');
+    const other2 = await use('thread_update', { thread: id, title: 'No' });
+    expect(other2.content[0]!.text).toContain('not yours to change');
     const done = await use('thread_settle', { thread: mine });
-    expect(done.content[0]!.text).toBe('Settled "Mine".');
+    expect(done.content[0]!.text).toBe('Settled "Mine, renamed".');
     expect((await thread(mine)).archived).toBe(true);
   });
 

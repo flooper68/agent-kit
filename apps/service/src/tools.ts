@@ -108,6 +108,16 @@ const list = z.object({
 });
 const stop = z.object({ thread });
 const settle = z.object({ thread });
+const update = z.object({
+  thread: thread
+    .optional()
+    .describe('A reference such as "my-mac/t_8f3k2a". Default: your own'),
+  title: z.string().optional().describe('One line, at most 80 characters'),
+  pinned: z
+    .boolean()
+    .optional()
+    .describe('Only for your own thread, at the top of the list'),
+});
 
 /** The thread that uses a tool, here or on another machine. */
 export interface Caller {
@@ -587,6 +597,42 @@ export function createTools({
           .filter(Boolean)
           .join(' ');
         return { text };
+      },
+    },
+
+    thread_update: {
+      about: () =>
+        'Renames or pins your own thread, or renames a thread that you started or that one of those started. Only when a person asks for it, or when the title no longer says what the thread is about. A title that a person gave stays. The thread shows who changed it.',
+      schema: update,
+      run: async (me: Caller, input: z.infer<typeof update>) => {
+        if (!input.thread && me.outside)
+          throw new UserError('Say which thread, with "thread".');
+        const t = find(input.thread ?? me.ref);
+        const own = refOf(t.id) === me.ref;
+        if (!own && !(await isBelow(t, me)))
+          throw new UserError(
+            `"${t.title}" was not started by you or by a thread that you started, so it is not yours to change.`,
+            403
+          );
+        if (input.title === undefined && input.pinned === undefined)
+          throw new UserError('Give a title, pinned, or both.');
+        if (input.pinned !== undefined && (!own || t.parent))
+          throw new UserError(
+            own
+              ? 'Only a thread at the top of the list has a pin, and yours was started by another thread.'
+              : 'Only your own thread can be pinned.',
+            403
+          );
+        const after = threads.organize(t.id, input, own ? null : me.title);
+        const text = [
+          after.title !== t.title &&
+            `Renamed "${t.title}" to "${after.title}".`,
+          after.pinned !== t.pinned &&
+            `${after.pinned ? 'Pinned' : 'Unpinned'} "${after.title}".`,
+        ]
+          .filter(Boolean)
+          .join(' ');
+        return { text: text || 'It was so already.' };
       },
     },
   };
