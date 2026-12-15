@@ -78,6 +78,7 @@ it('describes the tools', async () => {
     'thread_list',
     'thread_stop',
     'thread_settle',
+    'show_visual',
     'app_shortcut',
     'thread_update',
   ]);
@@ -874,4 +875,24 @@ it('lets an agent change a shortcut, only when the person asks for it', async ()
     'error: Only when the person asks you directly.'
   );
   await call('POST', `threads/${me.id}/stop`);
+});
+
+it('shows a visual only when it has a title and is not too long', async () => {
+  const me = await idle();
+  const show = (input: object) => tool(me.id, 'show_visual', input);
+  expect(await show({ title: 'Chart', html: '<svg></svg>' })).toBe(
+    'Shown to the person.'
+  );
+  expect(await show({ title: ' ', html: '<svg></svg>' })).toBe(
+    'error: Give it a title.'
+  );
+  expect(await show({ title: 'x'.repeat(81), html: '<b>a</b>' })).toBe(
+    'error: The title has more than 80 characters.'
+  );
+  expect(await show({ title: 'Chart', html: '  ' })).toBe(
+    'error: The HTML is empty.'
+  );
+  expect(await show({ title: 'Chart', html: 'x'.repeat(200_001) })).toContain(
+    'more than 200,000'
+  );
 });

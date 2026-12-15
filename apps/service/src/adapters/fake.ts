@@ -493,7 +493,10 @@ export function createFakeAdapter(
             });
           }
           case 'call':
-          case 'use': {
+          case 'use':
+          case 'slow': {
+            // `slow 2000 show_visual {…}` shows the call two seconds before it ends.
+            const ms = word === 'slow' ? Number(rest.shift()) : 0;
             const [name, ...json] = rest;
             const input = JSON.parse(json.join(' '));
             const response = await fetch(config.tools!.url, {
@@ -517,6 +520,7 @@ export function createFakeAdapter(
             const callId = id('call');
             const tool = `mcp__agent-kit__${name}`;
             emit({ type: 'tool_started', callId, name: tool, input });
+            if (ms) await new Promise((r) => setTimeout(r, ms));
             return emit({
               type: 'tool_ended',
               callId,
