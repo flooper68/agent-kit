@@ -750,12 +750,13 @@ test('mentions two threads with the same title', async () => {
   };
   await take('shop');
   await take('blog');
-  await expect(message()).toHaveValue('@Fix login @Fix login ');
+  // The "@" of the title stays, as one that begins no mention.
+  await expect(message()).toHaveValue('@Fix ＠login @Fix ＠login ');
   // The words before them move both.
   await message().press('Home');
   await message().pressSequentially('see ');
   await message().press('Enter');
-  const chips = log().getByRole('button', { name: '@Fix login' });
+  const chips = log().getByRole('button', { name: '@Fix ＠login' });
   await expect(chips).toHaveCount(2);
   const [{ id }] = (await threads()).filter((t) => t.title === 'hello') as [
     Thread,
@@ -763,7 +764,7 @@ test('mentions two threads with the same title', async () => {
   const { items } = await h.call<ItemList>('GET', `threads/${id}/items`);
   const sent = items.findLast((i) => i.content.kind === 'user')!;
   expect((sent.content as { text: string }).text.trim()).toBe(
-    `see @Fix login (test-mac/${await idOf('shop')}) @Fix login (test-mac/${await idOf('blog')})`
+    `see @Fix ＠login (test-mac/${await idOf('shop')}) @Fix ＠login (test-mac/${await idOf('blog')})`
   );
   await chips.nth(1).click();
   await expect(log()).toContainText('blog');
