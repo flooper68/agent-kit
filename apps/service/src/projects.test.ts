@@ -82,6 +82,13 @@ it('removes a project only when it has no agents', async () => {
   expect(await projects()).toEqual([]);
   // Removing it again changes nothing.
   await call('DELETE', 'projects/p_parser');
+  // The app removes it on the other machines too, and none brings it back.
+  expect((await call<Machine>('GET', 'machine')).removedProjects).toEqual([
+    'p_parser',
+  ]);
+  expect(
+    await status('PUT', 'projects/p_parser', project({ updated: 3_000 }))
+  ).toEqual({ status: 410, error: 'This project was removed.' });
 });
 
 it('refuses a record it cannot use, and says why', async () => {
@@ -461,6 +468,10 @@ it('lets an agent create a project and add and change its agents, never with mor
     })
   ).toContain('permission "edits"');
   expect(
+    await tool(me.id, 'agent_update', { agent: 'Reviewer', head: true })
+  ).toContain('Changed Reviewer');
+  expect((await projects())[0]!.head).toBe(parser!.members[1]!.id);
+  expect(
     await tool(me.id, 'project_update', {
       project: 'Parser',
       description: 'A parser for invented files.',
@@ -482,6 +493,7 @@ it('lets an agent create a project and add and change its agents, never with mor
     'notice:Fake added the agent “Builder” to “Parser”.',
     'notice:Fake added the agent “Reviewer” to “Parser”.',
     'notice:Fake changed the agent “Builder”: role, permission.',
+    'notice:Fake changed the agent “Reviewer”: now head of staff.',
     'notice:Fake changed the project “Parser”: description.',
   ]);
   expect(await tool(me.id, 'project_list')).toContain('  - Builder (m_');

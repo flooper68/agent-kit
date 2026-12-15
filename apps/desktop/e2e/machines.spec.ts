@@ -392,7 +392,10 @@ test('has one list for all machines, the latest first', async () => {
   await start(mac, 'Three');
   const four = await start(linux, 'Four');
   await expect.poll(titles).toEqual(['Four', 'Three', 'Two', 'One']);
-  await expect(page.locator('nav .section')).toHaveText(['Threads']);
+  await expect(page.locator('nav .section')).toHaveText([
+    'Projects',
+    'Threads',
+  ]);
   await mac.call('PATCH', `threads/${one}`, { pinned: true });
   await expect.poll(titles).toEqual(['One', 'Four', 'Three', 'Two']);
 

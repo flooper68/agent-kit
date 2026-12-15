@@ -41,7 +41,8 @@ const USAGE = `Agent Kit
   agent-kit project remove <project>  Only one without agents
   agent-kit agent add <project> <name> [--role <text>] [--folder <path>]
                       [--agent <kind>] [--model <id>] [--effort <level>]
-                      [--permission <level>]     On this machine
+                      [--permission <level>] [--head]
+                                    On this machine. --head: the head of staff
   agent-kit agent update <agent> [--name <text>] [--role <text>] [the same]
   agent-kit agent remove <agent>    Its threads stay
   agent-kit agent send <agent> <message>
@@ -318,6 +319,7 @@ const main = async () => {
       name: { type: 'string' },
       description: { type: 'string' },
       role: { type: 'string' },
+      head: { type: 'boolean' },
     },
   });
   // The longest match: `service install` before `service`.

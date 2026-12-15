@@ -400,6 +400,8 @@ export interface Machine {
   projects?: Project[];
   /** The current summaries of the agents whose threads run here, by member id. */
   summaries?: Record<string, Summary>;
+  /** Projects removed here. The app removes them on the other machines too. */
+  removedProjects?: string[];
 }
 
 /**

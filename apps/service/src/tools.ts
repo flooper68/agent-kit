@@ -219,6 +219,12 @@ const agentAdd = z.object({
   model: z.string().optional(),
   effort: z.string().optional(),
   permission: level,
+  head: z
+    .boolean()
+    .optional()
+    .describe(
+      'Make it the head of staff: it gets what the person writes to the project'
+    ),
 });
 const agentRef = z
   .string()
@@ -881,12 +887,15 @@ export function createTools({
           ...(other && { model: null, effort: null }),
           folder: me.folder ?? homedir(),
         });
-        const { project: next, member } = addMember(project, {
+        const { project: added, member } = addMember(project, {
           name: input.name,
           role: input.role,
           machine: machine().name,
           ...fields,
         });
+        const next = input.head
+          ? changeProject(added, { head: member.id })
+          : added;
         projects.put(next, byOf(me));
         tell(me, `added the agent “${member.name}” to “${next.name}”.`);
         return {
@@ -897,11 +906,11 @@ export function createTools({
 
     agent_update: {
       about: () =>
-        'Changes an agent of a project: its name, role, folder, program, model or permission. It never gets more permission than you have. The earlier role is kept, and the person sees that you changed it.',
+        'Changes an agent of a project: its name, role, folder, program, model or permission, or makes it the head of staff. It never gets more permission than you have. The earlier role is kept, and the person sees that you changed it.',
       schema: agentUpdate,
       run: async (me: Caller, input: z.infer<typeof agentUpdate>) => {
         const { project, member } = findMember(projects.list(), input.agent);
-        const { agent: _, program, name, role, ...rest } = input;
+        const { agent: _, program, name, role, head, ...rest } = input;
         const where = Object.keys(rest).length > 0 || program !== undefined;
         if (where && !isHere(member.machine))
           throw new UserError(
@@ -924,14 +933,24 @@ export function createTools({
               rest.permission === undefined && rest.folder === undefined
             )
           : {};
+        const changedMember = changeMember(project, member.id, {
+          name,
+          role,
+          ...fields,
+        });
         const next = projects.put(
-          changeMember(project, member.id, { name, role, ...fields }),
+          head
+            ? changeProject(changedMember, { head: member.id })
+            : changedMember,
           byOf(me)
         );
         const now = next.members.find((m) => m.id === member.id)!;
         tell(
           me,
-          `changed the agent “${now.name}”: ${changed(input, ['name', 'role', 'folder', 'program', 'model', 'effort', 'permission'])}.`
+          `changed the agent “${now.name}”: ${changed(input, ['name', 'role', 'folder', 'program', 'model', 'effort', 'permission', 'head'])}.`.replace(
+            /head\.$/,
+            'now head of staff.'
+          )
         );
         return { text: `Changed ${now.name}: ${about(now)}` };
       },

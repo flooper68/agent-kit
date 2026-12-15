@@ -8,6 +8,7 @@ import {
   CircleAlert,
   Gauge,
   Clock,
+  House,
   Laptop,
   PanelLeft,
   Pin,
@@ -21,6 +22,8 @@ import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useNow, useStored } from './hooks.ts';
 import { keysOf } from './keys.ts';
+import { Asked, ProjectsSection, type Ask } from './Projects.tsx';
+import { ofAgent, useProjects } from './projects.ts';
 import { useRows } from './rows.ts';
 import { shortOf } from './Short.tsx';
 import { onName, ThreadMenu, TitleField, usePlace } from './ThreadMenu.tsx';
@@ -373,13 +376,18 @@ export function Sidebar({
   width: number;
   onResize: (width: number) => void;
   onHide: () => void;
-  onPane: (pane: 'new') => void;
+  onPane: (pane: 'new' | 'home') => void;
   onSearch: () => void;
   onSettings: () => void;
   onOverview: () => void;
   onUsage: () => void;
 }) {
-  const { all, open } = useWorld();
+  const { all: everything, open } = useWorld();
+  const { projects } = useProjects();
+  const [ask, setAsk] = useState<Ask | null>(null);
+  // A thread of an agent of a project is under the agent.
+  const ofProject = ofAgent(projects);
+  const all = everything.filter((e) => !ofProject(e));
   const [folds, setFolds] = useStored<Record<string, boolean>>('folds', {});
   const toggle = (key: string, folded: boolean) =>
     setFolds({ ...folds, [key]: !folded });
@@ -390,7 +398,7 @@ export function Sidebar({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once
   }, []);
   const busy =
-    all.some((e) => e.thread.startedAt) ||
+    everything.some((e) => e.thread.startedAt) ||
     clients.some((c) => c.state !== 'online');
   const now = useNow(true, busy ? 1000 : 20_000);
 
@@ -514,6 +522,15 @@ export function Sidebar({
             {keysOf('new-thread')}
           </kbd>
         </button>
+        <button
+          type="button"
+          aria-current={pane === 'home' ? 'page' : undefined}
+          className="nav font-medium"
+          onClick={() => onPane('home')}
+        >
+          <House size={17} strokeWidth={1.75} />
+          Home
+        </button>
       </div>
       <div
         ref={list}
@@ -521,6 +538,7 @@ export function Sidebar({
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1"
         {...keys}
       >
+        <ProjectsSection now={now} selected={selected} onAsk={setAsk} />
         <Section
           title="Threads"
           note={
@@ -632,6 +650,7 @@ export function Sidebar({
           />
         </div>
       </div>
+      <Asked ask={ask} onClose={() => setAsk(null)} />
       <div
         role="separator"
         aria-orientation="vertical"

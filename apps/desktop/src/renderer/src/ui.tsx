@@ -221,7 +221,9 @@ export function Dialog({
           className="contents"
           onSubmit={(e) => {
             e.preventDefault();
-            onSubmit?.();
+            // A dialog opened from this one is drawn elsewhere, but its
+            // events still come through here.
+            if (e.target === e.currentTarget) onSubmit?.();
           }}
         >
           <Base.Header>
