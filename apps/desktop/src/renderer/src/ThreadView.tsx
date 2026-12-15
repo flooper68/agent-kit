@@ -686,6 +686,7 @@ export function ThreadView({
                 }
                 onSend={send}
                 onStop={() => void call('POST', `${path}/stop`)}
+                who={of?.member.name}
                 left={
                   <PermissionPicker {...picker} next={thread.permissionNext} />
                 }

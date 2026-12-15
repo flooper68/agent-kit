@@ -6,8 +6,18 @@ import {
   type ReactNode,
 } from 'react';
 import type { Command, SendMessage } from '@agent-kit/protocol';
-import { DropdownMenu } from '@agent-kit/ui';
-import { ArrowUp, Folder, MessageSquare, Paperclip, Plus } from 'lucide-react';
+import { cn, DropdownMenu } from '@agent-kit/ui';
+import {
+  ArrowUp,
+  ChevronUp,
+  CornerDownRight,
+  Folder,
+  ListEnd,
+  MessageSquare,
+  Paperclip,
+  Plus,
+  Square,
+} from 'lucide-react';
 import {
   canBeText,
   given,
@@ -38,7 +48,7 @@ import {
   useSuggestions,
   type Suggestion,
 } from './Suggestions.tsx';
-import { Button, IconButton, MenuItem, Spin } from './ui.tsx';
+import { IconButton, MenuItem, Spin } from './ui.tsx';
 import { ago, agentName, count, listOf, threadFolder } from './words.ts';
 import { refOf, useWorld, type Entry } from './world.ts';
 import { computer } from './computer.ts';
@@ -69,6 +79,7 @@ export function Composer({
   right,
   onSend,
   onStop = () => {},
+  who,
 }: {
   client: Client;
   /** Where the message could go before. Its files may still be there. */
@@ -100,6 +111,8 @@ export function Composer({
   right?: ReactNode;
   onSend: (message: SendMessage) => Promise<void>;
   onStop?: () => void;
+  /** The name of the agent of a project that reads a steered message. */
+  who?: string;
 }) {
   const here = client.connection.id;
   const draft = useDraft(draftKey);
@@ -629,32 +642,15 @@ export function Composer({
         <span className="min-w-0 flex-1" />
         {right}
         {working && !empty && (
-          <>
-            <Button
-              kind="quiet"
-              small
-              aria-label="Steer"
-              data-tip="Give it to the agent now"
-              data-tip-keys={STEER}
-              disabled={busy || off || closed}
-              onClick={() => void send('steer')}
-            >
-              Steer <span className="font-normal opacity-60">{STEER}</span>
-            </Button>
-            <Button
-              kind="second"
-              small
-              aria-label="Queue"
-              data-tip="Send it when this turn ends"
-              data-tip-keys="↩"
-              disabled={busy || off || closed}
-              onClick={() => void send('queue')}
-            >
-              Queue <span className="font-normal opacity-70">↩</span>
-            </Button>
-          </>
+          <SendMenu
+            who={who}
+            disabled={busy || off || closed}
+            onSend={(how) => void send(how)}
+            onStop={onStop}
+            onClosed={() => input.current?.focus()}
+          />
         )}
-        {working ? (
+        {working && empty ? (
           <button
             type="button"
             className="round"
@@ -670,8 +666,8 @@ export function Composer({
           <button
             type="button"
             className="round"
-            aria-label="Send"
-            data-tip="Send"
+            aria-label={working ? 'Queue' : 'Send'}
+            data-tip={working ? 'Queue' : 'Send'}
             data-tip-keys="↩"
             disabled={
               empty ||
@@ -688,5 +684,113 @@ export function Composer({
         )}
       </div>
     </div>
+  );
+}
+
+/** Keys as key caps: "⌘↩" or "Ctrl+Enter". */
+const Caps = ({ keys }: { keys: string }) => (
+  <span className="flex shrink-0 gap-1">
+    {(keys.includes('+') ? keys.split('+') : [...keys]).map((key, i) => (
+      <kbd key={i} className="keycap">
+        {key}
+      </kbd>
+    ))}
+  </span>
+);
+
+/** While a turn runs: the other ways to send, and Stop. */
+function SendMenu({
+  who,
+  disabled,
+  onSend,
+  onStop,
+  onClosed,
+}: {
+  who?: string;
+  disabled: boolean;
+  onSend: (how: 'queue' | 'steer') => void;
+  onStop: () => void;
+  onClosed: () => void;
+}) {
+  const chose = useRef(false);
+  const line = (
+    Icon: typeof Square,
+    name: string,
+    about: string | undefined,
+    keys: string,
+    act: () => void
+  ) => (
+    <DropdownMenu.Item
+      className={about ? 'items-start' : 'items-center'}
+      onSelect={() => {
+        chose.current = true;
+        act();
+      }}
+    >
+      <Icon
+        size={15}
+        strokeWidth={1.75}
+        className={cn('text-muted-foreground', about && 'mt-px')}
+      />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">{name}</span>
+        {about && (
+          <span className="text-xs text-muted-foreground">{about}</span>
+        )}
+      </span>
+      <Caps keys={keys} />
+    </DropdownMenu.Item>
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          className="send-more"
+          aria-label="More ways to send"
+          data-tip="More ways to send"
+          disabled={disabled}
+        >
+          <ChevronUp size={15} strokeWidth={1.75} />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content
+        side="top"
+        align="end"
+        alignOffset={-40}
+        sideOffset={8}
+        className="w-[360px]"
+        onCloseAutoFocus={(e) => {
+          // After a choice the message box has the focus, after esc the chevron.
+          if (!chose.current) return;
+          chose.current = false;
+          e.preventDefault();
+          onClosed();
+        }}
+      >
+        {line(
+          ListEnd,
+          'Queue',
+          'Waits, and starts when this turn ends',
+          '↩',
+          () => onSend('queue')
+        )}
+        {line(
+          CornerDownRight,
+          'Steer now',
+          `${who ?? 'The agent'} reads it after its current step`,
+          STEER,
+          () => onSend('steer')
+        )}
+        <DropdownMenu.Separator />
+        {line(
+          Square,
+          'Stop the turn',
+          undefined,
+          keysOf('stop') ?? '⌘.',
+          onStop
+        )}
+      </DropdownMenu.Content>
+    </DropdownMenu>
   );
 }

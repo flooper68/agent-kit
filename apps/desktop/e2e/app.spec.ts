@@ -855,9 +855,10 @@ test('goes on after the service restarts and after the app closes', async () => 
   await expect(page.locator('nav .section').last()).toHaveText(
     'ThreadsOffline'
   );
-  await message().fill('kept');
-  await expect(page.getByLabel('Send')).toHaveCount(0);
   await expect(page.getByLabel('Stop', { exact: true })).toBeDisabled();
+  await message().fill('kept');
+  await expect(page.getByLabel('Queue', { exact: true })).toBeDisabled();
+  await expect(page.getByLabel('More ways to send')).toBeDisabled();
   await h.startService();
   await expect(
     page.getByText('The service restarted during this turn')
