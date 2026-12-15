@@ -4,6 +4,9 @@
 # temporary index, so the working tree and the current branch stay as they are.
 set -euo pipefail
 n=$1; shift
+files=()
+for f in "$@"; do files+=("$(realpath "$f")"); done
+cd "$(dirname "$0")"
 cd "$(git rev-parse --show-toplevel)"
 repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 export GIT_INDEX_FILE=$(mktemp -u)
@@ -15,7 +18,7 @@ if [ -n "$parent" ]; then
 else
   git read-tree --empty
 fi
-for f in "$@"; do
+for f in "${files[@]}"; do
   [ "$(wc -c < "$f")" -lt 300000 ] || { echo "too large: $f" >&2; exit 1; }
   blob=$(git hash-object -w "$f")
   git update-index --add --cacheinfo "100644,$blob,pr-$n/$(basename "$f")"
@@ -28,6 +31,6 @@ else
   commit=$(git commit-tree "$tree" -m "$msg")
 fi
 git push -q origin "$commit:refs/heads/pr-media"
-for f in "$@"; do
+for f in "${files[@]}"; do
   echo "https://github.com/$repo/raw/pr-media/pr-$n/$(basename "$f")"
 done

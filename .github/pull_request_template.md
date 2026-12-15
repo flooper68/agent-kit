@@ -2,7 +2,7 @@
 
 <!-- What changes for the owner, an agent or a developer, and why. Two to five sentences. -->
 
-Step: <!-- 0.x/feature-slug, qa/QA-n, or none -->
+Step: <!-- 0.x/feature-slug or qa/QA-n; delete this line for work outside any plan -->
 
 ## Pictures
 

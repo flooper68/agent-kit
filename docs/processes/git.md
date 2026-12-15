@@ -49,15 +49,16 @@ The CI check `title` enforces the form and the length.
 ## The step
 
 Agent Kit has no issue tracker; the plan is in Brain. A change that belongs to
-a planned feature or step names it in the last line of the pull request, which
-becomes the last line of the squashed commit:
+a planned feature or step names it on the `Step:` line of the pull request,
+under "What and why". At the merge that line becomes the last line of the
+squashed commit:
 
 ```
 Step: 0.3/lineage-card
 ```
 
 The value is the version and the slug of the feature's Brain page. A fix found
-in QA names its finding: `Step: qa/QA-27`. Work outside any plan has no such
+in QA names its finding: `Step: qa/QA-27`. Work outside any plan deletes the
 line. No Brain links in this repository: the slug is enough to find the page.
 
 ## Branches
@@ -88,7 +89,7 @@ may stay small and plain; only the pull request title reaches `main`.
 - **Squash only**, pinned to the head commit that was checked:
 
   ```
-  gh pr merge <n> --squash --match-head-commit <sha> --body "<the What and why paragraph>"
+  gh pr merge <n> --squash --match-head-commit <sha> --body "<the What and why paragraph, then the Step: line>"
   ```
 
   The commit becomes `type(scope): outcome (#n)` with a short body and the

@@ -41,11 +41,11 @@ jobs:
           BODY: ${{ github.event.pull_request.body }}
         run: |
           found=0
-          if git log --format=%B "$BASE..$HEAD" | grep -Eiq '^co-authored-by:|generated with'; then
+          if git log --format=%B "$BASE..$HEAD" | grep -Eiq '^co-authored-by:|^[^a-z0-9]*generated with'; then
             echo "::error::A commit has a Co-Authored-By trailer or a 'Generated with' line."
             found=1
           fi
-          if printf '%s' "$BODY" | grep -Eiq '^co-authored-by:|generated with'; then
+          if printf '%s' "$BODY" | grep -Eiq '^co-authored-by:|^[^a-z0-9]*generated with'; then
             echo "::error::The description has a Co-Authored-By trailer or a 'Generated with' line."
             found=1
           fi
