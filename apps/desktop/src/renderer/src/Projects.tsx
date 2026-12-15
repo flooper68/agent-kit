@@ -679,6 +679,10 @@ function Agents({
         <ul className="card overflow-hidden">
           {project.members.map((member) => {
             const newest = threadsOf(all, member)[0];
+            const waits = threadsOf(all, member).reduce(
+              (n, e) => n + e.thread.queued,
+              0
+            );
             return (
               <li key={member.id} className="list-line member-line">
                 <span className="tile">{member.name.slice(0, 1)}</span>
@@ -706,6 +710,7 @@ function Agents({
                 </span>
                 <span className="member-state text-xs text-muted-foreground">
                   {newest ? <When thread={newest.thread} now={now} /> : 'Idle'}
+                  {waits > 0 && <span className="block">queue {waits}</span>}
                 </span>
                 <MemberMenu
                   project={project}
