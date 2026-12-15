@@ -6,7 +6,19 @@ import type {
   Thread,
 } from '@agent-kit/protocol';
 import { expect, it } from 'vitest';
-import { boot, call, home, raw, service, start } from './harness.ts';
+import {
+  boot,
+  call,
+  home,
+  items,
+  raw,
+  say,
+  service,
+  start,
+  thread,
+  until,
+} from './harness.ts';
+import { HOW_IT_WORKS, startText } from './projects.ts';
 
 const builder = (more: Partial<Member> = {}): Member => ({
   id: 'm_builder',
@@ -157,4 +169,123 @@ it('keeps the earlier descriptions and roles, with when and who', async () => {
   await put(project({ description: 'Description 21', updated: 3_000 }));
   expect((await history()).description[0]?.at).toBe(1_021);
   expect((await status('GET', 'projects/p_nothing/history')).status).toBe(404);
+});
+
+const reviewer = builder({
+  id: 'm_reviewer',
+  name: 'Reviewer',
+  role: 'Reads every change.\nSays what is wrong.',
+});
+
+it('writes the text a thread of an agent starts with', () => {
+  const p = project({ members: [builder(), reviewer] });
+  expect(startText({ project: p, member: builder(), summary: null })).toBe(
+    [
+      '# The project: Parser',
+      'A parser for invented files.',
+      '# Your role: you are Builder',
+      'You are the head of staff of this project.\n\nBuilds the parser.',
+      '# The other agents of the project',
+      '- Reviewer: Reads every change.',
+      '# Your summary',
+      'You have no summary yet.',
+      '# How this works',
+      HOW_IT_WORKS,
+    ].join('\n\n')
+  );
+  const entries = Array.from({ length: 8 }, (_, i) => `Entry ${i + 1}`);
+  entries[7] = `Long ${'word '.repeat(100)}`;
+  const text = startText({
+    project: p,
+    member: reviewer,
+    summary: 'The lexer is done.',
+    entries,
+  });
+  expect(text).toContain(
+    '# The other agents of the project\n\n- Builder, the head of staff: Builds the parser.'
+  );
+  expect(text).toContain('# Your summary\n\nThe lexer is done.');
+  // The last six, each cut.
+  const feed = text.split('# The latest entries of your feed\n\n')[1]!;
+  const lines = feed.split('\n\n')[0]!.split('\n');
+  expect(lines.slice(0, 5)).toEqual([
+    '- Entry 3',
+    '- Entry 4',
+    '- Entry 5',
+    '- Entry 6',
+    '- Entry 7',
+  ]);
+  expect(lines[5]).toHaveLength(2 + 300);
+  expect(lines[5]).toMatch(/^- Long word .*…$/);
+  // Alone in a project without a description.
+  const alone = startText({
+    project: project({ description: '', head: null }),
+    member: builder(),
+    summary: null,
+  });
+  expect(alone).toContain('The project has no description yet.');
+  expect(alone).toContain('You are the only agent of this project.');
+  expect(alone).not.toContain('head of staff');
+});
+
+const said = async (id: string) =>
+  (await items(id))
+    .flatMap(({ content: c }) => (c.kind === 'text' ? c.text : []))
+    .at(-1);
+const starts = async (id: string) =>
+  (await items(id)).flatMap(({ content: c }) =>
+    c.kind === 'notice' && c.start ? c.text : []
+  );
+
+it('gives the agent the text, the same after a restart, and a new one after /clear', async () => {
+  await put(project());
+  const t = await call<Thread>('POST', 'threads', {
+    member: 'm_builder',
+    message: { text: 'role' },
+  });
+  const text = startText({
+    project: project(),
+    member: builder(),
+    summary: null,
+  });
+  expect(t.instructions).toBe(text);
+  await until(t.id, 'idle');
+  expect(await said(t.id)).toBe(text);
+  expect(await starts(t.id)).toEqual([text]);
+
+  // A changed role reaches the next thread, not this one.
+  const changed = project({
+    members: [builder({ role: 'Builds the lexer.' })],
+    updated: 2_000,
+  });
+  await put(changed);
+  await service.close();
+  await boot();
+  await say(t.id, 'role');
+  await until(t.id, 'idle');
+  expect(await said(t.id)).toBe(text);
+
+  // A fresh start takes the text of this moment, and no turn runs for it.
+  const turns = (await items(t.id)).filter((i) => i.content.kind === 'turn');
+  await say(t.id, '/clear');
+  await until(t.id, 'idle');
+  const now = startText({
+    project: changed,
+    member: changed.members[0]!,
+    summary: null,
+  });
+  expect((await thread(t.id)).instructions).toBe(now);
+  expect(await starts(t.id)).toEqual([text, now]);
+  expect((await items(t.id)).filter((i) => i.content.kind === 'turn')).toEqual(
+    turns
+  );
+  await say(t.id, 'role');
+  await expect.poll(() => said(t.id), { timeout: 5_000 }).toBe(now);
+});
+
+it('passes /clear to the agent in a thread of a person', async () => {
+  const t = await start('/clear');
+  await until(t.id, 'idle');
+  expect(await starts(t.id)).toEqual([]);
+  expect((await thread(t.id)).instructions).toBeNull();
 });
