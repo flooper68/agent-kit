@@ -174,6 +174,11 @@ export type ItemContent =
       endedAt?: number;
       /** The tool call of the helper agent that made this one. */
       parentCall?: string;
+      /**
+       * Long texts of the input and the output are cut, as asked with
+       * `items?short`. `GET threads/:id/items/:item` gives it whole.
+       */
+      short?: boolean;
     }
   | {
       kind: 'approval';

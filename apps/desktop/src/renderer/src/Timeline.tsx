@@ -1,4 +1,13 @@
-import { memo, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Item } from '@agent-kit/protocol';
 import { cn, MarkdownRenderer } from '@agent-kit/ui';
 import {
@@ -52,6 +61,24 @@ interface Place {
 
 const small = { size: 14, strokeWidth: 1.75 } as const;
 
+/**
+ * What a person opened, by the key of its row. Rows far from the window are
+ * not drawn and lose their own state, so it is kept here until the thread is
+ * left.
+ */
+const Opened = createContext<Map<string, boolean>>(new Map());
+function useOpen<T extends boolean | null>(key: string, first: T) {
+  const opened = useContext(Opened);
+  const [open, setOpen] = useState<boolean | T>(opened.get(key) ?? first);
+  return [
+    open,
+    (now: boolean) => {
+      opened.set(key, now);
+      setOpen(now);
+    },
+  ] as const;
+}
+
 const Fold = ({ open }: { open: boolean }) =>
   open ? (
     <ChevronDown size={13} strokeWidth={1.75} />
@@ -83,16 +110,34 @@ function TurnLine({ row: { item } }: { row: RowOf<'turn'> }) {
   );
 }
 
+/**
+ * A step that came short is asked for whole once it is wanted. Says how that
+ * goes, while it is short.
+ */
+function useWhole(client: Client, item: Item | undefined, wanted: boolean) {
+  const short = item?.content.kind === 'tool' && Boolean(item.content.short);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!wanted || !short) return;
+    setFailed(false);
+    client.whole(item!).catch(() => setFailed(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each short one
+  }, [wanted, short, item?.id]);
+  return wanted && short ? (failed ? 'failed' : 'coming') : null;
+}
+
 const withoutFile = (input: Record<string, unknown>) =>
   Object.fromEntries(
     Object.entries(input).filter(([key]) => !/^(file|notebook)_path$/.test(key))
   );
 
 function ToolLine({
-  row: { item, approval },
+  row: { key, item, approval },
   folder,
+  client,
 }: { row: RowOf<'tool'> } & Place) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useOpen(key, false);
+  const rest = useWhole(client, item, open);
   const { content, state } = item;
   const tool = describeTool(content, state, folder);
   const answer = approval?.content.answer;
@@ -188,14 +233,20 @@ function ToolLine({
               Nothing more to show
             </div>
           )}
+          {rest === 'coming' && <Spin />}
+          {rest === 'failed' && (
+            <div className="text-xs text-muted-foreground">
+              The rest is on {client.name}, which does not answer.
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-function Thinking({ row: { item, endedAt } }: { row: RowOf<'thinking'> }) {
-  const [chosen, setChosen] = useState<boolean | null>(null);
+function Thinking({ row: { key, item, endedAt } }: { row: RowOf<'thinking'> }) {
+  const [chosen, setChosen] = useOpen(key, null);
   const open = chosen ?? endedAt === null;
   return (
     <div>
@@ -379,17 +430,19 @@ const BACKGROUND = {
 
 /** What a restart did, for the person. The agent was told more. */
 function Restarted({
+  id,
   own,
   others,
   told,
   at,
 }: {
+  id: string;
   own: boolean;
   others: number;
   told: string;
   at: number;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useOpen(`told/${id}`, false);
   return (
     <div className="card mt-3 rounded-xl px-3.5 py-2.5">
       <div className="meta mb-1">
@@ -463,6 +516,7 @@ function UserMessage({
   if (from.kind === 'restart')
     return (
       <Restarted
+        id={item.id}
         own={from.own}
         others={from.others ?? 0}
         told={text}
@@ -699,6 +753,10 @@ const sameRow = (a: Row, b: Row) =>
   Object.entries(a).every(([key, value]) => value === b[key as keyof Row]) &&
   Object.keys(a).length === Object.keys(b).length;
 
+/** How many rows are added at once, and how many are drawn at most. */
+const STEP = 100;
+const MOST = 400;
+
 export function Timeline({
   items,
   within,
@@ -727,28 +785,87 @@ export function Timeline({
         (i) => isKind(i, 'tool') && i.content.callId === within
       )
     : undefined;
+  useWhole(place.client, task, true);
+  const opened = useRef(new Map<string, boolean>()).current;
+
+  // Only the rows near the window are drawn. Null is the end: `from` null
+  // the last rows, `to` null all to the end.
+  const [part, setPart] = useState<{
+    from: number | null;
+    to: number | null;
+  }>({ from: null, to: null });
+  const last = (from: number | null) => from ?? Math.max(0, rows.length - STEP);
+  const [followed, setFollowed] = useState(follow);
+  if (followed !== follow) {
+    // A sent message: back to the end.
+    setFollowed(follow);
+    setPart({ from: null, to: null });
+  }
+  const at = goTo ? rows.findIndex((row) => row.key === goTo) : -1;
+  const [placed, setPlaced] = useState<string>();
+  if (at >= 0 && placed !== goTo) {
+    // A found row is drawn with what stands around it.
+    setPlaced(goTo);
+    if (at < last(part.from) || at >= (part.to ?? rows.length))
+      setPart({
+        from: Math.max(0, at - STEP / 2),
+        to: at + STEP / 2 >= rows.length ? null : at + STEP / 2,
+      });
+  }
+  const start = Math.min(last(part.from), Math.max(0, rows.length - 1));
+  const stop = part.to ?? rows.length;
+  const onNear = (side: 'top' | 'bottom' | 'end') =>
+    setPart((now) => {
+      const from = last(now.from);
+      const end = now.to ?? rows.length;
+      if (side === 'top') {
+        if (from === 0) return now;
+        const first = Math.max(0, from - STEP);
+        return { from: first, to: end - first > MOST ? end - STEP : now.to };
+      }
+      if (side === 'end')
+        // It follows, and lets go of what is far above.
+        return now.to === null && end - from > MOST
+          ? { from: end - MOST + STEP, to: null }
+          : now;
+      if (now.to === null) return now;
+      const to = now.to + STEP >= rows.length ? null : now.to + STEP;
+      const first = (to ?? rows.length) - from > MOST ? from + STEP : from;
+      return { from: first, to };
+    });
+  const onEnd = () => setPart({ from: null, to: null });
+  const drawn = rows.slice(start, stop);
+
   return (
     <Log
       follow={follow}
-      goTo={rows.some((row) => row.key === goTo) ? goTo : undefined}
+      goTo={drawn.some((row) => row.key === goTo) ? goTo : undefined}
+      atEnd={stop === rows.length}
+      onNear={onNear}
+      onEnd={onEnd}
     >
-      {isKind(task, 'tool') &&
-        typeof task.content.input.prompt === 'string' && (
-          <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13px] leading-5">
-            <p className="mb-0.5 text-xs text-muted-foreground">
-              Task from {from}
-            </p>
-            {task.content.input.prompt}
-          </div>
-        )}
-      {rows.map((row, i) => (
-        <RowView
-          key={row.key}
-          row={row}
-          className={cn(spacing(row, rows[i - 1]), row.key === goTo && 'found')}
-          {...place}
-        />
-      ))}
+      <Opened.Provider value={opened}>
+        {isKind(task, 'tool') &&
+          typeof task.content.input.prompt === 'string' && (
+            <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13px] leading-5">
+              <p className="mb-0.5 text-xs text-muted-foreground">
+                Task from {from}
+              </p>
+              {task.content.input.prompt}
+            </div>
+          )}
+        {drawn.map((row, i) => (
+          <RowView
+            key={row.key}
+            row={row}
+            className={cn(
+              spacing(row, rows[start + i - 1]),
+              row.key === goTo && 'found'
+            )}
+            {...place}
+          />
+        ))}
+      </Opened.Provider>
     </Log>
   );
 }

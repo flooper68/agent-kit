@@ -115,6 +115,27 @@ describe('toRows', () => {
     expect(rows.at(-1)).toMatchObject({ text: 'last', at: 99_000 });
   });
 
+  it('ends a turn once, also when more messages stand in it', () => {
+    const rows = toRows([
+      user('one'),
+      turn(),
+      text('a'),
+      user('two'),
+      text('b'),
+      user('three'),
+    ]);
+    expect(rows.map((r) => r.kind)).toEqual([
+      'user',
+      'turn',
+      'text',
+      'end',
+      'user',
+      'text',
+      'user',
+    ]);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
+  });
+
   it('has no copy button while the turn runs, also after a steered message', () => {
     expect(
       kinds([

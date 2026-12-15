@@ -218,15 +218,23 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
   const rows: Row[] = [];
   let turn: Of<'turn'> | null = null;
   let reply: Of<'text'> | null = null;
+  const ended = new Set<string>();
   const endTurn = () => {
     const at = turn?.content.endedAt;
-    if (at && reply && turn?.content.outcome === 'completed')
+    if (
+      at &&
+      reply &&
+      turn?.content.outcome === 'completed' &&
+      !ended.has(turn.id)
+    ) {
+      ended.add(turn.id);
       rows.push({
         key: `${turn.id}-end`,
         kind: 'end',
         text: reply.content.text,
         at,
       });
+    }
     reply = null;
   };
   /** Nothing is final until the turn is over: only then comes the copy button. */

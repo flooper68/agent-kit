@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import type { PermissionLevel } from '@agent-kit/protocol';
+import type { Item, PermissionLevel } from '@agent-kit/protocol';
 
 /** An error whose text may be shown to the person or agent that caused it. */
 export class UserError extends Error {
@@ -33,4 +33,30 @@ export const titleFrom = (text: string) => {
   if (!line) return 'New thread';
   if (line.length <= 60) return line;
   return `${line.slice(0, 60).replace(/\s+\S*$/, '')}…`;
+};
+
+/** Beyond this the texts of a tool are sent only when they are opened. */
+export const SHORT = 2000;
+
+/** A tool call with its long texts cut: most are never opened. */
+export const shorten = (item: Item): Item => {
+  const { content } = item;
+  if (content.kind !== 'tool') return item;
+  const long = (text: unknown) =>
+    typeof text === 'string' && text.length > SHORT;
+  if (!long(content.output) && !Object.values(content.input).some(long))
+    return item;
+  const cut = <T>(text: T) =>
+    long(text) ? ((text as string).slice(0, SHORT) as T) : text;
+  return {
+    ...item,
+    content: {
+      ...content,
+      input: Object.fromEntries(
+        Object.entries(content.input).map(([key, value]) => [key, cut(value)])
+      ),
+      output: cut(content.output),
+      short: true,
+    },
+  };
 };
