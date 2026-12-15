@@ -16,7 +16,7 @@ import { Previews } from './Preview.tsx';
 import { Failed, Safe } from './Safe.tsx';
 import { Search, type Possible } from './Search.tsx';
 import { openActions } from './actions.ts';
-import { ATTACH, attachButton, messageField } from './composing.ts';
+import { ATTACH, attachButton, messageField, nextRegion } from './composing.ts';
 import { FIND, type FindAsk } from './FindBar.tsx';
 import type { CommandId } from '../../commands.ts';
 import { Settings, type Section, type Start } from './Settings.tsx';
@@ -183,6 +183,18 @@ export function App() {
   const runsHere = clients.some((c) => c.local && c.state === 'online');
   useEffect(() => void (runsHere && forgetFailure()), [runsHere]);
 
+  // F6 goes around the parts of the window, while no panel is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'F6' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      nextRegion(e.shiftKey);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   // Below 800 px there is room for one of the two.
   const narrow = useRef(window.innerWidth < 800);
   useEffect(() => {
@@ -238,7 +250,11 @@ export function App() {
       toPanel(null);
       show('new');
     },
-    search: () => setSearching(!searching),
+    search: () => {
+      // Search goes to threads, so a panel gives way first.
+      if (!searching) toPanel(null);
+      setSearching(!searching);
+    },
     settings: () => {
       toPanel('settings');
       setSettings(lastSection.current);

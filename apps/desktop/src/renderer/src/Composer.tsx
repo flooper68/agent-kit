@@ -27,7 +27,8 @@ import {
   type Attached,
   type Draft,
 } from './drafts.ts';
-import { ATTACH } from './composing.ts';
+import { ATTACH, scrollFromMessage } from './composing.ts';
+import { useOneStop } from './hooks.ts';
 import { FolderDialog } from './FolderDialog.tsx';
 import { FileChip, ShotButton, SmallPicture } from './FileChip.tsx';
 import { keysOf } from './keys.ts';
@@ -123,6 +124,7 @@ export function Composer({
   const [browsing, setBrowsing] = useState(false);
   const browse = useRef(false);
   const { text, attachments, mentions = [] } = draft;
+  const oneStop = useOneStop();
   const pictures = attachments.filter((a) => isPicture(a.mimeType));
   const others = attachments.filter((a) => !isPicture(a.mimeType));
   const empty = !text.trim() && !attachments.length;
@@ -430,7 +432,13 @@ export function Composer({
         </div>
       )}
       {(attachments.length > 0 || pending.length > 0) && (
-        <div className="attached" data-pictures data-tips-above>
+        <div
+          className="attached"
+          data-pictures
+          data-tips-above
+          ref={oneStop.ref}
+          onKeyDown={oneStop.onKeyDown}
+        >
           {(pictures.length > 0 || pending.some((p) => p.picture)) && (
             <div className="flex flex-wrap gap-3.5">
               {pictures.map(({ id, name }) => (
@@ -553,6 +561,7 @@ export function Composer({
             }
             if (e.key === 'Backspace' && plain && removeMention())
               return e.preventDefault();
+            if (scrollFromMessage(e, !text)) return e.preventDefault();
             if (e.key !== 'Enter' || e.shiftKey) return;
             e.preventDefault();
             // Held since it did something else.
