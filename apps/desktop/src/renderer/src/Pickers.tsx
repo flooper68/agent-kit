@@ -21,7 +21,12 @@ export interface PickerProps {
   working?: boolean;
 }
 
-const ICONS = { ask: Hand, edits: FilePenLine, auto: Route, full: ShieldOff };
+export const ICONS = {
+  ask: Hand,
+  edits: FilePenLine,
+  auto: Route,
+  full: ShieldOff,
+};
 const ALL: PermissionLevel[] = ['ask', 'edits', 'auto', 'full'];
 
 export function PermissionPicker({

@@ -195,7 +195,7 @@ test('the files of a message are one stop, and ⌫ removes one', async () => {
   await expect(message()).toBeFocused();
 });
 
-test('F6 passes by an activity panel with nothing to focus', async () => {
+test('F6 reaches the activity panel at its first fold, and goes on', async () => {
   await h.call<Thread>('POST', 'threads', {
     agent: 'fake',
     permission: 'full',
@@ -210,16 +210,19 @@ test('F6 passes by an activity panel with nothing to focus', async () => {
   if (await show.isVisible()) await show.click();
   const panel = page.getByRole('complementary', { name: 'Activity' });
   await expect(panel).toBeVisible();
-  await expect(panel.locator('button, a[href], [tabindex="0"]')).toHaveCount(0);
   const inNav = () =>
     page.evaluate(() => !!document.activeElement?.closest('nav'));
   await message().focus();
   await page.keyboard.press('F6');
+  await expect(
+    panel.getByRole('button', { name: 'Setup', exact: true })
+  ).toBeFocused();
+  await page.keyboard.press('F6');
   await expect.poll(inNav).toBe(true);
   await page.keyboard.press('Shift+F6');
+  await expect(
+    panel.getByRole('button', { name: 'Setup', exact: true })
+  ).toBeFocused();
+  await page.keyboard.press('Shift+F6');
   await expect(message()).toBeFocused();
-  await page.keyboard.press('F6');
-  await expect.poll(inNav).toBe(true);
-  await page.keyboard.press('F6');
-  await expect(log()).toBeFocused();
 });

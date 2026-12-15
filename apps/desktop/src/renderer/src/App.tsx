@@ -359,6 +359,7 @@ export function App() {
     compact: ofThread('compact'),
     clear: ofThread('clear'),
     restart: ofThread('restart'),
+    'copy-session': ofThread('copy-session'),
     delete: ofThread('delete'),
     parent: () => {
       toPanel(null);

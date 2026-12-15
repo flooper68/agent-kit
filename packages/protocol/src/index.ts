@@ -65,6 +65,22 @@ export interface Thread {
   /** A thread of an agent of a project: one topic of it. */
   project?: string;
   member?: string;
+  /**
+   * What the program said it has, at the start of its session. Missing until
+   * a session started, and for an agent that does not say it.
+   */
+  setup?: SessionSetup;
+  /** The id of the program's own session, for whoever looks into it. */
+  session?: string;
+}
+
+/** Names and states only: never addresses, settings or keys. */
+export interface SessionSetup {
+  servers: { name: string; state: 'ready' | 'sign-in' | 'failed' }[];
+  skills: string[];
+  plugins: string[];
+  /** Instruction files that were loaded, as full paths. */
+  files: string[];
 }
 
 /** A command or a helper that its turn does not wait for. */

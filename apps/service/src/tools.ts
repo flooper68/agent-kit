@@ -277,6 +277,28 @@ interface Origin {
   program: string | null;
 }
 const ORIGIN = 'thread_origin';
+
+const PROBLEMS = {
+  ready: '',
+  'sign-in': ' (needs sign-in)',
+  failed: ' (unreachable)',
+};
+/** What the program said it has, as the activity panel shows it. */
+const setupLines = ({ session, setup }: Thread) => {
+  const list = (what: string, names: string[]) =>
+    names.length > 0 && `${what}: ${names.join(', ')}`;
+  return [
+    session && `Session: ${session}`,
+    setup &&
+      list(
+        'MCP servers',
+        setup.servers.map(({ name, state }) => name + PROBLEMS[state])
+      ),
+    setup && list('Skills', setup.skills),
+    setup && list('Plugins', setup.plugins),
+    setup && list('Instruction files', setup.files),
+  ];
+};
 /** No tree is as deep as this. */
 const DEEPEST = 50;
 
@@ -713,6 +735,7 @@ export function createTools({
           describe(t, me),
           `Folder: ${t.folder}`,
           t.statusReason && `Reason: ${t.statusReason}`,
+          ...setupLines(t),
           messages.length > shown.length &&
             `Showing the last ${shown.length} of ${messages.length} messages.`,
           ...shown,

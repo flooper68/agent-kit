@@ -6,10 +6,13 @@ import {
   createCodexMapper,
   plainCommand,
   toLimit,
+  toolCall,
+  toSetup,
   toUsage,
   toWindows,
 } from './map.ts';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
+import type { ThreadItem } from './protocol/v2/ThreadItem.ts';
 
 // Recorded with codex-cli 0.177.4. See scripts/fixture.ts.
 const replay = (name: string, parentCall?: string) => {
@@ -27,6 +30,67 @@ const replay = (name: string, parentCall?: string) => {
 };
 const of = <T extends AgentEvent['type']>(events: AgentEvent[], type: T) =>
   events.filter((e): e is Extract<AgentEvent, { type: T }> => e.type === type);
+
+describe('What Codex has and opens', () => {
+  it('keeps a page it opened as the page, and a search as the search', () => {
+    const search = {
+      type: 'webSearch',
+      id: 'w1',
+      query: 'npm pack include licence file',
+    } as ThreadItem;
+    expect(toolCall(search)).toMatchObject({
+      name: 'WebSearch',
+      input: { query: 'npm pack include licence file' },
+    });
+    expect(
+      toolCall({
+        ...search,
+        action: { type: 'openPage', url: 'https://docs.example.com/pack' },
+      } as ThreadItem)
+    ).toMatchObject({
+      name: 'WebFetch',
+      input: { url: 'https://docs.example.com/pack' },
+    });
+  });
+
+  it('keeps names and states of servers, skills and plugins, nothing else', () =>
+    expect(
+      toSetup(
+        [
+          { name: 'issues', runtimeStatus: 'connected', authStatus: 'oAuth' },
+          { name: 'calendar', runtimeStatus: null, authStatus: 'notLoggedIn' },
+          { name: 'browser', runtimeStatus: 'failed', authStatus: 'unknown' },
+          { name: 'off', runtimeStatus: 'disabled', authStatus: 'unknown' },
+        ],
+        [
+          {
+            skills: [
+              { name: 'triage', enabled: true },
+              { name: 'unused', enabled: false },
+            ],
+          },
+        ],
+        [
+          {
+            plugins: [
+              { name: 'docs-kit', installed: true, enabled: true },
+              { name: 'other', installed: false, enabled: false },
+            ],
+          },
+        ],
+        ['/home/someone/parser/AGENTS.md']
+      )
+    ).toEqual({
+      servers: [
+        { name: 'issues', state: 'ready' },
+        { name: 'calendar', state: 'sign-in' },
+        { name: 'browser', state: 'failed' },
+      ],
+      skills: ['triage'],
+      plugins: ['docs-kit'],
+      files: ['/home/someone/parser/AGENTS.md'],
+    }));
+});
 
 describe('Codex notifications', () => {
   it('maps commands, declined ones too, and the text between them', () => {

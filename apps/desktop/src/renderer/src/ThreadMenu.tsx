@@ -6,6 +6,7 @@ import {
   CircleDot,
   CircleStop,
   Clock,
+  Copy,
   CornerLeftUp,
   Ellipsis,
   Eraser,
@@ -281,6 +282,16 @@ export function ThreadMenu({
       run: () => call('POST', `${path}/messages`, { text: '/clear' }),
     },
     restart.action,
+    ...(thread.session
+      ? [
+          {
+            id: 'copy-session' as const,
+            icon: Copy,
+            label: 'Copy session id',
+            run: () => void navigator.clipboard.writeText(thread.session!),
+          },
+        ]
+      : []),
     'line',
     {
       id: 'delete',

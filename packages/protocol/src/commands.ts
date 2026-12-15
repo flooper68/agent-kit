@@ -111,6 +111,7 @@ export const COMMANDS = [
   { id: 'compact', label: 'Compact', thread: true },
   { id: 'clear', label: 'Clear', ends: true, thread: true },
   { id: 'restart', label: 'Restart agent', ends: true, thread: true },
+  { id: 'copy-session', label: 'Copy session id', thread: true },
   { id: 'delete', label: 'Delete…', ends: true, thread: true },
   { id: 'parent', label: 'Open the parent', thread: true, agent: true },
   { id: 'attach-files', label: 'Attach files…', agent: true },

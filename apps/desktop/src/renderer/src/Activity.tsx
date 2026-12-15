@@ -19,21 +19,32 @@ import {
   ChevronRight,
   Circle,
   CircleCheck,
+  CircleHelp,
   CircleX,
   Clock,
   CornerLeftUp,
+  FileText,
   Folder,
   FolderX,
+  Gauge,
+  Globe,
   Laptop,
   PanelRight,
+  Plug,
   Plus,
+  Puzzle,
+  ScrollText,
+  Search,
   SquareTerminal,
+  WandSparkles,
   X,
+  Zap,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Timeline } from './client.ts';
 import { useAttempt, useNow, useSignal, useStored } from './hooks.ts';
-import { besides, currentPlan } from './messages.ts';
+import { besides, currentPlan, usedOf, type Beside } from './messages.ts';
+import { ICONS } from './Pickers.tsx';
 import { Schedules } from './Schedules.tsx';
 import { keysOf } from './keys.ts';
 import { STATES } from './Sidebar.tsx';
@@ -44,8 +55,12 @@ import {
   brief,
   clock,
   dayAndTime,
+  effortName,
   firstLine,
   folderName,
+  modelName,
+  modelsOf,
+  PERMISSIONS,
   shortPath,
   soon,
   whenText,
@@ -113,43 +128,97 @@ export function ActivityButton({
 
 const FEW = 5;
 
-/** A title and its rows. The first ones stay when the rest is folded. */
+/**
+ * A title and its rows. Every section folds with a click on its title, and
+ * keeps that for the app. Long lists show the first rows, and the rest on a
+ * click; those that may never be hidden stay.
+ */
 function Section({
+  name,
   title,
+  note,
+  hot,
+  folded: first = false,
   action,
   always = 0,
+  whole: all = false,
   children,
 }: {
+  /** Where the fold is kept. */
+  name: string;
   title: string;
+  /** What a folded title still says at its right. */
+  note?: ReactNode;
+  /** The note asks for you. */
+  hot?: boolean;
+  /** Folded at first. */
+  folded?: boolean;
   action?: ReactNode;
   /** How many of the first rows may never be folded. */
   always?: number;
+  /** All rows, also when there are many. */
+  whole?: boolean;
   children: ReactNode[];
 }) {
   const id = useId();
-  const [whole, setWhole] = useState(false);
+  const [folded, setFolded] = useStored(`activity:${name}`, first);
+  const [whole, setWhole] = useState(all);
   const few = Math.max(FEW, always);
   const more = children.length - few;
+  const Fold = folded ? ChevronRight : ChevronDown;
   return (
-    <section aria-labelledby={id}>
+    <section aria-labelledby={id} data-folded={folded || undefined}>
       <header>
-        <h2 id={id}>{title}</h2>
-        {action}
+        <h2>
+          <button
+            type="button"
+            id={id}
+            className="fold"
+            aria-expanded={!folded}
+            onClick={() => setFolded(!folded)}
+          >
+            {title}
+            <Fold size={13} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </h2>
+        {folded
+          ? note !== undefined && (
+              <span
+                className={cn(
+                  'pr-1.5 tabular-nums',
+                  hot && 'font-medium text-warning-text'
+                )}
+              >
+                {note}
+              </span>
+            )
+          : action}
       </header>
-      <ul>{whole ? children : children.slice(0, few)}</ul>
-      {more > 0 && (
-        <button
-          type="button"
-          className="text-muted-foreground"
-          data-row
-          onClick={() => setWhole(!whole)}
-        >
-          {whole ? 'Show less' : `Show ${more} more`}
-        </button>
+      {!folded && (
+        <>
+          <ul>{whole ? children : children.slice(0, few)}</ul>
+          {more > 0 && !all && (
+            <button
+              type="button"
+              className="text-muted-foreground"
+              data-row
+              onClick={() => setWhole(!whole)}
+            >
+              {whole ? 'Show less' : `Show ${more} more`}
+            </button>
+          )}
+        </>
       )}
     </section>
   );
 }
+
+/** The small grey title of a group of rows. */
+const Group = ({ title }: { title: string }) => (
+  <li className="group-title" key={`group:${title}`}>
+    {title}
+  </li>
+);
 
 /** One line, with a second one that explains it. A button when it leads somewhere. */
 function Row({
@@ -232,14 +301,20 @@ const icon = {
   className: 'text-muted-foreground',
 } as const;
 
-function Environment({ entry: { client, thread } }: { entry: Entry }) {
+/** Where it runs and with what: read only, changing stays in the composer. */
+function Setup({ entry: { client, thread } }: { entry: Entry }) {
   const { state, lastSeen, name, local, machine } = client;
   const online = state === 'online';
   const agent = machine?.agents.find((a) => a.kind === thread.agent);
-  const { folder } = thread;
+  const { folder, usage, permission, permissionNext } = thread;
   const above = shortPath(folder.slice(0, folder.lastIndexOf('/')) || '/');
+  const model = modelName(modelsOf(machine, thread.agent), thread.model);
+  const shownModel = model === 'Default model' ? 'Default' : model;
+  const Permission = ICONS[permission];
+  const percent =
+    usage && Math.min(100, Math.round((usage.used / usage.total) * 100));
   return (
-    <Section title="Environment">
+    <Section name="setup" title="Setup" note={`${name} · ${shownModel}`}>
       {[
         <Row
           key="machine"
@@ -283,9 +358,20 @@ function Environment({ entry: { client, thread } }: { entry: Entry }) {
           />
         ),
         <Row
-          key="agent"
+          key="model"
           icon={<AgentIcon kind={thread.agent} size={15} />}
-          title={agentName(thread.agent)}
+          tip={agentName(thread.agent)}
+          title={
+            <>
+              {shownModel}
+              {thread.effort && (
+                <span className="text-muted-foreground">
+                  {' '}
+                  · {effortName(thread.effort)}
+                </span>
+              )}
+            </>
+          }
           about={
             online &&
             agent?.problem && (
@@ -295,6 +381,48 @@ function Environment({ entry: { client, thread } }: { entry: Entry }) {
             )
           }
         />,
+        ...(thread.agent === 'claude'
+          ? [
+              <Row
+                key="fast"
+                icon={<Zap {...icon} />}
+                title="Fast"
+                end={thread.fast ? 'On' : 'Off'}
+              />,
+            ]
+          : []),
+        <Row
+          key="permission"
+          icon={<Permission {...icon} />}
+          title={PERMISSIONS[permission].label}
+          about={
+            permissionNext &&
+            permissionNext !== permission &&
+            `From the next turn: ${PERMISSIONS[permissionNext].label}`
+          }
+        />,
+        ...(usage && percent !== null
+          ? [
+              <Row
+                key="context"
+                icon={<Gauge {...icon} />}
+                title="Context"
+                end={
+                  <span className={cn(percent >= 80 && 'text-warning-text')}>
+                    {percent}%
+                  </span>
+                }
+                about={
+                  <span
+                    className="context-bar"
+                    data-full={percent >= 80 || undefined}
+                  >
+                    <i style={{ width: `${percent}%` }} />
+                  </span>
+                }
+              />,
+            ]
+          : []),
       ]}
     </Section>
   );
@@ -323,9 +451,23 @@ const ORDER = { needs_you: 0, failed: 1, working: 2, idle: 3 };
 const statusOf = ({ client, thread }: Entry) =>
   client.state === 'online' ? thread.status : 'idle';
 
-function Threads({ entry }: { entry: Entry }) {
+function Threads({
+  entry,
+  items,
+  shown,
+  onHelper,
+}: {
+  entry: Entry;
+  items: Timeline;
+  shown: string | null;
+  onHelper: (callId: string) => void;
+}) {
   const { all, open } = useWorld();
   const { client, thread } = entry;
+  useSignal(items.changed);
+  const helpers = besides(items.items.values(), thread.tasks).filter(
+    (row) => row.kind === 'helper'
+  );
   const started = useMemo(() => startedBy(all), [all]);
   const children = [...(started.get(entry.key) ?? [])].sort(
     (a, b) =>
@@ -340,9 +482,12 @@ function Threads({ entry }: { entry: Entry }) {
   const rows = [...(parent ? [parent] : []), ...children];
   const now = useNow(
     true,
-    rows.some((e) => e.thread.startedAt) ? 1000 : 20_000
+    rows.some((e) => e.thread.startedAt) ||
+      helpers.some((h) => h.state === 'runs')
+      ? 1000
+      : 20_000
   );
-  if (!thread.parent && !children.length) return null;
+  if (!thread.parent && !children.length && !helpers.length) return null;
 
   const waits = ({ key }: Entry, depth = 0): boolean =>
     depth < 20 &&
@@ -386,13 +531,35 @@ function Threads({ entry }: { entry: Entry }) {
       />
     );
   };
+  const helper = (row: (typeof helpers)[number]) => (
+    <BesideRow
+      key={row.id}
+      row={row}
+      now={now}
+      away={client.state !== 'online'}
+      on={shown === row.callId}
+      onOpen={row.callId ? () => onHelper(row.callId!) : undefined}
+    />
+  );
+  const needs = children.filter((e) => statusOf(e) === 'needs_you').length;
+  const running =
+    children.filter((e) => statusOf(e) === 'working').length +
+    helpers.filter((h) => h.state === 'runs').length;
   return (
     <Section
+      name="threads"
       title="Threads"
+      hot={needs > 0}
+      note={
+        [needs && `${needs} needs you`, running && `${running} running`]
+          .filter(Boolean)
+          .join(' · ') || String(rows.length + helpers.length)
+      }
       always={
         (thread.parent ? 1 : 0) +
         children.filter((e) => statusOf(e) !== 'idle' || e.thread.background)
-          .length
+          .length +
+        helpers.filter((h) => h.state === 'runs').length
       }
     >
       {[
@@ -400,6 +567,8 @@ function Threads({ entry }: { entry: Entry }) {
           ? [<LostParent key="parent" items={client.timeline(thread.id)} />]
           : []),
         ...rows.map(line),
+        ...helpers.filter((h) => h.state === 'runs').map(helper),
+        ...helpers.filter((h) => h.state !== 'runs').map(helper),
       ]}
     </Section>
   );
@@ -444,7 +613,9 @@ function Plan({ items }: { items: Timeline }) {
   const Fold = unfolded ? ChevronDown : ChevronRight;
   return (
     <Section
+      name="plan"
       title="Plan"
+      note={`${done} of ${steps.length}`}
       action={
         <span className="pr-1.5 tabular-nums">
           {done} of {steps.length}
@@ -473,75 +644,92 @@ function Plan({ items }: { items: Timeline }) {
   );
 }
 
-/** Commands and helpers that go on beside the conversation. */
+/** A helper or a command beside the conversation, with its time or how it ended. */
+function BesideRow({
+  row: { kind, title, state, startedAt, earlier, command },
+  now,
+  away,
+  on,
+  onOpen,
+}: {
+  row: Beside;
+  now: number;
+  away: boolean;
+  on?: boolean;
+  onOpen?: () => void;
+}) {
+  const runs = state === 'runs';
+  const tip = [
+    command ?? title,
+    runs &&
+      `Started ${clock(startedAt)}${earlier ? ', in an earlier turn' : ''}`,
+  ].filter(Boolean);
+  return (
+    <Row
+      icon={
+        kind === 'command' ? (
+          <SquareTerminal {...icon} />
+        ) : runs ? (
+          <Spin size={15} />
+        ) : state === 'failed' ? (
+          <CircleX {...icon} className="text-destructive-text" />
+        ) : (
+          <Bot {...icon} />
+        )
+      }
+      title={title}
+      long={kind === 'command'}
+      tip={tip.join('. ')}
+      away={away}
+      on={on}
+      end={
+        runs ? (
+          <>
+            <span className="sr-only">Working</span>
+            {brief(now - startedAt)}
+          </>
+        ) : state === 'failed' ? (
+          <span className="font-medium text-destructive-text">Failed</span>
+        ) : state === 'stopped' ? (
+          'Stopped'
+        ) : (
+          'Finished'
+        )
+      }
+      onOpen={onOpen}
+    />
+  );
+}
+
+/** Commands that go on beside the conversation. Helpers are in Threads. */
 function Background({
   entry: { client, thread },
   items,
-  shown,
-  onOpen,
 }: {
   entry: Entry;
   items: Timeline;
-  shown: string | null;
-  onOpen: (callId: string) => void;
 }) {
   useSignal(items.changed);
-  const rows = besides(items.items.values(), thread.tasks);
-  const running = rows.filter((row) => row.state === 'runs').length;
-  const now = useNow(running > 0);
+  const rows = besides(items.items.values(), thread.tasks).filter(
+    (row) => row.kind === 'command'
+  );
+  const now = useNow(rows.length > 0);
   if (!rows.length) return null;
   return (
-    <Section title="In the background" always={running}>
-      {rows.map(
-        ({ id, kind, title, state, startedAt, earlier, callId, command }) => {
-          const runs = state === 'runs';
-          const tip = [
-            command ?? title,
-            runs &&
-              `Started ${clock(startedAt)}${earlier ? ', in an earlier turn' : ''}`,
-          ].filter(Boolean);
-          return (
-            <Row
-              key={id}
-              icon={
-                kind === 'command' ? (
-                  <SquareTerminal {...icon} />
-                ) : runs ? (
-                  <Spin size={15} />
-                ) : state === 'failed' ? (
-                  <CircleX {...icon} className="text-destructive-text" />
-                ) : (
-                  <Bot {...icon} />
-                )
-              }
-              title={title}
-              long={kind === 'command'}
-              tip={tip.join('. ')}
-              away={client.state !== 'online'}
-              on={kind === 'helper' && shown === callId}
-              end={
-                runs ? (
-                  <>
-                    <span className="sr-only">Working</span>
-                    {brief(now - startedAt)}
-                  </>
-                ) : state === 'failed' ? (
-                  <span className="font-medium text-destructive-text">
-                    Failed
-                  </span>
-                ) : state === 'stopped' ? (
-                  'Stopped'
-                ) : (
-                  'Finished'
-                )
-              }
-              onOpen={
-                kind === 'helper' && callId ? () => onOpen(callId) : undefined
-              }
-            />
-          );
-        }
-      )}
+    <Section
+      name="background"
+      title="In the background"
+      note={rows.length}
+      always={rows.length}
+    >
+      {rows.map((row) => (
+        <BesideRow
+          key={row.id}
+          row={row}
+          now={now}
+          away={client.state !== 'online'}
+        />
+      ))}
     </Section>
   );
 }
@@ -556,7 +744,9 @@ function Scheduled({ entry }: { entry: Entry }) {
     <>
       {schedules.length > 0 && (
         <Section
+          name="scheduled"
           title="Scheduled"
+          note={soon(schedules[0]!.next)}
           action={
             <IconButton
               icon={Plus}
@@ -611,6 +801,232 @@ function Scheduled({ entry }: { entry: Entry }) {
         />
       )}
     </>
+  );
+}
+
+/** A file by its name, and the folder it is in, in grey. */
+function FileName({ path }: { path: string }) {
+  const at = path.lastIndexOf('/');
+  return (
+    <>
+      {folderName(path)}
+      {at > 0 && (
+        <span className="text-muted-foreground">
+          {' '}
+          · {folderName(path.slice(0, at))}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** A web address as a short title and its site. */
+const pageOf = (url: string) => {
+  try {
+    const { hostname, pathname } = new URL(url);
+    const last = decodeURIComponent(
+      pathname.split('/').filter(Boolean).at(-1) ?? ''
+    );
+    return { title: last || hostname, site: hostname.replace(/^www\./, '') };
+  } catch {
+    return { title: url, site: '' };
+  }
+};
+
+/** Where the thread looked: the web, pages and files. */
+function Sources({
+  entry: { thread },
+  items,
+}: {
+  entry: Entry;
+  items: Timeline;
+}) {
+  useSignal(items.changed);
+  const { searches, pages, files } = usedOf(items.items.values());
+  // Codex reads with shell commands too, so a list of its files would be wrong.
+  const read = thread.agent === 'codex' ? [] : files;
+  const count = searches.length + pages.length + read.length;
+  if (!count) return null;
+  return (
+    <Section name="sources" title="Sources" folded note={count} whole>
+      {[
+        ...(searches.length
+          ? [<Group key="g1" title="Searched the web" />]
+          : []),
+        ...searches.map((query) => (
+          <Row
+            key={`s:${query}`}
+            icon={<Search {...icon} />}
+            title={query}
+            tip={query}
+          />
+        )),
+        ...(pages.length ? [<Group key="g2" title="Opened" />] : []),
+        ...pages.map((url) => {
+          const { title, site } = pageOf(url);
+          return (
+            <Row
+              key={`p:${url}`}
+              icon={<Globe {...icon} />}
+              tip={url}
+              title={
+                <>
+                  {title}
+                  {site && (
+                    <span className="text-muted-foreground"> · {site}</span>
+                  )}
+                </>
+              }
+            />
+          );
+        }),
+        ...(read.length ? [<Group key="g3" title="Read" />] : []),
+        ...read.map((path) => (
+          <Row
+            key={`r:${path}`}
+            icon={<FileText {...icon} />}
+            tip={path}
+            title={<FileName path={path} />}
+          />
+        )),
+      ]}
+    </Section>
+  );
+}
+
+const PROBLEM = {
+  ready: null,
+  'sign-in': (
+    <span className="font-medium text-warning-text">Needs sign-in</span>
+  ),
+  failed: (
+    <span className="font-medium text-destructive-text">Unreachable</span>
+  ),
+};
+
+/** MCP servers, skills and plugins: what it used, and what it has. */
+function Tools({
+  entry: { thread },
+  items,
+}: {
+  entry: Entry;
+  items: Timeline;
+}) {
+  useSignal(items.changed);
+  const { servers, skills, helpers } = usedOf(items.items.values());
+  const { setup } = thread;
+  const untold = thread.agent === 'antigravity';
+  const used = servers.length + skills.length + (helpers ? 1 : 0);
+  if (!used && !setup) return null;
+  const counted = (key: string, Icon: typeof Plug, name: string, n: number) => (
+    <Row key={key} icon={<Icon {...icon} />} title={name} end={n} />
+  );
+  const listed = (
+    key: string,
+    Icon: typeof Plug,
+    name: string,
+    names: string[]
+  ) =>
+    names.length > 0 && (
+      <Row
+        key={key}
+        icon={<Icon {...icon} />}
+        title={name}
+        tip={names.join(', ')}
+        about={names.join(', ')}
+        end={names.length}
+      />
+    );
+  return (
+    <Section name="tools" title="Tools" folded note={`${used} used`} whole>
+      {[
+        ...(used ? [<Group key="g1" title="Used" />] : []),
+        ...servers.map(([name, n]) => counted(`u:${name}`, Plug, name, n)),
+        ...skills.map(([name, n]) =>
+          counted(`k:${name}`, WandSparkles, name, n)
+        ),
+        ...(helpers ? [counted('helpers', Bot, 'Helpers', helpers)] : []),
+        ...(setup || untold ? [<Group key="g2" title="Available" />] : []),
+        ...(untold
+          ? [
+              <Row
+                key="untold"
+                icon={<CircleHelp {...icon} />}
+                title={
+                  <span className="text-muted-foreground">
+                    Not told by Antigravity
+                  </span>
+                }
+              />,
+            ]
+          : []),
+        ...(setup?.servers ?? []).map(({ name, state }) => (
+          <Row
+            key={`a:${name}`}
+            icon={<Plug {...icon} />}
+            title={
+              <span
+                className={cn(state !== 'ready' && 'text-muted-foreground')}
+              >
+                {name}
+              </span>
+            }
+            tip={state === 'ready' ? `${name}: connected` : undefined}
+            end={PROBLEM[state]}
+          />
+        )),
+        ...[
+          setup && listed('skills', WandSparkles, 'Skills', setup.skills),
+          setup && listed('plugins', Puzzle, 'Plugins', setup.plugins),
+        ].filter(Boolean),
+      ]}
+    </Section>
+  );
+}
+
+/** What it was told to do, and the instruction files it loaded. */
+function Instructions({ entry: { thread } }: { entry: Entry }) {
+  const files = thread.setup?.files ?? [];
+  const untold = thread.agent === 'antigravity';
+  const count = (thread.instructions ? 1 : 0) + files.length;
+  if (!count) return null;
+  return (
+    <Section name="instructions" title="Instructions" note={count} whole>
+      {[
+        ...(thread.instructions
+          ? [
+              <Row
+                key="text"
+                icon={<ScrollText {...icon} />}
+                title={thread.instructions}
+                tip={thread.instructions}
+                long
+              />,
+            ]
+          : []),
+        ...files.map((path) => (
+          <Row
+            key={path}
+            icon={<FileText {...icon} />}
+            tip={path}
+            title={<FileName path={path} />}
+          />
+        )),
+        ...(untold
+          ? [
+              <Row
+                key="untold"
+                icon={<CircleHelp {...icon} />}
+                title={
+                  <span className="text-muted-foreground">
+                    Files: not told by Antigravity
+                  </span>
+                }
+              />,
+            ]
+          : []),
+      ]}
+    </Section>
   );
 }
 
@@ -672,16 +1088,19 @@ export const Activity = memo(function Activity({
       {/* Moves the window, but not where the button lies. */}
       {shape === 'column' && <div className="drag mr-12 h-12 shrink-0" />}
       <div className="sections">
-        <Environment entry={entry} />
-        <Threads entry={entry} />
-        <Plan items={items} />
-        <Background
+        <Setup entry={entry} />
+        <Threads
           entry={entry}
           items={items}
           shown={helper}
-          onOpen={onHelper}
+          onHelper={onHelper}
         />
+        <Plan items={items} />
+        <Background entry={entry} items={items} />
         <Scheduled entry={entry} />
+        <Sources entry={entry} items={items} />
+        <Tools entry={entry} items={items} />
+        <Instructions entry={entry} />
       </div>
     </aside>
   );
