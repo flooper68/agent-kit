@@ -300,6 +300,15 @@ export function createApi(deps: ApiDeps) {
         return {};
       case 'GET projects/:id/history':
         return deps.projects.history(id!);
+      case 'GET members/:id/summary':
+        return deps.projects.summary(id!);
+      case 'PUT members/:id/summary': {
+        const { text } = await readJson<{ text?: unknown }>(req);
+        if (typeof text !== 'string')
+          throw new UserError('"text" must be a text.');
+        deps.projects.writeSummary(id!, text, 'owner');
+        return deps.projects.summary(id!);
+      }
       case 'GET threads/:id':
         return threads.get(id!);
       case 'PATCH threads/:id': {
