@@ -65,6 +65,7 @@ export async function addMachine({
   code,
   own,
   localName,
+  renamed = [],
 }: NewMachine): Promise<AddResult> {
   const url = toAddress(address, own);
   if (!url)
@@ -94,11 +95,17 @@ export async function addMachine({
       };
     }
     const encrypted = safeStorage.encryptString(token).toString('base64');
-    write([
-      ...read().filter((m) => m.name !== machine),
-      { name: machine, url, token: encrypted },
-    ]);
-    return { id: machine };
+    // The same machine added again takes the place of the old entry. The id is
+    // only a key: a machine that was renamed keeps its old one, so a new
+    // machine with that name gets another.
+    const others = read().filter(
+      (m) => m.url !== url && (m.name !== machine || renamed.includes(m.name))
+    );
+    let id = machine;
+    for (let n = 2; others.some((m) => m.name === id); n++)
+      id = `${machine}-${n}`;
+    write([...others, { name: id, url, token: encrypted }]);
+    return { id };
   } catch (error) {
     const { status, message } = error as Error & { status?: number };
     if (status === 403) return { problem: message, field: 'code' };
@@ -117,11 +124,11 @@ const leave = (url: string, token: string) =>
     headers: { authorization: `Bearer ${token}` },
   }).catch(() => {});
 
-/** Forgets the machine, and the token there too when it answers. */
 /** Tests give the computer an invented name, as they do the service. */
 export const computerName = () =>
   process.env.AGENT_KIT_MACHINE || hostname().replace(/\.local$/, '');
 
+/** Forgets the machine, and the token there too when it answers. */
 export function removeMachine(name: string) {
   const machines = read();
   const found = machines.find((m) => m.name === name);

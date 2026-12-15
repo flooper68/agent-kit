@@ -58,7 +58,7 @@ export type Files = ReturnType<typeof createFiles>;
 export function createFiles(
   db: Db,
   home: string,
-  machine: string,
+  machine: () => string,
   log: (line: string) => void
 ) {
   const root = attachmentsFolder(home);
@@ -105,7 +105,7 @@ export function createFiles(
     } catch (error) {
       await rm(place, { recursive: true, force: true });
       if ((error as NodeJS.ErrnoException).code === 'ENOSPC')
-        throw new UserError(`There is no space left on ${machine}.`, 507);
+        throw new UserError(`There is no space left on ${machine()}.`, 507);
       throw error;
     }
     const file = {

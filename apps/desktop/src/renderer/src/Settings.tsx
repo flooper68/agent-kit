@@ -21,6 +21,7 @@ import {
   MessageSquare,
   Monitor,
   Moon,
+  PenLine,
   Plus,
   Trash2,
   X,
@@ -34,6 +35,7 @@ import { MachineMap } from './MachineMap.tsx';
 import {
   AddMachine,
   RemoveMachine,
+  RenameMachine,
   StateWord,
   useLinks,
   workingOn,
@@ -73,6 +75,7 @@ function MachineRow({
   onChanged: () => Promise<void>;
 }) {
   const [removing, setRemoving] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const { state, machine, name, local, lastSeen, older } = client;
   const mine = links.filter((l) => l.a === client || l.b === client);
   const others = clients.length > 1 || Boolean(machine?.peers.length);
@@ -127,12 +130,19 @@ function MachineRow({
           )}
         </div>
         <StateWord client={client} />
-        {(others || !local) && (
-          <DropdownMenu>
-            <DropdownMenu.Trigger asChild>
-              <IconButton icon={Ellipsis} label={`Actions for ${name}`} />
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end" className="min-w-[180px]">
+        <DropdownMenu>
+          <DropdownMenu.Trigger asChild>
+            <IconButton icon={Ellipsis} label={`Actions for ${name}`} />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="end" className="min-w-[180px]">
+            <MenuItem
+              icon={PenLine}
+              disabled={state !== 'online'}
+              onSelect={() => setRenaming(true)}
+            >
+              Rename…
+            </MenuItem>
+            {(others || !local) && (
               <MenuItem
                 icon={Link2}
                 disabled={state !== 'online'}
@@ -140,22 +150,29 @@ function MachineRow({
               >
                 Works with…
               </MenuItem>
-              {!local && (
-                <>
-                  <DropdownMenu.Separator />
-                  <MenuItem
-                    icon={Trash2}
-                    danger
-                    onSelect={() => setRemoving(true)}
-                  >
-                    Remove…
-                  </MenuItem>
-                </>
-              )}
-            </DropdownMenu.Content>
-          </DropdownMenu>
-        )}
+            )}
+            {!local && (
+              <>
+                <DropdownMenu.Separator />
+                <MenuItem
+                  icon={Trash2}
+                  danger
+                  onSelect={() => setRemoving(true)}
+                >
+                  Remove…
+                </MenuItem>
+              </>
+            )}
+          </DropdownMenu.Content>
+        </DropdownMenu>
       </div>
+      {renaming && (
+        <RenameMachine
+          client={client}
+          clients={clients}
+          onClose={() => setRenaming(false)}
+        />
+      )}
       {removing && (
         <RemoveMachine
           client={client}

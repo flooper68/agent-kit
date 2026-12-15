@@ -22,9 +22,18 @@ export const refOf = (entry: Entry) => `${machineOf(entry)}/${entry.thread.id}`;
 /** Finds `machine/id`, and `id` on the machine of `near`. */
 export function findEntry(all: Entry[], ref: string, near?: Client) {
   const text = ref.trim().replace(/^@/, '');
+  const [machine, id] = text.includes('/')
+    ? [text.slice(0, text.indexOf('/')), text.slice(text.indexOf('/') + 1)]
+    : [null, text];
+  // An old name of a machine still leads to it.
+  const named = ({ client }: Entry) =>
+    client.name === machine ||
+    Boolean(client.machine?.formerNames?.includes(machine!));
   return (
     all.find((e) => refOf(e) === text) ??
-    all.find((e) => e.client === near && e.thread.id === text)
+    (machine === null
+      ? all.find((e) => e.client === near && e.thread.id === id)
+      : all.find((e) => e.thread.id === id && named(e)))
   );
 }
 

@@ -70,6 +70,7 @@ export interface ApiDeps {
   agent: (kind: AgentKind) => AgentInfo | undefined;
   refreshMachine: () => Promise<Machine>;
   changeSettings: (change: Partial<Settings>) => Machine;
+  rename: (name: string) => Machine;
   providers: Providers;
   signIns: SignIns;
   programs: Programs;
@@ -191,8 +192,13 @@ export function createApi(deps: ApiDeps) {
           : deps.machine();
         return local ? { ...machine, short: undefined } : machine;
       }
-      case 'PATCH machine':
-        return deps.changeSettings(await readJson<Partial<Settings>>(req));
+      case 'PATCH machine': {
+        const { name, ...change } = await readJson<
+          Partial<Settings> & { name?: string }
+        >(req);
+        if (name !== undefined) return deps.rename(String(name));
+        return deps.changeSettings(change);
+      }
       /** The settings of another machine, sent by the app. */
       case 'POST providers':
         deps.providers.replace(await readJson(req));
@@ -409,6 +415,9 @@ export function createApi(deps: ApiDeps) {
         `${deps.machine().name} and ${device.name} run different versions of Agent Kit. Update the older one.`,
         409
       );
+    // The token says which machine it is. It may have another name now.
+    const called = req.headers['x-agent-kit-machine'];
+    if (typeof called === 'string') peers.renamed(device.id, called);
     const name = peers.nameOf(device.id);
     if (name) peers.awake(name);
     switch (`${req.method} ${path}`) {

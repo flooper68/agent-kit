@@ -182,7 +182,13 @@ export class Client {
     return this.connection.id === 'local';
   }
   get name() {
-    return this.machine?.name ?? (this.local ? 'This Mac' : this.connection.id);
+    return (
+      this.machine?.name ??
+      (this.local
+        ? 'This Mac'
+        : (localStorage.getItem(`machine-name:${this.connection.id}`) ??
+          this.connection.id))
+    );
   }
 
   // --- requests
@@ -473,6 +479,11 @@ export class Client {
       }
       case 'machine':
         this.machine = event.machine;
+        // Shown while it is away, also when it was renamed.
+        localStorage.setItem(
+          `machine-name:${this.connection.id}`,
+          event.machine.name
+        );
         this.remember();
         return this.changed.bump();
       case 'thread':

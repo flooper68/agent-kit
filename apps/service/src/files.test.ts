@@ -176,6 +176,11 @@ it('deletes a file that was not sent for 30 days', async () => {
   expect((await raw(`files/${old.id}`)).status).toBe(404);
   const content: Item['content'] = { kind: 'notice', text: '' };
   expect(
-    createFiles(service.db, home, 'test', () => {}).idsIn(content)
+    createFiles(
+      service.db,
+      home,
+      () => 'test',
+      () => {}
+    ).idsIn(content)
   ).toEqual([]);
 });

@@ -42,13 +42,14 @@ export const nameFile = () => join(serviceHome(), 'machine-name');
 
 /** How this machine is called in thread addresses: `work-laptop/t_ab12cd`. */
 export const machineName = () => {
-  if (process.env.AGENT_KIT_MACHINE) return process.env.AGENT_KIT_MACHINE;
+  // A name given later, in the app or by the command, wins.
   try {
     const name = readFileSync(nameFile(), 'utf8').trim();
     if (name) return name;
   } catch {
     // No name was chosen.
   }
+  if (process.env.AGENT_KIT_MACHINE) return process.env.AGENT_KIT_MACHINE;
   return hostname()
     .replace(/\.(local|lan|home)$/, '')
     .toLowerCase();
