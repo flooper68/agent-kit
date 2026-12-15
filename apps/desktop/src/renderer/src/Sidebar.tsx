@@ -362,6 +362,7 @@ export function Sidebar({
   onResize,
   onHide,
   onPane,
+  onSearch,
   onSettings,
   onOverview,
   onUsage,
@@ -372,7 +373,8 @@ export function Sidebar({
   width: number;
   onResize: (width: number) => void;
   onHide: () => void;
-  onPane: (pane: 'new' | 'search') => void;
+  onPane: (pane: 'new') => void;
+  onSearch: () => void;
   onSettings: () => void;
   onOverview: () => void;
   onUsage: () => void;
@@ -495,8 +497,7 @@ export function Sidebar({
           icon={Search}
           label="Search"
           keys={keysOf('search')}
-          aria-current={pane === 'search' ? 'page' : undefined}
-          onClick={() => onPane('search')}
+          onClick={onSearch}
         />
       </div>
       <div className="px-2">

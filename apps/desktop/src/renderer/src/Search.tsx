@@ -1,21 +1,108 @@
-import { useEffect, useState } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { fold, type Found, type Search as Answer } from '@agent-kit/protocol';
-import { MessageSquareText, Search as Glass } from 'lucide-react';
+import { Dialog as Base } from '@agent-kit/ui';
+import {
+  ArrowDown,
+  ArrowUp,
+  Blocks,
+  ChartColumn,
+  CircleHelp,
+  CircleStop,
+  Folder,
+  Gauge,
+  Laptop,
+  Moon,
+  Monitor,
+  PanelLeft,
+  PanelRight,
+  Paperclip,
+  Plus,
+  Search as Glass,
+  Settings,
+  SquarePen,
+  TextCursorInput,
+  type LucideIcon,
+} from 'lucide-react';
+import { commandOf, type CommandId } from '../../commands.ts';
+import { openActions } from './actions.ts';
+import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useNow } from './hooks.ts';
-import { Input } from './ui.tsx';
-import { agentName, ago, count, listOf, threadFolder } from './words.ts';
-import { keyOf, useWorld, type Entry } from './world.ts';
+import { Spin } from './ui.tsx';
+import { Dot, dotOf } from './When.tsx';
+import { ago, listOf, threadFolder } from './words.ts';
+import { keyOf, useWorld, waitingForYou, type Entry } from './world.ts';
 
-interface Hit {
-  entry: Entry;
-  /** The latest message with the words. Missing when only the title has them. */
-  found?: Found;
+// One field over the window that finds commands, threads and messages.
+
+/** A command that the app can do now, with what it means. */
+export interface Possible {
+  id: CommandId;
+  run: () => void;
+  /** Where it belongs, in grey. */
+  context?: string;
+}
+
+const ICONS: Partial<Record<CommandId, LucideIcon>> = {
+  'new-thread': SquarePen,
+  'next-waiting': CircleHelp,
+  'next-thread': ArrowDown,
+  'previous-thread': ArrowUp,
+  message: TextCursorInput,
+  stop: CircleStop,
+  'attach-files': Paperclip,
+  'attach-folder': Folder,
+  'toggle-sidebar': PanelLeft,
+  'toggle-activity': PanelRight,
+  overview: Gauge,
+  usage: ChartColumn,
+  settings: Settings,
+  'settings-machines': Monitor,
+  'settings-providers': Blocks,
+  'settings-alone': Moon,
+  'add-machine': Plus,
+};
+const QUICK: CommandId[] = ['new-thread', 'next-waiting', 'overview'];
+const RECENT = 8;
+/** While something is typed, the rest of the commands is behind Tab. */
+const FEW_COMMANDS = 4;
+
+type Tab = 'all' | 'threads' | 'messages' | 'commands';
+const TABS: [Tab, string][] = [
+  ['all', 'All'],
+  ['threads', 'Threads'],
+  ['messages', 'Messages'],
+  ['commands', 'Commands'],
+];
+
+interface Command {
+  kind: 'command';
+  key: string;
+  label: string;
+  icon: LucideIcon;
+  context?: string;
+  keys?: string;
+  ends: boolean;
+  run: () => void;
+}
+type Row =
+  | Command
+  | { kind: 'thread'; key: string; entry: Entry }
+  | { kind: 'message'; key: string; entry: Entry; found: Found };
+interface Group {
+  title: string;
+  rows: Row[];
 }
 
 /** The words where they stand in the text, capitals and accents aside. */
 function Marked({ text, words }: { text: string; words: string }) {
-  const at = fold(text).indexOf(words);
+  const at = words ? fold(text).indexOf(words) : -1;
   if (at < 0) return <>{text}</>;
   const end = at + words.length;
   return (
@@ -27,30 +114,36 @@ function Marked({ text, words }: { text: string; words: string }) {
   );
 }
 
-/** All threads on all machines that can be reached. */
-export function Search({
-  clients,
-  query,
-  onQuery,
-}: {
-  clients: Client[];
-  query: string;
-  onQuery: (query: string) => void;
-}) {
-  const { all, open } = useWorld();
-  const now = useNow(true, 20_000);
-  const words = fold(query.trim());
-  const [found, setFound] = useState(new Map<string, Found>());
-  const [state, setState] = useState<'ready' | 'busy'>('ready');
-  const [more, setMore] = useState(false);
-  const [silent, setSilent] = useState<string[]>([]);
+/** Each typed word begins a word of the name: "ne th" is New thread. */
+const fits = (label: string, words: string[]) => {
+  const own = fold(label).split(/[\s…]+/);
+  return words.every((word) => own.some((w) => w.startsWith(word)));
+};
+
+/** Cut in front, so that the found words are in sight. */
+const around = (text: string, words: string) => {
+  const at = fold(text).indexOf(words);
+  return at > 40 ? `…${text.slice(at - 30)}` : text;
+};
+
+interface Results {
+  found: Map<string, Found>;
+  silent: string[];
+}
+/** The last answers, so that the palette opens with them again. */
+const answered = new Map<string, Results>();
+
+/** The messages with these words, on all machines that answer. */
+function useMessages(clients: Client[], words: string) {
+  const [results, setResults] = useState<Results | undefined>(() =>
+    answered.get(words)
+  );
   const online = clients.filter((c) => c.state === 'online');
   const where = online.map((c) => c.connection.id).join();
-
   useEffect(() => {
-    if (!words) return setFound(new Map());
+    if (!words) return setResults(undefined);
     let current = true;
-    setState('busy');
+    if (!answered.has(words)) setResults(undefined);
     const timer = setTimeout(() => {
       const path = `search?q=${encodeURIComponent(words)}`;
       void Promise.allSettled(
@@ -61,29 +154,23 @@ export function Search({
             undefined,
             10_000
           );
-          return {
-            more: Boolean(answer.more),
-            found: answer.found.map(
-              (f) => [keyOf(client, { id: f.threadId }), f] as const
-            ),
-          };
+          return answer.found.map(
+            (f) => [keyOf(client, { id: f.threadId }), f] as const
+          );
         })
       ).then((answers) => {
         if (!current) return;
-        setFound(
-          new Map(
-            answers.flatMap((a) =>
-              a.status === 'fulfilled' ? a.value.found : []
-            )
-          )
-        );
-        setMore(answers.some((a) => a.status === 'fulfilled' && a.value.more));
-        setSilent(
-          online
+        const now = {
+          found: new Map(
+            answers.flatMap((a) => (a.status === 'fulfilled' ? a.value : []))
+          ),
+          silent: online
             .filter((_, i) => answers[i]!.status === 'rejected')
-            .map((c) => c.name)
-        );
-        setState('ready');
+            .map((c) => c.name),
+        };
+        answered.clear();
+        answered.set(words, now);
+        setResults(now);
       });
     }, 150);
     return () => {
@@ -92,113 +179,368 @@ export function Search({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- again when a machine comes back
   }, [words, where]);
+  return results;
+}
 
-  const hits = words
-    ? all
-        .flatMap((entry): Hit[] => {
-          const hit = found.get(entry.key);
-          const titled = fold(entry.thread.title).includes(words);
-          return hit || titled ? [{ entry, found: hit }] : [];
+export function Search({
+  clients,
+  selected,
+  query,
+  possible,
+  onQuery,
+  onClose,
+}: {
+  clients: Client[];
+  /** The open thread. */
+  selected: string | null;
+  query: string;
+  possible: Possible[];
+  onQuery: (query: string) => void;
+  onClose: () => void;
+}) {
+  const { all, open } = useWorld();
+  const now = useNow(true, 20_000);
+  const before = useRef(document.activeElement);
+  const field = useRef<HTMLInputElement>(null);
+  const [tab, setTab] = useState<Tab>('all');
+  const words = fold(query.trim());
+  const typed = words.split(/\s+/).filter(Boolean);
+  const results = useMessages(clients, words);
+  const [mark, setMark] = useState<{ on: string; key: string | null }>();
+  const marked = useRef<HTMLDivElement>(null);
+  const many = clients.length > 1;
+
+  // --- what there is
+
+  const thread = openActions();
+  const commands: Command[] = [
+    ...(thread?.key === selected ? thread.actions : [])
+      .filter((a) => !a.why && !a.disabled)
+      .map(
+        (a): Command => ({
+          kind: 'command',
+          key: `command/${a.id}`,
+          label: a.label,
+          icon: a.icon,
+          context: thread!.title,
+          keys: commandOf(a.id).keys,
+          ends: a.ends ?? Boolean(commandOf(a.id).ends),
+          run: a.run,
         })
-        .sort(
-          (a, b) =>
-            (b.found?.createdAt ?? b.entry.thread.updatedAt) -
-            (a.found?.createdAt ?? a.entry.thread.updatedAt)
+      ),
+    ...possible
+      .filter(
+        (p) =>
+          !(
+            thread?.key === selected &&
+            thread?.actions.some((a) => a.id === p.id)
+          )
+      )
+      .map((p): Command => {
+        const { label, keys, ends } = commandOf(p.id);
+        return {
+          kind: 'command',
+          key: `command/${p.id}`,
+          label,
+          icon: ICONS[p.id] ?? Glass,
+          context: p.context,
+          keys,
+          ends: Boolean(ends),
+          run: p.run,
+        };
+      }),
+  ];
+  const latest = (a: Entry, b: Entry) =>
+    b.thread.updatedAt - a.thread.updatedAt;
+  const threadRows = (entries: Entry[]) =>
+    entries.map((entry): Row => ({ kind: 'thread', key: entry.key, entry }));
+
+  const groups: Group[] = [];
+  const add = (title: string, rows: Row[]) =>
+    rows.length > 0 && groups.push({ title, rows });
+  if (!words) {
+    if (tab === 'all') {
+      add(
+        'Quick actions',
+        QUICK.flatMap((id) => commands.filter((c) => c.key === `command/${id}`))
+      );
+      const waiting = waitingForYou(all);
+      const rest = all
+        .filter((e) => !e.thread.archived && !waiting.includes(e))
+        .sort(latest);
+      add(
+        'Threads',
+        threadRows(
+          [...waiting, ...rest]
+            .filter((e) => e.key !== selected)
+            .slice(0, RECENT)
         )
-    : [];
+      );
+    }
+    if (tab === 'threads')
+      add(
+        'Threads',
+        threadRows(all.filter((e) => !e.thread.archived).sort(latest))
+      );
+    if (tab === 'commands') add('Commands', commands);
+  } else {
+    if (tab === 'all' || tab === 'commands') {
+      const found = commands.filter((c) => fits(c.label, typed));
+      add('Commands', tab === 'all' ? found.slice(0, FEW_COMMANDS) : found);
+    }
+    if (tab === 'all' || tab === 'threads')
+      add(
+        'Threads',
+        threadRows(
+          all
+            .filter((e) => fold(e.thread.title).includes(words))
+            .sort(
+              (a, b) =>
+                Number(a.thread.archived) - Number(b.thread.archived) ||
+                latest(a, b)
+            )
+        )
+      );
+    if ((tab === 'all' || tab === 'messages') && results)
+      add(
+        'Messages',
+        all
+          .flatMap((entry): Row[] => {
+            const found = results.found.get(entry.key);
+            return found
+              ? [{ kind: 'message', key: `message/${entry.key}`, entry, found }]
+              : [];
+          })
+          .sort(
+            (a, b) =>
+              (b as { found: Found }).found.createdAt -
+              (a as { found: Found }).found.createdAt
+          )
+      );
+  }
+  const rows = groups.flatMap((g) => g.rows);
+
+  // --- the mark
+
+  const on = `${tab}/${words}`;
+  const first = rows[0];
+  const markedKey =
+    mark?.on === on
+      ? mark.key
+      : first && !(first.kind === 'command' && first.ends)
+        ? first.key
+        : null;
+  const at = rows.findIndex((r) => r.key === markedKey);
+  useEffect(() => {
+    marked.current?.scrollIntoView({ block: 'nearest' });
+  }, [markedKey]);
+
+  const run = (row: Row) => {
+    onClose();
+    // After the layer gave the focus back, so that a command may take it.
+    setTimeout(() => {
+      if (row.kind === 'command') row.run();
+      else
+        open(
+          row.entry.key,
+          row.kind === 'message' ? row.found.itemId : undefined
+        );
+    });
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    const move = (to: number) => {
+      e.preventDefault();
+      const row = rows[(to + rows.length) % rows.length];
+      if (row) setMark({ on, key: row.key });
+    };
+    if (e.key === 'ArrowDown') move(at + 1);
+    else if (e.key === 'ArrowUp') move(at < 0 ? rows.length - 1 : at - 1);
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (rows[at]) run(rows[at]!);
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      const i = TABS.findIndex(([t]) => t === tab);
+      setTab(TABS[(i + (e.shiftKey ? -1 : 1) + TABS.length) % TABS.length]![0]);
+    }
+  };
+
   const away = [
     ...clients.filter((c) => c.state !== 'online').map((c) => c.name),
-    ...silent,
+    ...(results?.silent ?? []),
   ];
-
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="column pb-8 pt-5">
-        <h1 className="sr-only">Search</h1>
-        <div className="relative">
-          <Glass
+  const busy = Boolean(words) && !results;
+  const line = (row: Row): ReactNode => {
+    if (row.kind === 'command') {
+      const Icon = row.icon;
+      return (
+        <>
+          <Icon
             size={16}
             strokeWidth={1.75}
-            className="absolute left-3 top-[11px] text-muted-foreground"
+            className="shrink-0 text-muted-foreground"
           />
-          <Input
-            autoFocus
-            type="search"
+          <span className="shrink-0">
+            <Marked text={row.label} words={typed[0] ?? ''} />
+          </span>
+          {row.context && <span className="grey truncate">{row.context}</span>}
+          <span className="flex-1" />
+          {row.keys && (
+            <kbd className="grey shrink-0 font-sans">{row.keys}</kbd>
+          )}
+        </>
+      );
+    }
+    const { client, thread } = row.entry;
+    const dot = dotOf(thread);
+    const where = (
+      <>
+        <span className="grey min-w-0 shrink truncate text-right">
+          {threadFolder(thread)}
+        </span>
+        {many && (
+          <span className="grey machine flex shrink-0 items-center gap-1">
+            <Laptop size={13} strokeWidth={1.75} />
+            {client.name}
+          </span>
+        )}
+      </>
+    );
+    if (row.kind === 'message')
+      return (
+        <>
+          <AgentIcon kind={thread.agent} size={15} />
+          <span className="max-w-[200px] shrink-0 truncate">
+            {thread.title}
+          </span>
+          <span className="grey min-w-0 flex-1 truncate">
+            <Marked text={around(row.found.text, words)} words={words} />
+          </span>
+          <span className="grey shrink-0">{threadFolder(thread)}</span>
+          <span className="grey shrink-0">{ago(row.found.createdAt, now)}</span>
+        </>
+      );
+    return (
+      <>
+        <AgentIcon kind={thread.agent} size={15} />
+        <span className="min-w-0 truncate">
+          <Marked text={thread.title} words={words} />
+        </span>
+        {(thread.archived || client.state !== 'online') && (
+          <span className="grey shrink-0">
+            {thread.archived ? 'Settled' : 'Offline'}
+          </span>
+        )}
+        <span className="min-w-6 flex-1" />
+        {where}
+        <span className="grey flex shrink-0 items-center gap-1.5">
+          {thread.startedAt !== null && <Spin size={12} />}
+          {ago(thread.updatedAt, now)}
+        </span>
+        <span className="flex w-2 shrink-0 justify-center">
+          {dot && <Dot kind={dot.kind} text={dot.text} />}
+        </span>
+      </>
+    );
+  };
+
+  return (
+    <Base open onOpenChange={(open) => !open && onClose()}>
+      <Base.Content
+        className="palette top-[72px] flex max-h-[606px] w-[760px] max-w-[calc(100vw-32px)] translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl p-0 text-sm leading-5 max-[799px]:top-10 max-[799px]:max-h-[calc(100vh-80px)]"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          field.current?.select();
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          (before.current as HTMLElement | null)?.focus?.();
+        }}
+      >
+        <Base.Title className="sr-only">Search</Base.Title>
+        <div className="field-line">
+          <Glass
+            size={18}
+            strokeWidth={1.75}
+            className="shrink-0 text-muted-foreground"
+          />
+          <input
+            ref={field}
+            role="combobox"
             aria-label="Search"
-            placeholder="Search titles and messages"
-            className="h-[38px] rounded-[10px] pl-9"
+            aria-expanded
+            aria-controls="palette-list"
+            aria-activedescendant={markedKey ? `row-${markedKey}` : undefined}
+            placeholder="Search threads, messages and commands"
             value={query}
-            onFocus={(e) => e.target.select()}
             onChange={(e) => onQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && hits[0])
-                open(hits[0].entry.key, hits[0].found?.itemId);
-            }}
+            onKeyDown={onKeyDown}
           />
         </div>
-        <p role="status" className="mb-2 mt-3 text-xs text-muted-foreground">
-          {[
-            words &&
-              (hits.length
-                ? more
-                  ? `The latest ${hits.length} threads, there are more`
-                  : count(hits.length, 'thread')
-                : state === 'busy'
-                  ? 'Searching…'
-                  : 'Nothing found'),
-            words && away.length > 0 && `not searched: ${listOf(away)}`,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
-        {hits.length > 0 && (
-          <div className="card overflow-hidden">
-            {hits.map(({ entry, found: hit }) => {
-              const { client, thread } = entry;
-              return (
-                <button
-                  key={entry.key}
-                  type="button"
-                  className="group block w-full px-3.5 text-left hover:bg-muted/50 focus-visible:bg-muted/50"
-                  onClick={() => open(entry.key, hit?.itemId)}
+        <div
+          id="palette-list"
+          role="listbox"
+          aria-label="Results"
+          className="results"
+        >
+          {groups.map((group) => (
+            <div key={group.title} role="group" aria-label={group.title}>
+              <h3>{group.title}</h3>
+              {group.rows.map((row) => (
+                <div
+                  key={row.key}
+                  id={`row-${row.key}`}
+                  ref={row.key === markedKey ? marked : undefined}
+                  role="option"
+                  aria-selected={row.key === markedKey}
+                  data-kind={row.kind}
+                  className="result"
+                  onMouseMove={() =>
+                    row.key !== markedKey && setMark({ on, key: row.key })
+                  }
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => run(row)}
                 >
-                  <span className="flex items-start gap-3 border-t py-3 group-first:border-t-0">
-                    <MessageSquareText
-                      size={16}
-                      strokeWidth={1.75}
-                      className="mt-px shrink-0 text-muted-foreground"
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="truncate font-medium">
-                        <Marked text={thread.title} words={words} />
-                      </span>
-                      {hit && (
-                        <span className="line-clamp-2 [overflow-wrap:anywhere]">
-                          <Marked text={hit.text} words={words} />
-                        </span>
-                      )}
-                      <span className="truncate text-xs text-muted-foreground">
-                        {[
-                          threadFolder(thread),
-                          agentName(thread.agent),
-                          clients.length > 1 && client.name,
-                          thread.archived && 'settled',
-                          hit && hit.count > 1 && `${hit.count} messages`,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    </span>
-                    <span className="shrink-0 pt-px text-xs text-muted-foreground">
-                      {ago(hit?.createdAt ?? thread.updatedAt, now)}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
+                  {line(row)}
+                </div>
+              ))}
+            </div>
+          ))}
+          {rows.length === 0 && (words || tab !== 'all') && (
+            <p role="status" className="none">
+              {busy ? 'Searching…' : 'Nothing found.'}
+            </p>
+          )}
+        </div>
+        <div className="bottom-line">
+          <div
+            role="tablist"
+            aria-label="Show"
+            className="flex items-center gap-1"
+          >
+            {TABS.map(([key, text]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                tabIndex={-1}
+                aria-selected={tab === key}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setTab(key)}
+              >
+                {text}
+              </button>
+            ))}
+            <kbd className="tab-key">Tab</kbd>
           </div>
-        )}
-      </div>
-    </div>
+          <span className="flex-1" />
+          <span className="grey truncate">
+            {away.length
+              ? `${listOf(away)} ${away.length === 1 ? 'is' : 'are'} offline, titles only`
+              : markedKey && '↩ open'}
+          </span>
+        </div>
+      </Base.Content>
+    </Base>
   );
 }

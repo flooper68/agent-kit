@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import type { Task, ThreadChange } from '@agent-kit/protocol';
 import { cn, DropdownMenu, useToast } from '@agent-kit/ui';
 import {
@@ -6,6 +6,7 @@ import {
   CircleDot,
   CircleStop,
   Clock,
+  CornerLeftUp,
   Ellipsis,
   Eraser,
   FoldVertical,
@@ -16,7 +17,9 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
+import { publish, unpublish, type Action } from './actions.ts';
 import { useAttempt } from './hooks.ts';
+import { keysOf } from './keys.ts';
 import { Schedules } from './Schedules.tsx';
 import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
 import { count, dayAndTime } from './words.ts';
@@ -171,6 +174,7 @@ export function ThreadMenu({
   onOpenChange,
   onClosed,
   onRename,
+  published = false,
 }: {
   entry: Entry;
   /** The thread is open, so it cannot be unread. */
@@ -189,9 +193,11 @@ export function ThreadMenu({
   onClosed?: () => void;
   /** The title is changed where it is shown. */
   onRename: () => void;
+  /** The menu of the open thread, whose actions the palette offers. */
+  published?: boolean;
 }) {
   const { client, thread } = entry;
-  const { all } = useWorld();
+  const { all, open: openThread } = useWorld();
   const attempt = useAttempt();
   const [dialog, setDialog] = useState<'schedule' | 'delete' | null>(null);
   const { pin, settle, question } = usePlace(entry);
@@ -205,6 +211,102 @@ export function ThreadMenu({
     (e) => findEntry(all, e.thread.parent!, e.client)?.key === entry.key
   ).length;
 
+  const parent = thread.parent && findEntry(all, thread.parent, client);
+  const actions: (Action | 'line')[] = [
+    {
+      id: 'rename',
+      icon: Pencil,
+      label: 'Rename…',
+      why: pin.why,
+      run: onRename,
+    },
+    ...(thread.archived ? [] : [{ id: 'pin' as const, ...pin }]),
+    ...(selected || thread.unread || thread.archived
+      ? []
+      : [
+          {
+            id: 'unread' as const,
+            icon: CircleDot,
+            label: 'Mark as unread',
+            run: () => call('PATCH', path, { unread: true }),
+          },
+        ]),
+    {
+      id: 'schedule',
+      icon: Clock,
+      label: 'Schedule a message…',
+      note: thread.schedules.length || undefined,
+      run: () => setDialog('schedule'),
+    },
+    { id: 'settle', ...settle, ends: !thread.archived },
+    'line',
+    ...(working || busy > 0
+      ? [
+          {
+            id: 'stop' as const,
+            icon: CircleStop,
+            label: 'Stop',
+            note: keysOf('stop'),
+            disabled: !working,
+            run: () => void stop(),
+          },
+          ...(busy > 0
+            ? [
+                {
+                  id: 'stop-all' as const,
+                  icon: OctagonX,
+                  label: 'Stop with all its children',
+                  note: busy,
+                  run: () => void stopAll(),
+                },
+              ]
+            : []),
+          'line' as const,
+        ]
+      : []),
+    {
+      id: 'compact',
+      icon: FoldVertical,
+      label: 'Compact',
+      disabled: working,
+      run: () => call('POST', `${path}/messages`, { text: '/compact' }),
+    },
+    {
+      id: 'clear',
+      icon: Eraser,
+      label: 'Clear',
+      disabled: working,
+      run: () => call('POST', `${path}/messages`, { text: '/clear' }),
+    },
+    'line',
+    {
+      id: 'delete',
+      icon: Trash2,
+      label: 'Delete…',
+      danger: true,
+      run: () => setDialog('delete'),
+    },
+    ...(parent
+      ? [
+          {
+            id: 'parent' as const,
+            icon: CornerLeftUp,
+            label: 'Open the parent',
+            hidden: true,
+            run: () => openThread(parent.key),
+          },
+        ]
+      : []),
+  ];
+  useEffect(() => {
+    if (!published) return;
+    publish({
+      key: entry.key,
+      title: thread.title,
+      actions: actions.filter((a): a is Action => a !== 'line'),
+    });
+  });
+  useEffect(() => () => unpublish(entry.key), [entry.key]);
   const button = {
     icon: Ellipsis,
     label: `Actions for ${thread.title}`,
@@ -238,74 +340,25 @@ export function ThreadMenu({
             onClosed?.();
           }}
         >
-          <MenuItem icon={Pencil} why={pin.why} onSelect={onRename}>
-            Rename…
-          </MenuItem>
-          {!thread.archived && (
-            <MenuItem icon={pin.icon} why={pin.why} onSelect={pin.run}>
-              {pin.label}
-            </MenuItem>
-          )}
-          {!selected && !thread.unread && !thread.archived && (
-            <MenuItem
-              icon={CircleDot}
-              onSelect={() => call('PATCH', path, { unread: true })}
-            >
-              Mark as unread
-            </MenuItem>
-          )}
-          <MenuItem
-            icon={Clock}
-            note={thread.schedules.length || undefined}
-            onSelect={() => setDialog('schedule')}
-          >
-            Schedule a message…
-          </MenuItem>
-          <MenuItem icon={settle.icon} why={settle.why} onSelect={settle.run}>
-            {settle.label}
-          </MenuItem>
-          <DropdownMenu.Separator />
-          {(working || busy > 0) && (
-            <>
-              <MenuItem
-                icon={CircleStop}
-                note="⌘."
-                disabled={!working}
-                onSelect={() => void stop()}
-              >
-                Stop
-              </MenuItem>
-              {busy > 0 && (
+          {actions.map((action, i) =>
+            action === 'line' ? (
+              <DropdownMenu.Separator key={i} />
+            ) : (
+              !action.hidden && (
                 <MenuItem
-                  icon={OctagonX}
-                  note={busy}
-                  onSelect={() => void stopAll()}
+                  key={action.id}
+                  icon={action.icon}
+                  why={action.why}
+                  note={action.note}
+                  disabled={action.disabled}
+                  danger={action.danger}
+                  onSelect={action.run}
                 >
-                  Stop with all its children
+                  {action.label}
                 </MenuItem>
-              )}
-              <DropdownMenu.Separator />
-            </>
+              )
+            )
           )}
-          {(
-            [
-              ['Compact', FoldVertical, '/compact'],
-              ['Clear', Eraser, '/clear'],
-            ] as const
-          ).map(([label, icon, text]) => (
-            <MenuItem
-              key={text}
-              icon={icon}
-              disabled={working}
-              onSelect={() => call('POST', `${path}/messages`, { text })}
-            >
-              {label}
-            </MenuItem>
-          ))}
-          <DropdownMenu.Separator />
-          <MenuItem icon={Trash2} danger onSelect={() => setDialog('delete')}>
-            Delete…
-          </MenuItem>
         </DropdownMenu.Content>
       </DropdownMenu>
       {dialog === 'schedule' && (

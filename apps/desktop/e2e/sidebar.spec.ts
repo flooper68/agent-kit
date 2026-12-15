@@ -527,6 +527,7 @@ test('names every icon, on every screen', async () => {
   await look('a thread and its activity');
   await h.menu('Search…');
   await look('Search');
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Overview' }).first().click();
   await look('Overview');
   await page.keyboard.press('Escape');
