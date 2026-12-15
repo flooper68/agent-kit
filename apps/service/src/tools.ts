@@ -31,6 +31,7 @@ import {
   type Peers,
 } from './peers.ts';
 import { isInside, isWorktreeOf } from './places.ts';
+import { checkChoices } from './check.ts';
 import { INSTRUCTIONS, INSTRUCTIONS_OUTSIDE, shorten } from './prompts.ts';
 import {
   addMember,
@@ -387,19 +388,12 @@ export function createTools({
     return found;
   };
 
-  const checkModel = (agent: AgentInfo, model: string, effort?: string) => {
-    const known = agent.models.find((m) => m.id === model);
-    if (!known && agent.models.length)
-      throw new UserError(
-        `${agent.name} has no model "${model}". It has: ${agent.models.map((m) => m.id).join(', ')}.`
-      );
-    if (effort && known && !known.efforts.includes(effort))
-      throw new UserError(
-        known.efforts.length
-          ? `${model} has no effort "${effort}". It has: ${known.efforts.join(', ')}.`
-          : `${model} has no effort setting.`
-      );
-  };
+  /** The same check as for a thread: "default" and an effort alone are fine. */
+  const checkModel = (
+    agent: AgentInfo,
+    model: string | null,
+    effort?: string
+  ) => checkChoices(agent, { model, effort });
 
   const describe = (t: Thread, me: Caller) =>
     [
@@ -525,10 +519,10 @@ export function createTools({
     const info = machine().agents.find((a) => a.kind === kind);
     if (!info)
       throw new UserError(`${kind} is not available on ${machine().name}.`);
-    const model = input.model ?? now.model;
+    const model = input.model === 'default' ? null : (input.model ?? now.model);
     const effort = input.effort ?? now.effort;
     if (input.model || input.effort)
-      checkModel(info, model ?? 'default', effort ?? undefined);
+      checkModel(info, model, effort ?? undefined);
     const folder = resolve(
       me.folder ?? homedir(),
       fromHome(input.folder ?? now.folder)
@@ -568,8 +562,7 @@ export function createTools({
           kind === me.agent && (!input.model || input.model === me.model);
         const model = input.model ?? (sameModel ? me.model : null);
         const effort = input.effort ?? (sameModel ? me.effort : null);
-        if (input.model || input.effort)
-          checkModel(agent, model ?? 'default', input.effort);
+        if (input.model || input.effort) checkModel(agent, model, input.effort);
 
         const folder =
           (input.folder ?? '') || me.folder

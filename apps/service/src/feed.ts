@@ -81,6 +81,8 @@ export function outline(items: Item[]): FeedEntry[] {
     if (content.kind !== 'user') continue;
     const from = senderOf(content.from);
     if (from === undefined) continue;
+    // A command for the program, not a message: it says nothing of the topic.
+    if (/^\/(clear|compact)\s*$/.test(content.text)) continue;
     entries.push({
       kind: 'in',
       from,
