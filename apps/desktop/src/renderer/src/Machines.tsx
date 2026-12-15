@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Machine, PairingCode } from '@agent-kit/protocol';
-import type { Client } from './client.ts';
+import { isOlder, type Client } from './client.ts';
 import { Check } from 'lucide-react';
 import { useAttempt } from './hooks.ts';
 import { linksOf, type Link } from './links.ts';
@@ -511,7 +511,7 @@ export function RenameMachine({
 }) {
   const { name, machine } = client;
   const blocked = machine?.renameBlockedBy ?? [];
-  const older = Boolean(machine) && machine!.formerNames === undefined;
+  const older = isOlder(machine);
   // An earlier name is still allowed: it is the way back.
   const earlier = blocked.length ? (machine?.formerNames ?? []) : [];
   const [value, setValue] = useState(earlier.at(-1) ?? name);
