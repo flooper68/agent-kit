@@ -542,6 +542,30 @@ describe('renaming a machine', () => {
     call<Machine>(box, 'PATCH', 'machine', { name });
   const peersOf = async (box: Box) =>
     (await call<Machine>(box, 'GET', 'machine')).peers;
+  const blockedBy = async (box: Box) =>
+    (await call<Machine>(box, 'GET', 'machine')).renameBlockedBy;
+  /** The box answers its peers like a service from before renamings. */
+  const older = (box: Box, refuses = false) => {
+    const real = globalThis.fetch;
+    const at = `http://127.0.0.1:${box.port}/api/v1/peer`;
+    globalThis.fetch = (async (input: string | URL | Request, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (refuses && url === `${at}/tool`)
+        return Response.json(
+          { error: 'A machine can only speak for its own threads.' },
+          { status: 403 }
+        );
+      const res = await real(input, init);
+      if (url !== at || (init?.method ?? 'GET') !== 'GET') return res;
+      const { renames: _, ...info } = (await res.json()) as {
+        renames?: true;
+      };
+      return Response.json(info);
+    }) as typeof fetch;
+    return () => {
+      globalThis.fetch = real;
+    };
+  };
 
   it('keeps every link: old addresses, a report on its way, and calls both ways', async () => {
     await link(a, b);
@@ -651,12 +675,68 @@ describe('renaming a machine', () => {
     expect(await peersOf(a)).toEqual(['linux', 'pc']);
     // A service from before this one would lose the renamed machine.
     b.service.db.setMeta('peerRenames', '[]');
-    expect((await call<Machine>(b, 'GET', 'machine')).renameBlockedBy).toEqual([
-      'mac',
-    ]);
-    await expect(rename(b, 'studio')).rejects.toThrow(
-      'Update Agent Kit on mac first.'
-    );
+    expect(await blockedBy(b)).toEqual(['mac']);
+    const undo = older(a);
+    try {
+      await expect(rename(b, 'studio')).rejects.toThrow(
+        'Update Agent Kit on mac first.'
+      );
+    } finally {
+      undo();
+    }
     rmSync(pc.home, { recursive: true, force: true });
+  });
+
+  it('asks each linked machine at that moment, and again when it is back', async () => {
+    await link(a, b);
+    const undo = older(a);
+    try {
+      // What an earlier look found does not count.
+      expect(await blockedBy(b)).toEqual([]);
+      await expect(rename(b, 'studio')).rejects.toThrow(
+        'Update Agent Kit on mac first.'
+      );
+      expect(await blockedBy(b)).toEqual(['mac']);
+    } finally {
+      undo();
+    }
+    // Updated, it calls: from then on a renaming is allowed.
+    await a.service.peers.refresh();
+    await eventually(
+      () => blockedBy(b),
+      (old) => !old?.length
+    );
+    expect((await rename(b, 'studio')).name).toBe('studio');
+    await stop(a);
+    await expect(rename(b, 'lab')).rejects.toThrow(
+      'mac does not answer. Rename this machine when it is back'
+    );
+  });
+
+  it('says what to do when an older service there does not follow, and allows the way back', async () => {
+    await link(a, b);
+    await idle(a);
+    const other = await idle(b);
+    await rename(b, 'studio');
+    await eventually(
+      () => peersOf(a),
+      (p) => p[0] === 'studio'
+    );
+    // mac went back to a service that does not follow renamings.
+    const undo = older(a, true);
+    try {
+      expect(
+        await tool(b, other, 'thread_start', { machine: 'mac', message: 'x' })
+      ).toBe(
+        'error: mac does not know this machine as studio: it runs an older Agent Kit. Update Agent Kit on mac, or rename this machine back to linux.'
+      );
+      expect(await blockedBy(b)).toEqual(['mac']);
+      await expect(rename(b, 'lab')).rejects.toThrow(
+        'Update Agent Kit on mac first.'
+      );
+      expect((await rename(b, 'linux')).name).toBe('linux');
+    } finally {
+      undo();
+    }
   });
 });
