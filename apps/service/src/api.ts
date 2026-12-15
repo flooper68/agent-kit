@@ -31,6 +31,7 @@ import {
   type ThreadChange,
   type Variable,
   type AskUsage,
+  type Diagnostics,
   findIn,
 } from '@agent-kit/protocol';
 import type { Auth } from './auth.ts';
@@ -81,6 +82,9 @@ export interface ApiDeps {
   peerInfo: () => PeerInfo;
   log: (line: string) => void;
   event: Events['event'];
+  /** Facts that may be passed on, and the last lines of the log. */
+  diagnostics: () => Diagnostics;
+  logLines: (count: number) => string[];
   goneMs?: number;
 }
 
@@ -186,6 +190,13 @@ export function createApi(deps: ApiDeps) {
         return deps.usage.report(await readJson<AskUsage>(req));
       case 'GET resources':
         return deps.resources();
+      // Only an app: the socket and other machines never get here.
+      case 'GET diagnostics':
+        return deps.diagnostics();
+      case 'GET log': {
+        const count = Number(url.searchParams.get('lines')) || 200;
+        return { lines: deps.logLines(Math.min(Math.max(count, 1), 2000)) };
+      }
       case 'GET machine': {
         const machine = url.searchParams.has('refresh')
           ? await deps.refreshMachine()
