@@ -74,6 +74,7 @@ it('describes the tools', async () => {
   expect((tools as { name: string }[]).map((t) => t.name)).toEqual([
     'thread_start',
     'thread_send',
+    'thread_unsend',
     'thread_read',
     'thread_list',
     'thread_stop',
@@ -991,4 +992,32 @@ it('shows a visual only when it has a title and is not too long', async () => {
   expect(await show({ title: 'Chart', html: 'x'.repeat(200_001) })).toContain(
     'more than 200,000'
   );
+});
+
+it('takes back a message of yours that still waits, and only yours', async () => {
+  const worker = await idle({ permission: 'full' });
+  const me = await idle({ permission: 'full' });
+  const low = await idle({ permission: 'ask' });
+  await tool(me.id, 'thread_send', { thread: worker.id, message: 'wait 5000' });
+  await tool(me.id, 'thread_send', { thread: worker.id, message: 'First.' });
+  await tool(me.id, 'thread_send', { thread: worker.id, message: 'Second.' });
+  await tool(low.id, 'thread_send', { thread: worker.id, message: 'Held.' });
+  expect(await tool(me.id, 'thread_unsend', { thread: worker.id })).toBe(
+    `Took back your message to "${worker.title}". It was:\nSecond.`
+  );
+  expect(await tool(me.id, 'thread_unsend', { thread: worker.id })).toBe(
+    `Took back your message to "${worker.title}". It was:\nFirst.`
+  );
+  // The one it works on is no longer in the queue.
+  expect(await tool(me.id, 'thread_unsend', { thread: worker.id })).toBe(
+    `No message of yours waits in the queue of "${worker.title}".`
+  );
+  // A held message too, by the thread that sent it.
+  expect(await tool(low.id, 'thread_unsend', { thread: worker.id })).toBe(
+    `Took back your message to "${worker.title}". It was:\nHeld.`
+  );
+  const left = (await list()).find((t) => t.id === worker.id)!;
+  expect(left.queued).toBe(0);
+  await tool(me.id, 'thread_stop', { thread: worker.id });
+  await quiet();
 });

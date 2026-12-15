@@ -848,6 +848,24 @@ export function createTools({
       },
     },
 
+    thread_unsend: {
+      about: () =>
+        'Takes back the last message you sent to a thread while it still waits in its queue, and gives its text, to send it again changed or not at all. A message the thread already works on cannot be taken back.',
+      schema: z.object({ thread }),
+      run: async (me: Caller, input: { thread: string }) => {
+        const t = find(input.thread);
+        const taken = threads.unsend(t.id, senderOf(me));
+        if (!taken)
+          return {
+            text: `No message of yours waits in the queue of "${t.title}".`,
+          };
+        const { text } = taken.content as { text: string };
+        return {
+          text: `Took back your message to "${t.title}". It was:\n${shorten(text)}`,
+        };
+      },
+    },
+
     thread_read: {
       about: (outside: boolean) =>
         `Shows a thread’s status and its latest messages.${outside ? '' : ' Not for waiting: you get a message when a thread you started or wrote to stops.'}`,
