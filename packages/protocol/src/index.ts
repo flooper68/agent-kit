@@ -198,6 +198,8 @@ export type Sender =
       title: string;
       child?: boolean;
       agent?: string;
+      /** The id of that agent: its name may change. */
+      member?: string;
     }
   /** The service tells a parent that a thread it started has stopped. */
   | {

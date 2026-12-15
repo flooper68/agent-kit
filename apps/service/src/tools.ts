@@ -469,7 +469,13 @@ export function createTools({
   const senderOf = ({ ref, title, outside, member }: Caller): Sender => {
     if (outside) return { kind: 'outside', title };
     const agent = agentName(member);
-    return { kind: 'thread', ref, title, ...(agent && { agent }) };
+    return {
+      kind: 'thread',
+      ref,
+      title,
+      ...(agent && { agent }),
+      ...(agent && member && { member }),
+    };
   };
   const nameOf = (from: Sender) => {
     switch (from.kind) {
@@ -1274,7 +1280,8 @@ export function createTools({
         const { project, member } = receiverOf(me, input.agent);
         if (!isHere(member.machine))
           throw new UserError(
-            `${member.name} works on ${member.machine}. Write to it from ${machine().name} only.`
+            `${machine().name} and the machine that wrote do not agree where ${member.name} works. Open the app: it writes the project to every machine again.`,
+            409
           );
         if (me.outside) {
           const t = await threads.start(
@@ -1310,8 +1317,11 @@ export function createTools({
             (from.ref === me.ref ||
               (isHere(machineOf(from.ref))
                 ? threads.find(idOf(from.ref))?.member === me.member
-                : Boolean(from.agent) &&
-                  same(from.agent!, agentName(me.member) ?? '')));
+                : from.member
+                  ? from.member === me.member
+                  : // From a service before the id went along.
+                    Boolean(from.agent) &&
+                    same(from.agent!, agentName(me.member) ?? '')));
           if (!opened)
             throw new UserError(
               `Your agent did not open ${refOf(to.id)}. Write to ${member.name} without topic, and a new topic starts.`,
@@ -1647,6 +1657,12 @@ export function createTools({
         // The same id: it may have arrived although the answer did not.
         const { message: text } = input as z.infer<typeof send>;
         const to = (topic ?? input.thread!).trim().replace(/^@/, '');
+        // An agent's topic: there, it is held as when the machine answers.
+        const receiver = topic
+          ? receiverOf(me, (input as unknown as { agent: string }).agent).member
+          : null;
+        if (receiver && machineOf(to) !== peer)
+          throw new UserError(`${to} is not a topic of ${receiver.name}.`);
         const toParent = to === me.parent;
         const from = { ...senderOf(me), ...(toParent && { child: true }) };
         peers.post(peer, {
@@ -1654,7 +1670,11 @@ export function createTools({
           to: idOf(to),
           text,
           from,
-          permission: me.permission,
+          // Less than its agent: the receiver then holds it.
+          permission:
+            receiver && less(me.permission, receiver.permission)
+              ? LEVELS[0]
+              : me.permission,
         } as PeerMessage);
         return {
           text: `${error.message} Your message waits here and is delivered when ${peer} is back.${toParent ? '' : ` ${WAKES_YOU}`}`,

@@ -798,17 +798,18 @@ describe('agents of one project on two machines', () => {
       members: [
         member('m_lead', 'Lead', a, lead),
         member('m_rev', 'Reviewer', b),
+        member('m_doc', 'Writer', a),
       ],
       updated: 1_000,
     };
     for (const box of [a, b])
       await call(box, 'PUT', 'projects/p_parser', record);
   };
-  /** A topic of Lead on mac that has run a turn. */
-  const lead = async () => {
+  /** A topic of Lead, or another agent, on mac that has run a turn. */
+  const lead = async (of = 'm_lead') => {
     const { id } = await call<Thread>(a, 'POST', 'threads', {
       agent: 'fake',
-      member: 'm_lead',
+      member: of,
       message: { text: 'hi' },
     });
     await eventually(
@@ -867,6 +868,30 @@ describe('agents of one project on two machines', () => {
         topic: `linux/${opened!.id}`,
       })
     ).toContain(`Reviewer got it (linux/${opened!.id})`);
+    // Another agent did not open it.
+    const writer = await lead('m_doc');
+    expect(
+      await tool(a, writer, 'agent_send', {
+        agent: 'Reviewer',
+        message: 'x',
+        topic: `linux/${opened!.id}`,
+      })
+    ).toContain('error: Your agent did not open');
+  });
+
+  it('opens one topic although the answer was lost', async () => {
+    await link(a, b);
+    await project();
+    const me = await lead();
+    const done = await losing(1);
+    const send = () =>
+      tool(a, me, 'agent_send', { agent: 'Reviewer', message: 'Check it.' });
+    expect(await send()).toMatch(
+      /^error: linux does not answer.* It is not known whether agent_send arrived there. Call it again/
+    );
+    expect(await send()).toContain('Reviewer got it');
+    expect(await topicsOf(b)).toHaveLength(1);
+    done();
   });
 
   it('says when the machines are not linked, or the other one is away', async () => {
