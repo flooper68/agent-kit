@@ -78,6 +78,10 @@ pause` / `project pause`, or with `paused` in `agent_update` and
 
 ### Fixed
 
+- A command that an agent runs can no longer pass for you by leaving out or
+  changing its thread's variable: Agent Kit asks the system which process
+  calls. Such a command acts as its thread, and gets neither the app's token
+  nor pairing.
 - A diagram in a reply is drawn also when it arrived in pieces; before, it
   could stay as code.
 

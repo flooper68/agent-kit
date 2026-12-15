@@ -12,6 +12,7 @@ import {
 } from '@agent-kit/protocol';
 import type { AgentAdapter, Setup } from './adapters/types.ts';
 import { createApi } from './api.ts';
+import { callingOn } from './caller.ts';
 import { createAuth } from './auth.ts';
 import { message, nameMachine, UserError } from './common.ts';
 import { openDb } from './db.ts';
@@ -505,6 +506,7 @@ export async function startService(options: ServiceOptions) {
     everyMs: options.watchMs,
   });
   const api = createApi({
+    calling: (socket) => callingOn(socket, () => threads.programs()),
     db,
     auth,
     home,

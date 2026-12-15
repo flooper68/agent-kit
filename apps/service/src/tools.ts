@@ -26,6 +26,7 @@ import {
   type Version,
   type When,
 } from '@agent-kit/protocol';
+import type { Calling } from './caller.ts';
 import { less, LEVELS, message, UserError } from './common.ts';
 import type { Events } from './events.ts';
 import { fromHome, noFolder, toHome } from './folders.ts';
@@ -2230,7 +2231,18 @@ export function createTools({
   const handleThread = (id: string, request: McpRequest) =>
     handle(() => callerOf(threads.get(id)), request);
 
-  const handleOutside = ({ client, thread, folder, request }: OutsideCall) => {
+  /**
+   * `calling`: who it is, as the service knows it. A process of a thread is
+   * that thread, whatever thread it names. A person may name one to act as it.
+   */
+  const handleOutside = (
+    { client, thread, folder, request }: OutsideCall,
+    calling: Calling = { kind: 'person' }
+  ) => {
+    if (calling.kind === 'thread')
+      return handleThread(calling.id, request ?? {});
+    if (calling.kind === 'unknown')
+      throw new UserError('Agent Kit cannot tell who calls.', 403);
     const inside = thread && threads.find(thread);
     if (inside) return handleThread(inside.id, request ?? {});
     return handle(
