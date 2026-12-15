@@ -77,6 +77,11 @@ export interface DesktopApi {
   pathOf(file: File): string;
   /** Opens it in its own program. Gives back why not, or null. */
   openFile(what: ToOpen): Promise<string | null>;
+  /** Why a machine does not answer at this address. */
+  appVersion(): Promise<string>;
+  reasonOf(
+    address: string
+  ): Promise<'name' | 'silent' | 'refused' | 'other' | 'answers'>;
   /** The person's own keys: the menu is built again with them. */
   setShortcuts(own: Record<string, string | null>): void;
   /** Keys go to the window, not to the menu, while this is on. */
