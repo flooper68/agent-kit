@@ -18,6 +18,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 - The activity panel says what a thread runs with and what it used: setup,
   helpers, sources, tools and instruction files. Each part folds.
 - Copy a thread's session id from its menu.
+- A card above the composer shows the threads that a thread started, and its
+  helpers, while they work or need you and the activity panel is closed. Each
+  thread can be opened or stopped from it.
+- Threads in the activity panel show a project agent's name, and fold those
+  that ended under Finished.
 
 ### Fixed
 
