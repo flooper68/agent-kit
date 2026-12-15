@@ -362,16 +362,17 @@ test('takes any folder name, and works with keys alone', async () => {
   await start('hello');
   expect((await threads())[0]!.folder).toBe(join(h.folder, name));
   // ⌘Enter chooses the marked folder without going into it.
+  mkdirSync(join(h.folder, 'homework'));
   await page.getByRole('button', { name: 'New thread' }).click();
   await folderDialog();
   await path.fill(`${h.folder}/hom`);
   await expect(
-    dialog.getByRole('option', { name: 'home', selected: true })
+    dialog.getByRole('option', { name: 'homework', selected: true })
   ).toBeVisible();
   await path.press('Meta+Enter');
   await expect(
     page.getByRole('button', { name: 'Folder', exact: true })
-  ).toHaveText('home');
+  ).toHaveText('homework');
 });
 
 test('keeps what is typed while the folders load, and says what failed', async () => {

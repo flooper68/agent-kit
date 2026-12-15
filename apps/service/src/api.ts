@@ -262,11 +262,16 @@ export function createApi(deps: ApiDeps) {
         deps.programs.cancel(id as AgentKind);
         return deps.machine();
       case 'GET folders':
-        return listFolders(url.searchParams.get('path'), deps.machine().name);
+        return listFolders(
+          url.searchParams.get('path'),
+          deps.machine().name,
+          deps.home
+        );
       case 'POST folders':
         return makeFolder(
           (await readJson<{ path?: unknown }>(req)).path,
-          deps.machine().name
+          deps.machine().name,
+          deps.home
         );
       case 'GET threads':
         return { threads: threads.list(), seq: db.seq() };
