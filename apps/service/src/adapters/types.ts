@@ -182,6 +182,12 @@ export interface AgentAdapter {
     setup: Setup,
     emit: (event: AgentEvent) => void
   ): Promise<AgentSession>;
+  /** One short answer without tools, for the title of a thread. */
+  write?(
+    prompt: { system: string; text: string },
+    model: string | null,
+    setup: Setup
+  ): Promise<string>;
   /** Both through the agent's own program, which keeps the account itself. */
   signIn?(setup: Setup, on: SignInEvents): SignInRun;
   signOut?(setup: Setup): Promise<boolean>;

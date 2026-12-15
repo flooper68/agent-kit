@@ -17,8 +17,9 @@ import {
   Folder,
   Gauge,
   Laptop,
-  Moon,
+  MessageSquare,
   Monitor,
+  Moon,
   PanelLeft,
   PanelRight,
   Paperclip,
@@ -65,6 +66,7 @@ const ICONS: Partial<Record<CommandId, LucideIcon>> = {
   settings: Settings,
   'settings-machines': Monitor,
   'settings-providers': Blocks,
+  'settings-threads': MessageSquare,
   'settings-alone': Moon,
   'add-machine': Plus,
 };
