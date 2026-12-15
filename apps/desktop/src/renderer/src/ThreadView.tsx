@@ -265,7 +265,14 @@ export function ThreadView({
     const state = item && items.items.get(item.id)?.state;
     if (!item || state === 'queued') return;
     unsure.current = null;
-    if (state === 'cancelled') edit(writtenOf(item, client));
+    if (state === 'cancelled')
+      edit(
+        writtenOf(
+          item,
+          client,
+          (ref) => findEntry(all, ref, client)?.thread.title
+        )
+      );
   });
   const parent = thread.parent
     ? findEntry(all, thread.parent, client)
