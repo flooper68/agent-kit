@@ -620,7 +620,8 @@ export function ThreadView({
                 client={client}
                 draftKey={entry.key}
                 self={entry.key}
-                folder={thread.folder}
+                // A folder the service made is no place to look for others.
+                folder={thread.ownFolder ? null : thread.folder}
                 commands={commands}
                 focus={toMessage}
                 taken={taken}
