@@ -45,7 +45,9 @@ import type { Found } from './projects.ts';
 import { noFolder } from './folders.ts';
 import { isInside } from './places.ts';
 import {
+  endedText,
   handover,
+  listed,
   restartText,
   titlePrompt,
   toPrompt,
@@ -144,6 +146,8 @@ interface Text {
 interface Live {
   thread: Thread;
   secret: ThreadSecret;
+  /** What ran in the background when the service stopped. */
+  before?: Task[];
   turn: number;
   order: number;
   /** The running turn. */
@@ -315,6 +319,7 @@ export function createThreads(deps: Deps) {
     if (secret.background) thread.background = true;
     delete secret.background;
     // Nothing outlives the agent's process.
+    const before = thread.tasks;
     delete thread.tasks;
     takeNext(thread);
     const t: Live = {
@@ -323,6 +328,7 @@ export function createThreads(deps: Deps) {
       turn: at.turn,
       order: at.order,
       turnItem: null,
+      ...(before && { before }),
       busy: false,
       stoppedBy: null,
       session: null,
@@ -614,10 +620,14 @@ export function createThreads(deps: Deps) {
     const compactFirst = returnsLate(t) && !/^\//.test(item.content.text);
     beginTurn(t);
     // A command works only at the start: what was said comes with the next message.
+    const command = /^\//.test(item.content.text);
     const given =
-      t.secret.handover && !/^\//.test(item.content.text)
-        ? handOver(t, item)
-        : null;
+      [
+        t.secret.handover && !command && handOver(t, item),
+        t.secret.ended && !command && endedText(t.secret.ended),
+      ]
+        .filter(Boolean)
+        .join('\n\n') || null;
     t.secret.asker = askerAfter(t, item.content.from);
     t.secret.resumed =
       item.content.from.kind === 'restart' && item.content.from.own;
@@ -719,6 +729,7 @@ export function createThreads(deps: Deps) {
       // Given only now: after a failed start it comes again.
       if (handedOver) {
         t.secret.handover = null;
+        delete t.secret.ended;
         save(t, false);
       }
     } catch (error) {
@@ -1851,6 +1862,8 @@ export function createThreads(deps: Deps) {
 
   // Rule 5: no turn is run again after a restart. The thread is told instead.
   const interrupted: Live[] = [];
+  /** Threads whose background work alone was ended. */
+  const ended: Live[] = [];
   const recover = () => {
     for (const t of live.values()) {
       const { thread } = t;
@@ -1860,6 +1873,30 @@ export function createThreads(deps: Deps) {
         thread.status === 'working' ||
         (thread.status === 'needs_you' && !thread.paused && open.length > 0);
       if (!inTurn && !thread.background) continue;
+      // Only what ran in the background: no turn was interrupted.
+      if (!inTurn) {
+        const what = t.before?.map(
+          ({ kind, title }) =>
+            `${kind === 'helper' ? 'the helper' : 'the background command'} “${title}”`
+        );
+        thread.background = false;
+        thread.status = 'idle';
+        thread.statusReason = null;
+        addItem(
+          t,
+          {
+            kind: 'notice',
+            text: what?.length
+              ? `The restart ended ${listed(what)}.`
+              : 'The restart ended what ran in the background.',
+          },
+          'done'
+        );
+        t.secret.ended = t.before?.map(({ title }) => title) ?? [];
+        save(t);
+        ended.push(t);
+        continue;
+      }
       t.stoppedBy = t.secret.stopped ?? null;
       const outcome = t.stoppedBy ? 'interrupted' : 'failed';
       thread.startedAt = null;
@@ -1889,6 +1926,7 @@ export function createThreads(deps: Deps) {
    * is not reported, because it reports when it stops.
    */
   const afterRestart = async () => {
+    for (const t of ended.splice(0)) tell(t, 'interrupted');
     const all = interrupted.splice(0);
     const failed = all.filter((t) => !t.stoppedBy);
     for (const t of all) if (t.stoppedBy) tell(t, 'interrupted');
