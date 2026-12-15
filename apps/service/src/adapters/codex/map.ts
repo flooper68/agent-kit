@@ -1,4 +1,4 @@
-import type { Limit, UsageWindow } from '@agent-kit/protocol';
+import type { Limit, SessionSetup, UsageWindow } from '@agent-kit/protocol';
 import type { AgentEvent } from '../types.ts';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
 import type { ThreadItem } from './protocol/v2/ThreadItem.ts';
@@ -46,7 +46,7 @@ export const changesOf = (
 });
 
 /** The items that are something the agent did, not something it said. */
-const toolCall = (item: ThreadItem): ToolCall | null => {
+export const toolCall = (item: ThreadItem): ToolCall | null => {
   switch (item.type) {
     case 'commandExecution':
       return {
@@ -76,7 +76,10 @@ const toolCall = (item: ThreadItem): ToolCall | null => {
         failed: item.success === false,
       };
     case 'webSearch':
-      return { name: 'WebSearch', input: { query: item.query }, failed: false };
+      // Opening a page is a search item too: it is kept as the page it was.
+      return item.action?.type === 'openPage' && item.action.url
+        ? { name: 'WebFetch', input: { url: item.action.url }, failed: false }
+        : { name: 'WebSearch', input: { query: item.query }, failed: false };
     case 'imageView':
       return { name: 'Read', input: { file_path: item.path }, failed: false };
     case 'imageGeneration':
@@ -93,6 +96,51 @@ const toolCall = (item: ThreadItem): ToolCall | null => {
       return null;
   }
 };
+
+/** What Codex says it has, as names and states: never addresses or keys. */
+export const toSetup = (
+  servers: {
+    name: string;
+    runtimeStatus?: string | null;
+    authStatus?: string;
+    toolsError?: string | null;
+  }[],
+  skills: { skills: { name: string; enabled: boolean }[] }[],
+  plugins: {
+    plugins: { name: string; installed: boolean; enabled: boolean }[];
+  }[],
+  files: string[]
+): SessionSetup => ({
+  servers: servers
+    .filter(({ runtimeStatus }) => runtimeStatus !== 'disabled')
+    .map(({ name, runtimeStatus, authStatus, toolsError }) => ({
+      name,
+      state:
+        runtimeStatus === 'authenticationRequired' ||
+        authStatus === 'notLoggedIn'
+          ? 'sign-in'
+          : runtimeStatus === 'failed' || toolsError
+            ? 'failed'
+            : 'ready',
+    })),
+  skills: [
+    ...new Set(
+      skills.flatMap((entry) =>
+        (entry.skills ?? []).filter((s) => s.enabled).map((s) => s.name)
+      )
+    ),
+  ],
+  plugins: [
+    ...new Set(
+      plugins.flatMap((m) =>
+        (m.plugins ?? [])
+          .filter((p) => p.installed && p.enabled)
+          .map((p) => p.name)
+      )
+    ),
+  ],
+  files,
+});
 
 export const toUsage = (usage: ThreadTokenUsage) =>
   usage.modelContextWindow

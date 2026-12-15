@@ -62,11 +62,10 @@ test('is a column with room, a card without, and is remembered', async () => {
   await expect(toggle()).toHaveAttribute('aria-expanded', 'true');
   expect(await toggle().boundingBox()).toEqual(place);
   await expect(page.locator('header').first()).not.toContainText('Fake');
-  await expect(section('Environment')).toContainText(
-    `studio-macThis ${COMPUTER}`
-  );
-  await expect(section('Environment')).toContainText('parser · ');
-  await expect(section('Environment')).toContainText('Fake');
+  await expect(section('Setup')).toContainText(`studio-macThis ${COMPUTER}`);
+  await expect(section('Setup')).toContainText('parser · ');
+  await expect(section('Setup')).toContainText('Default');
+  await expect(section('Setup')).toContainText('Full access');
   await expect(panel().getByRole('region')).toHaveCount(1);
   expect((await panel().boundingBox())!.width).toBe(300);
 
@@ -182,10 +181,10 @@ test('shows the threads around this one, also on another machine', async () => {
     // It still opens, and says where it stands.
     await there.getByRole('button').click();
     await expect(title()).toHaveText('Far');
-    await expect(section('Environment')).toContainText('linux-boxLast seen');
+    await expect(section('Setup')).toContainText('linux-boxLast seen');
     await expect(rows).toHaveText([/BossStarted this thread · studio-mac/]);
     linux.wake();
-    await expect(section('Environment')).toContainText('Online', {
+    await expect(section('Setup')).toContainText('Online', {
       timeout: 30_000,
     });
     await rows.first().getByRole('button').click();
@@ -278,7 +277,8 @@ test('shows helpers while they run and after, and opens them', async () => {
   await resize(1200);
   await open('Boss');
   await toggle().click();
-  const rows = section('In the background').getByRole('listitem');
+  // Helpers are threads beside this one.
+  const rows = section('Threads').getByRole('listitem');
   await expect(rows.first()).toContainText('Working');
   await expect(rows).toHaveText([/Look aroundFinished/, /CountFinished/], {
     timeout: 10_000,
@@ -295,6 +295,7 @@ test('shows helpers while they run and after, and opens them', async () => {
   // A turn without helpers has none to show.
   await message().fill('thanks');
   await message().press('Enter');
+  await expect(section('Threads')).toBeHidden();
   await expect(section('In the background')).toBeHidden();
 });
 
@@ -309,11 +310,9 @@ test('keeps in sight what runs in the background, and stops it', async () => {
   await open('Boss');
   await toggle().click();
   const rows = section('In the background').getByRole('listitem');
-  await expect(rows).toHaveText([
-    /sleep 60000Working\d+s/,
-    /Look aroundWorking\d+s/,
-    /CountFinished/,
-  ]);
+  const helpers = section('Threads').getByRole('listitem');
+  await expect(rows).toHaveText([/sleep 60000Working\d+s/]);
+  await expect(helpers).toHaveText([/Look aroundWorking\d+s/, /CountFinished/]);
   // Over later turns, and also while one runs.
   for (const text of ['wait 1500', 'wait 60000']) {
     await message().fill(text);
@@ -321,7 +320,8 @@ test('keeps in sight what runs in the background, and stops it', async () => {
     await expect(
       page.getByRole('button', { name: 'Stop', exact: true })
     ).toBeVisible();
-    await expect(rows).toHaveText([/sleep 60000Working/, /Look aroundWorking/]);
+    await expect(rows).toHaveText([/sleep 60000Working/]);
+    await expect(helpers).toHaveText([/Look aroundWorking/]);
     if (text === 'wait 1500')
       await expect(
         page.getByRole('button', { name: 'Stop', exact: true })
@@ -333,7 +333,7 @@ test('keeps in sight what runs in the background, and stops it', async () => {
   );
   // A command leads nowhere, a helper to its work.
   await expect(rows.first().getByRole('button')).toHaveCount(0);
-  await rows.last().getByRole('button').click();
+  await helpers.first().getByRole('button').click();
   await expect(title()).toHaveText('Look around');
   await page.getByRole('button', { name: 'Back to the thread' }).click();
 
@@ -346,7 +346,8 @@ test('keeps in sight what runs in the background, and stops it', async () => {
   // It asks nothing more.
   await page.getByRole('button', { name: 'Restart agent' }).click();
   await expect(behind).toBeHidden();
-  await expect(rows).toHaveText([/Look aroundStopped/]);
+  await expect(section('In the background')).toBeHidden();
+  await expect(helpers).toHaveText([/Look aroundStopped/]);
   expect((await h.call<Thread>('GET', `threads/${id}`)).tasks).toBeUndefined();
 });
 
@@ -432,4 +433,120 @@ test('adds, changes and removes scheduled messages', async () => {
     section('Scheduled').getByRole('button', { name: 'Schedule a message' })
   ).toBeDisabled();
   await expect(rows.getByRole('button')).toHaveCount(0);
+});
+
+const shot = async (name: string) => {
+  if (!process.env.SHOTS) return;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForTimeout(400);
+    await page.screenshot({
+      path: `${process.env.SHOTS}/${name}-${theme}.png`,
+    });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+};
+
+test('says what the thread runs with and used, folds each part, and copies the session id', async () => {
+  await h.call('POST', 'providers/fake/variables', {
+    name: 'FAKE_SETUP',
+    value: JSON.stringify({
+      servers: [
+        { name: 'issues', state: 'ready' },
+        { name: 'calendar', state: 'sign-in' },
+        { name: 'browser', state: 'failed' },
+      ],
+      skills: ['release-notes', 'changelog', 'triage'],
+      plugins: ['review-kit'],
+      files: ['/work/parser/AGENTS.md'],
+    }),
+  });
+  const parser = join(h.folder, 'parser');
+  mkdirSync(parser);
+  const used = [
+    'tool WebSearch {"query":"npm pack include licence file"}',
+    'tool WebFetch {"url":"https://docs.example.com/guide/pack"}',
+    `tool Read {"file_path":"${parser}/src/list.ts"}`,
+    'tool mcp__issues__list {}',
+    'tool mcp__issues__get {}',
+    'tool Skill {"skill":"release-notes"}',
+    'helper Read the grammar notes',
+    'background 60000',
+    'Done.',
+  ];
+  const { id } = await start({
+    title: 'Fix the parser',
+    folder: parser,
+    permission: 'edits',
+    instructions: 'Fix what breaks, keep the tests green.',
+    message: { text: used.join('\n') },
+  });
+  await resize(1200);
+  await open('Fix the parser');
+  await toggle().click();
+  await expect(section('In the background')).toContainText('sleep 60000');
+  await expect(section('Threads')).toContainText('Read the grammar notes');
+
+  await expect(section('Setup')).toContainText('Edit files');
+  // Sources and Tools start folded, with what they hold at the right.
+  const fold = (name: string) =>
+    section(name).getByRole('button', { name, exact: true });
+  await expect(fold('Sources')).toHaveAttribute('aria-expanded', 'false');
+  // The helper read a file too.
+  await expect(section('Sources')).toContainText('4');
+  await expect(section('Tools')).toContainText('3 used');
+  await fold('Sources').click();
+  await fold('Tools').click();
+  await expect(section('Sources').getByRole('listitem')).toHaveText([
+    'Searched the web',
+    'npm pack include licence file',
+    'Opened',
+    'pack · docs.example.com',
+    'Read',
+    'list.ts · src',
+    'notes.md',
+  ]);
+  const tools = section('Tools').getByRole('listitem');
+  await expect(tools).toHaveText([
+    'Used',
+    'issues2',
+    'release-notes1',
+    'Helpers1',
+    'Available',
+    'issues',
+    'calendarNeeds sign-in',
+    'browserUnreachable',
+    /^Skills.*release-notes, changelog, triage.*3$/,
+    /^Plugins.*review-kit.*1$/,
+  ]);
+  await expect(section('Instructions').getByRole('listitem')).toHaveText([
+    'Fix what breaks, keep the tests green.',
+    'AGENTS.md · parser',
+  ]);
+  await shot('activity-setup');
+
+  // A fold stays, also after a restart of the app.
+  await fold('Setup').click();
+  await expect(section('Setup')).toContainText('studio-mac · Default');
+  await expect(section('Setup').getByRole('listitem')).toHaveCount(0);
+  await fold('Sources').click();
+  await shot('activity-folded');
+  await h.closeApp();
+  ({ app, page } = await h.openApp());
+  await resize(1200);
+  await open('Fix the parser');
+  await expect(fold('Setup')).toHaveAttribute('aria-expanded', 'false');
+  await expect(fold('Tools')).toHaveAttribute('aria-expanded', 'true');
+
+  // The id of the program's session is in the menu of the thread.
+  const { session } = await h.call<Thread>('GET', `threads/${id}`);
+  expect(session).toBeTruthy();
+  await page
+    .getByRole('main')
+    .getByLabel(/^Actions for/)
+    .click();
+  await page.getByRole('menuitem', { name: 'Copy session id' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    session
+  );
 });

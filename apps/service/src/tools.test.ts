@@ -519,6 +519,31 @@ it('lets two threads that write to each other come to an end', async () => {
   expect((await items(me.id)).length).toBeLessThan(40);
 });
 
+it('reads what the program of a thread has, and its session', async () => {
+  await call('POST', 'providers/fake/variables', {
+    name: 'FAKE_SETUP',
+    value: JSON.stringify({
+      servers: [
+        { name: 'issues', state: 'ready' },
+        { name: 'calendar', state: 'sign-in' },
+      ],
+      skills: ['triage'],
+      plugins: [],
+      files: ['/work/parser/AGENTS.md'],
+    }),
+  });
+  const me = await idle({ title: 'Me' });
+  const t = await thread(me.id);
+  expect(t.session).toMatch(/^fake-/);
+  expect(t.setup?.skills).toEqual(['triage']);
+  const text = await tool(me.id, 'thread_read', { thread: me.id });
+  expect(text).toContain(`Session: ${t.session}`);
+  expect(text).toContain('MCP servers: issues, calendar (needs sign-in)');
+  expect(text).toContain('Skills: triage');
+  expect(text).not.toContain('Plugins:');
+  expect(text).toContain('Instruction files: /work/parser/AGENTS.md');
+});
+
 it('reads and lists threads', async () => {
   const me = await idle({ title: 'Me' });
   const other = await idle({ title: 'Other' });

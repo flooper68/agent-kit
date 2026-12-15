@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { createClaudeMapper, toWindows } from './claude-map.ts';
+import { createClaudeMapper, toSetup, toWindows } from './claude-map.ts';
 import type { AgentEvent } from './types.ts';
 
 // Recorded with Claude Code 2.1.346. See scripts/fixture.ts.
@@ -20,7 +20,7 @@ const replay = (name: string) => {
 };
 const brief = (events: AgentEvent[]) =>
   events
-    .filter((e) => !e.type.endsWith('_delta'))
+    .filter((e) => !e.type.endsWith('_delta') && e.type !== 'setup')
     .map((e) =>
       e.type === 'text_ended'
         ? `${e.parentCall ? 'helper ' : ''}${e.kind}`
@@ -38,6 +38,30 @@ const of = <T extends AgentEvent['type']>(events: AgentEvent[], type: T) =>
   events.filter((e): e is Extract<AgentEvent, { type: T }> => e.type === type);
 
 describe('Claude messages', () => {
+  it('keeps names and states of what a session has, nothing else', () =>
+    expect(
+      toSetup({
+        mcp_servers: [
+          { name: 'issues', status: 'connected' },
+          { name: 'calendar', status: 'needs-auth' },
+          { name: 'browser', status: 'failed' },
+          { name: 'old', status: 'disabled' },
+        ],
+        skills: ['release-notes'],
+        plugins: [{ name: 'review-kit' }],
+        memory_paths: ['/home/someone/parser/CLAUDE.md'],
+      })
+    ).toEqual({
+      servers: [
+        { name: 'issues', state: 'ready' },
+        { name: 'calendar', state: 'sign-in' },
+        { name: 'browser', state: 'failed' },
+      ],
+      skills: ['release-notes'],
+      plugins: ['review-kit'],
+      files: ['/home/someone/parser/CLAUDE.md'],
+    }));
+
   it('maps tool calls, one allowed and one declined', () => {
     const events = replay('tools');
     expect(brief(events)).toEqual([

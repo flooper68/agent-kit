@@ -192,6 +192,8 @@ export function createThreads(deps: Deps) {
     // Waiting only for a person to let a message through, no turn runs. An
     // older service takes "needs you" for a turn, so it is stored as idle.
     const { thread } = t;
+    if (t.secret.sessionId) thread.session = t.secret.sessionId;
+    else delete thread.session;
     const held =
       thread.status === 'needs_you' &&
       !t.busy &&
@@ -323,6 +325,7 @@ export function createThreads(deps: Deps) {
     // Nothing outlives the agent's process.
     const before = thread.tasks;
     delete thread.tasks;
+    if (secret.sessionId) thread.session = secret.sessionId;
     takeNext(thread);
     const t: Live = {
       thread,
@@ -1114,6 +1117,9 @@ export function createThreads(deps: Deps) {
       case 'commands':
         t.secret.commands = event.commands;
         return save(t);
+      case 'setup':
+        t.thread.setup = event.setup;
+        return save(t, false);
       case 'task_ended': {
         const task = tasksOf(t).find(({ id }) => id === event.id);
         if (task?.kind === 'helper' && task.callId)
@@ -1725,6 +1731,7 @@ export function createThreads(deps: Deps) {
     secret.sessionId = own?.sessionId ?? null;
     delete sessions[agent];
     secret.commands = null;
+    delete thread.setup;
     Object.assign(thread, {
       agent,
       model: input.model ?? null,

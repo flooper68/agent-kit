@@ -369,3 +369,45 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
   endTurn();
   return rows;
 }
+
+/** What a thread used: where it looked, and which servers and skills. */
+export interface Used {
+  searches: string[];
+  pages: string[];
+  files: string[];
+  /** MCP servers, with how often. */
+  servers: [string, number][];
+  skills: [string, number][];
+  helpers: number;
+}
+
+const tally = (names: string[]): [string, number][] => {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts];
+};
+
+export function usedOf(all: Iterable<Item>): Used {
+  const tools = inOrder(all).filter((i) => isKind(i, 'tool')) as Of<'tool'>[];
+  const parents = new Set(tools.map(parentOf));
+  const said = (key: string) => (item: Of<'tool'>) => {
+    const value = item.content.input[key];
+    return typeof value === 'string' && value.trim() ? [value.trim()] : [];
+  };
+  const named = (...names: string[]) =>
+    tools.filter((t) => names.includes(t.content.name));
+  const once = (list: string[]) => [...new Set(list)];
+  return {
+    searches: once(named('WebSearch').flatMap(said('query'))),
+    pages: once(named('WebFetch').flatMap(said('url'))),
+    files: once(named('Read').flatMap(said('file_path'))),
+    servers: tally(
+      tools.flatMap(({ content: { name } }) => {
+        const [, server] = /^mcp__(.+?)__/.exec(name) ?? [];
+        return server ? [server] : [];
+      })
+    ),
+    skills: tally(named('Skill').flatMap(said('skill'))),
+    helpers: tools.filter((t) => !parentOf(t) && isHelper(t, parents)).length,
+  };
+}
