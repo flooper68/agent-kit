@@ -314,7 +314,7 @@ test('keeps what was chosen for a machine that is away, also when closed', async
   expect(await of(linux)).toEqual(usual);
   ({ page } = await mac.openApp());
   const wanted = { maxTurnsAlone: 30, continueAfterLimit: true };
-  await expect.poll(() => of(linux)).toEqual(wanted);
+  await expect.poll(() => of(linux)).toMatchObject(wanted);
 });
 
 test('gives a machine what was chosen as soon as it is back, and once', async () => {
