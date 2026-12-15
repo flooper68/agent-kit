@@ -1334,6 +1334,73 @@ input:focus-visible,
     @apply flex max-h-[196px] flex-col gap-3 overflow-y-auto px-4 pb-1 pt-4;
     scrollbar-width: none;
   }
+  /* --- pictures: small in a conversation, and large over the window */
+  .small-shot {
+    @apply inline-flex max-w-full overflow-hidden rounded-xl border align-top outline-none;
+    cursor: zoom-in;
+  }
+  .small-shot[data-waits] {
+    @apply h-40 w-60;
+  }
+  .small-shot:focus-visible {
+    box-shadow: 0 0 0 2px hsl(var(--ring));
+  }
+  .small-shot > img {
+    @apply m-0 max-h-60 max-w-xs;
+  }
+  .picture-place {
+    @apply inline-flex h-40 w-60 flex-col items-center justify-center gap-2 rounded-xl bg-muted p-3 text-center align-top text-[13px] leading-[18px] text-muted-foreground;
+  }
+  .preview {
+    @apply flex flex-col text-[13px] leading-[18px] text-muted-foreground shadow-none;
+  }
+  .preview header {
+    @apply flex h-12 shrink-0 items-center gap-2 pl-5 pr-3;
+  }
+  [data-lights='true'] .preview header {
+    padding-left: 92px;
+  }
+  .preview h2 {
+    @apply text-foreground;
+  }
+  .preview .place {
+    @apply flex min-h-0 flex-1 items-center justify-center overflow-hidden px-[72px] pb-10 pt-2 text-foreground;
+  }
+  .preview .place > button {
+    @apply flex h-full w-full items-center justify-center outline-none;
+  }
+  .preview .place :is(img, video) {
+    @apply block max-h-full max-w-full rounded-md object-contain;
+  }
+  .preview .place > button:enabled > img {
+    cursor: zoom-in;
+  }
+  .preview .place > button:focus-visible > img {
+    box-shadow: 0 0 0 2px hsl(var(--ring));
+  }
+  /* In its real size it scrolls, up to the edges. */
+  .preview .place[data-real] {
+    @apply block overflow-auto p-0;
+  }
+  .preview .place[data-real] > button {
+    @apply mx-auto h-max w-max;
+  }
+  .preview .place[data-real] > button > img {
+    @apply max-h-none max-w-none;
+    cursor: zoom-out;
+  }
+  .preview .turn {
+    @apply absolute flex h-10 w-10 items-center justify-center rounded-full text-foreground outline-none;
+    top: calc(50% - 20px);
+    /* Also to see over a white picture. */
+    background: rgb(52 52 52 / 0.9);
+  }
+  .preview .turn:hover {
+    background: rgb(76 76 76 / 0.95);
+  }
+  .preview .turn:focus-visible {
+    box-shadow: 0 0 0 2px hsl(var(--ring));
+  }
   .file-chip {
     @apply inline-flex h-8 max-w-[300px] items-center rounded-[10px] border bg-card pr-1 text-[13px] leading-[18px];
   }
@@ -1353,7 +1420,7 @@ input:focus-visible,
   .small-picture {
     @apply relative flex h-16 w-16 items-center justify-center rounded-[10px] border bg-muted;
   }
-  .small-picture > button {
+  .small-picture > button:last-child {
     @apply absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground outline-none;
   }
   .file-chip:has(:focus-visible),
