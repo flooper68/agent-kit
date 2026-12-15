@@ -71,30 +71,42 @@ export function LatelyPart({
   useEffect(() => {
     if (!hosts.length) return;
     let gone = false;
-    Promise.all(
+    const failed: string[] = [];
+    void Promise.all(
       hosts.map(async (client) => ({
         client,
         lately: await client
           .call<Lately>('GET', `projects/${project.id}/lately`)
-          // An older service, or one without the project, tells nothing.
-          .catch(() => ({ entries: [], more: false })),
+          .catch((e: Error & { status?: number }) => {
+            // An older service has no such route: it tells nothing.
+            if (e.status !== 404)
+              failed.push(client.machine?.name ?? client.connection.id);
+            return { entries: [], more: false };
+          }),
       }))
-    )
-      .then((parts) => {
-        if (gone) return;
-        setRows(merge(parts));
-        setProblem(null);
-      })
-      .catch((e: Error) => !gone && setProblem(e.message));
+    ).then((parts) => {
+      if (gone) return;
+      setRows(merge(parts));
+      setProblem(
+        failed.length
+          ? `${failed.join(' and ')} did not tell what happened there.`
+          : null
+      );
+    });
     return () => {
       gone = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- as it changes
   }, [project.id, project.updated, changes, ids]);
-  const shown = (rows ?? []).slice(0, ROWS);
+  const shown = hosts.length ? (rows ?? []).slice(0, ROWS) : [];
   return (
     <section aria-label="Lately">
       <div className="page-label">Lately</div>
+      {!hosts.length && (
+        <p className="text-[13px] text-muted-foreground">
+          None of the machines of its agents is online.
+        </p>
+      )}
       {problem && <p className="text-[13px] text-destructive">{problem}</p>}
       {rows && !shown.length && (
         <p className="text-[13px] text-muted-foreground">

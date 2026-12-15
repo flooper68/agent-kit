@@ -176,8 +176,6 @@ export function createProjects(deps: {
   /** The names of this machine, now and before. */
   names: () => string[];
   onChange: () => void;
-  /** The title of a thread that changed something, by its reference. */
-  threadTitle?: (ref: string) => string | undefined;
   /** Agents that were paused and may start again. */
   onGoOn?: (members: string[]) => void;
   /** The threads of the agents, told as a feed. Asked only after the start. */
@@ -364,9 +362,10 @@ export function createProjects(deps: {
     if (!project) throw new UserError('There is no such project here.', 404);
     const names = deps.names();
     const here = project.members.filter((m) => names.includes(m.machine));
+    // Only what an agent of the project changed; the person's own changes and
+    // those of other programs are not news to the person.
     const nameOf = (by: string) =>
-      project.members.find((m) => m.id === by)?.name ??
-      (by.includes('/') ? deps.threadTitle?.(by) : undefined);
+      project.members.find((m) => m.id === by)?.name;
     const changes = (
       k: string,
       what: 'role' | 'description',
@@ -374,19 +373,23 @@ export function createProjects(deps: {
     ) =>
       versions(k).flatMap((v, i, all): LatelyEntry[] => {
         const by = v.by === 'owner' ? undefined : nameOf(v.by);
-        // The first text is how it began, no change.
-        return by && i < all.length - 1
+        // The first text is how it began, no change, unless older ones were cut.
+        return by && (i < all.length - 1 || all.length > KEPT_VERSIONS)
           ? [{ kind: 'change', by, what, ...(member && { member }), at: v.at }]
           : [];
       });
     const all = [
-      ...(deps.life?.().messages(here) ?? []),
+      ...(deps.life?.().messages(here, before, LATELY + 1) ?? []),
       ...changes(descriptionKey(id), 'description'),
       ...project.members.flatMap((m) => changes(roleKey(m.id), 'role', m.name)),
     ]
       .filter((e) => before === undefined || e.at < before)
       .sort((a, b) => b.at - a.at);
-    return { entries: all.slice(0, LATELY), more: all.length > LATELY };
+    // Rows of the same time as the last one all come, or `before` loses some.
+    let end = Math.min(all.length, LATELY);
+    while (end > 0 && end < all.length && all[end]!.at === all[end - 1]!.at)
+      end++;
+    return { entries: all.slice(0, end), more: all.length > end };
   };
 
   /** The topics of an agent here, the newest first. */
