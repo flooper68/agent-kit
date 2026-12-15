@@ -48,6 +48,7 @@ import {
 } from './ui.tsx';
 import { agentName, capital, count, dayAndTime, listOf } from './words.ts';
 import { keyOf, useWorld } from './world.ts';
+import { computer } from './computer.ts';
 
 // The machines as a map: the app, the machines it reaches, and who works with
 // whom. Everything on it can also be done in the list.
@@ -902,7 +903,9 @@ function MachineDetails({
             </p>
             {outdated && (
               <>
-                <p className="mt-2.5">Run this in a terminal on this Mac:</p>
+                <p className="mt-2.5">
+                  Run this in a terminal on this {computer()}:
+                </p>
                 <div className="flex items-center rounded-lg bg-code py-1 pl-3 pr-1.5">
                   <code className="flex-1">agent-kit update --all</code>
                   <CopyButton text="agent-kit update --all" label="Copy" />

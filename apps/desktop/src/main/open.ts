@@ -13,6 +13,9 @@ import { wayOf } from './kinds.ts';
 import { remoteConnections } from './machines.ts';
 import { localConnection } from './service.ts';
 
+/** "Mac" there, else "computer". */
+const COMPUTER = process.platform === 'darwin' ? 'Mac' : 'computer';
+
 // Opens the files that a conversation names. One on another machine, and one
 // that was attached, is copied first. The copy cannot be changed.
 
@@ -92,7 +95,7 @@ async function copy(what: ToOpen): Promise<string> {
   } catch (error) {
     await rm(folder, { recursive: true, force: true });
     throw (error as NodeJS.ErrnoException).code === 'ENOSPC'
-      ? new Problem('There is no space left on this Mac.')
+      ? new Problem(`There is no space left on this ${COMPUTER}.`)
       : away;
   }
   return path;

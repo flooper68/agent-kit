@@ -7,7 +7,7 @@ import {
   type Page,
 } from '@playwright/test';
 import type { Thread, ThreadList } from '@agent-kit/protocol';
-import { addMachine, Harness } from './harness.ts';
+import { addMachine, Harness, keys } from './harness.ts';
 
 // How the sidebar looks and what its rows do, and the tooltips of the app.
 
@@ -442,11 +442,11 @@ test('says the name of a thing after a moment, and beside the list', async () =>
   await hide.hover();
   await page.waitForTimeout(200);
   await expect(tip()).toHaveCount(0);
-  await expect(tip()).toHaveText('Hide the sidebar⌘B');
+  await expect(tip()).toHaveText(`Hide the sidebar${keys('⌘B')}`);
   // The next one comes at once.
   await side().getByRole('button', { name: 'Search' }).hover();
   await page.waitForTimeout(150);
-  await expect(tip()).toHaveText('Search⌘K');
+  await expect(tip()).toHaveText(`Search${keys('⌘K')}`);
   await page.keyboard.press('Escape');
   await expect(tip()).toHaveCount(0);
 
@@ -484,7 +484,7 @@ test('says the name of a thing after a moment, and beside the list', async () =>
   await expect(tip()).toHaveCount(0);
   await page.mouse.move(there.x + 5, there.y + 5);
   await page.mouse.move(there.x + 7, there.y + 7);
-  await expect(tip()).toHaveText('Show the sidebar⌘B');
+  await expect(tip()).toHaveText(`Show the sidebar${keys('⌘B')}`);
 });
 
 /** Icons without a word beside them and without a tooltip, and slow grey tooltips. */

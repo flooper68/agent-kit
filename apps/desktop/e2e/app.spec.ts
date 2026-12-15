@@ -8,7 +8,7 @@ import type {
   ServerEvent,
   Thread,
 } from '@agent-kit/protocol';
-import { Harness } from './harness.ts';
+import { Harness, COMPUTER } from './harness.ts';
 
 /** An image of one dot. */
 const DOT = Buffer.from(
@@ -817,7 +817,7 @@ test('goes on after the service restarts and after the app closes', async () => 
   await start('wait 60000');
   await h.stopService();
   await expect(
-    page.getByText('The service on this Mac is not running.')
+    page.getByText(`The service on this ${COMPUTER} is not running.`)
   ).toBeVisible();
   await expect(page.locator('nav .section')).toHaveText('ThreadsOffline');
   await message().fill('kept');

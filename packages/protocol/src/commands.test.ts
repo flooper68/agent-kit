@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { keysOfAll, keysText, parseKeys, shortcutProblem } from './commands.ts';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  keysOfAll,
+  keysText,
+  parseKeys,
+  shortcutProblem,
+  writeKeysFor,
+} from './commands.ts';
 
 describe('shortcuts', () => {
   it('writes keys in one order, and as a person reads them', () => {
@@ -38,5 +44,23 @@ describe('shortcuts', () => {
     expect(keys['toggle-sidebar']).toBeUndefined();
     expect(keys.gone).toBeUndefined();
     expect(keys['new-thread']).toBe('CmdOrCtrl+N');
+  });
+});
+
+describe('keys on Linux and Windows', () => {
+  afterEach(() => writeKeysFor('darwin'));
+  it('are written with their names', () => {
+    for (const platform of ['linux', 'win32']) {
+      writeKeysFor(platform);
+      expect(keysText('CmdOrCtrl+Alt+Down')).toBe('Ctrl+Alt+↓');
+      expect(keysText('Shift+CmdOrCtrl+U')).toBe('Ctrl+Shift+U');
+      expect(keysText('CmdOrCtrl+N')).toBe('Ctrl+N');
+      expect(keysText('F6')).toBe('F6');
+      expect(shortcutProblem('usage', 'Alt+K')!.problem).toBe(
+        'Add Ctrl. Otherwise you could not type it any more.'
+      );
+    }
+    writeKeysFor('darwin');
+    expect(keysText('CmdOrCtrl+N')).toBe('⌘N');
   });
 });

@@ -16,6 +16,7 @@ import { readStored, useStored } from './hooks.ts';
 import { ShortHint, shortOf } from './Short.tsx';
 import { MenuItem, Pick } from './ui.tsx';
 import { agentName, clock, folderName, shortPath } from './words.ts';
+import { computer } from './computer.ts';
 
 // Where a new thread works: the machine, the folder, the agent and its model.
 
@@ -203,7 +204,7 @@ export function MachinePicker({
               about={
                 online
                   ? [
-                      each.local && 'This Mac',
+                      each.local && `This ${computer()}`,
                       ready.map((a) => agentName(a.kind)).join(', ') ||
                         'No agent is ready',
                     ]

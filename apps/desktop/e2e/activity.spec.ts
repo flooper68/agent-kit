@@ -7,7 +7,7 @@ import {
   type Page,
 } from '@playwright/test';
 import type { PairingCode, Thread } from '@agent-kit/protocol';
-import { Harness } from './harness.ts';
+import { Harness, COMPUTER } from './harness.ts';
 
 // The panel beside a thread: where it lives, the threads around it, its
 // helpers and its scheduled messages.
@@ -62,7 +62,9 @@ test('is a column with room, a card without, and is remembered', async () => {
   await expect(toggle()).toHaveAttribute('aria-expanded', 'true');
   expect(await toggle().boundingBox()).toEqual(place);
   await expect(page.locator('header').first()).not.toContainText('Fake');
-  await expect(section('Environment')).toContainText('studio-macThis Mac');
+  await expect(section('Environment')).toContainText(
+    `studio-macThis ${COMPUTER}`
+  );
   await expect(section('Environment')).toContainText('parser · ');
   await expect(section('Environment')).toContainText('Fake');
   await expect(panel().getByRole('region')).toHaveCount(1);
