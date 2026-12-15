@@ -637,6 +637,25 @@ export interface Waiting {
   held?: true;
 }
 
+/** A line of an earlier topic of an agent that has the words searched for. */
+export interface HistoryHit {
+  thread: string;
+  /** The title of its topic. */
+  topic: string;
+  item: string;
+  /** Who wrote it: an agent, a thread or a program, null for the person. */
+  from: string | null;
+  /** The text around the words. */
+  text: string;
+  at: number;
+}
+
+/** The newest lines first. */
+export interface HistorySearch {
+  hits: HistoryHit[];
+  more: boolean;
+}
+
 /** A summary and the ones it replaced, the newest first. */
 export interface SummaryVersions {
   current: Summary | null;

@@ -24,6 +24,7 @@ import { addToDraft } from './drafts.ts';
 import type { Message } from './messages.ts';
 import { writtenOf } from './Queue.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
+import { SearchField, SearchHits } from './AgentSearch.tsx';
 import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
 import { Asked, historyOf, Versions, type Ask } from './Projects.tsx';
@@ -401,6 +402,8 @@ export function AgentPage({
   /** The topic a message goes into; null: a new one. */
   const [target, setTarget] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** What is searched for in its topics; empty: the feed. */
+  const [words, setWords] = useState('');
   const end = useRef<HTMLDivElement>(null);
   const mine = threadsOf(all, member);
   // Loaded again when a topic starts, or one of them changes its state.
@@ -549,43 +552,63 @@ export function AgentPage({
       </Header>
       <div className="agent-page">
         <div className="flex min-w-0 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
-            <div className="mx-auto flex max-w-[680px] flex-col gap-4">
-              {more && (
-                <Button
-                  small
-                  kind="quiet"
-                  className="self-center"
-                  onClick={() => void older()}
-                >
-                  Older topics
-                </Button>
-              )}
-              {problem && (
-                <p role="alert" className="text-destructive-text">
-                  {problem}
-                </p>
-              )}
-              {!topics.length && !problem && (
-                <p className="pt-16 text-center text-muted-foreground">
-                  No topic yet. A message to {member.name} opens one: a fresh
-                  thread that starts with its role and summary.
-                </p>
-              )}
-              {client &&
-                [...topics]
-                  .reverse()
-                  .map((topic) => (
-                    <TopicCard
-                      key={topic.thread.id}
-                      topic={topic}
-                      member={member}
-                      client={client}
-                      now={now}
-                    />
-                  ))}
-              <div ref={end} />
+          {client && (
+            <div className="px-6">
+              <SearchField member={member} words={words} onWords={setWords} />
             </div>
+          )}
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
+            {client && words.trim() ? (
+              <div className="mx-auto max-w-[680px]">
+                <SearchHits
+                  client={client}
+                  member={member}
+                  words={words}
+                  now={now}
+                  onOpen={(thread, item) => {
+                    const e = mine.find((m) => m.thread.id === thread);
+                    if (e) open(e.key, item);
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="mx-auto flex max-w-[680px] flex-col gap-4">
+                {more && (
+                  <Button
+                    small
+                    kind="quiet"
+                    className="self-center"
+                    onClick={() => void older()}
+                  >
+                    Older topics
+                  </Button>
+                )}
+                {problem && (
+                  <p role="alert" className="text-destructive-text">
+                    {problem}
+                  </p>
+                )}
+                {!topics.length && !problem && (
+                  <p className="pt-16 text-center text-muted-foreground">
+                    No topic yet. A message to {member.name} opens one: a fresh
+                    thread that starts with its role and summary.
+                  </p>
+                )}
+                {client &&
+                  [...topics]
+                    .reverse()
+                    .map((topic) => (
+                      <TopicCard
+                        key={topic.thread.id}
+                        topic={topic}
+                        member={member}
+                        client={client}
+                        now={now}
+                      />
+                    ))}
+                <div ref={end} />
+              </div>
+            )}
           </div>
           {client && (
             <div className="mx-auto w-full max-w-[720px] px-4 pb-4">

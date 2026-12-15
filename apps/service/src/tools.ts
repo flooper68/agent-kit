@@ -61,7 +61,14 @@ const THREADS_ONLY = [
 /** Only for a person, in a terminal: removing asks the person first. */
 const OUTSIDE_ONLY = ['project_remove', 'agent_remove'];
 /** Only for a thread of an agent of a project, or from outside. */
-const MEMBERS_ONLY = ['summary_write', 'ask_owner', 'agent_send'];
+/** Lines that history_search gives at most. */
+const HISTORY_MOST = 10;
+const MEMBERS_ONLY = [
+  'summary_write',
+  'ask_owner',
+  'agent_send',
+  'history_search',
+];
 
 /** In seconds. Many MCP clients give up on a call after a minute. */
 const MAX_WAIT = 50;
@@ -398,7 +405,14 @@ export interface ToolDeps {
   shortcuts: { get(): Shortcuts | null; set(next: Shortcuts): void };
   projects: Pick<
     Projects,
-    'writeSummary' | 'list' | 'put' | 'remove' | 'summary' | 'feed' | 'lately'
+    | 'writeSummary'
+    | 'list'
+    | 'put'
+    | 'remove'
+    | 'summary'
+    | 'feed'
+    | 'lately'
+    | 'search'
   >;
   /** Not there: no update can be asked for. */
   updates?: Pick<Updates, 'ask'>;
@@ -1126,6 +1140,62 @@ export function createTools({
         projects.writeSummary(me.member, input.text, 'agent', idOf(me.ref));
         return {
           text: 'Saved. Your next thread starts with it.',
+        };
+      },
+    },
+
+    history_search: {
+      about: (outside: boolean) =>
+        outside
+          ? 'Searches the topics of an agent of a project for words. Gives the newest lines that have them, with the topic and who wrote each line.'
+          : 'Searches the earlier topics of your agent for words: what was said or decided there. Gives the newest lines that have them, with the topic and who wrote each line. Read a whole topic with thread_read.',
+      schema: z.object({
+        agent: agentRef
+          .optional()
+          .describe('The agent, for a program outside Agent Kit'),
+        query: z.string().describe('Words that stand in the line, as written'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(HISTORY_MOST)
+          .optional()
+          .describe(`At most this many lines, ${HISTORY_MOST} if not given`),
+      }),
+      run: async (
+        me: Caller,
+        input: { agent?: string; query: string; limit?: number }
+      ) => {
+        if (!input.query.trim()) throw new UserError('Give words to search.');
+        const of = me.outside
+          ? input.agent
+            ? findMember(projects.list(), input.agent).member.id
+            : null
+          : isHere(machineOf(me.ref)) && me.member;
+        if (!of)
+          throw new UserError(
+            me.outside
+              ? 'Name the agent whose topics to search.'
+              : 'Only a topic of an agent of a project searches the earlier topics of its agent.',
+            me.outside ? 400 : 403
+          );
+        const { hits, more } = projects.search(of, input.query, {
+          skip: idOf(me.ref),
+          limit: input.limit ?? HISTORY_MOST,
+          size: 300,
+        });
+        if (!hits.length)
+          return {
+            text: me.outside
+              ? `No topic of that agent here has "${input.query.trim()}".`
+              : `No earlier topic of yours has "${input.query.trim()}".`,
+          };
+        const lines = hits.map(
+          (h) =>
+            `- ${new Date(h.at).toISOString().slice(0, 16).replace('T', ' ')}, ${h.from ?? 'the person'}, in "${h.topic}" (${refOf(h.thread)}): ${h.text}`
+        );
+        return {
+          text: `${lines.join('\n')}${more ? '\n\nThere are older lines too: search with more words, or read a topic with thread_read.' : '\n\nRead a whole topic with thread_read.'}`,
         };
       },
     },

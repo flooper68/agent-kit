@@ -1098,6 +1098,18 @@ input:focus-visible,
   .feed-entry {
     @apply flex gap-3 border-t py-2 text-[13px] leading-[18px];
   }
+  .agent-search {
+    @apply mx-auto mb-3 mt-1 flex h-8 w-full max-w-[680px] items-center gap-2 rounded-lg border bg-card px-2.5 text-[13px];
+  }
+  .agent-search input {
+    @apply min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground;
+  }
+  .agent-search input::-webkit-search-cancel-button {
+    @apply hidden;
+  }
+  .found-line {
+    @apply block w-full border-t py-2 text-left text-[13.5px] leading-5 hover:bg-accent;
+  }
   .feed-text {
     @apply mt-0.5 text-[13.5px] leading-5;
     text-wrap: pretty;

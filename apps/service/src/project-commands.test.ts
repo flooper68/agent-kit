@@ -94,6 +94,13 @@ it('does what the app does with projects, from a terminal', async () => {
     new RegExp(`^## .* \\(test/${id}, .*\\)\\n- A terminal: role\\n`)
   );
 
+  expect(await run('agent', 'search', 'Builder', 'ROLE')).toContain(
+    `, A terminal, in "role" (test/${id}): role\n`
+  );
+  expect(await run('agent', 'search', 'Builder', 'nowhere')).toBe(
+    'No topic of that agent here has "nowhere".\n'
+  );
+
   // Pause and resume, of one agent and of the whole project.
   expect(await run('agent', 'pause', 'Builder')).toMatch(
     /^Changed Builder: .*, paused\.\n$/

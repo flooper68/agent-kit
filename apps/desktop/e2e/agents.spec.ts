@@ -140,6 +140,63 @@ test('a message from an agent with less access waits in the queue for you', asyn
   expect(reviewer.queued).toBe(0);
 });
 
+test('searches the topics of an agent, and the feed comes back', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_lead',
+    members: [agent('m_lead', 'Lead', 'Plans the parser.', work)],
+    updated: 1_000,
+  });
+  const threads = async () =>
+    (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+  for (const text of [
+    'Keep tabs as two spaces in the lexer.',
+    'The reader takes files of any size.',
+  ]) {
+    await h.call('POST', 'threads', {
+      agent: 'fake',
+      member: 'm_lead',
+      message: { text },
+    });
+    await expect
+      .poll(async () => (await threads()).every((t) => t.status === 'idle'))
+      .toBe(true);
+  }
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Lead' }).click();
+  const field = page.getByRole('searchbox', {
+    name: 'Search the topics of Lead',
+  });
+  await field.fill('tabs');
+  const found = page.getByRole('region', { name: 'Found' });
+  const topic = found.getByRole('region', {
+    name: 'Keep tabs as two spaces in the lexer.',
+  });
+  await expect(topic.getByRole('button')).toHaveCount(2);
+  await expect(found.locator('mark').first()).toHaveText('tabs');
+  await expect(found).not.toContainText('any size');
+  await expect(found).toContainText('Lead has the same search as a tool.');
+  await shot('agent-search');
+
+  await field.press('Escape');
+  await expect(found).toHaveCount(0);
+  await expect(page.locator('section.topic')).toHaveCount(2);
+
+  await field.fill('nothing like it');
+  await expect(
+    page.getByText('No topic of Lead has “nothing like it”.')
+  ).toBeVisible();
+  await field.fill('size');
+  await found.getByRole('button').first().click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'The reader takes files of any size.'
+  );
+});
+
 test('pauses an agent and the project, and lets them go on', async () => {
   const work = join(h.folder, 'work');
   mkdirSync(work);
