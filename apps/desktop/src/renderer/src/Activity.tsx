@@ -314,7 +314,7 @@ function Setup({ entry: { client, thread } }: { entry: Entry }) {
   const percent =
     usage && Math.min(100, Math.round((usage.used / usage.total) * 100));
   return (
-    <Section name="setup" title="Setup" note={`${name} · ${shownModel}`}>
+    <Section name="setup" title="Setup" note={`${name} · ${shownModel}`} whole>
       {[
         <Row
           key="machine"

@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { createClaudeMapper, toSetup, toWindows } from './claude-map.ts';
+import {
+  createClaudeMapper,
+  instructionFiles,
+  toSetup,
+  toWindows,
+} from './claude-map.ts';
 import type { AgentEvent } from './types.ts';
 
 // Recorded with Claude Code 2.1.346. See scripts/fixture.ts.
@@ -300,4 +305,31 @@ it('shows the windows that Claude Code reports', () => {
     { name: 'Week, Opus', percent: 12, minutes: 10_080, resetsAt: null },
   ]);
   expect(toWindows(null)).toEqual([]);
+});
+
+it('names the instruction files Claude Code loads for a folder, as far as they exist', () => {
+  const there = new Set([
+    '/home/someone/.claude/CLAUDE.md',
+    '/home/someone/CLAUDE.md',
+    '/home/someone/parser/.claude/CLAUDE.md',
+    '/home/someone/parser/CLAUDE.local.md',
+    '/home/someone/.claude/projects/parser/memory/MEMORY.md',
+  ]);
+  expect(
+    instructionFiles(
+      '/home/someone/parser',
+      '/home/someone/.claude',
+      [
+        '/home/someone/.claude/projects/parser/memory/',
+        '/home/someone/.claude/projects/other/memory/',
+      ],
+      (path) => there.has(path)
+    )
+  ).toEqual([
+    '/home/someone/.claude/CLAUDE.md',
+    '/home/someone/CLAUDE.md',
+    '/home/someone/parser/.claude/CLAUDE.md',
+    '/home/someone/parser/CLAUDE.local.md',
+    '/home/someone/.claude/projects/parser/memory/MEMORY.md',
+  ]);
 });

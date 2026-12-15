@@ -8,6 +8,8 @@ import type {
   SessionSetup,
   UsageWindow,
 } from '@agent-kit/protocol';
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import type { AgentEvent } from './types.ts';
 
 /** Sent by Claude Code 2.1.346 and missing from the SDK's types. */
@@ -106,6 +108,36 @@ export const toSetup = (init: {
           : []
     ),
   };
+};
+
+/**
+ * The instruction files Claude Code loads for a folder, as far as they exist:
+ * the user's, then from the top of the disk down to the folder. Its first
+ * message names only the memory folders; one counts as its index file.
+ */
+export const instructionFiles = (
+  folder: string,
+  config: string,
+  memory: string[],
+  exists: (path: string) => boolean = existsSync
+): string[] => {
+  const dirs: string[] = [];
+  for (let dir = resolve(folder); ; dir = dirname(dir)) {
+    dirs.unshift(dir);
+    if (dirname(dir) === dir) break;
+  }
+  const files = [
+    join(config, 'CLAUDE.md'),
+    ...dirs.flatMap((dir) => [
+      join(dir, 'CLAUDE.md'),
+      join(dir, '.claude', 'CLAUDE.md'),
+      join(dir, 'CLAUDE.local.md'),
+    ]),
+    ...memory.map((path) =>
+      path.endsWith('/') ? join(path, 'MEMORY.md') : path
+    ),
+  ];
+  return [...new Set(files)].filter((file) => exists(file));
 };
 
 const toolOutput = (content: unknown): string => {

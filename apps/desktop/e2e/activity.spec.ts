@@ -550,3 +550,37 @@ test('says what the thread runs with and used, folds each part, and copies the s
     session
   );
 });
+
+test('shows every part of the setup of a Claude thread at once', async () => {
+  // With the stand-in for Claude, whose setup has the row for Fast too.
+  await h.close();
+  h = new Harness('studio-mac', 'all');
+  await h.startService();
+  ({ app, page } = await h.openApp());
+  const folder = join(h.folder, 'parser');
+  mkdirSync(folder, { recursive: true });
+  await h.call<Thread>('POST', 'threads', {
+    agent: 'claude',
+    title: 'Fix the parser',
+    folder,
+    permission: 'full',
+    message: { text: 'The loop ends early.' },
+  });
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /^Fix the parser/ })
+    .first()
+    .click();
+  await expect(
+    page.getByRole('log').getByText('The loop ends early.')
+  ).toHaveCount(2);
+  const show = page.getByRole('button', { name: 'Show activity' });
+  if (await show.isVisible()) await show.click();
+  const setup = section('Setup');
+  await expect(setup).toContainText('Fast');
+  await shot('activity-claude-setup');
+  await expect(setup.getByRole('listitem')).toHaveCount(6);
+  await expect(setup).toContainText('Fast');
+  await expect(setup).toContainText('Context');
+  await expect(setup.getByRole('button', { name: /^Show/ })).toHaveCount(0);
+});
