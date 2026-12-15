@@ -999,9 +999,22 @@ export function createTools({
       }),
       run: async (_: Caller, input: { agent: string; before?: number }) => {
         const { member } = findMember(projects.list(), input.agent);
-        const { topics, more } = projects.feed(member.id, input.before);
+        const {
+          topics,
+          more,
+          queue = [],
+        } = projects.feed(member.id, input.before);
         if (!topics.length)
           return { text: `${member.name} has no topics here yet.` };
+        const waits = queue.length
+          ? [
+              `## Queue · ${queue.length}`,
+              ...queue.map(
+                (w) =>
+                  `- ${w.from ?? 'The person'}, in “${w.topic}” (${refOf(w.thread)}): ${w.text}`
+              ),
+            ].join('\n') + '\n\n'
+          : '';
         const line = (e: FeedEntry) =>
           e.kind === 'in'
             ? `- ${e.from ?? 'The person'}${e.queued ? ' (waits)' : ''}: ${e.text}`
@@ -1009,15 +1022,17 @@ export function createTools({
               ? `- ${member.name}: ${e.text}`
               : e.kind === 'work'
                 ? `- Worked for ${Math.max(1, Math.round(e.ms / 60_000))}m, ${e.steps} steps`
-                : `- ${member.name} wrote its summary again`;
-        const text = topics
-          .map(({ thread, entries }) =>
-            [
-              `## ${thread.title} (${refOf(thread.id)}, ${new Date(thread.createdAt).toISOString()})`,
-              ...entries.map(line),
-            ].join('\n')
-          )
-          .join('\n\n');
+                : `- ${member.name} wrote its summary${e.first ? '' : ' again'}`;
+        const text =
+          waits +
+          topics
+            .map(({ thread, entries }) =>
+              [
+                `## ${thread.title} (${refOf(thread.id)}, ${new Date(thread.createdAt).toISOString()})`,
+                ...entries.map(line),
+              ].join('\n')
+            )
+            .join('\n\n');
         const oldest = topics.at(-1)!.thread.createdAt;
         return {
           text: more ? `${text}\n\nOlder topics: before ${oldest}.` : text,
@@ -1027,7 +1042,7 @@ export function createTools({
 
     agent_send: {
       about: () =>
-        'Writes to an agent of a project. Each message opens a new topic: a fresh thread that starts with its role and summary.',
+        'Writes to an agent of a project. Each message opens a new topic: a fresh thread that starts with its role and summary. While the agent works on another topic, it waits in its queue. To write into a topic that exists, use thread_send.',
       schema: z.object({ agent: agentRef, message: z.string() }),
       run: async (me: Caller, input: { agent: string; message: string }) => {
         const { member } = findMember(projects.list(), input.agent);

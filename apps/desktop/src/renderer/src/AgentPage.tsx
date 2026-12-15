@@ -6,8 +6,21 @@ import type {
   Project,
   SummaryVersions,
   Topic,
+  Waiting,
 } from '@agent-kit/protocol';
-import { History, Layers, MessagesSquare, Pencil, User } from 'lucide-react';
+import { DropdownMenu } from '@agent-kit/ui';
+import {
+  ChevronDown,
+  History,
+  Layers,
+  MessagesSquare,
+  Pencil,
+  User,
+  X,
+} from 'lucide-react';
+import { addToDraft } from './drafts.ts';
+import type { Message } from './messages.ts';
+import { writtenOf } from './Queue.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
@@ -21,9 +34,10 @@ import {
 } from './projects.ts';
 import { ConnectionBanner } from './Service.tsx';
 import { Header } from './ThreadView.tsx';
-import { Button, IconButton, TextArea } from './ui.tsx';
+import { useAttempt } from './hooks.ts';
+import { Button, IconButton, MenuItem, TextArea } from './ui.tsx';
 import { When } from './When.tsx';
-import { brief, clock, count, dayAndTime } from './words.ts';
+import { agentName, brief, clock, count, dayAndTime } from './words.ts';
 import { keyOf, useWorld } from './world.ts';
 
 // The life of an agent: its topics, oldest on top, the summary and the role
@@ -106,6 +120,10 @@ function TopicCard({
   // The thread as the app knows it now, else as the feed brought it.
   const thread = client.threads.get(topic.thread.id) ?? topic.thread;
   const first = topic.entries.find((e) => e.kind === 'in');
+  // Nothing of it ran yet: its opening message waits for another topic.
+  const waits =
+    topic.entries.length > 0 &&
+    topic.entries.every((e) => e.kind === 'in' && e.queued);
   return (
     <section className="card topic" aria-label={thread.title}>
       <button
@@ -124,7 +142,13 @@ function TopicCard({
           {clock(thread.createdAt)}
         </span>
         <span className="ml-auto" />
-        <When thread={thread} now={now} />
+        {waits ? (
+          <span className="shrink-0 text-xs text-muted-foreground">
+            Waits in the queue
+          </span>
+        ) : (
+          <When thread={thread} now={now} />
+        )}
       </button>
       <ul>
         {topic.entries.map((entry, i) => (
@@ -334,12 +358,18 @@ export function AgentPage({
   const [ask, setAsk] = useState<Ask | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [more, setMore] = useState(false);
+  const [queue, setQueue] = useState<Waiting[]>([]);
+  /** The topic a message goes into; null: a new one. */
+  const [target, setTarget] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const mine = threadsOf(all, member);
   // Loaded again when a topic starts, or one of them changes its state.
   const changes = mine
-    .map((e) => `${e.thread.id}:${e.thread.status}:${e.thread.startedAt}`)
+    .map(
+      (e) =>
+        `${e.thread.id}:${e.thread.status}:${e.thread.startedAt}:${e.thread.queued}`
+    )
     .join();
   const online = client?.state === 'online';
   useEffect(() => {
@@ -349,6 +379,7 @@ export function AgentPage({
       .then((feed) => {
         setTopics(feed.topics);
         setMore(feed.more);
+        setQueue(feed.queue ?? []);
         setProblem(null);
       })
       .catch((e: Error) => setProblem(e.message));
@@ -368,7 +399,70 @@ export function AgentPage({
     setMore(feed.more);
   };
   const today = new Date().setHours(0, 0, 0, 0);
-  const working = mine.some((e) => e.thread.status === 'working');
+  const busy = mine.find((e) => e.thread.status === 'working');
+  const working = Boolean(busy);
+  const { open } = useWorld();
+  const info = client?.machine?.agents.find((a) => a.kind === member.agent);
+  const program = agentName(member.agent);
+  const why = busy
+    ? 'Next when this topic ends or waits.'
+    : info?.problem
+      ? `Next when ${program} is signed in.`
+      : 'Next when its topic goes on.';
+  // The choice of where a message goes: a new topic, the one that works, or
+  // one of the five latest others.
+  const others = mine.filter((e) => e !== busy).slice(0, 5);
+  const into = mine.find((e) => e.thread.id === target);
+  const choose = (
+    <DropdownMenu>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+          aria-label="Where it goes"
+        >
+          <MessagesSquare size={13} strokeWidth={1.75} className="shrink-0" />
+          <span className="truncate">
+            {into ? `In ${into.thread.title}` : 'New topic'}
+          </span>
+          <ChevronDown size={13} strokeWidth={1.75} className="shrink-0" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content side="top" align="start" className="w-[340px]">
+        <MenuItem
+          icon={MessagesSquare}
+          chosen={!into}
+          about={
+            working
+              ? 'Waits in the queue and starts a fresh thread.'
+              : 'Starts a fresh thread.'
+          }
+          onSelect={() => setTarget(null)}
+        >
+          New topic
+        </MenuItem>
+        {busy && (
+          <MenuItem
+            chosen={into === busy}
+            about={`The topic ${member.name} works on. It reads this after its current step.`}
+            onSelect={() => setTarget(busy.thread.id)}
+          >
+            In {busy.thread.title}
+          </MenuItem>
+        )}
+        {others.map((e) => (
+          <MenuItem
+            key={e.thread.id}
+            chosen={into === e}
+            about={working ? 'Waits in the queue.' : undefined}
+            onSelect={() => setTarget(e.thread.id)}
+          >
+            In {e.thread.title}
+          </MenuItem>
+        ))}
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  );
   return (
     <>
       <Header before={before}>
@@ -437,13 +531,16 @@ export function AgentPage({
                 commands={[]}
                 placeholder={`Write to ${member.name}`}
                 off={!online}
-                left={
-                  <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-                    <MessagesSquare size={13} strokeWidth={1.75} />
-                    New topic
-                  </span>
-                }
+                left={choose}
                 onSend={async (message) => {
+                  if (into) {
+                    // Into the topic that works it steers; elsewhere it waits.
+                    await client.once(`threads/${into.thread.id}/messages`, {
+                      ...message,
+                      how: into === busy ? 'steer' : 'queue',
+                    });
+                    return;
+                  }
                   await client.start({
                     agent: member.agent,
                     member: member.id,
@@ -475,10 +572,96 @@ export function AgentPage({
               today
             </p>
           </section>
+          {client && queue.length > 0 && (
+            <QueuePart
+              queue={queue}
+              why={why}
+              client={client}
+              onOpen={(id) => {
+                const e = mine.find((m) => m.thread.id === id);
+                if (e) open(e.key);
+              }}
+              onEdit={(message) => {
+                setTarget(message.threadId);
+                addToDraft(`member/${member.id}`, writtenOf(message, client));
+              }}
+            />
+          )}
           <RolePart project={project} member={member} onAsk={setAsk} />
         </aside>
       </div>
       <Asked ask={ask} onClose={() => setAsk(null)} />
     </>
+  );
+}
+
+/** The waiting messages of all topics of an agent, with what may be done. */
+function QueuePart({
+  queue,
+  why,
+  client,
+  onOpen,
+  onEdit,
+}: {
+  queue: Waiting[];
+  why: string;
+  client: Client;
+  onOpen: (thread: string) => void;
+  onEdit: (message: Message) => void;
+}) {
+  const online = client.state === 'online';
+  const attempt = useAttempt();
+  const take = (w: Waiting) =>
+    client.call<Message>('DELETE', `threads/${w.thread}/queue/${w.id}`);
+  return (
+    <section aria-label="Queue" className="text-[13px]">
+      <div className="page-label">Queue · {queue.length}</div>
+      <p className="mb-1.5 text-xs text-muted-foreground">{why}</p>
+      <ul className="flex flex-col gap-1.5">
+        {queue.map((w) => (
+          <li key={w.id} className="queue-line">
+            <span className="flex items-baseline gap-1.5 text-xs text-muted-foreground">
+              <span className="truncate">
+                {w.from ?? 'You'} · {clock(w.at)}
+              </span>
+              <span className="ml-auto flex shrink-0">
+                {w.sender === 'person' && (
+                  <IconButton
+                    icon={Pencil}
+                    size={13}
+                    label={`Edit: ${w.text}`}
+                    tip="Edit"
+                    className="h-5 w-5"
+                    disabled={!online}
+                    onClick={() =>
+                      void attempt(take(w).then((message) => onEdit(message)))
+                    }
+                  />
+                )}
+                {(w.sender === 'person' || w.sender === 'schedule') && (
+                  <IconButton
+                    icon={X}
+                    size={13}
+                    label={`Remove: ${w.text}`}
+                    tip="Remove"
+                    className="h-5 w-5"
+                    disabled={!online}
+                    onClick={() => void attempt(take(w))}
+                  />
+                )}
+              </span>
+            </span>
+            <span className="block truncate">{w.text}</span>
+            <button
+              type="button"
+              className="block max-w-full truncate text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => onOpen(w.thread)}
+            >
+              in {w.topic}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

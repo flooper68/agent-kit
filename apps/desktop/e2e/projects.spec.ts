@@ -315,3 +315,72 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
     by: 'owner',
   });
 });
+
+test('lets one topic work, and shows the queue of the agent', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_builder',
+    members: [
+      {
+        id: 'm_builder',
+        name: 'Builder',
+        role: 'Builds the parser, one small change at a time.',
+        machine: 'test-mac',
+        folder: work,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'edits',
+      },
+    ],
+    updated: 1_000,
+  });
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Builder' }).click();
+  const message = page.getByPlaceholder('Write to Builder');
+  const rail = page.getByRole('complementary', { name: 'Details' });
+  const topics = page.locator('.topic');
+
+  await message.fill('wait 4000\nfirst done');
+  await message.press('Enter');
+  await expect(rail).toContainText('Works');
+  await message.fill('faster start of the tests');
+  await message.press('Enter');
+  await expect(topics).toHaveCount(2);
+  await expect(topics.last()).toContainText('Waits in the queue');
+  const queue = rail.getByRole('region', { name: 'Queue' });
+  await expect(queue).toContainText('Queue · 1');
+  await expect(queue).toContainText('Next when this topic ends or waits.');
+  await expect(queue).toContainText('faster start of the tests');
+  await shot('agent-queue');
+
+  // Where the next message goes: a new topic, or one that exists.
+  const where = page.getByRole('button', { name: 'Where it goes' });
+  await where.click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    /^New topic\s*Waits in the queue and starts a fresh thread\./,
+    /^In wait 4000.*The topic Builder works on\. It reads this after its current step\./,
+    /^In faster start of the tests\s*Waits in the queue\./,
+  ]);
+  await shot('agent-where');
+  await menu.getByRole('menuitem', { name: /^In wait 4000/ }).click();
+  await expect(where).toHaveText(/In wait 4000/);
+  await message.fill('look left');
+  await message.press('Enter');
+  await expect(rail.getByRole('region', { name: 'Queue' })).toContainText(
+    'Queue · 1'
+  );
+
+  // When the first topic ends, the waiting one starts by itself.
+  await expect(topics.last()).not.toContainText('Waits in the queue', {
+    timeout: 15_000,
+  });
+  await expect(rail.getByRole('region', { name: 'Queue' })).toHaveCount(0, {
+    timeout: 15_000,
+  });
+});

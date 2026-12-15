@@ -67,8 +67,8 @@ export function Queue({
   working: boolean;
   /** The provider is off: nothing can be sent. */
   closed: boolean;
-  /** Nothing starts the first one by itself. */
-  stands: boolean;
+  /** Nothing starts the first one by itself, or what it waits for. */
+  stands: boolean | string;
   onEdit: (written: Written) => void;
   /** The answer to Edit was lost. The message may be out of the queue. */
   onUnsure: (item: Message) => void;
@@ -167,7 +167,11 @@ export function Queue({
       {stands && (
         <p className="flex h-[30px] items-center gap-2 px-3">
           <CirclePause size={13} strokeWidth={1.75} className="shrink-0" />
-          <span className="truncate">These wait for your next message.</span>
+          <span className="truncate">
+            {typeof stands === 'string'
+              ? stands
+              : 'These wait for your next message.'}
+          </span>
         </p>
       )}
       <ul

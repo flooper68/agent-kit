@@ -1,4 +1,4 @@
-import type { Item, Member, Project, Thread } from '@agent-kit/protocol';
+import type { Feed, Item, Member, Project, Thread } from '@agent-kit/protocol';
 import { expect, it } from 'vitest';
 import {
   boot,
@@ -194,4 +194,27 @@ it('keeps messages to an agent whose program is off, and starts the oldest when 
   await until(a.id, 'idle');
   await expect.poll(async () => (await said(b.id)).length).toBe(1);
   expect((await turns(a.id))[0]).toBeLessThan((await turns(b.id))[0]!);
+});
+
+it('gives the queue of the agent with its feed', async () => {
+  await put();
+  const a = await topic('wait 300\na done');
+  const b = await topic('Second matter\nmore lines');
+  await say(a.id, 'and then');
+  const { queue } = await call<Feed>('GET', 'members/m_builder/feed');
+  expect(queue).toEqual([
+    expect.objectContaining({
+      thread: b.id,
+      topic: b.title,
+      from: null,
+      sender: 'person',
+      text: 'Second matter',
+    }),
+    expect.objectContaining({ thread: a.id, text: 'and then' }),
+  ]);
+  await until(a.id, 'idle');
+  await until(b.id, 'idle');
+  await expect
+    .poll(async () => (await call<Feed>('GET', 'members/m_builder/feed')).queue)
+    .toEqual([]);
 });
