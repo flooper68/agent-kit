@@ -123,6 +123,8 @@ export interface Deps {
   >;
   /** How an agent's program is started now, for this thread. */
   setup: (agent: AgentKind, threadId: string) => Setup;
+  /** Whether the program is signed in, as far as it is known. */
+  signedIn?: (agent: AgentKind) => boolean;
   cacheMs?: number;
   /** Gives a session its access to the agent tools, and takes it away again. */
   grantTools?: (threadId: string) => SessionConfig['tools'];
@@ -638,7 +640,11 @@ export function createThreads(deps: Deps) {
       return startNext(t);
     }
     if (t.thread.member && busyMember(t.thread.member, t)) return false;
-    if (providers.isOff(t.thread.agent)) {
+    // The messages to an agent wait while its program is off or signed out.
+    if (
+      providers.isOff(t.thread.agent) ||
+      (t.thread.member && deps.signedIn?.(t.thread.agent) === false)
+    ) {
       t.secret.held = true;
       return false;
     }
