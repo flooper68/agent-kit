@@ -452,6 +452,10 @@ export async function startService(options: ServiceOptions) {
       set: (shortcuts) => changeSettings({ shortcuts }),
     },
     projects,
+    search: (words) => {
+      threads.flush();
+      return db.search(words);
+    },
   });
   const usage = createUsage({
     home,
