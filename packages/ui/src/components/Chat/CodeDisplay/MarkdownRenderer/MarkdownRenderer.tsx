@@ -101,8 +101,10 @@ export const MarkdownRenderer = memo(
                   {children}
                 </Link>
               );
+            // Empty when the address was not safe: plain text then.
+            if (!rest.href) return <span data-tip={title}>{children}</span>;
             return (
-              <a data-tip={title} {...rest} href={rest.href || undefined}>
+              <a data-tip={title} {...rest}>
                 {children}
               </a>
             );

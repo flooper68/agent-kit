@@ -13,7 +13,9 @@ const WRITTEN = /@([^@\n]{1,80}?) \(([\w.-]+\/t_\w+)\)/g;
 /** A title as it can stand in a message: `WRITTEN` finds it again. */
 export const mentionTitle = (title: string) =>
   title
-    .replace(/[@\s]+/g, ' ')
+    // An "@" in it would begin another mention: this one looks the same.
+    .replace(/@/g, '\uff20')
+    .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80)
     .trim() || 'thread';
