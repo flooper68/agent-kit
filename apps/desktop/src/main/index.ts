@@ -1,3 +1,4 @@
+import { commandOf, type CommandId } from '../commands.ts';
 import { join } from 'node:path';
 import {
   app,
@@ -163,17 +164,19 @@ function drawStatus() {
   );
 }
 
+/** An entry of the menu bar, as the list of commands says it. */
+const item = (id: CommandId): MenuItemConstructorOptions => {
+  const { label, menu, accelerator } = commandOf(id);
+  return { label: menu ?? label, accelerator, click: command(id) };
+};
+
 const menu: MenuItemConstructorOptions[] = [
   {
     label: app.name,
     submenu: [
       { role: 'about' },
       { type: 'separator' },
-      {
-        label: 'Settings…',
-        accelerator: 'CmdOrCtrl+,',
-        click: command('settings'),
-      },
+      item('settings'),
       { type: 'separator' },
       { role: 'hide' },
       { role: 'hideOthers' },
@@ -185,33 +188,14 @@ const menu: MenuItemConstructorOptions[] = [
   {
     label: 'Thread',
     submenu: [
-      {
-        label: 'New Thread',
-        accelerator: 'CmdOrCtrl+N',
-        click: command('new-thread'),
-      },
-      {
-        label: 'Search…',
-        accelerator: 'CmdOrCtrl+K',
-        click: command('search'),
-      },
-      { label: 'Stop', accelerator: 'CmdOrCtrl+.', click: command('stop') },
+      item('new-thread'),
+      item('search'),
+      item('message'),
+      item('stop'),
       { type: 'separator' },
-      {
-        label: 'Next Thread',
-        accelerator: 'CmdOrCtrl+Alt+Down',
-        click: command('next-thread'),
-      },
-      {
-        label: 'Previous Thread',
-        accelerator: 'CmdOrCtrl+Alt+Up',
-        click: command('previous-thread'),
-      },
-      {
-        label: 'Next Thread That Needs You',
-        accelerator: 'CmdOrCtrl+J',
-        click: command('next-waiting'),
-      },
+      item('next-thread'),
+      item('previous-thread'),
+      item('next-waiting'),
       { type: 'separator' },
       { role: 'close' },
     ],
@@ -220,26 +204,10 @@ const menu: MenuItemConstructorOptions[] = [
   {
     label: 'View',
     submenu: [
-      {
-        label: 'Toggle Sidebar',
-        accelerator: 'CmdOrCtrl+B',
-        click: command('toggle-sidebar'),
-      },
-      {
-        label: 'Toggle Activity',
-        accelerator: 'CmdOrCtrl+Alt+B',
-        click: command('toggle-activity'),
-      },
-      {
-        label: 'Overview…',
-        accelerator: 'CmdOrCtrl+Shift+U',
-        click: command('overview'),
-      },
-      {
-        label: 'Usage…',
-        accelerator: 'CmdOrCtrl+U',
-        click: command('usage'),
-      },
+      item('toggle-sidebar'),
+      item('toggle-activity'),
+      item('overview'),
+      item('usage'),
       { type: 'separator' },
       { role: 'resetZoom' },
       { role: 'zoomIn' },

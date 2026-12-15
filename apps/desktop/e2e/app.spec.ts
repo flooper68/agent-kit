@@ -1034,12 +1034,13 @@ test('finds a message and opens the thread there', async () => {
   await expect(log().getByText(/^Worked for/)).toBeVisible();
   await start('another thread');
   await list().getByRole('button', { name: 'Search' }).click();
-  await page.getByLabel('Search', { exact: true }).last().fill('zlutoucky');
-  const found = page.getByRole('main').getByRole('button');
+  await page.getByRole('combobox', { name: 'Search' }).fill('zlutoucky');
+  // Only the messages, behind Tab twice.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  const found = page.getByRole('option');
   await expect(found).toHaveCount(1);
-  await expect(found.locator('mark').first()).toHaveText('Žluťoučký');
-  // One in the title, which the app knows, and one in the message.
-  await expect(found.locator('mark')).toHaveCount(2);
+  await expect(found.locator('mark')).toHaveText('Žluťoučký');
   await found.click();
   await expect(log().locator('.found')).toBeInViewport();
   await page.getByRole('button', { name: 'Latest' }).click();

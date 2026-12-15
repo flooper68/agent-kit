@@ -27,6 +27,7 @@ import {
   type Attached,
   type Draft,
 } from './drafts.ts';
+import { ATTACH } from './composing.ts';
 import { FolderDialog } from './FolderDialog.tsx';
 import { FileChip, ShotButton, SmallPicture } from './FileChip.tsx';
 import { keysOf } from './keys.ts';
@@ -110,6 +111,15 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
+  // Asked from the palette.
+  useEffect(() => {
+    const onAttach = (e: Event) => {
+      if ((e as CustomEvent).detail === 'folder') setBrowsing(true);
+      else files.current?.click();
+    };
+    window.addEventListener(ATTACH, onAttach);
+    return () => window.removeEventListener(ATTACH, onAttach);
+  }, []);
   const [browsing, setBrowsing] = useState(false);
   const browse = useRef(false);
   const { text, attachments, mentions = [] } = draft;

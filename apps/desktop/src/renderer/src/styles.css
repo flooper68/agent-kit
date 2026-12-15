@@ -1334,6 +1334,53 @@ input:focus-visible,
     @apply flex max-h-[196px] flex-col gap-3 overflow-y-auto px-4 pb-1 pt-4;
     scrollbar-width: none;
   }
+  /* --- the palette: one field over the window */
+  .palette .field-line {
+    @apply flex h-14 shrink-0 items-center gap-3 border-b px-[18px];
+  }
+  .palette .field-line input {
+    @apply h-full min-w-0 flex-1 bg-transparent text-base leading-6 outline-none placeholder:text-muted-foreground;
+  }
+  .palette .results {
+    @apply min-h-0 flex-1 overflow-y-auto px-2 pb-2;
+    scrollbar-width: thin;
+  }
+  .palette h3 {
+    @apply px-3 pb-1.5 pt-2.5 text-[13px] font-medium leading-[18px] text-muted-foreground;
+  }
+  .palette .result {
+    @apply flex h-[38px] cursor-default items-center gap-3 rounded-[10px] px-3;
+  }
+  .palette .result[aria-selected='true'] {
+    @apply bg-accent;
+  }
+  .palette .grey {
+    @apply text-[13px] leading-[18px] text-muted-foreground;
+  }
+  .palette mark {
+    @apply rounded-[3px] bg-info/20 text-inherit;
+  }
+  .palette .none {
+    @apply px-3 py-6 text-center text-muted-foreground;
+  }
+  .palette .bottom-line {
+    @apply flex h-[46px] shrink-0 items-center gap-3 border-t px-3;
+  }
+  .palette [role='tab'] {
+    @apply h-7 rounded-lg px-2.5 text-[13px] text-muted-foreground outline-none;
+  }
+  .palette [role='tab'][aria-selected='true'] {
+    @apply bg-accent font-medium text-foreground;
+  }
+  .palette .tab-key {
+    @apply ml-1 rounded-md border px-1.5 font-sans text-xs leading-[18px] text-muted-foreground;
+  }
+  @media (max-width: 799px) {
+    .palette .result .machine {
+      display: none;
+    }
+  }
+
   /* --- pictures: small in a conversation, and large over the window */
   .small-shot {
     @apply inline-flex max-w-full overflow-hidden rounded-xl border align-top outline-none;
