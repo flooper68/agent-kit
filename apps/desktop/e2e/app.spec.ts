@@ -83,7 +83,10 @@ test('asks for approval, with the tool and its input', async () => {
   await expect(card).toContainText('make clean');
   await card.getByRole('button', { name: 'Decline' }).click();
   await expect(card).toBeHidden();
-  await expect(log().getByText('Declined')).toBeVisible();
+  await log()
+    .getByRole('button', { name: /2 steps/ })
+    .click();
+  await expect(log().getByText('Declined', { exact: true })).toBeVisible();
   await log()
     .getByRole('button', { name: /Ran make build Approved/ })
     .click();
