@@ -852,17 +852,27 @@ export function createTools({
       about: () =>
         'Takes back the last message you sent to a thread while it still waits in its queue, and gives its text, to send it again changed or not at all. A message the thread already works on cannot be taken back.',
       schema: z.object({ thread }),
-      run: async (me: Caller, input: { thread: string }) => {
+      run: async (me: Caller, input: { thread: string }, id?: string) => {
+        // A call from another machine that is asked again gets the same answer.
+        const known = id && unsent.get(id);
+        if (known) return known;
         const t = find(input.thread);
-        const taken = threads.unsend(t.id, senderOf(me));
-        if (!taken)
-          return {
-            text: `No message of yours waits in the queue of "${t.title}".`,
-          };
-        const { text } = taken.content as { text: string };
-        return {
-          text: `Took back your message to "${t.title}". It was:\n${shorten(text)}`,
-        };
+        const result = threads.unsend(t.id, senderOf(me));
+        const answer: Answer = !result
+          ? { text: `No message of yours waits in the queue of "${t.title}".` }
+          : result.still || me.outside
+            ? {
+                text: `Took back your message to "${t.title}". It was:\n${(result.taken.content as { text: string }).text}`,
+              }
+            : {
+                text: `Took back your message to "${t.title}". You get no message from it for this one. It was:\n${(result.taken.content as { text: string }).text}`,
+                reports: { ref: refOf(t.id), will: false },
+              };
+        if (id) {
+          unsent.set(id, answer);
+          if (unsent.size > 100) unsent.delete(unsent.keys().next().value!);
+        }
+        return answer;
       },
     },
 
@@ -1806,6 +1816,8 @@ export function createTools({
     return peer;
   };
 
+  /** What thread_unsend answered to calls from other machines, by call. */
+  const unsent = new Map<string, Answer>();
   /** Calls to other machines that got no answer, with their numbers. */
   const unsure = new Map<string, string>();
 
@@ -1848,6 +1860,7 @@ export function createTools({
           error instanceof Unreachable &&
           error.unsure &&
           (name === 'thread_start' ||
+            name === 'thread_unsend' ||
             (name === 'agent_send' && !topic) ||
             (sends && me.outside))
         ) {

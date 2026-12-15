@@ -1306,19 +1306,24 @@ export function createThreads(deps: Deps) {
   };
   /**
    * Whoever sent a message takes back the last one that still waits: a
-   * thread its own, a program outside Agent Kit one from outside. Null when
-   * none waits.
+   * thread its own, a program outside Agent Kit one from the same program.
+   * Null when none waits. `still`: the thread will yet report to the sender.
    */
   const unsend = (id: string, by: Sender) => {
     const t = get(id);
-    const item = queue(t)
-      .filter(({ content: { from } }) =>
-        by.kind === 'thread'
-          ? from.kind === 'thread' && from.ref === by.ref
-          : from.kind === by.kind
-      )
-      .at(-1);
-    return item ? takeBack(t, item, false) : null;
+    const mine = ({ content: { from } }: Message) =>
+      by.kind === 'thread'
+        ? from.kind === 'thread' && from.ref === by.ref
+        : by.kind === 'outside' &&
+          from.kind === 'outside' &&
+          from.title === by.title;
+    const item = queue(t).filter(mine).at(-1);
+    if (!item) return null;
+    const taken = takeBack(t, item, false);
+    const still =
+      queue(t).some(mine) ||
+      (by.kind === 'thread' && t.secret.asker === by.ref);
+    return { taken, still };
   };
   const takeBack = (t: Live, item: Message, tell: boolean) => {
     const { from, held } = item.content;
