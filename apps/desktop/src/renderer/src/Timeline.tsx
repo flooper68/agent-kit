@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   memo,
   useContext,
   useEffect,
@@ -1152,6 +1153,10 @@ export function Timeline({
       return { from: first, to };
     });
   const onEnd = () => setPart({ from: null, to: null });
+  const onStart = useCallback(
+    () => setPart({ from: 0, to: rows.length > MOST ? MOST - STEP : null }),
+    [rows.length]
+  );
   const drawn = rows.slice(start, stop);
   useMarks(found, version);
 
@@ -1162,6 +1167,7 @@ export function Timeline({
       atEnd={stop === rows.length}
       onNear={onNear}
       onEnd={onEnd}
+      onStart={onStart}
     >
       <Opened.Provider value={opened}>
         <Shown.Provider value={shown}>

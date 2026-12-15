@@ -36,7 +36,7 @@ import { keysOf } from './keys.ts';
 import { openActions } from './actions.ts';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
-import { useNow } from './hooks.ts';
+import { useNow, useReturnFocus } from './hooks.ts';
 import { Spin } from './ui.tsx';
 import { Dot, dotOf } from './When.tsx';
 import { ago, listOf, threadFolder } from './words.ts';
@@ -205,7 +205,7 @@ export function Search({
 }) {
   const { all, open } = useWorld();
   const now = useNow(true, 20_000);
-  const before = useRef(document.activeElement);
+  const returnFocus = useReturnFocus();
   const field = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<Tab>('all');
   const words = fold(query.trim());
@@ -458,10 +458,7 @@ export function Search({
           e.preventDefault();
           field.current?.select();
         }}
-        onCloseAutoFocus={(e) => {
-          e.preventDefault();
-          (before.current as HTMLElement | null)?.focus?.();
-        }}
+        onCloseAutoFocus={returnFocus}
       >
         <Base.Title className="sr-only">Search</Base.Title>
         <div className="field-line">
