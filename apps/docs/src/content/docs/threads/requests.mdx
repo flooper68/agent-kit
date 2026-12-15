@@ -1,0 +1,30 @@
+---
+title: 'Questions and approvals'
+description: 'Decide whether an agent can proceed and give it the missing information.'
+group: Threads
+order: 2
+parent: threads
+---
+
+## A thread needs you
+
+Select the waiting thread in the sidebar. A question can offer choices, allow several answers or accept a written answer. Choose **Answer** after reviewing it. A question from another machine appears in the same window.
+
+![A provider asks whether imports must match the exact case](/media/question.webp)
+
+## Review a command
+
+An approval shows the proposed action. Check the machine, working directory, arguments and files it can affect. If the scope is unclear, decline and give narrower instructions. The parent thread does not answer a child’s request for you.
+
+## Choose a permission level
+
+| In the app    | CLI value | Intended behaviour               |
+| ------------- | --------- | -------------------------------- |
+| Ask first     | `ask`     | Ask before edits and commands    |
+| Edit files    | `edits`   | Allow edits, ask before commands |
+| Decide itself | `auto`    | The agent evaluates risk         |
+| Full access   | `full`    | Run commands without asking      |
+
+Provider implementations differ. The picker only offers levels supported by that program. A child cannot request more access than its parent. Access to a different folder may be reduced further.
+
+[Check where data goes](/docs/privacy/) when connecting a new program.

@@ -1,0 +1,37 @@
+---
+title: 'Install a service'
+description: 'Run a background service on each computer that will host threads.'
+group: Install
+order: 1
+---
+
+## Before you install
+
+Use a machine you control. Check [provider sign-ins](/docs/providers/) and install Tailscale if you plan to connect from elsewhere. Use a short name with lowercase letters, digits and hyphens. The example uses `atlas`.
+
+## Build and install
+
+Run these commands from a [source checkout](/docs/quickstart/). This changes the login configuration for your user and sets up access inside your Tailscale network.
+
+```sh
+bun install
+bun run --cwd apps/service build
+node apps/service/dist/agent-kit.js service install atlas
+~/.local/bin/agent-kit status
+```
+
+The installer puts Node and the service in `~/.agent-kit/bin` and links the command into `~/.local/bin`. Add the latter directory to your shell’s PATH. The service uses `launchd` on macOS and a user `systemd` unit on Linux.
+
+## Install from another computer
+
+If your local machine has the service, SSH access and Tailscale connectivity, you can install the service on a remote host. The first argument is the SSH destination. The second is the name to show in Agent Kit.
+
+```sh
+agent-kit install build-host kiln
+```
+
+The installer can download Node.js 24 if needed. Provider sign-ins stay on the destination. [Pair the service](/docs/machines/) to make it visible in your window.
+
+## Stop or uninstall
+
+Run `agent-kit service check` and finish active work first. Use `agent-kit service stop` to stop it or `agent-kit service uninstall` to remove the program. Uninstalling leaves the data in place.

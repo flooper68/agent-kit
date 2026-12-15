@@ -1,0 +1,24 @@
+---
+title: 'Configuration'
+description: 'Set environment variables before starting a development service or window.'
+group: Reference
+order: 3
+---
+
+## Paths and networking
+
+| Variable             | Effect                                                           |
+| -------------------- | ---------------------------------------------------------------- |
+| `AGENT_KIT_HOME`     | Service state directory, normally `~/.agent-kit`                 |
+| `AGENT_KIT_APP_DATA` | Desktop settings and drafts directory                            |
+| `AGENT_KIT_PORT`     | Service port on loopback, normally 4780                          |
+| `AGENT_KIT_MACHINE`  | Machine name for this run                                        |
+| `AGENT_KIT_ADDRESS`  | Address other services should use in place of the discovered one |
+
+For two simultaneous setups, use different ports and separate directories for **both** processes. See the [isolated example](/docs/quickstart/).
+
+## Test providers
+
+`AGENT_KIT_FAKE=1` provides a single scripted agent. `AGENT_KIT_FAKE=all` provides stand-ins for all three programs. Leave it unset to run the real programs.
+
+`AGENT_KIT_RECORD` points to a directory for raw provider messages. Leave it unset in normal use. Recordings may contain credentials, paths and conversation text. Do not include them in an issue or a commit.

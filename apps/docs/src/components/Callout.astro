@@ -1,0 +1,7 @@
+---
+const { tone = 'info' } = Astro.props;
+---
+
+<aside class:list={['callout', tone]}>
+  <slot />
+</aside>

@@ -1,0 +1,33 @@
+---
+title: 'Troubleshooting'
+description: 'Start with the machine that owns the thread and work outward to the app.'
+group: Help
+order: 1
+---
+
+## The service is offline
+
+```sh
+agent-kit status
+agent-kit logs
+```
+
+Run these on the affected machine. Exit the log view with Ctrl+C. If the installed service is stopped, use `agent-kit service start`. Check that the host is awake and that Tailscale is connected. For WSL, check that the distribution is running.
+
+## A machine will not pair
+
+Use the address shown by `agent-kit status`. Check that the two computers are on the same Tailscale network and allowed to reach each other. Generate a fresh code on the destination. A code is single-use and expires after ten minutes.
+
+An app that can reach both machines still needs an explicit connection between their services for [delegation](/docs/handoff/).
+
+## A provider is missing
+
+Check **Settings → Providers** on the correct computer. Verify the program exists, is enabled and has a working sign-in there. In a development checkout check that `AGENT_KIT_FAKE` is unset if you expect real providers.
+
+## An update is blocked
+
+Use `agent-kit service check` on the named machine. Resolve questions and finish active work, including long-running commands. Retry when idle. For an incompatible protocol, [update the app and services together](/docs/updates/).
+
+## Get a report
+
+Open **Settings → Diagnostics**. Check versions and connections, then review the copied report before sharing. Keep raw logs, local paths, account details and pairing codes private.

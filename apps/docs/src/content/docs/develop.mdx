@@ -1,0 +1,40 @@
+---
+title: 'Development'
+description: 'Build the desktop app and service from a Bun workspace. Node.js runs the service.'
+group: Develop
+order: 1
+---
+
+## Check out the code
+
+Install Git, Node.js 24 and Bun 1.3. Follow the [quickstart](/docs/quickstart/) for an isolated local run. The Electron window needs a display. On Debian or Ubuntu, install `xvfb` for the window tests.
+
+```sh
+bun install
+bun run check
+bun run --cwd apps/desktop test:e2e
+```
+
+The first check runs formatting, lint, types, unit tests and builds. The second builds the desktop app and runs Playwright with temporary services. On a Mac the tests open visible windows and use the keyboard.
+
+## Find the implementation
+
+| Path                | Responsibility                                                           |
+| ------------------- | ------------------------------------------------------------------------ |
+| `apps/desktop`      | Electron main process, preload bridge and React window                   |
+| `apps/service`      | Agent processes, conversation store, HTTP and WebSocket API, CLI and MCP |
+| `packages/protocol` | Shared messages and command definitions                                  |
+| `packages/ui`       | Chat components, fonts and theme                                         |
+| `apps/storybook`    | Component examples                                                       |
+| `apps/docs`         | Public guides and reference                                              |
+| `apps/site`         | Homepage, media and static deployment                                    |
+
+## Preview changes
+
+Use `bun run dev:storybook` for components. Run `bun run build:site` for the website and docs together. To check the static output without publishing, run the following command and open [the local site](http://127.0.0.1:4173/).
+
+```sh
+python3 -m http.server 4173 --bind 127.0.0.1 --directory apps/site/dist
+```
+
+The search index is built after the HTML. Check it in the combined preview.

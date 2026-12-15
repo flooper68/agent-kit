@@ -1,0 +1,43 @@
+---
+title: 'Manage a project from the CLI'
+description: 'Create named agents, send work and inspect the queue without opening the desktop window.'
+group: Projects
+order: 2
+parent: projects
+---
+
+## Create a local project
+
+Run this example once from the folder containing the project documents. It keeps both agents on the current machine. Replace the provider names with programs available there.
+
+```sh
+agent-kit project create "Night Routes" --description "Write a guide to overnight trains. Cite every source."
+agent-kit agent add "Night Routes" Editor --agent claude --role "Plan each edition and edit route notes" --permission ask --head
+agent-kit agent add "Night Routes" Researcher --agent codex --role "Compare interviews and timetables" --permission ask
+agent-kit project list
+```
+
+The first agent becomes head of staff. Use a qualified name such as `Night Routes/Researcher` if a name occurs in several projects. Quote names containing spaces in the shell.
+
+## Give the researcher a topic
+
+```sh
+agent-kit agent send "Night Routes/Researcher" "Check the cabin notes."
+agent-kit agent feed "Night Routes/Researcher"
+agent-kit summary "Night Routes/Researcher"
+```
+
+Each `agent send` opens a new topic. The feed lists recent work, newest first. For a follow-up in an existing conversation, open its topic in the app or use [thread commands](/docs/cli/).
+
+## Change a role or summary
+
+```sh
+agent-kit agent update "Night Routes/Researcher" --role "Compare dated sources and flag conflicts"
+agent-kit summary write "Night Routes/Researcher" "Six interviews reviewed. Check the Zurich timetable."
+```
+
+The summary command replaces the whole text. Read the current summary before overwriting it. To change the project’s recipient, use `agent-kit agent update "Night Routes/Editor" --head`.
+
+## Keep agents on different machines
+
+Choose the destination machine when adding an agent in the app. For the CLI, run `agent add` on the service that should own the agent once the app has synchronized the project there. Each machine needs its own [provider configuration](/docs/providers/).

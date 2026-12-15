@@ -27,6 +27,9 @@ that index in the same change.
 Read the file in full before you do the task it names.
 
 - [running](docs/running.md): install, run, test, package
+- [public docs](apps/docs/README.md): write a guide or change the docs layout
+- [site](apps/site/README.md): build or preview the static site and docs
+- [walkthroughs](apps/site/media.md): prepare public screenshots or films
 - [develop](docs/processes/develop.md): you change code; the loop, the checks,
   code conventions
 - [git](docs/processes/git.md): any commit, branch, pull request or merge

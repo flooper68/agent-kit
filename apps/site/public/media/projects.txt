@@ -1,0 +1,17 @@
+Projects in Agent Kit
+
+Night Routes is a fictional travel guide. The app shows scripted replies and example data. The editor uses Claude Code on atlas, the researcher uses Codex on kiln, and the fact checker uses Antigravity on atlas.
+
+Narration over instrumental music
+
+00:00  In Agent Kit, one project can span machines and providers.
+00:04  Here’s Night Routes.
+00:06  Three agents share a brief for an overnight rail guide.
+00:11  Project messages go to the editor, who uses Claude Code.
+00:15  The researcher runs Codex on a second machine.
+00:19  Let’s add a topic.
+00:21  We’ll ask the researcher to check the cabin notes.
+00:26  That work queues up behind the timetable comparison.
+00:30  For a follow-up, we can pick an existing topic instead.
+00:35  Back in Night Routes, the editor’s summary shows what’s left.
+00:39  Each agent keeps its own context.

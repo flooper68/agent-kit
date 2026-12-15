@@ -1,7 +1,9 @@
 # Running, testing and packaging
 
-How to work with the code, and how to install and use what it builds. Why things
-are the way they are is in Brain, project `agent-kit`.
+This is the command reference for a source checkout. Start with the
+[local demo](../README.md#try-it-locally) or the
+[user guides](https://agent-kit.flooper.me/docs/) for a walkthrough.
+The [documentation source](../apps/docs/README.md) lives in its own workspace package.
 
 ## Commands
 
@@ -14,6 +16,7 @@ inside a package.
 | `bun run dev`           | Runs the service and the app, restarts on changes |
 | `bun run dev:storybook` | Shows the chat components on port 6006            |
 | `bun run build`         | Builds every package                              |
+| `bun run build:site`    | Builds and checks the homepage and public docs    |
 | `bun run typecheck`     | Checks types                                      |
 | `bun run lint`          | Runs ESLint                                       |
 | `bun run test`          | Runs the Vitest tests                             |
@@ -114,6 +117,9 @@ it calls `thread_start`.
 
 ### Projects and their agents
 
+These commands are in development for 0.3. Check `agent-kit` without
+arguments to see which commands your installed version supports.
+
 ```sh
 agent-kit project create Parser --description "A parser for our files."
 agent-kit agent add Parser Builder --role "Builds the parser." --agent claude
@@ -201,7 +207,11 @@ To work on the code without touching the installed service, give both the
 service and the app another home and port:
 
 ```sh
-AGENT_KIT_HOME=$PWD/tmp/home AGENT_KIT_PORT=4790 AGENT_KIT_FAKE=1 bun run dev
+AGENT_KIT_HOME="$PWD/tmp/demo/service" \
+AGENT_KIT_APP_DATA="$PWD/tmp/demo/app" \
+AGENT_KIT_MACHINE=demo \
+AGENT_KIT_PORT=4790 \
+AGENT_KIT_FAKE=all bun run dev
 ```
 
 ## App
@@ -243,6 +253,9 @@ It has no Apple developer identity. Tokens of other machines are encrypted with 
 key in the keychain, so macOS asks for your password once after each new version
 of the app: choose Always Allow.
 
-## Landing page
+## Website and public docs
 
-See [apps/site](../apps/site/README.md).
+Run `bun run build:site` to generate `apps/site/dist/`, including the docs
+at `/docs/`, Markdown pages, search index and walkthroughs. See
+[local preview and deployment](../apps/site/README.md) and
+[writing a guide](../apps/docs/README.md).

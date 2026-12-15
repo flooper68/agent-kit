@@ -1,0 +1,39 @@
+---
+title: 'Add a machine'
+description: 'Pair the desktop app with a service, then choose which services may work together.'
+group: Machines
+order: 1
+---
+
+## Prepare the other computer
+
+Install [the service](/docs/install/) there. Sign in to Tailscale on both machines and check they can reach each other. Use a distinct name for each service. On the other computer, run these commands.
+
+```sh
+agent-kit status
+agent-kit pair
+```
+
+The first command reports the service address. The second prints a one-time code valid for ten minutes. Keep it out of messages, screenshots and logs.
+
+## Pair the app
+
+<Steps>
+
+1. Open **Settings → Machines → Add a machine**.
+2. Enter the other machine’s Tailscale address and the one-time code. Choose **Add**.
+3. Select **Not now** to use it from this app alone, or select the other services that may work with it and choose **Connect**.
+
+</Steps>
+
+![Two machines and their connection to the app](/media/machines.webp)
+
+## Check the connections
+
+A line from **This app** means the window can reach that service. A line between two machines means threads there can work together. Select a machine to inspect it. Use the list view for the same information on a small window.
+
+To connect two services without the app, run `agent-kit pair` on one and `agent-kit peers add <machine> <code>` on the other. Keep the actual code out of shared terminal history.
+
+## Remove access
+
+Use `agent-kit devices` on a service to list its clients and `agent-kit devices revoke <name>` to revoke one. Use `agent-kit peers` to inspect cooperating machines and `agent-kit peers remove <machine>` to disconnect a peer. Check both ends. Removing one app’s access does not uninstall a service.

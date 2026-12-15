@@ -1,0 +1,46 @@
+---
+title: 'Connect your providers'
+description: 'Choose which command-line programs each machine can run and check their sign-in state.'
+group: Get started
+order: 3
+---
+
+## Check the machine first
+
+Use a terminal on the machine that will run the thread. Install the providers you want and complete each program’s own sign-in. One working provider is enough.
+
+<Tabs>
+
+<Tab id="claude-code" label="Claude Code">
+
+Run `claude`. Finish sign-in and try a short prompt in the folder you intend to use.
+
+</Tab>
+
+<Tab id="codex" label="Codex">
+
+Run `codex`. Use `codex login` if it needs an account, then check that it can open your folder.
+
+</Tab>
+
+<Tab id="antigravity" label="Antigravity">
+
+Run `agy`. Complete its sign-in on this machine and check the models available to that account.
+
+</Tab>
+
+</Tabs>
+
+## Check what the service sees
+
+```sh
+agent-kit status
+```
+
+In **Settings → Providers**, select the machine. Check the program, version and sign-in state. A service started at login can have a different search path from your interactive shell. Check the program location if the CLI works in Terminal but the service cannot find it.
+
+A program you disable on one computer is still available on other computers where it is enabled. Signing in to an agent on your laptop does not sign it in on your desktop.
+
+## Choose a model
+
+Open **Model** in a new thread. The choices depend on the machine and the provider. Choose its default to leave model selection to the program. Where available, you can also set effort. See [Switch providers](/docs/threads/switch/).

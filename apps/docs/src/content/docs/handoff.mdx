@@ -1,0 +1,36 @@
+---
+title: 'Delegate across machines'
+description: 'Give a second thread a specific check and get its final reply back in the original conversation.'
+group: Work with an agent
+order: 2
+---
+
+Suppose a JSON import works on a Mac and fails on a Linux build host. The two checkouts should contain the same revision. Agent Kit does not copy your repository between hosts.
+
+## Prepare both ends
+
+[Pair the second machine](/docs/machines/) and connect the services to each other. Check that Codex can run on the Linux host and Claude Code on the Mac. Open a Claude thread in the Mac checkout.
+
+## Ask for a second opinion
+
+```text
+Use thread_start to ask Codex on kiln to run the import tests
+in ~/src/palette. Check the exact spelling of colors.json.
+Report the failing path here. Do not edit the checkout.
+```
+
+Give the child the context it needs. It starts a separate conversation. Choose a separate folder for each writer if several agents will edit the same project.
+
+![A parent thread starts a check on kiln](/media/delegation.webp)
+
+## Answer a question
+
+The child appears below the parent in the sidebar. A question goes to you. Open the child, select the intended behaviour and answer. In this example the import should match the filename exactly.
+
+![A decision about case-sensitive imports](/media/question.webp)
+
+## Read the result
+
+When the child finishes, the service sends its last reply back to the caller. A stopped or failed turn also reports how it ended. There is no need to poll. Send another message only if you want another turn.
+
+[Watch the handoff](/#handoff), open the [short silent clip](/media/delegation-loop.mp4) or read the [MCP tool reference](/docs/mcp/).
