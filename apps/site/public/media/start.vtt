@@ -1,69 +1,145 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:06.000
-Your first thread
-Start a conversation and change providers midway. Simulated replies and machine data.
+00:00:00.133 --> 00:00:03.236
+In this walkthrough, we’ll
+start a thread with Claude,
 
-00:00:06.000 --> 00:00:08.000
-Choose a program
-Start on atlas and check what the agent is allowed to do.
+00:00:03.236 --> 00:00:05.945
+then continue the same
+conversation with Codex.
 
-00:00:08.000 --> 00:00:14.600
-Open New thread
+00:00:06.134 --> 00:00:07.945
+First, choose a program.
 
-00:00:14.600 --> 00:00:21.200
-Open Model to see the programs available on this machine
+00:00:08.346 --> 00:00:11.284
+Select New thread. The
+machine and folder below
 
-00:00:21.200 --> 00:00:27.800
-Select Claude for the first turn
+00:00:11.284 --> 00:00:14.344
+the message box tell you
+where the work will run.
 
-00:00:27.800 --> 00:00:34.900
-Check Permission before sending a message
+00:00:14.907 --> 00:00:18.005
+Open Model. The choices
+here come from the programs
 
-00:00:34.900 --> 00:00:41.500
-Choose Ask first for edits and commands
+00:00:18.005 --> 00:00:20.983
+that are installed and
+signed in on this machine.
 
-00:00:41.967 --> 00:00:43.967
-Start a thread
-The service keeps the conversation on the chosen machine.
+00:00:21.793 --> 00:00:24.518
+We’ll start with Claude
+and use its default model.
 
-00:00:43.967 --> 00:00:52.767
-Type a question about the failing path
+00:00:24.518 --> 00:00:27.298
+We can choose a different
+program for a later turn.
 
-00:00:52.767 --> 00:00:59.367
-Send the question and inspect the reply
+00:00:27.986 --> 00:00:30.558
+Before sending a message, open Permission.
 
-00:00:59.833 --> 00:01:01.833
-Change providers
-The next program gets messages without private reasoning.
+00:00:30.558 --> 00:00:34.805
+This setting controls when the agent
+should stop and ask for approval.
 
-00:01:01.833 --> 00:01:08.433
-Open Model to see the programs available on this machine
+00:00:35.195 --> 00:00:38.436
+Choose Ask first. That
+gives us a chance to review
 
-00:01:08.433 --> 00:01:15.567
-Codex can read messages from the existing thread
+00:00:38.436 --> 00:00:41.296
+proposed edits and
+commands before they run.
 
-00:01:15.567 --> 00:01:22.167
-Select the default model for Codex
+00:00:42.216 --> 00:00:43.808
+Let’s start the conversation.
 
-00:01:22.167 --> 00:01:29.533
-Ask Codex how to test the same issue
+00:00:44.442 --> 00:00:48.875
+In this example, a file loads on
+one machine but fails on another.
 
-00:01:29.533 --> 00:01:36.133
-Send the next message to apply the change
+00:00:48.875 --> 00:00:52.383
+We’ll start with a short
+question. Which path fails?
 
-00:01:36.600 --> 00:01:38.600
-Find it again
-You can come back to this conversation later.
+00:00:52.503 --> 00:00:56.697
+Press Enter. Claude points out that the
+import starts with a capital letter,
 
-00:01:38.600 --> 00:01:45.200
-Open Search from the sidebar
+00:00:56.697 --> 00:00:59.312
+but the filename on disk
+starts with lowercase.
 
-00:01:45.200 --> 00:01:58.233
-Search for words from the first reply
+00:01:00.023 --> 00:01:01.733
+Now, switch providers.
 
-00:01:58.233 --> 00:02:04.833
-Press Escape to go back to the thread
+00:01:02.594 --> 00:01:04.984
+The Model button is still in the composer.
 
-00:02:05.300 --> 00:02:08.300
-The thread keeps its messages on the same machine.
+00:01:04.984 --> 00:01:07.762
+Open it again once Claude
+has finished answering.
+
+00:01:08.063 --> 00:01:11.473
+Select Codex and read the handoff
+notice. Codex will receive the
+
+00:01:11.473 --> 00:01:15.512
+conversation messages without Claude’s
+private reasoning or command history.
+
+00:01:16.209 --> 00:01:18.136
+Choose the default model for Codex.
+
+00:01:18.136 --> 00:01:21.615
+You can still change your mind
+before you send the next message.
+
+00:01:22.774 --> 00:01:24.681
+Let’s ask how to test the issue.
+
+00:01:24.681 --> 00:01:29.017
+We can refer to the earlier answer
+without copying it into another window.
+
+00:01:29.203 --> 00:01:31.323
+Press Enter to apply the change.
+
+00:01:31.323 --> 00:01:36.078
+Codex suggests a lowercase fixture and
+a check on both operating systems.
+
+00:01:36.837 --> 00:01:38.452
+Let’s find that answer again.
+
+00:01:38.572 --> 00:01:41.803
+Open Search from the sidebar.
+You can find a conversation
+
+00:01:41.803 --> 00:01:45.145
+by a phrase inside a message,
+even if you forget its title.
+
+00:01:45.265 --> 00:01:49.525
+We’ll search for the words “case
+sensitive” from Claude’s first reply.
+
+00:01:49.525 --> 00:01:51.745
+Watch the results narrow as we type.
+
+00:01:51.865 --> 00:01:55.916
+The matching text is highlighted. Both
+providers contributed to this thread,
+
+00:01:55.916 --> 00:01:58.178
+and we can still find the original answer.
+
+00:01:58.298 --> 00:02:00.694
+Press Escape to return to the conversation.
+
+00:02:00.694 --> 00:02:04.778
+The sidebar still shows which machine
+owns it and which program is active.
+
+00:02:04.930 --> 00:02:07.900
+Same thread, same machine,
+different provider.

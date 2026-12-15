@@ -15,7 +15,7 @@ Manage your agent fleet from one desktop window. Choose the computer, folder and
 
 **[Watch Projects](apps/site/public/media/projects.mp4)** · 42 seconds · [Transcript](apps/site/public/media/projects.txt)
 
-The screenshots and walkthroughs use the desktop app with scripted replies, fictional computers and example usage data. Projects are in development for 0.3.
+All walkthroughs and short previews include English narration, captions and transcripts. The screenshots and videos use the desktop app with scripted replies, fictional computers and example usage data. Projects are in development for 0.3.
 
 ## Cross Machine
 

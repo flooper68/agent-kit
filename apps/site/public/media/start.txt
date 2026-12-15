@@ -1,35 +1,28 @@
 Your first thread
 
-This demonstration uses fictional machines, simulated responses and example usage data.
+This demonstration uses fictional machines, scripted responses and example data.
 
-00:00  Your first thread
-Start a conversation and change providers midway. Simulated replies and machine data.
+Narration over instrumental music
 
-00:06  Choose a program
-Start on atlas and check what the agent is allowed to do.
-00:08  Open New thread
-00:14  Open Model to see the programs available on this machine
-00:21  Select Claude for the first turn
-00:27  Check Permission before sending a message
-00:34  Choose Ask first for edits and commands
-
-00:41  Start a thread
-The service keeps the conversation on the chosen machine.
-00:43  Type a question about the failing path
-00:52  Send the question and inspect the reply
-
-00:59  Change providers
-The next program gets messages without private reasoning.
-01:01  Open Model to see the programs available on this machine
-01:08  Codex can read messages from the existing thread
-01:15  Select the default model for Codex
-01:22  Ask Codex how to test the same issue
-01:29  Send the next message to apply the change
-
-01:36  Find it again
-You can come back to this conversation later.
-01:38  Open Search from the sidebar
-01:45  Search for words from the first reply
-01:58  Press Escape to go back to the thread
-
-02:05  The thread keeps its messages on the same machine.
+00:00  In this walkthrough, we’ll start a thread with Claude, then continue the same conversation with Codex.
+00:06  First, choose a program.
+00:08  Select New thread. The machine and folder below the message box tell you where the work will run.
+00:14  Open Model. The choices here come from the programs that are installed and signed in on this machine.
+00:21  We’ll start with Claude and use its default model. We can choose a different program for a later turn.
+00:27  Before sending a message, open Permission. This setting controls when the agent should stop and ask for approval.
+00:35  Choose Ask first. That gives us a chance to review proposed edits and commands before they run.
+00:42  Let’s start the conversation.
+00:44  In this example, a file loads on one machine but fails on another. We’ll start with a short question. Which path fails?
+00:52  Press Enter. Claude points out that the import starts with a capital letter, but the filename on disk starts with lowercase.
+01:00  Now, switch providers.
+01:02  The Model button is still in the composer. Open it again once Claude has finished answering.
+01:08  Select Codex and read the handoff notice. Codex will receive the conversation messages without Claude’s private reasoning or command history.
+01:16  Choose the default model for Codex. You can still change your mind before you send the next message.
+01:22  Let’s ask how to test the issue. We can refer to the earlier answer without copying it into another window.
+01:29  Press Enter to apply the change. Codex suggests a lowercase fixture and a check on both operating systems.
+01:36  Let’s find that answer again.
+01:38  Open Search from the sidebar. You can find a conversation by a phrase inside a message, even if you forget its title.
+01:45  We’ll search for the words “case sensitive” from Claude’s first reply. Watch the results narrow as we type.
+01:51  The matching text is highlighted. Both providers contributed to this thread, and we can still find the original answer.
+01:58  Press Escape to return to the conversation. The sidebar still shows which machine owns it and which program is active.
+02:04  Same thread, same machine, different provider.

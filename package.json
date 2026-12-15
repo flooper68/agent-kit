@@ -16,7 +16,7 @@
     "build": "bun run --filter './packages/*' --filter './apps/*' build && node apps/site/assemble.mjs && node apps/site/verify.mjs",
     "typecheck": "bun run --filter './packages/*' --filter './apps/*' typecheck",
     "lint": "eslint .",
-    "test": "bun run --filter './packages/*' --filter './apps/*' test",
+    "test": "bun run --filter './packages/*' --filter './apps/*' test && node --test apps/site/narration.test.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build",

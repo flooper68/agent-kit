@@ -31,8 +31,11 @@ The normal workspace build runs the same steps. Never edit `dist/` by hand.
 - Try keyboard navigation, the phone menu, both themes and reduced motion.
 - Search for “permission” with Ctrl K or ⌘ K. Open a result and check
   **Copy page**, **View as Markdown** and the command copy buttons.
-- Check every walkthrough, its captions and its transcript. Follow the
-  [media notes](media.md) when refreshing the recordings.
+- Listen to each walkthrough and preview. Check captions and transcripts,
+  and verify that autoplay stays muted until someone requests narration.
+  On a browser with an English voice, try **Listen to page** and stop or
+  pause it. Page reading uses the browser. The videos carry their own audio.
+  Follow the [media notes](media.md) when refreshing the recordings.
 - The site requires same-origin scripts and media. Pagefind loads its own
   WebAssembly index. Keep inline executable scripts out of the generated HTML.
 

@@ -38,6 +38,7 @@
     <link rel="stylesheet" href="/site.css" />
     <script src="/theme.js"></script>
     <script src="/site.js" defer></script>
+    <script src="/listen.js" defer></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -86,6 +87,10 @@
                   <path d="M8 6.5 14 10 8 13.5Z" fill="currentColor" />
                 </svg>
                 Watch Projects <small>0:42</small></a
+              ><span data-reader data-pagefind-ignore hidden
+                ><button type="button" title="Use the browser’s English voice">
+                  Listen to page
+                </button></span
               >
             </div>
           </div>
@@ -171,9 +176,32 @@
                 Projects
               </button>
             </div>
-            <button id="motion" class="icon" aria-label="Play preview">
-              ▶
-            </button>
+            <div class="preview-controls">
+              <button
+                id="voice"
+                type="button"
+                aria-label="Play with narration"
+                title="Play with narration"
+              >
+                <svg
+                  width="17"
+                  height="17"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path d="M3 9h4l5-4v14l-5-4H3z" stroke-linejoin="round" />
+                  <path class="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14" />
+                  <path class="silent" d="m16 9 6 6m0-6-6 6" />
+                </svg>
+                <span>Play with narration</span>
+              </button>
+              <button id="motion" class="icon" aria-label="Play preview">
+                ▶
+              </button>
+            </div>
           </div>
           <div class="window">
             <video
@@ -183,16 +211,30 @@
               playsinline
               muted
               loop
+              aria-label="Desktop preview"
               aria-describedby="description"
               width="1600"
               height="900"
-            ></video>
+            >
+              <track
+                id="preview-track"
+                src="/media/projects-loop.vtt"
+                kind="captions"
+                srclang="en"
+                label="English"
+              />
+            </video>
           </div>
           <figcaption>
             <span id="description" aria-live="polite"
               >Night Routes · The researcher queues a second assignment while
               comparing timetables.</span
-            ><span>Development build · Simulated replies</span>
+            ><span
+              >Simulated replies ·
+              <a id="preview-transcript" href="/media/projects-loop.txt"
+                >Transcript</a
+              ></span
+            >
           </figcaption>
         </figure>
       </div>
@@ -310,8 +352,8 @@
             <h2>Inside the desktop app</h2>
             <p>
               Four recordings of the development build with fictional machines,
-              scripted responses and example usage data. Each includes captions
-              and a text transcript.
+              scripted responses and example usage data. Each includes English
+              narration, captions and a transcript.
             </p>
           </div>
           <div class="films">

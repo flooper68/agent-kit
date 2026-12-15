@@ -1,0 +1,8 @@
+Cross Machine
+
+This demonstration uses fictional machines, scripted responses and example data.
+
+Narration
+
+00:00  Atlas and Kiln connect to the desktop app separately.
+00:04  Select Kiln to check which other machines its agents can reach.

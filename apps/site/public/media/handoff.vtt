@@ -1,47 +1,87 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:05.300
-Across machines
-Claude on atlas asks Codex on kiln to check an import. Simulated replies and machine data.
+00:00:00.070 --> 00:00:05.245
+Here, Claude on Atlas asks Codex on Kiln
+to investigate a file that won’t load.
 
-00:00:05.300 --> 00:00:07.300
-Reproduce
-An import works on one filesystem and fails on another.
+00:00:05.365 --> 00:00:07.245
+First, reproduce the problem.
 
-00:00:07.300 --> 00:00:13.900
-Read the failing import in the thread on atlas
+00:00:07.365 --> 00:00:10.796
+The import works on the Mac. But
+the name in the import starts
 
-00:00:13.900 --> 00:00:21.200
-Ask Claude to check the path on kiln
+00:00:10.796 --> 00:00:13.845
+with a capital letter, and
+the actual filename doesn’t.
 
-00:00:21.200 --> 00:00:27.800
-Claude starts a Codex thread on the second machine
+00:00:14.285 --> 00:00:17.163
+We’ll ask Claude to check
+both spellings on Kiln.
 
-00:00:27.800 --> 00:00:34.400
-Open the child thread to see the Linux result
+00:00:17.163 --> 00:00:20.906
+That machine has a Linux checkout
+and its own copy of the files.
 
-00:00:34.867 --> 00:00:36.867
-Decide
-The remote thread needs a decision about case sensitivity.
+00:00:21.236 --> 00:00:23.512
+Claude starts a separate thread for Codex.
 
-00:00:36.867 --> 00:00:43.467
-Choose the rule that imports must match the filename
+00:00:23.512 --> 00:00:27.745
+It appears below the original conversation,
+with the name of the other machine.
 
-00:00:43.467 --> 00:00:50.067
-Answer the question so the remote check can finish
+00:00:27.905 --> 00:00:31.353
+Open that thread. The
+lowercase name works on Linux.
 
-00:00:50.533 --> 00:00:52.533
-Report back
-The service sends the last reply to the caller.
+00:00:31.353 --> 00:00:34.345
+With a capital letter,
+the same lookup fails.
 
-00:00:52.533 --> 00:00:59.133
-Return to the original thread and read the report
+00:00:35.140 --> 00:00:36.684
+Now we need a decision.
 
-00:00:59.133 --> 00:01:07.500
-Ask for a regression test in the original thread
+00:00:36.964 --> 00:00:39.212
+Should the loader try both spellings?
 
-00:01:07.500 --> 00:01:14.100
-Check the result in the same conversation
+00:00:39.212 --> 00:00:43.412
+We want the same behaviour everywhere,
+so we’ll choose Match the case.
 
-00:01:14.567 --> 00:01:17.567
-The result returns to the thread that asked.
+00:00:43.532 --> 00:00:46.868
+Select Answer. Codex finishes
+the check on Kiln and
+
+00:00:46.868 --> 00:00:50.012
+confirms which spelling
+to use on both machines.
+
+00:00:51.034 --> 00:00:52.123
+Here’s the report.
+
+00:00:52.794 --> 00:00:55.645
+The service sends the last
+reply back to Claude.
+
+00:00:55.645 --> 00:00:58.963
+The original conversation now
+has the result from Linux.
+
+00:00:59.930 --> 00:01:02.753
+We can give Claude the next
+assignment right here.
+
+00:01:02.753 --> 00:01:06.794
+Let’s ask for a regression test that
+catches the same mistake in future.
+
+00:01:07.130 --> 00:01:10.996
+The reply shows a new case-sensitive
+fixture and twelve passing tests.
+
+00:01:10.996 --> 00:01:14.045
+We can still open the remote
+thread to see the details.
+
+00:01:15.092 --> 00:01:17.131
+The result comes back to the caller.
