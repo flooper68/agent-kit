@@ -66,6 +66,8 @@ import {
   whenText,
 } from './words.ts';
 import { findEntry, startedBy, useWorld, type Entry } from './world.ts';
+import { lineageNote, lineageOf, statusOf, type Line } from './lineage.ts';
+import { memberOf, useProjects } from './projects.ts';
 import { computer } from './computer.ts';
 
 /** Beside the sidebar. From here on the panel is a column, below it a card. */
@@ -233,8 +235,11 @@ function Row({
   away,
   on,
   expanded,
+  depth = 0,
   onOpen,
 }: {
+  /** Inside a fold. */
+  depth?: number;
   icon: ReactNode;
   title: ReactNode;
   /** The title may take two lines. */
@@ -272,7 +277,7 @@ function Row({
     </>
   );
   return (
-    <li className="group flex items-start">
+    <li className={cn('group flex items-start', depth > 0 && 'pl-4')}>
       {onOpen ? (
         <button
           type="button"
@@ -445,11 +450,8 @@ function LostParent({ items }: { items: Timeline }) {
   );
 }
 
-/** What asks for you comes first, then what runs. */
-const ORDER = { needs_you: 0, failed: 1, working: 2, idle: 3 };
-/** What a machine that is away did last says nothing about now. */
-const statusOf = ({ client, thread }: Entry) =>
-  client.state === 'online' ? thread.status : 'idle';
+/** Where the fold of the finished threads is kept. */
+export const FINISHED_KEY = 'activity:finished';
 
 function Threads({
   entry,
@@ -463,29 +465,22 @@ function Threads({
   onHelper: (callId: string) => void;
 }) {
   const { all, open } = useWorld();
+  const { projects } = useProjects();
   const { client, thread } = entry;
   useSignal(items.changed);
   const helpers = besides(items.items.values(), thread.tasks).filter(
     (row) => row.kind === 'helper'
   );
   const started = useMemo(() => startedBy(all), [all]);
-  const children = [...(started.get(entry.key) ?? [])].sort(
-    (a, b) =>
-      ORDER[statusOf(a)] - ORDER[statusOf(b)] ||
-      Number(b.thread.background ?? false) -
-        Number(a.thread.background ?? false) ||
-      b.thread.updatedAt - a.thread.updatedAt
-  );
+  const children = started.get(entry.key) ?? [];
+  const lineage = lineageOf(children, helpers);
+  const [unfolded, setUnfolded] = useStored(FINISHED_KEY, false);
   const parent = thread.parent
     ? findEntry(all, thread.parent, client)
     : undefined;
-  const rows = [...(parent ? [parent] : []), ...children];
   const now = useNow(
     true,
-    rows.some((e) => e.thread.startedAt) ||
-      helpers.some((h) => h.state === 'runs')
-      ? 1000
-      : 20_000
+    lineage.active.length || parent?.thread.startedAt ? 1000 : 20_000
   );
   if (!thread.parent && !children.length && !helpers.length) return null;
 
@@ -494,11 +489,13 @@ function Threads({
     (started.get(key) ?? []).some(
       (e) => statusOf(e) === 'needs_you' || waits(e, depth + 1)
     );
-  const line = (each: Entry) => {
-    const { status, statusReason, unread, agent, title } = each.thread;
+  const line = (each: Entry, depth = 0) => {
+    const { status, statusReason, unread, agent, title, member } = each.thread;
     const away = each.client.state !== 'online';
     const asks = !away && (status === 'needs_you' || status === 'failed');
+    const name = memberOf(projects, member)?.member.name;
     const about = [
+      name && title,
       each === parent && 'Started this thread',
       each.client !== client && each.client.name,
       asks
@@ -515,11 +512,12 @@ function Threads({
             <AgentIcon kind={agent} size={15} />
           )
         }
-        title={title}
+        title={name ?? title}
         tip={title}
         about={about.filter(Boolean).join(' · ')}
         hot={asks || unread}
         away={away}
+        depth={depth}
         end={
           away ? (
             STATES[each.client.state]
@@ -531,44 +529,54 @@ function Threads({
       />
     );
   };
-  const helper = (row: (typeof helpers)[number]) => (
+  const helper = (row: Beside, depth = 0) => (
     <BesideRow
       key={row.id}
       row={row}
       now={now}
+      depth={depth}
       away={client.state !== 'online'}
       on={shown === row.callId}
       onOpen={row.callId ? () => onHelper(row.callId!) : undefined}
     />
   );
-  const needs = children.filter((e) => statusOf(e) === 'needs_you').length;
-  const running =
-    children.filter((e) => statusOf(e) === 'working').length +
-    helpers.filter((h) => h.state === 'runs').length;
+  const of = (l: Line, depth = 0) =>
+    l.kind === 'thread' ? line(l.entry, depth) : helper(l.row, depth);
+  const { finished } = lineage;
+  const Fold = unfolded ? ChevronDown : ChevronRight;
   return (
     <Section
       name="threads"
       title="Threads"
-      hot={needs > 0}
-      note={
-        [needs && `${needs} needs you`, running && `${running} running`]
-          .filter(Boolean)
-          .join(' · ') || String(rows.length + helpers.length)
-      }
-      always={
-        (thread.parent ? 1 : 0) +
-        children.filter((e) => statusOf(e) !== 'idle' || e.thread.background)
-          .length +
-        helpers.filter((h) => h.state === 'runs').length
-      }
+      hot={lineage.needs > 0}
+      note={lineageNote(lineage) || String(children.length + helpers.length)}
+      whole
     >
       {[
         ...(thread.parent && !parent
           ? [<LostParent key="parent" items={client.timeline(thread.id)} />]
           : []),
-        ...rows.map(line),
-        ...helpers.filter((h) => h.state === 'runs').map(helper),
-        ...helpers.filter((h) => h.state !== 'runs').map(helper),
+        ...(parent ? [line(parent)] : []),
+        ...lineage.active.map((l) => of(l)),
+        ...(finished.length
+          ? [
+              <Row
+                key="finished"
+                icon={
+                  <Fold
+                    size={15}
+                    strokeWidth={1.75}
+                    className="text-muted-foreground"
+                  />
+                }
+                title={<span className="text-muted-foreground">Finished</span>}
+                end={finished.length}
+                expanded={unfolded}
+                onOpen={() => setUnfolded(!unfolded)}
+              />,
+              ...(unfolded ? finished.map((l) => of(l, 1)) : []),
+            ]
+          : []),
       ]}
     </Section>
   );
@@ -650,8 +658,10 @@ function BesideRow({
   now,
   away,
   on,
+  depth,
   onOpen,
 }: {
+  depth?: number;
   row: Beside;
   now: number;
   away: boolean;
@@ -682,6 +692,7 @@ function BesideRow({
       tip={tip.join('. ')}
       away={away}
       on={on}
+      depth={depth}
       end={
         runs ? (
           <>

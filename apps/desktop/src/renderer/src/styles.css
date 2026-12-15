@@ -1335,6 +1335,53 @@ input:focus-visible,
     @apply truncate text-xs text-muted-foreground;
   }
 
+  /* --- thread card: above the composer while its threads work or need you */
+  .thread-card {
+    @apply mx-3 mb-2 rounded-[14px] border bg-card px-1 pb-1 pt-0.5;
+  }
+  .thread-card header {
+    @apply flex h-[30px] items-center gap-2 pl-2 text-xs font-medium text-muted-foreground;
+  }
+  .thread-card h2 {
+    @apply min-w-0 flex-1 truncate;
+  }
+  .thread-card header .icon-button {
+    @apply h-6 w-6;
+  }
+  .thread-card [data-row] {
+    @apply flex h-[30px] w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-[18px];
+  }
+  .thread-card button[data-row]:hover {
+    background: hsl(var(--accent) / 0.6);
+  }
+  .thread-card .when {
+    @apply shrink-0 text-xs text-muted-foreground;
+  }
+  .thread-card .when[data-asks] {
+    @apply font-medium text-warning-text;
+  }
+  .thread-card .mark {
+    @apply relative flex shrink-0;
+  }
+  /* A point at its lower right: blue works, amber needs you. */
+  .thread-card .mark::after {
+    content: '';
+    @apply absolute -bottom-0.5 -right-0.5 h-[7px] w-[7px] rounded-full;
+    background: hsl(var(--info));
+    box-shadow: 0 0 0 2px hsl(var(--card));
+  }
+  .thread-card .mark[data-asks]::after {
+    background: hsl(var(--warning));
+  }
+  .thread-card .more {
+    @apply absolute right-1.5 top-[3px] h-6 w-6 opacity-0;
+  }
+  .thread-card li:hover .more,
+  .thread-card li:focus-within .more,
+  .thread-card .more[data-state='open'] {
+    @apply opacity-100;
+  }
+
   /* --- conversation */
   .column {
     @apply mx-auto w-full max-w-[752px] px-4;
