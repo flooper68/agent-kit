@@ -12,7 +12,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import type { Client } from './client.ts';
+import { isOlder, type Client } from './client.ts';
 import type { Written } from './drafts.ts';
 import { useAttempt } from './hooks.ts';
 import { fromSent } from './mentions.tsx';
@@ -72,6 +72,7 @@ export function Queue({
 }) {
   const attempt = useAttempt();
   const online = client.state === 'online';
+  const older = isOlder(client.machine);
   const list = useRef<HTMLUListElement>(null);
   const [chosen, setChosen] = useState(0);
   const at = Math.min(chosen, messages.length - 1);
@@ -143,6 +144,14 @@ export function Queue({
   if (!messages.length) return null;
   return (
     <div className="queue" data-tips-above>
+      {older && (
+        <p className="flex h-[30px] items-center gap-2 px-3">
+          <CirclePause size={13} strokeWidth={1.75} className="shrink-0" />
+          <span className="truncate">
+            Update Agent Kit on {client.name} to change waiting messages.
+          </span>
+        </p>
+      )}
       {stands && (
         <p className="flex h-[30px] items-center gap-2 px-3">
           <CirclePause size={13} strokeWidth={1.75} className="shrink-0" />
@@ -200,7 +209,7 @@ export function Queue({
                   </p>
                 )}
               </div>
-              {online && (
+              {online && !older && (
                 <span className="queued-buttons">
                   {!closed && (!working || mine || held) && (
                     <IconButton
