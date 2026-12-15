@@ -16,6 +16,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   helpers, sources, tools and instruction files. Each part folds.
 - Copy a thread's session id from its menu.
 
+### Fixed
+
+- A diagram in a reply is drawn also when it arrived in pieces; before, it
+  could stay as code.
+
+### Security
+
+- Updates of the libraries that draw replies (DOMPurify, Mermaid, KaTeX) and
+  of the development tools.
+
 ## [0.2.1] - 2026-12-15
 
 ### Added
