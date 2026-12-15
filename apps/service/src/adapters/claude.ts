@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import {
   query,
   type EffortLevel,
@@ -15,7 +15,7 @@ import type {
   Question,
   RequestAnswer,
 } from '@agent-kit/protocol';
-import { UserError } from '../common.ts';
+import { UserError, within } from '../common.ts';
 import { agentEnv, findProgram, notFound, THREAD_ENV } from '../system.ts';
 import { createClaudeMapper, toCommands, toWindows } from './claude-map.ts';
 import { runAccount, signInWithLink } from './login.ts';
@@ -48,20 +48,6 @@ const TITLES: Record<string, string> = {
   WebFetch: 'Open a web page',
   WebSearch: 'Search the web',
   ExitPlanMode: 'Start on this plan',
-};
-
-const within = <T>(
-  promise: Promise<T>,
-  ms: number,
-  text: string
-): Promise<T> => {
-  let timer: NodeJS.Timeout;
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(text)), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
 };
 
 /** Messages for the agent. Stays open for as long as the session lives. */
@@ -531,10 +517,51 @@ const account = (setup: Setup, ...args: string[]) => {
   return { path, args: ['auth', ...args], env: envOf(setup) };
 };
 
+/**
+ * Claude without tools, settings of the owner or a project, and without a
+ * conversation that is kept: it reads the text and answers once.
+ */
+async function write(
+  prompt: { system: string; text: string },
+  model: string | null,
+  setup: Setup
+) {
+  const path = findProgram('claude', setup.path);
+  if (!path) throw new Error(notFound('Claude Code', setup.path));
+  const session = query({
+    prompt: prompt.text,
+    options: {
+      ...launch(setup),
+      cwd: tmpdir(),
+      pathToClaudeCodeExecutable: path,
+      settingSources: [],
+      strictMcpConfig: true,
+      persistSession: false,
+      tools: [],
+      systemPrompt: prompt.system,
+      thinking: { type: 'disabled' },
+      maxTurns: 1,
+      ...(model ? { model } : {}),
+    },
+  });
+  try {
+    for await (const message of session)
+      if (message.type === 'result') {
+        if (message.subtype === 'success' && !message.is_error)
+          return message.result;
+        throw new Error(`Claude did not answer (${message.subtype}).`);
+      }
+    throw new Error('Claude ended without an answer.');
+  } finally {
+    session.close();
+  }
+}
+
 export const claudeAdapter: AgentAdapter = {
   kind: 'claude',
   probe,
   open,
+  write,
   signIn: (setup, on) =>
     signInWithLink(account(setup, 'login', '--claudeai'), on, /full code/i),
   signOut: (setup) => runAccount(account(setup, 'logout')),

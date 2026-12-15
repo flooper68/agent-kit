@@ -22,6 +22,7 @@ import {
   home,
   items,
   lines,
+  log,
   raw,
   say,
   service,
@@ -1055,4 +1056,46 @@ it('changes the agent only when nothing runs, and gives what was said once it st
   await say(t.id, 'four');
   await until(t.id, 'idle');
   expect(codex.sent).toEqual(['four']);
+});
+
+it('lets a small model write the title of a new thread, once and only for long first messages', async () => {
+  const machine = await call<{ agents: { kind: string; titles?: boolean }[] }>(
+    'GET',
+    'machine'
+  );
+  expect(machine.agents[0]).toMatchObject({ kind: 'fake', titles: true });
+  const long = 'sidebar jumps when a thread is renamed, please look at it';
+  const titled = async (text: string, extra = {}) => {
+    const t = await start(text, extra);
+    await until(t.id, 'idle');
+    await settle(80);
+    return (await thread(t.id)).title;
+  };
+  // At first the first words.
+  expect(await titled(long)).toBe(long);
+
+  await call('PATCH', 'machine', {
+    titleModel: { agent: 'fake', model: null },
+  });
+  expect(await titled(long)).toBe('Sidebar jumps when a');
+  // Short, a command, or with a title: as it is.
+  expect(await titled('fix the list please')).toBe('fix the list please');
+  expect(await titled(`/compact ${long}`)).toBe(titleFrom(`/compact ${long}`));
+  expect(await titled(long, { title: 'Mine' })).toBe('Mine');
+  // It fails, or is too slow: the first words stay, and the log says it.
+  const fails = `${long}, the title fails`;
+  expect(await titled(fails)).toBe(titleFrom(fails));
+  expect(log.at(-1)).toContain('No title by Fake');
+  const slow = `${long}, the title is slow`;
+  const t = await start(slow);
+  // A person was faster.
+  await call('PATCH', `threads/${t.id}`, { title: 'Named by me' });
+  await settle(700);
+  expect((await thread(t.id)).title).toBe('Named by me');
+
+  await expect(
+    call('PATCH', 'machine', { titleModel: { agent: 'codex', model: null } })
+  ).rejects.toThrow('cannot write titles');
+  await call('PATCH', 'machine', { titleModel: null });
+  expect(await titled(long)).toBe(long);
 });

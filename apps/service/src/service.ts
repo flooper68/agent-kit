@@ -6,6 +6,7 @@ import {
   type AgentKind,
   type Machine,
   type Settings,
+  type TitleModel,
 } from '@agent-kit/protocol';
 import type { AgentAdapter, Setup } from './adapters/types.ts';
 import { createApi } from './api.ts';
@@ -47,6 +48,8 @@ export interface ServiceOptions {
   retryMs?: number[];
   quietMs?: number;
   cacheMs?: number;
+  /** How long a title may take. */
+  titleMs?: number;
   /** Reads what the programs wrote down about their use. Not there: nobody does. */
   readHistory?: ReadHistory;
   /** The address of the public list of prices. */
@@ -109,9 +112,11 @@ export async function startService(options: ServiceOptions) {
   const found = new Map<AgentKind, AgentInfo>();
   let checkedAt: number | null = null;
   const seen = () =>
-    adapters.flatMap(({ kind }) => {
+    adapters.flatMap(({ kind, write }) => {
       const info = found.get(kind);
-      return info ? providers.seen(info) : [];
+      return info
+        ? { ...providers.seen(info), ...(write && { titles: true }) }
+        : [];
     });
 
   /**
@@ -175,6 +180,9 @@ export async function startService(options: ServiceOptions) {
   const settings = (): Settings => ({
     maxTurnsAlone: Number(db.getMeta('maxTurnsAlone') ?? MAX_TURNS_ALONE),
     continueAfterLimit: db.getMeta('continueAfterLimit') === 'true',
+    titleModel: JSON.parse(
+      db.getMeta('titleModel') ?? 'null'
+    ) as TitleModel | null,
   });
   const changeSettings = (change: Partial<Settings>) => {
     const { maxTurnsAlone: max, continueAfterLimit } = change;
@@ -185,6 +193,24 @@ export async function startService(options: ServiceOptions) {
     }
     if (typeof continueAfterLimit === 'boolean')
       db.setMeta('continueAfterLimit', String(continueAfterLimit));
+    const { titleModel } = change;
+    if (titleModel !== undefined) {
+      const writes = adapters.find((a) => a.kind === titleModel?.agent)?.write;
+      if (
+        titleModel &&
+        (!writes ||
+          (titleModel.model !== null && typeof titleModel.model !== 'string'))
+      )
+        throw new UserError(
+          `${titleModel.agent} cannot write titles on ${machineName}.`
+        );
+      db.setMeta(
+        'titleModel',
+        JSON.stringify(
+          titleModel && { agent: titleModel.agent, model: titleModel.model }
+        )
+      );
+    }
     changed();
     return machine();
   };
@@ -275,6 +301,8 @@ export async function startService(options: ServiceOptions) {
     quietMs: options.quietMs,
     maxTurnsAlone: () => settings().maxTurnsAlone,
     continueAfterLimit: () => settings().continueAfterLimit,
+    titleModel: () => settings().titleModel ?? null,
+    titleMs: options.titleMs,
     onStopped: (thread, outcome, to) => tools.report(thread, outcome, to),
     onRemoved: (thread, to) => tools.removed(thread, to),
     grantTools: (id) => ({

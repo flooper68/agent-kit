@@ -18,6 +18,7 @@ import type {
   Task,
   Thread,
   ThreadChange,
+  TitleModel,
 } from '@agent-kit/protocol';
 import type {
   AgentAdapter,
@@ -35,13 +36,20 @@ import {
   newId,
   titleFrom,
   UserError,
+  within,
 } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
 import type { Events, Reasons } from './events.ts';
 import { isPicture, type Files } from './files.ts';
 import { noFolder } from './folders.ts';
 import { isInside } from './places.ts';
-import { handover, restartText, toPrompt, withFiles } from './prompts.ts';
+import {
+  handover,
+  restartText,
+  titlePrompt,
+  toPrompt,
+  withFiles,
+} from './prompts.ts';
 import type { Providers } from './providers.ts';
 import { checkSchedule, nextTime } from './schedule.ts';
 
@@ -67,6 +75,8 @@ const RESUME_MS = 60_000;
 const RESUME_AGAIN_MS = 15 * 60_000;
 /** Claude forgets its cache of a conversation after an hour without a turn. */
 const CACHE_MS = 60 * 60_000;
+/** A title that comes later than this is not waited for. */
+const TITLE_MS = 20_000;
 /** Only a conversation this long is worth compacting first. */
 const LONG = 200_000;
 /** So soon an agent begins its own turn after its background work. */
@@ -95,6 +105,10 @@ export interface Deps {
   maxTurnsAlone: () => number;
   /** Whether threads go on by themselves after a limit was reset. */
   continueAfterLimit: () => boolean;
+  /** The model that writes titles, if one was chosen. */
+  titleModel?: () => TitleModel | null;
+  /** How long a title may take. */
+  titleMs?: number;
   /** The owner's settings for the agents. */
   providers: Pick<
     Providers,
@@ -1324,7 +1338,55 @@ export function createThreads(deps: Deps) {
         'done'
       );
     if (input.message) await send(id, input.message, from);
+    // A person or a program says little in the first line; agents name it.
+    if (
+      input.message &&
+      !input.title &&
+      (from.kind === 'person' || from.kind === 'outside')
+    )
+      void nameThread(t, input.message.text);
     return structuredClone(t.thread);
+  };
+
+  /** A small model writes a better title. Until then, and if it fails, the first words stay. */
+  const nameThread = async (t: Live, text: string) => {
+    const chosen = deps.titleModel?.();
+    const words = text.trim();
+    if (!chosen || words.length <= 40 || words.startsWith('/')) return;
+    const write = adapters.get(chosen.agent)?.write;
+    if (!write || providers.isOff(chosen.agent)) return;
+    const before = t.thread.title;
+    try {
+      const answer = await within(
+        write(
+          titlePrompt(words),
+          chosen.model,
+          deps.setup(chosen.agent, t.thread.id)
+        ),
+        deps.titleMs ?? TITLE_MS,
+        'It took too long.'
+      );
+      const line = answer
+        .split('\n')
+        .map((l) =>
+          l
+            .trim()
+            .replace(/^["'“„«]+|["'”»]+$/g, '')
+            .trim()
+        )
+        .find(Boolean);
+      if (!line) throw new Error('The answer was empty.');
+      // A person or an agent was faster.
+      if (!live.has(t.thread.id) || t.secret.titledBy) return;
+      if (t.thread.title !== before) return;
+      t.thread.title = titleFrom(line, 80);
+      t.secret.titledBy = 'agent';
+      save(t, false);
+    } catch (error) {
+      deps.log?.(
+        `No title by ${nameOf(chosen.agent)} for ${t.thread.id}: ${message(error)}`
+      );
+    }
   };
 
   /** The parent as somebody who does something to the thread. */

@@ -180,6 +180,16 @@ export function createFakeAdapter(
           }
         : {}),
     }),
+    /** A title of the first words, in quotes. It can fail, and be slow. */
+    async write(prompt) {
+      const message = /<message>\n([^]*)\n<\/message>/.exec(prompt.text)?.[1];
+      if (!message || /title fails/.test(message))
+        throw new Error('The fake agent could not write it.');
+      if (/title is slow/.test(message))
+        await new Promise((r) => setTimeout(r, 2_000));
+      const words = message.split(/\s+/).slice(0, 4).join(' ');
+      return `"${words.charAt(0).toUpperCase()}${words.slice(1)}"\nMore lines.`;
+    },
     async open(config, setup, emit) {
       opened.push({ ...config, setup });
       if (config.model === 'broken')
