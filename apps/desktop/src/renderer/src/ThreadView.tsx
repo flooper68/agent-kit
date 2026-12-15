@@ -23,7 +23,7 @@ import {
   SquareTerminal,
 } from 'lucide-react';
 import { Activity, ActivityButton, type ActivityState } from './Activity.tsx';
-import type { Client } from './client.ts';
+import { isOlder, type Client } from './client.ts';
 import { Composer } from './Composer.tsx';
 import { useAttempt, useSignal } from './hooks.ts';
 import { addToDraft, type Written } from './drafts.ts';
@@ -605,6 +605,7 @@ export function ThreadView({
                 focus={answered.current}
                 off={!online}
                 closed={closed}
+                older={isOlder(client.machine) ? client.name : undefined}
                 note={asked > 1 ? `1 of ${asked}` : undefined}
                 onAnswer={(send) =>
                   reply(send ? 'POST' : 'DELETE', `queue/${toLet.id}`)
