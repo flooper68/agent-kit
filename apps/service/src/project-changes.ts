@@ -28,7 +28,7 @@ export const newProject = (
 
 export const changeProject = (
   project: Project,
-  change: { name?: string; description?: string },
+  change: { name?: string; description?: string; head?: string },
   now = Date.now()
 ) =>
   checked({
@@ -37,6 +37,7 @@ export const changeProject = (
     ...(change.description !== undefined && {
       description: change.description,
     }),
+    ...(change.head !== undefined && { head: change.head }),
     updated: later(project, now),
   });
 

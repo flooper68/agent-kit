@@ -1,0 +1,1186 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import type { Member, Project, ProjectHistory } from '@agent-kit/protocol';
+import { cn, DropdownMenu } from '@agent-kit/ui';
+import {
+  Boxes,
+  ChevronDown,
+  ChevronRight,
+  Crown,
+  Ellipsis,
+  History,
+  House,
+  MessagesSquare,
+  Pencil,
+  Plus,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
+import { AgentIcon } from './AgentIcon.tsx';
+import type { Client } from './client.ts';
+import { Composer } from './Composer.tsx';
+import { useStored } from './hooks.ts';
+import { ModelPicker } from './ModelPicker.tsx';
+import { PermissionPicker } from './Pickers.tsx';
+import {
+  FolderPicker,
+  lastPlace,
+  MachinePicker,
+  usePlace,
+  type Place,
+} from './places.tsx';
+import {
+  addMember,
+  changeMember,
+  changeProject,
+  clientOf,
+  newProject,
+  removeMember,
+  removeProject,
+  saveProject,
+  summaryOf,
+  threadsOf,
+  useProjects,
+} from './projects.ts';
+import { Header } from './ThreadView.tsx';
+import {
+  Button,
+  Dialog,
+  Field,
+  IconButton,
+  Input,
+  MenuItem,
+  Option,
+  TextArea,
+} from './ui.tsx';
+import { When } from './When.tsx';
+import {
+  agentName,
+  ago,
+  count,
+  dayAndTime,
+  firstLine,
+  folderName,
+} from './words.ts';
+import { keyOf, useWorld, type Entry } from './world.ts';
+
+// Projects in the app: the sidebar section, Home, the page of a project and
+// the dialogs that change them. Each change has its tool for the agents and its
+// `agent-kit` command, which use the same records.
+
+const icon = { size: 15, strokeWidth: 1.75 } as const;
+const by = (author: string, project: Project) =>
+  author === 'owner'
+    ? 'you'
+    : (project.members.find((m) => m.id === author)?.name ?? author);
+
+/** The newest activity of a project: a thread of one of its agents. */
+const lastOf = (all: Entry[], project: Project) =>
+  Math.max(
+    project.updated,
+    ...project.members.flatMap((m) =>
+      threadsOf(all, m).map((e) => e.thread.updatedAt)
+    )
+  );
+
+/** What the app does with projects, wherever it is asked. */
+export type Ask =
+  | { kind: 'new' }
+  | { kind: 'add'; project: Project }
+  | { kind: 'edit'; project: Project; member: Member }
+  | { kind: 'remove-member'; project: Project; member: Member }
+  | { kind: 'remove'; project: Project }
+  | { kind: 'description'; project: Project };
+
+export function useAsk() {
+  const [ask, setAsk] = useState<Ask | null>(null);
+  return { ask, setAsk };
+}
+
+export function ProjectMenu({
+  project,
+  onAsk,
+  trigger,
+}: {
+  project: Project;
+  onAsk: (ask: Ask) => void;
+  trigger: ReactNode;
+}) {
+  const { showPage } = useProjects();
+  const agents = project.members.length;
+  return (
+    <DropdownMenu>
+      <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
+      <DropdownMenu.Content align="start" className="min-w-[232px]">
+        <MenuItem
+          icon={Boxes}
+          onSelect={() => showPage({ kind: 'project', id: project.id })}
+        >
+          Open the project
+        </MenuItem>
+        <MenuItem
+          icon={UserPlus}
+          onSelect={() => onAsk({ kind: 'add', project })}
+        >
+          Add an agent…
+        </MenuItem>
+        <MenuItem
+          icon={Pencil}
+          onSelect={() => onAsk({ kind: 'description', project })}
+        >
+          Edit the description
+        </MenuItem>
+        <DropdownMenu.Separator />
+        <MenuItem
+          icon={Trash2}
+          danger={!agents}
+          about={
+            agents
+              ? `Remove its ${agents === 1 ? 'agent' : `${agents} agents`} first`
+              : undefined
+          }
+          disabled={agents > 0}
+          onSelect={() => onAsk({ kind: 'remove', project })}
+        >
+          Remove the project…
+        </MenuItem>
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  );
+}
+
+function MemberMenu({
+  project,
+  member,
+  onAsk,
+  onOpen,
+}: {
+  project: Project;
+  member: Member;
+  onAsk: (ask: Ask) => void;
+  onOpen: () => void;
+}) {
+  const { clients } = useProjects();
+  const head = project.members.find((m) => m.id === project.head);
+  return (
+    <DropdownMenu>
+      <DropdownMenu.Trigger asChild>
+        <IconButton
+          icon={Ellipsis}
+          size={15}
+          label={`Actions for ${member.name}`}
+          tip="More"
+          className="member-more"
+        />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="end" className="min-w-[232px]">
+        <MenuItem icon={MessagesSquare} onSelect={onOpen}>
+          Open its life
+        </MenuItem>
+        <MenuItem
+          icon={Pencil}
+          onSelect={() => onAsk({ kind: 'edit', project, member })}
+        >
+          Edit the agent
+        </MenuItem>
+        {project.head !== member.id && (
+          <MenuItem
+            icon={Crown}
+            about={head && `${head.name} stays an agent of the project`}
+            onSelect={() =>
+              void saveProject(
+                clients,
+                changeProject(project, { head: member.id })
+              )
+            }
+          >
+            Make head of staff
+          </MenuItem>
+        )}
+        <DropdownMenu.Separator />
+        <MenuItem
+          icon={Trash2}
+          danger
+          onSelect={() => onAsk({ kind: 'remove-member', project, member })}
+        >
+          Remove from the project…
+        </MenuItem>
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  );
+}
+
+/** Opens what an agent did: its newest thread, until it has a page. */
+export function useOpenMember() {
+  const { all, open } = useWorld();
+  const { projects, showPage } = useProjects();
+  return (member: Member) => {
+    const newest = threadsOf(all, member)[0];
+    if (newest) return open(newest.key);
+    const project = projects.find((p) =>
+      p.members.some((m) => m.id === member.id)
+    );
+    if (project) showPage({ kind: 'project', id: project.id });
+  };
+}
+
+export function ProjectsSection({
+  now,
+  selected,
+  onAsk,
+}: {
+  now: number;
+  selected: string | null;
+  onAsk: (ask: Ask) => void;
+}) {
+  const { all } = useWorld();
+  const { projects, page, showPage } = useProjects();
+  const openMember = useOpenMember();
+  const [folded, setFolded] = useStored<Record<string, boolean>>(
+    'project-folds',
+    {}
+  );
+  return (
+    <>
+      <div className="section">
+        <h2>Projects</h2>
+        <IconButton
+          icon={Plus}
+          size={15}
+          label="New project"
+          className="ml-auto h-6 w-6"
+          onClick={() => onAsk({ kind: 'new' })}
+        />
+      </div>
+      <ul className="rows">
+        {projects.map((project) => {
+          const open = !folded[project.id];
+          const on = page?.kind === 'project' && page.id === project.id;
+          return (
+            <li key={project.id}>
+              <div
+                className="project-row"
+                data-selected={on || undefined}
+                aria-current={on ? 'page' : undefined}
+              >
+                <button
+                  type="button"
+                  className="project-open"
+                  onClick={() => showPage({ kind: 'project', id: project.id })}
+                >
+                  <Boxes {...icon} className="shrink-0 text-muted-foreground" />
+                  <span className="truncate font-medium">{project.name}</span>
+                </button>
+                <span className="project-end">
+                  <span className="when-time">
+                    {ago(lastOf(all, project), now)}
+                  </span>
+                  <ProjectMenu
+                    project={project}
+                    onAsk={onAsk}
+                    trigger={
+                      <IconButton
+                        icon={Ellipsis}
+                        size={15}
+                        label={`Actions for ${project.name}`}
+                        tip="More"
+                        className="project-more"
+                      />
+                    }
+                  />
+                </span>
+                {project.members.length > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-label={open ? 'Fold' : 'Unfold'}
+                    className="project-fold"
+                    onClick={() => setFolded({ ...folded, [project.id]: open })}
+                  >
+                    {open ? (
+                      <ChevronDown size={14} strokeWidth={1.75} />
+                    ) : (
+                      <ChevronRight size={14} strokeWidth={1.75} />
+                    )}
+                  </button>
+                )}
+              </div>
+              {open && project.members.length > 0 && (
+                <ul className="kids">
+                  {project.members.map((member) => {
+                    const newest = threadsOf(all, member)[0];
+                    return (
+                      <li key={member.id}>
+                        <div
+                          className="row member-row"
+                          data-line
+                          data-key={`member/${member.id}`}
+                          data-selected={
+                            (newest && newest.key === selected) || undefined
+                          }
+                          onClick={() => openMember(member)}
+                        >
+                          <div className="row-first">
+                            <span
+                              role="img"
+                              aria-label={agentName(member.agent)}
+                              className="row-mark"
+                            >
+                              <AgentIcon kind={member.agent} size={13} />
+                            </span>
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              className="row-open"
+                            >
+                              {member.name}
+                            </button>
+                            {project.head === member.id && (
+                              <span
+                                role="img"
+                                aria-label="Head of staff"
+                                data-tip="Head of staff"
+                                className="shrink-0 text-muted-foreground"
+                              >
+                                <Crown size={12} strokeWidth={2} />
+                              </span>
+                            )}
+                            <span className="row-elsewhere max-w-[45%] truncate">
+                              {member.machine}
+                            </span>
+                            {newest && (
+                              <When thread={newest.thread} now={now} />
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+export function Home({ before, now }: { before: ReactNode; now: number }) {
+  const { all } = useWorld();
+  const { projects, showPage } = useProjects();
+  const { clients } = useProjects();
+  const [ask, setAsk] = useState<Ask | null>(null);
+  return (
+    <>
+      <Header before={before}>
+        <House size={16} strokeWidth={1.75} className="text-muted-foreground" />
+        <h1 className="font-medium">Home</h1>
+      </Header>
+      {projects.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center px-6 pb-24">
+          <div className="max-w-[440px]">
+            <h2 className="text-xl font-semibold leading-7 tracking-[-0.01em]">
+              No project yet
+            </h2>
+            <p className="mt-3 text-muted-foreground">
+              A project is a description and a few agents that work on it. Each
+              agent has a role and keeps its own summary. Your ordinary threads
+              stay as they are.
+            </p>
+            <Button className="mt-4" onClick={() => setAsk({ kind: 'new' })}>
+              <Plus size={14} strokeWidth={2} />
+              New project
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-2">
+          <div className="page-label">
+            Projects
+            <span className="ml-auto font-normal">
+              In the words of each head of staff
+            </span>
+          </div>
+          <ul className="card overflow-hidden">
+            {projects.map((project) => {
+              const head = project.members.find((m) => m.id === project.head);
+              const summary = head && summaryOf(clients, head);
+              const working = project.members.filter((m) =>
+                threadsOf(all, m).some((e) => e.thread.status === 'working')
+              ).length;
+              return (
+                <li key={project.id} className="list-line">
+                  <button
+                    type="button"
+                    className="flex w-full items-start gap-3 px-3 py-2.5 text-left"
+                    onClick={() =>
+                      showPage({ kind: 'project', id: project.id })
+                    }
+                  >
+                    <Boxes
+                      {...icon}
+                      className="mt-0.5 shrink-0 text-muted-foreground"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2">
+                        <b className="font-medium">{project.name}</b>
+                        {summary && (
+                          <span className="text-xs text-muted-foreground">
+                            by {head.name} · {ago(summary.at, now)}
+                          </span>
+                        )}
+                      </span>
+                      <span className="block truncate text-[13px] text-muted-foreground">
+                        {summary
+                          ? firstLine(summary.text)
+                          : head
+                            ? `No summary yet. ${head.name} writes it.`
+                            : 'No agents yet.'}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {working
+                        ? `${working} of ${count(project.members.length, 'agent')} ${working === 1 ? 'works' : 'work'}`
+                        : 'No agent works'}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      <Asked ask={ask} onClose={() => setAsk(null)} />
+    </>
+  );
+}
+
+function Versions({
+  project,
+  onUse,
+  onClose,
+}: {
+  project: Project;
+  onUse: (text: string) => void;
+  onClose: () => void;
+}) {
+  const { clients } = useProjects();
+  const [history, setHistory] = useState<ProjectHistory | null>(null);
+  const [chosen, setChosen] = useState(0);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    const client = clients.find(
+      (c) =>
+        c.state === 'online' &&
+        c.machine?.projects?.some((p) => p.id === project.id)
+    );
+    if (!client) return setProblem('No machine with this project is online.');
+    client
+      .call<ProjectHistory>('GET', `projects/${project.id}/history`)
+      .then(setHistory, (e: Error) => setProblem(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once
+  }, [project.id]);
+  const versions = history?.description ?? [];
+  const shown = versions[chosen];
+  return (
+    <section className="card mt-2 p-3 text-[13px]" aria-label="Versions">
+      <div className="mb-1 flex items-center font-medium text-muted-foreground">
+        Earlier versions of the description
+        <Button small kind="quiet" className="ml-auto" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+      {problem && <p className="text-destructive-text">{problem}</p>}
+      <ul>
+        {versions.map((v, i) => (
+          <li key={v.at}>
+            <button
+              type="button"
+              aria-current={i === chosen || undefined}
+              className="nav h-7 text-[13px]"
+              onClick={() => setChosen(i)}
+            >
+              <History size={13} strokeWidth={1.75} />
+              {dayAndTime(v.at)}, by {by(v.by, project)}
+              {i === 0 && (
+                <span className="ml-auto text-muted-foreground">now</span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {shown && chosen > 0 && (
+        <div className="mt-2 rounded-lg border p-2.5">
+          <p className="whitespace-pre-wrap">{shown.text}</p>
+          <div className="mt-2 flex items-center gap-2">
+            <Button small onClick={() => onUse(shown.text)}>
+              Use this version
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              Every new thread of the project gets it.
+            </span>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Description({
+  project,
+  editing,
+  onEditing,
+}: {
+  project: Project;
+  editing: boolean;
+  onEditing: (on: boolean) => void;
+}) {
+  const { clients } = useProjects();
+  const [text, setText] = useState(project.description);
+  const [versions, setVersions] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    if (editing) setText(project.description);
+  }, [editing, project.description]);
+  const save = async (description: string) => {
+    try {
+      await saveProject(clients, changeProject(project, { description }));
+      setProblem(null);
+      onEditing(false);
+      setVersions(false);
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  };
+  return (
+    <section aria-label="Description">
+      <div className="page-label">
+        Description
+        <span className="ml-auto font-normal">goes into every thread</span>
+        <IconButton
+          icon={History}
+          size={14}
+          label="Earlier versions"
+          className="h-6 w-6"
+          onClick={() => setVersions(!versions)}
+        />
+        <IconButton
+          icon={Pencil}
+          size={14}
+          label="Edit the description"
+          className="h-6 w-6"
+          onClick={() => onEditing(true)}
+        />
+      </div>
+      {editing ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(text);
+          }}
+        >
+          <TextArea
+            autoFocus
+            aria-label="Description"
+            rows={8}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          {problem && (
+            <p role="alert" className="mt-1 text-xs text-destructive-text">
+              {problem}
+            </p>
+          )}
+          <div className="mt-2 flex justify-end gap-2">
+            <Button kind="second" onClick={() => onEditing(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">Save</Button>
+          </div>
+        </form>
+      ) : (
+        <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13.5px] leading-5">
+          {project.description || (
+            <span className="text-muted-foreground">
+              No description yet. Say what the project is, where things are, and
+              your rules.
+            </span>
+          )}
+        </div>
+      )}
+      {versions && (
+        <Versions
+          project={project}
+          onUse={(old) => void save(old)}
+          onClose={() => setVersions(false)}
+        />
+      )}
+    </section>
+  );
+}
+
+function Agents({
+  project,
+  now,
+  onAsk,
+}: {
+  project: Project;
+  now: number;
+  onAsk: (ask: Ask) => void;
+}) {
+  const { all } = useWorld();
+  const openMember = useOpenMember();
+  return (
+    <section aria-label="Agents">
+      <div className="page-label">
+        Agents · {project.members.length}
+        <IconButton
+          icon={Plus}
+          size={15}
+          label="Add an agent"
+          className="ml-auto h-6 w-6"
+          onClick={() => onAsk({ kind: 'add', project })}
+        />
+      </div>
+      {project.members.length === 0 ? (
+        <div className="card p-3.5 text-[13px] leading-[18px]">
+          <p>
+            <b className="font-semibold">Add the first agent.</b> It becomes the
+            head of staff: it gets what you write to the project, and its
+            summary is the summary of the project.
+          </p>
+          <Button
+            small
+            className="mt-3"
+            onClick={() => onAsk({ kind: 'add', project })}
+          >
+            <Plus size={14} strokeWidth={2} />
+            Add an agent
+          </Button>
+        </div>
+      ) : (
+        <ul className="card overflow-hidden">
+          {project.members.map((member) => {
+            const newest = threadsOf(all, member)[0];
+            return (
+              <li key={member.id} className="list-line member-line">
+                <span className="tile">{member.name.slice(0, 1)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <b className="truncate font-medium">{member.name}</b>
+                    {project.head === member.id && (
+                      <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                        <Crown size={12} strokeWidth={2} />
+                        Head of staff
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <AgentIcon kind={member.agent} size={12} />
+                    <span className="truncate">
+                      {folderName(member.folder)} · {member.machine}
+                    </span>
+                  </span>
+                  {newest && (
+                    <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
+                      {newest.thread.title}
+                    </span>
+                  )}
+                </span>
+                <span className="member-state text-xs text-muted-foreground">
+                  {newest ? <When thread={newest.thread} now={now} /> : 'Idle'}
+                </span>
+                <MemberMenu
+                  project={project}
+                  member={member}
+                  onAsk={onAsk}
+                  onOpen={() => openMember(member)}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function ProjectPage({
+  project,
+  before,
+  now,
+}: {
+  project: Project;
+  before: ReactNode;
+  now: number;
+}) {
+  const { open } = useWorld();
+  const { clients } = useProjects();
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [editing, setEditing] = useState(false);
+  const head = project.members.find((m) => m.id === project.head);
+  const summary = head && summaryOf(clients, head);
+  const client = head && clientOf(clients, head);
+  const onAsk = (next: Ask) =>
+    next.kind === 'description' ? setEditing(true) : setAsk(next);
+  const description = (
+    <Description project={project} editing={editing} onEditing={setEditing} />
+  );
+  return (
+    <>
+      <Header before={before}>
+        <Boxes size={16} strokeWidth={1.75} className="text-muted-foreground" />
+        <h1 className="truncate font-medium">{project.name}</h1>
+        <span className="flex-1" />
+        <ProjectMenu
+          project={project}
+          onAsk={onAsk}
+          trigger={
+            <IconButton icon={Ellipsis} label={`Actions for ${project.name}`} />
+          }
+        />
+      </Header>
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1">
+        <div className="project-columns">
+          <div className="flex min-w-0 flex-col gap-4">
+            {summary ? (
+              <section aria-label="Summary">
+                <div className="page-label">
+                  Summary
+                  <span className="ml-auto font-normal">
+                    by {summary.by === 'owner' ? 'you' : head.name}, head of
+                    staff · {ago(summary.at, now)}
+                  </span>
+                </div>
+                <p className="whitespace-pre-wrap text-[13.5px] leading-5">
+                  {summary.text}
+                </p>
+              </section>
+            ) : (
+              description
+            )}
+            {!summary && (
+              <section aria-label="Summary">
+                <div className="page-label">Summary</div>
+                <p className="text-[13px] text-muted-foreground">
+                  No summary yet. The head of staff writes it, in its own words.
+                </p>
+              </section>
+            )}
+          </div>
+          <div className="flex min-w-0 flex-col gap-4">
+            <Agents project={project} now={now} onAsk={onAsk} />
+            {summary && description}
+          </div>
+        </div>
+      </div>
+      {head && client && (
+        <div className="mx-auto w-full max-w-[720px] px-4 pb-4">
+          <Composer
+            client={client}
+            draftKey={`project/${project.id}`}
+            folder={head.folder}
+            commands={[]}
+            placeholder={`Write to ${project.name}`}
+            off={client.state !== 'online'}
+            left={
+              <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+                <Crown size={13} strokeWidth={1.75} />
+                <span>
+                  Goes to{' '}
+                  <b className="font-medium text-foreground">{head.name}</b>,
+                  the head of staff
+                </span>
+              </span>
+            }
+            onSend={async (message) => {
+              const thread = await client.start({
+                agent: head.agent,
+                member: head.id,
+                message,
+              });
+              open(keyOf(client, thread));
+            }}
+          />
+        </div>
+      )}
+      <Asked ask={ask} onClose={() => setAsk(null)} />
+    </>
+  );
+}
+
+/** The dialog that a menu or a button asked for. */
+export function Asked({
+  ask,
+  onClose,
+}: {
+  ask: Ask | null;
+  onClose: () => void;
+}) {
+  if (!ask) return null;
+  switch (ask.kind) {
+    case 'new':
+      return <NewProject onClose={onClose} />;
+    case 'add':
+      return <AgentDialog project={ask.project} onClose={onClose} />;
+    case 'edit':
+      return (
+        <AgentDialog
+          project={ask.project}
+          member={ask.member}
+          onClose={onClose}
+        />
+      );
+    case 'remove-member':
+      return (
+        <RemoveMember
+          project={ask.project}
+          member={ask.member}
+          onClose={onClose}
+        />
+      );
+    case 'remove':
+      return <RemoveProject project={ask.project} onClose={onClose} />;
+    case 'description':
+      return null;
+  }
+}
+
+/** Saves, or says why it could not. */
+function useSave(onClose: () => void) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (save: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await save();
+      onClose();
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { problem, busy, run };
+}
+
+function NewProject({ onClose }: { onClose: () => void }) {
+  const { clients } = useProjects();
+  const { showPage } = useProjects();
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const { problem, busy, run } = useSave(onClose);
+  return (
+    <Dialog
+      title="New project"
+      about="A project has no machine and no folder. Its agents have."
+      wide
+      onClose={onClose}
+      onSubmit={() =>
+        run(async () => {
+          const project = newProject(name, description);
+          await saveProject(clients, project);
+          showPage({ kind: 'project', id: project.id });
+        })
+      }
+      buttons={
+        <>
+          <Button kind="second" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!name.trim() || busy}>
+            Create
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Field label="Name">
+          <Input
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
+        <Field
+          label="Description"
+          help="Goes into every thread of this project. Say what it is, where things are, and your rules. Documents stay where they are: put a link here."
+          problem={problem}
+        >
+          <TextArea
+            rows={7}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Where a new agent works: like the first agent of the project. */
+const placeOf = (clients: Client[], project: Project): Partial<Place> => {
+  const first = project.members[0];
+  const last = lastPlace();
+  if (!first) return last;
+  const client = clientOf(clients, first);
+  return {
+    ...last,
+    machine: client?.connection.id ?? last.machine,
+    folder: first.folder,
+    agent: first.agent,
+    model: first.model,
+    effort: first.effort,
+    permission: first.permission,
+  };
+};
+
+function AgentDialog({
+  project,
+  member,
+  onClose,
+}: {
+  project: Project;
+  member?: Member;
+  onClose: () => void;
+}) {
+  const { clients } = useProjects();
+  const [state, setState] = useState<Partial<Place>>(() =>
+    member
+      ? {
+          machine: clientOf(clients, member)?.connection.id ?? null,
+          folder: member.folder,
+          agent: member.agent,
+          model: member.model,
+          effort: member.effort,
+          permission: member.permission,
+        }
+      : placeOf(clients, project)
+  );
+  const chosen = usePlace(clients, [state, setState]);
+  const { client, agent, agents, place, change, chooseAgent } = chosen;
+  const [name, setName] = useState(member?.name ?? '');
+  const [role, setRole] = useState(member?.role ?? '');
+  const [head, setHead] = useState(!project.head);
+  const { problem, busy, run } = useSave(onClose);
+  const picker = {
+    agent,
+    value: place,
+    onChange: change,
+    side: 'bottom',
+    disabled: client?.state !== 'online',
+  } as const;
+  const save = () =>
+    run(async () => {
+      if (!client || !place.agent) throw new Error('Choose a machine.');
+      if (!place.folder) throw new Error('Choose a folder.');
+      const fields = {
+        name: name.trim(),
+        role,
+        machine: client.name,
+        folder: place.folder,
+        agent: place.agent,
+        model: place.model,
+        effort: place.effort,
+        permission: place.permission,
+      };
+      const taken = project.members.some(
+        (m) =>
+          m.id !== member?.id &&
+          m.name.toLowerCase() === fields.name.toLowerCase()
+      );
+      if (taken)
+        throw new Error(`${project.name} already has an agent ${fields.name}.`);
+      await saveProject(
+        clients,
+        member
+          ? changeMember(project, member.id, fields)
+          : addMember(project, fields, head)
+      );
+    });
+  const box = 'flex h-[34px] items-center rounded-lg border px-1';
+  return (
+    <Dialog
+      title={member ? `Edit ${member.name}` : `Add an agent to ${project.name}`}
+      wide
+      onClose={onClose}
+      onSubmit={() => void save()}
+      buttons={
+        <>
+          <Button kind="second" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!name.trim() || busy}>
+            {member ? 'Save' : 'Add'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Field label="Name">
+          <Input
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
+        <Field label="Role" help="Goes into every thread of this agent, whole.">
+          <TextArea
+            rows={3}
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+          />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1.5">
+            <span className="font-medium">Machine</span>
+            <div className={box}>
+              {clients.length > 1 ? (
+                <MachinePicker chosen={chosen} clients={clients} />
+              ) : (
+                <span className="px-2">{client?.name}</span>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="font-medium">Folder</span>
+            <div className={box}>
+              <FolderPicker chosen={chosen} />
+            </div>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="font-medium">Model</span>
+            <div className={box}>
+              <ModelPicker
+                {...picker}
+                agents={agents}
+                onAgent={chooseAgent}
+                onOpen={() => client?.refresh()}
+              />
+            </div>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="font-medium">Permission</span>
+            <div className={box}>
+              <PermissionPicker {...picker} />
+            </div>
+          </div>
+        </div>
+        {!member && (
+          <Option
+            role="checkbox"
+            on={head}
+            about={
+              project.head
+                ? 'It gets what you write to the project.'
+                : 'The first agent of a project is its head of staff. You can change that later.'
+            }
+            disabled={!project.head}
+            className="!border-transparent !bg-transparent !p-0"
+            onClick={() => setHead(!head)}
+          >
+            Head of staff
+          </Option>
+        )}
+        {problem && (
+          <p role="alert" className="text-xs text-destructive-text">
+            {problem}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function RemoveMember({
+  project,
+  member,
+  onClose,
+}: {
+  project: Project;
+  member: Member;
+  onClose: () => void;
+}) {
+  const { clients } = useProjects();
+  const { problem, busy, run } = useSave(onClose);
+  return (
+    <Dialog
+      title={`Remove ${member.name} from ${project.name}?`}
+      onClose={onClose}
+      buttons={
+        <>
+          <Button kind="second" autoFocus onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            kind="danger"
+            disabled={busy}
+            onClick={() =>
+              void run(() =>
+                saveProject(clients, removeMember(project, member.id))
+              )
+            }
+          >
+            Remove
+          </Button>
+        </>
+      }
+    >
+      <p>
+        Its threads stay, under Threads. Its summary stays on {member.machine}.
+        {project.head === member.id && project.members.length > 1
+          ? ` ${project.members.find((m) => m.id !== member.id)!.name} becomes the head of staff.`
+          : ''}
+      </p>
+      {problem && (
+        <p role="alert" className="text-xs text-destructive-text">
+          {problem}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+function RemoveProject({
+  project,
+  onClose,
+}: {
+  project: Project;
+  onClose: () => void;
+}) {
+  const { clients } = useProjects();
+  const { showPage } = useProjects();
+  const { problem, busy, run } = useSave(onClose);
+  return (
+    <Dialog
+      title={`Remove ${project.name}?`}
+      onClose={onClose}
+      buttons={
+        <>
+          <Button kind="second" autoFocus onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            kind="danger"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await removeProject(clients, project.id);
+                showPage({ kind: 'home' });
+              })
+            }
+          >
+            Remove
+          </Button>
+        </>
+      }
+    >
+      <p>Its description goes from every machine.</p>
+      {problem && (
+        <p role="alert" className={cn('text-xs text-destructive-text')}>
+          {problem}
+        </p>
+      )}
+    </Dialog>
+  );
+}
