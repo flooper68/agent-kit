@@ -134,6 +134,8 @@ const around = (text: string, words: string) => {
 interface Results {
   found: Map<string, Found>;
   silent: string[];
+  /** Machines that found more threads than they gave. */
+  more: string[];
 }
 /** The last answers, so that the palette opens with them again. */
 const answered = new Map<string, Results>();
@@ -159,16 +161,27 @@ function useMessages(clients: Client[], words: string) {
             undefined,
             10_000
           );
-          return answer.found.map(
-            (f) => [keyOf(client, { id: f.threadId }), f] as const
-          );
+          return {
+            found: answer.found.map(
+              (f) => [keyOf(client, { id: f.threadId }), f] as const
+            ),
+            more: Boolean(answer.more),
+          };
         })
       ).then((answers) => {
         if (!current) return;
         const now = {
           found: new Map(
-            answers.flatMap((a) => (a.status === 'fulfilled' ? a.value : []))
+            answers.flatMap((a) =>
+              a.status === 'fulfilled' ? a.value.found : []
+            )
           ),
+          more: online
+            .filter((_, i) => {
+              const a = answers[i]!;
+              return a.status === 'fulfilled' && a.value.more;
+            })
+            .map((c) => c.name),
           silent: online
             .filter((_, i) => answers[i]!.status === 'rejected')
             .map((c) => c.name),
@@ -509,6 +522,12 @@ export function Search({
               ))}
             </div>
           ))}
+          {(tab === 'all' || tab === 'messages') &&
+            Boolean(results?.more.length) && (
+              <p role="status" className="none">
+                {`More threads on ${listOf(results!.more)} have these words than are shown. More words find them.`}
+              </p>
+            )}
           {rows.length === 0 && (words || tab !== 'all') && (
             <p role="status" className="none">
               {busy ? 'Searching…' : 'Nothing found.'}
