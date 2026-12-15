@@ -20,6 +20,7 @@ import {
   Link2,
   MessageSquare,
   Monitor,
+  Keyboard,
   Moon,
   PenLine,
   Plus,
@@ -54,6 +55,7 @@ import {
   Toggle,
   WithCode,
 } from './ui.tsx';
+import { ResetAll, ShortcutsSection } from './Shortcuts.tsx';
 import { useSync } from './Sync.tsx';
 import { agentName, capital, count, dayAndTime, listOf } from './words.ts';
 import { useWorld } from './world.ts';
@@ -392,6 +394,7 @@ const SECTIONS = {
   providers: { title: 'Providers', icon: Blocks },
   threads: { title: 'Threads', icon: MessageSquare },
   alone: { title: 'Working alone', icon: Moon },
+  shortcuts: { title: 'Shortcuts', icon: Keyboard },
 };
 export type Section = keyof typeof SECTIONS;
 /** Where it opens. `add` is the page that adds a machine. */
@@ -586,6 +589,7 @@ export function Settings({
             </Button>
           )}
           {section === 'providers' && !place.page && sync.button}
+          {section === 'shortcuts' && <ResetAll clients={clients} />}
           <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
         <div className="panel-body" data-map={map || undefined}>
@@ -634,6 +638,8 @@ export function Settings({
                 />
               ))}
             </ul>
+          ) : section === 'shortcuts' ? (
+            <ShortcutsSection clients={clients} />
           ) : section === 'providers' ? (
             <Providers
               clients={clients}

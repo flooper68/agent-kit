@@ -1,11 +1,13 @@
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  checkShortcuts,
   PROTOCOL_VERSION,
   type AgentInfo,
   type AgentKind,
   type Machine,
   type Settings,
+  type Shortcuts,
   type TitleModel,
 } from '@agent-kit/protocol';
 import type { AgentAdapter, Setup } from './adapters/types.ts';
@@ -207,6 +209,9 @@ export async function startService(options: ServiceOptions) {
     titleModel: JSON.parse(
       db.getMeta('titleModel') ?? 'null'
     ) as TitleModel | null,
+    shortcuts: JSON.parse(
+      db.getMeta('shortcuts') ?? 'null'
+    ) as Shortcuts | null,
   });
   /** The person gives the machine another name. Nothing stops for it. */
   const rename = (wanted: string) => {
@@ -248,6 +253,18 @@ export async function startService(options: ServiceOptions) {
     }
     if (typeof continueAfterLimit === 'boolean')
       db.setMeta('continueAfterLimit', String(continueAfterLimit));
+    if (change.shortcuts !== undefined) {
+      let next: Shortcuts | null = null;
+      try {
+        next = change.shortcuts && checkShortcuts(change.shortcuts);
+      } catch (error) {
+        throw new UserError(message(error));
+      }
+      // Two apps may change them meanwhile: the newest change wins.
+      const now = settings().shortcuts;
+      if (!now || !next || next.at >= now.at)
+        db.setMeta('shortcuts', JSON.stringify(next));
+    }
     const { titleModel } = change;
     if (titleModel !== undefined) {
       const writes = adapters.find((a) => a.kind === titleModel?.agent)?.write;
