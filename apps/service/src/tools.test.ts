@@ -427,7 +427,7 @@ it('gives its permission on only in folders where a person gave it', async () =>
 
 it('warns about two threads at work in one folder', async () => {
   const me = await idle();
-  const first = { title: 'A', message: 'wait 60000' };
+  const first = { title: 'A', message: 'wait 3000' };
   expect(await tool(me.id, 'thread_start', first)).not.toContain('Warning');
   expect(await tool(me.id, 'thread_start', { message: 'hi' })).toContain(
     'Warning: "A"'
@@ -439,7 +439,16 @@ it('warns about two threads at work in one folder', async () => {
   ).not.toContain('Warning');
   const [, second] = await childrenOf(me.id);
   expect(lines(await items(second!.id))[0]).toBe(
-    'notice:“A” is also working in this folder.'
+    'notice:When this thread started, “A” was also working in this folder.'
+  );
+  // Once A is done, it is not named any more.
+  await expect
+    .poll(async () => (await childrenOf(me.id))[0]!.startedAt, {
+      timeout: 10_000,
+    })
+    .toBeNull();
+  expect(await tool(me.id, 'thread_start', { message: 'hi' })).not.toContain(
+    'Warning'
   );
 });
 
