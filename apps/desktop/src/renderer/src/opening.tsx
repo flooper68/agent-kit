@@ -1,16 +1,20 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
 import type { MarkdownParts } from '@agent-kit/ui';
+import { ImageOff, WifiOff } from 'lucide-react';
 import type { ToOpen } from '../../shared.ts';
 import type { Client } from './client.ts';
+import { mediaOf, type Shown } from './media.ts';
 import { pathInCode, pathOfLink, wholePath } from './paths.ts';
-import { Spin } from './ui.tsx';
-import { shortPath } from './words.ts';
+import { useLoaded, usePreview, useSmall } from './Preview.tsx';
+import { Button, Spin } from './ui.tsx';
+import { folderName, shortPath } from './words.ts';
 
 // Files that a conversation names are links, and a click opens them.
 
@@ -56,18 +60,21 @@ export function FileLink({
   const place = useContext(PlaceContext)!;
   const { client, thread, folder } = place;
   const { late, open } = useOpening(place.onProblem);
+  const preview = usePreview();
+  const media = mediaOf(path);
   return (
     <a
       href="#file"
       className="file-link"
       data-tip={shortPath(wholePath(folder, path))}
       data-tip-more={
-        client.local ? undefined : `Opens a copy from ${client.name}`
+        client.local || media ? undefined : `Opens a copy from ${client.name}`
       }
       data-tips-above
       aria-busy={late}
       onClick={(e) => {
         e.preventDefault();
+        if (media) return preview([namedBy(place, path)]);
         void open({
           connection: client.connection.id,
           machine: client.name,
@@ -87,6 +94,68 @@ export function FileLink({
   );
 }
 
+const namedBy = ({ client, thread, folder }: Place, path: string): Shown => ({
+  name: folderName(path),
+  client,
+  at: { thread, folder, path },
+});
+
+/** A larger one is only a link. */
+const LARGEST_SMALL = 25_000_000;
+/** How far outside the visible part pictures are read already. */
+const NEAR = '600px';
+
+/** Small in the text of a reply, and large with a click. */
+function Picture({ path, alt }: { path: string; alt: string }) {
+  const shown = namedBy(useContext(PlaceContext)!, path);
+  const place = useRef<HTMLSpanElement>(null);
+  const [near, setNear] = useState(false);
+  const [drawn, setDrawn] = useState<boolean>();
+  const { url, why, again } = useLoaded(near ? shown : null, LARGEST_SMALL);
+  const small = useSmall(shown);
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (seen) => seen.some((s) => s.isIntersecting) && setNear(true),
+      { rootMargin: NEAR }
+    );
+    observer.observe(place.current!);
+    return () => observer.disconnect();
+  }, []);
+  if (why?.large) return <FileLink path={path}>{alt || shown.name}</FileLink>;
+  if (why || drawn === false) {
+    const Icon = why?.again ? WifiOff : ImageOff;
+    return (
+      <span className="picture-place">
+        <Icon size={20} strokeWidth={1.75} />
+        <span>{why?.text ?? `${shown.name} cannot be shown here.`}</span>
+        {why?.again && (
+          <Button kind="second" small onClick={again}>
+            Try again
+          </Button>
+        )}
+      </span>
+    );
+  }
+  if (!url) return <span ref={place} className="picture-place" />;
+  return (
+    <button
+      type="button"
+      className="small-shot"
+      // Keeps its place until the size is known.
+      data-waits={drawn ? undefined : ''}
+      aria-label={alt || shown.name}
+      {...small}
+    >
+      <img
+        src={url}
+        alt={alt || shown.name}
+        onLoad={() => setDrawn(true)}
+        onError={() => setDrawn(false)}
+      />
+    </button>
+  );
+}
+
 /** For the replies of a thread. Without one around them nothing is a file. */
 export const FILES: MarkdownParts = {
   keeps: (target) => pathOfLink(target) !== null,
@@ -101,6 +170,19 @@ export const FILES: MarkdownParts = {
         {inside}
       </a>
     );
+  },
+  picture: function Image({ src = '', alt = '' }) {
+    const path = useContext(PlaceContext) && pathOfLink(src);
+    const inLink = useContext(InLink);
+    if (path && !inLink)
+      return mediaOf(path) === 'image' ? (
+        <Picture path={path} alt={alt} />
+      ) : (
+        <FileLink path={path}>{alt || folderName(path)}</FileLink>
+      );
+    // The app loads nothing from outside, so nobody learns what is read here.
+    const text = alt || src;
+    return src && !inLink ? <a href={src}>{text}</a> : <>{text}</>;
   },
   code: function Code({ children }) {
     const place = useContext(PlaceContext);
