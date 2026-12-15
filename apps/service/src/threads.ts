@@ -870,9 +870,17 @@ export function createThreads(deps: Deps) {
     const before = tasksOf(t);
     const now = tasks.map((task): Task => {
       const old = before.find((b) => b.id === task.id);
-      if (old) return { ...task, startedAt: old.startedAt };
-      const item = task.callId ? t.tools.get(task.callId) : undefined;
-      return { ...task, startedAt: item?.createdAt ?? Date.now() };
+      // The call that began it, also when the list names it a turn later.
+      const { callId } = task;
+      const begun =
+        callId && !old?.callId
+          ? (t.tools.get(callId) ?? db.toolCall(t.thread.id, callId))?.createdAt
+          : undefined;
+      const startedAt = Math.min(
+        old?.startedAt ?? Date.now(),
+        begun ?? Infinity
+      );
+      return { ...task, startedAt };
     });
     const gone = before.filter((b) => !now.some((task) => task.id === b.id));
     if (now.length)
