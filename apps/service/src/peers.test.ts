@@ -689,6 +689,11 @@ describe('renaming a machine', () => {
 
   it('asks each linked machine at that moment, and again when it is back', async () => {
     await link(a, b);
+    // Each has looked at the other once.
+    await eventually(
+      () => blockedBy(b),
+      (old) => !old?.length
+    );
     const undo = older(a);
     try {
       // What an earlier look found does not count.
