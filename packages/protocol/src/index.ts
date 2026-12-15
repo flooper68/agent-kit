@@ -32,6 +32,11 @@ export interface Thread {
    * the next start of its session. Missing or null: the provider's setting.
    */
   compactAt?: number | null;
+  /**
+   * A message of a project's agent to the owner, from `ask_owner`, until the
+   * owner answers or settles the thread. The status stays what it is.
+   */
+  ask?: OwnerAsk | null;
   permission: PermissionLevel;
   /** The permission it gets when its turn ends, which cannot take less now. */
   permissionNext?: PermissionLevel;
@@ -102,6 +107,17 @@ export interface Task {
 export interface ContextUse {
   used: number;
   total: number;
+}
+
+/** What an agent asked or told the person. `item`: the call of the tool. */
+export interface OwnerAsk {
+  text: string;
+  /** Up to four short answers to choose from. */
+  answers?: string[];
+  /** False: it only tells something and waits for no answer. */
+  wanted: boolean;
+  at: number;
+  item?: string;
 }
 
 /** What the context of a thread is made of, asked when it is looked at. */
@@ -531,6 +547,11 @@ export type FeedEntry =
       queued?: boolean;
     }
   | { kind: 'out'; text: string; at: number }
+  /**
+   * The agent wrote to the person, with `ask_owner`. `open`: it is the
+   * thread's question that still waits for an answer.
+   */
+  | { kind: 'ask'; text: string; wanted: boolean; at: number; open?: boolean }
   | { kind: 'work'; ms: number; steps: number }
   /** `first`: the agent had no summary before. */
   | { kind: 'summary'; at: number; first?: boolean };

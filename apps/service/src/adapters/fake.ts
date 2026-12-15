@@ -621,6 +621,11 @@ export function createFakeAdapter(
             const ms = word === 'slow' ? Number(rest.shift()) : 0;
             const [name, ...json] = rest;
             const input = JSON.parse(json.join(' '));
+            // As a program does: the call is shown before the tool answers.
+            const callId = id('call');
+            const tool = `mcp__agent-kit__${name}`;
+            if (word !== 'call')
+              emit({ type: 'tool_started', callId, name: tool, input });
             const response = await fetch(config.tools!.url, {
               method: 'POST',
               headers: {
@@ -639,9 +644,6 @@ export function createFakeAdapter(
             const { result } = (await response.json()) as {
               result: { isError: boolean; content: [{ text: string }] };
             };
-            const callId = id('call');
-            const tool = `mcp__agent-kit__${name}`;
-            emit({ type: 'tool_started', callId, name: tool, input });
             if (ms) await new Promise((r) => setTimeout(r, ms));
             return emit({
               type: 'tool_ended',

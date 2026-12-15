@@ -51,7 +51,12 @@ import type { Updates } from './updates.ts';
 // What agents can do with other threads, offered as an MCP server.
 
 /** Tools that a program outside Agent Kit does not get. */
-const THREADS_ONLY = ['app_shortcut', 'show_visual', 'service_update'];
+const THREADS_ONLY = [
+  'app_shortcut',
+  'show_visual',
+  'service_update',
+  'ask_owner',
+];
 /**
  * Only for a person, in a terminal: removing asks the person first, and agents
  * writing to agents come with step 4 of version 0.3.
@@ -163,6 +168,28 @@ const context = z.object({
     .describe(
       'Claude only: the window, in tokens, at which the conversation is compacted, from the next start of the session. "auto": the provider setting'
     ),
+});
+
+/** What the app shows as a button. */
+const ANSWER_LONGEST = 60;
+const askOwner = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(4000)
+    .describe('What you ask or tell the person, in a few sentences'),
+  answers: z
+    .array(z.string().trim().min(1).max(ANSWER_LONGEST))
+    .max(4)
+    .optional()
+    .describe(
+      `Up to four short answers the person can click, each up to ${ANSWER_LONGEST} characters. They can always write their own`
+    ),
+  wanted: z
+    .boolean()
+    .optional()
+    .describe('False when you only tell something and want no answer'),
 });
 
 const serviceUpdate = z.object({
@@ -1026,6 +1053,30 @@ export function createTools({
       },
     },
 
+    ask_owner: {
+      about: () =>
+        'Writes to the person, as an agent of a project: a question, or something they should know. It does not wait: the answer comes into this thread as a message, and meanwhile you take your next message. A second one from this thread replaces the first in their Inbox.',
+      schema: askOwner,
+      run: async (me: Caller, input: z.infer<typeof askOwner>) => {
+        if (me.outside || !me.member || !isHere(machineOf(me.ref)))
+          throw new UserError(
+            'Only a thread of an agent of a project can write to the person.',
+            403
+          );
+        const wanted = input.wanted !== false;
+        threads.askOwner(idOf(me.ref), {
+          text: input.text,
+          answers: input.answers,
+          wanted,
+        });
+        return {
+          text: wanted
+            ? 'The person will read it. The answer comes into this thread. End your turn when you have nothing else to do here.'
+            : 'The person will read it. End your turn when you have nothing else to do here.',
+        };
+      },
+    },
+
     summary_read: {
       about: () =>
         'Reads the summary of an agent of a project, and how many earlier ones there are.',
@@ -1076,7 +1127,9 @@ export function createTools({
               ? `- ${member.name}: ${e.text}`
               : e.kind === 'work'
                 ? `- Worked for ${Math.max(1, Math.round(e.ms / 60_000))}m, ${e.steps} steps`
-                : `- ${member.name} wrote its summary${e.first ? '' : ' again'}`;
+                : e.kind === 'ask'
+                  ? `- ${member.name} to the person${e.open ? ' (waits for an answer)' : ''}: ${e.text}`
+                  : `- ${member.name} wrote its summary${e.first ? '' : ' again'}`;
         const text =
           waits +
           topics
@@ -1470,7 +1523,9 @@ export function createTools({
             tools: Object.entries(tools)
               .filter(
                 ([name]) =>
-                  (name !== 'summary_write' || outside || Boolean(me.member)) &&
+                  ((name !== 'summary_write' && name !== 'ask_owner') ||
+                    outside ||
+                    Boolean(me.member)) &&
                   (outside
                     ? !THREADS_ONLY.includes(name)
                     : !OUTSIDE_ONLY.includes(name))

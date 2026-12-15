@@ -97,7 +97,7 @@ export const ENTRY_LONGEST = 300;
 
 /** The part from the app, the same for every agent. The place to tune. */
 export const HOW_IT_WORKS =
-  'You are one agent of this project. This thread is one topic. When the topic is done, or when you learned something that your next thread must know, write your summary again with `summary_write`. It replaces the old one, so write all of it. Your next thread starts with it and with nothing else from this one.';
+  'You are one agent of this project. This thread is one topic. When the topic is done, or when you learned something that your next thread must know, write your summary again with `summary_write`. It replaces the old one, so write all of it. Your next thread starts with it and with nothing else from this one. When you need the person, ask with `ask_owner` and end your turn: the answer comes into this thread, and meanwhile you take your next message.';
 
 const cut = (text: string, longest: number) =>
   text.length > longest ? `${text.slice(0, longest - 1)}…` : text;
