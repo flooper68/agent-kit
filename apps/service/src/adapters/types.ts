@@ -9,6 +9,7 @@ import type {
   Question,
   ProviderSettings,
   RequestAnswer,
+  SessionSetup,
   SignIn,
   Task,
 } from '@agent-kit/protocol';
@@ -134,6 +135,8 @@ export type AgentEvent =
   | { type: 'usage'; usage: ContextUse }
   | { type: 'limit'; limit: Limit | null }
   | { type: 'commands'; commands: Command[] }
+  /** What the session has: servers, skills, plugins, instruction files. */
+  | { type: 'setup'; setup: SessionSetup }
   | { type: 'notice'; text: string }
   /**
    * All that runs now without a turn that waits for it. When the last one ends

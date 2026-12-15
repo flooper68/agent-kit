@@ -34,6 +34,7 @@ import {
   plainCommand,
   toLimit,
   toWindows,
+  toSetup,
 } from './map.ts';
 import type { InitializeParams } from './protocol/InitializeParams.ts';
 import type { Account } from './protocol/v2/Account.ts';
@@ -560,6 +561,7 @@ async function open(
   interface Opened {
     thread: { id: string };
     activePermissionProfile?: { id: string } | null;
+    instructionSources?: string[];
   }
   /** The error is about what we ask for, and not about the thread. */
   const refusesProfile = (error: unknown) =>
@@ -611,11 +613,12 @@ async function open(
   };
 
   let id = config.sessionId;
+  let opened: Opened & { fresh: boolean };
   try {
     // Without this Codex tries for a while and then shows a web address.
     if (!(await accountOf(rpc))) throw new Error(SIGN_IN);
     if (id) listen(id);
-    const opened = await openThread();
+    opened = await openThread();
     if (opened.fresh) {
       if (id) {
         threads.delete(id);
@@ -635,6 +638,40 @@ async function open(
     throw error;
   }
   const threadId = id!;
+  // What it has, for whoever looks. It may take a while, and may fail.
+  void Promise.all([
+    rpc
+      .call<{ data: Parameters<typeof toSetup>[0] }>('mcpServerStatus/list', {
+        detail: 'toolsAndAuthOnly',
+        threadId,
+      })
+      .then((r) => r?.data ?? [])
+      .catch(() => []),
+    rpc
+      .call<{ data: Parameters<typeof toSetup>[1] }>('skills/list', {
+        cwds: [config.folder],
+      })
+      .then((r) => r?.data ?? [])
+      .catch(() => []),
+    rpc
+      .call<{ marketplaces: Parameters<typeof toSetup>[2] }>(
+        'plugin/installed',
+        { cwds: [config.folder] }
+      )
+      .then((r) => r?.marketplaces ?? [])
+      .catch(() => []),
+  ]).then(([servers, skills, plugins]) => {
+    if (!closed)
+      emit({
+        type: 'setup',
+        setup: toSetup(
+          servers,
+          skills,
+          plugins,
+          opened.instructionSources ?? []
+        ),
+      });
+  });
 
   const close = async () => {
     if (closed) return;

@@ -1290,6 +1290,34 @@ input:focus-visible,
   .activity section + section {
     @apply mt-2 border-t pt-2;
   }
+  .activity section[data-folded] + section,
+  .activity section + section[data-folded] {
+    @apply mt-1 pt-1;
+  }
+  .activity .fold {
+    @apply flex items-center gap-1 rounded-md font-medium outline-offset-2;
+  }
+  .activity .fold > svg {
+    @apply opacity-0;
+  }
+  .activity .fold:hover > svg,
+  .activity .fold:focus-visible > svg,
+  .activity [data-folded] .fold > svg {
+    @apply opacity-100;
+  }
+  .activity .group-title {
+    @apply px-2 pb-0.5 pt-2 text-xs text-muted-foreground first:pt-0;
+  }
+  .activity .context-bar {
+    @apply mt-1.5 block h-1 overflow-hidden rounded-sm bg-muted;
+  }
+  .activity .context-bar > i {
+    @apply block h-full;
+    background: hsl(var(--foreground) / 0.45);
+  }
+  .activity .context-bar[data-full] > i {
+    background: hsl(var(--warning));
+  }
   .activity header {
     @apply flex h-7 items-center gap-2 pl-2 pr-0.5 text-xs text-muted-foreground;
   }

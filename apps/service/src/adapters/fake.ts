@@ -206,6 +206,9 @@ export function createFakeAdapter(
       const id = (kind: string) => `${kind}-${++count}`;
       if (!config.sessionId) emit({ type: 'session', sessionId: id('fake') });
       emit({ type: 'commands', commands: fakeInfo.commands });
+      // What a real program says it has, as a test gives it.
+      if (setup.env.FAKE_SETUP)
+        emit({ type: 'setup', setup: JSON.parse(setup.env.FAKE_SETUP) });
 
       const say = async (text: string, live: () => boolean) => {
         const textId = id('text');
@@ -459,6 +462,15 @@ export function createFakeAdapter(
               isError: false,
               output: 'Helper result.',
             });
+          }
+          case 'tool': {
+            // `tool WebSearch {"query":"…"}` says that it used a tool, and did not.
+            const callId = id('call');
+            const [name, ...json] = text.split(' ');
+            const input = JSON.parse(json.join(' ') || '{}');
+            emit({ type: 'tool_started', callId, name: name!, input });
+            await sleep(stepMs);
+            return emit({ type: 'tool_ended', callId, isError: false });
           }
           case 'edit': {
             // `edit src/list.ts` says that it changed the file, and did not.
