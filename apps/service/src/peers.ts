@@ -26,6 +26,10 @@ const NEVER_THERE = [
   'ENETUNREACH',
 ];
 const KEEP_DELIVERED = 60 * 24 * 60 * 60_000;
+/** How long a renaming waits for each linked machine. */
+const ASK_BEFORE_RENAME = 5_000;
+/** What a service answers when a call names a thread of another machine. */
+export const NOT_ITS_THREAD = 'A machine can only speak for its own threads.';
 
 /** What a machine tells its peers about itself. */
 export interface PeerInfo {
@@ -182,7 +186,8 @@ export function createPeers(deps: PeerDeps) {
     },
     method: string,
     path: string,
-    body?: object
+    body?: object,
+    timeout = TIMEOUT
   ): Promise<T> => {
     let response: Response;
     try {
@@ -196,7 +201,7 @@ export function createPeers(deps: PeerDeps) {
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
         body: body && JSON.stringify(body),
-        signal: AbortSignal.timeout(TIMEOUT),
+        signal: AbortSignal.timeout(timeout),
       });
     } catch (error) {
       const { code = '' } = ((error as Error).cause ?? {}) as { code?: string };
@@ -215,11 +220,31 @@ export function createPeers(deps: PeerDeps) {
       throw new Unreachable(reason, response.status !== 409);
     if (response.status === 401)
       throw new UserError(`${name} does not work with this machine any more.`);
+    // An older service there did not follow this machine's new name.
+    if (response.status === 403 && reason === NOT_ITS_THREAD) {
+      const knows = renaming();
+      if (knows.delete(name)) {
+        keep('peerRenames', [...knows]);
+        deps.onChange();
+      }
+      const { name: me, formerNames = [] } = deps.info();
+      const back = formerNames.at(-1);
+      throw new UserError(
+        `${name} does not know this machine as ${me}: it runs an older Agent Kit. Update Agent Kit on ${name}${back ? `, or rename this machine back to ${back}` : ''}.`,
+        409
+      );
+    }
     throw new UserError(reason, response.status);
   };
 
-  const learn = async (peer: Peer) => {
-    const info = await request<PeerInfo>(peer, 'GET', 'peer');
+  const learn = async (peer: Peer, timeout = TIMEOUT) => {
+    const info = await request<PeerInfo>(
+      peer,
+      'GET',
+      'peer',
+      undefined,
+      timeout
+    );
     if (info.name !== peer.name) {
       renamed(peer.deviceId, info.name);
       if (!find(info.name)) return;
@@ -328,6 +353,23 @@ export function createPeers(deps: PeerDeps) {
     deps.onChange();
   };
 
+  /** Asks a peer how it is, and sends what waits for it. */
+  const look = async (peer: Peer) => {
+    try {
+      await learn(peer);
+      if (away.delete(peer.name)) event('machine back');
+    } catch (error) {
+      log(`${peer.name}: ${message(error)}`);
+      // Said once, and again when it is back.
+      if (closed || away.has(peer.name)) return;
+      away.add(peer.name);
+      const code = error instanceof Unreachable ? 'no answer' : 'refused';
+      event('machine away', { code });
+    }
+    void flush(peer.name);
+  };
+  const looking = new Set<string>();
+
   const checkName = (name: string) => {
     if (name.toLowerCase() === deps.info().name.toLowerCase())
       throw new UserError(
@@ -422,7 +464,35 @@ export function createPeers(deps: PeerDeps) {
     newMessageId: () => newId('m', 20),
     /** It called, so it is there: what waits for it can go now. */
     awake(name: string) {
-      if (timers.has(name)) void flush(name);
+      const peer = find(name);
+      // It may have been updated, or it was away: what it is now counts.
+      if (peer && (away.has(name) || !renaming().has(name))) {
+        if (looking.has(name)) return;
+        looking.add(name);
+        void look(peer).finally(() => looking.delete(name));
+      } else if (timers.has(name)) void flush(name);
+    },
+    /**
+     * Asks every linked machine now, not what an earlier look found. Those
+     * that would lose this machine under another name, and those that do not
+     * answer.
+     */
+    async beforeRename() {
+      const old: string[] = [];
+      const silent: string[] = [];
+      await Promise.all(
+        list().map(async (peer) => {
+          try {
+            await learn(peer, ASK_BEFORE_RENAME);
+          } catch {
+            silent.push(peer.name);
+            return;
+          }
+          const name = current(peer.name) ?? peer.name;
+          if (!renaming().has(name)) old.push(name);
+        })
+      );
+      return { old: old.sort(), silent: silent.sort() };
     },
     /** Looks at every peer again, and sends what waits. */
     async refresh() {
@@ -430,22 +500,7 @@ export function createPeers(deps: PeerDeps) {
         'DELETE FROM delivered WHERE created_at < ?',
         Date.now() - KEEP_DELIVERED
       );
-      await Promise.all(
-        list().map(async (peer) => {
-          try {
-            await learn(peer);
-            if (away.delete(peer.name)) event('machine back');
-          } catch (error) {
-            log(`${peer.name}: ${message(error)}`);
-            // Said once, and again when it is back.
-            if (closed || away.has(peer.name)) return;
-            away.add(peer.name);
-            const code = error instanceof Unreachable ? 'no answer' : 'refused';
-            event('machine away', { code });
-          }
-          void flush(peer.name);
-        })
-      );
+      await Promise.all(list().map(look));
     },
     close() {
       closed = true;

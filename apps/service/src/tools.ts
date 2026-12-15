@@ -21,6 +21,7 @@ import { less, LEVELS, message, UserError } from './common.ts';
 import type { Events } from './events.ts';
 import { fromHome, noFolder, toHome } from './folders.ts';
 import {
+  NOT_ITS_THREAD,
   Unreachable,
   type PeerInfo,
   type PeerMessage,
@@ -877,7 +878,7 @@ export function createTools({
     if (ask.name === ORIGIN)
       return originOf(find(String((ask.input as { thread?: string })?.thread)));
     if (machineOf(String(ask.caller?.ref)) !== peer)
-      throw new UserError('A machine can only speak for its own threads.', 403);
+      throw new UserError(NOT_ITS_THREAD, 403);
     const input = check(ask.name, ask.input, ask.caller.outside);
     const ref = `${peer}/${idOf(ask.caller.ref)}`;
     return run({ ...ask.caller, ref, folder: null }, ask.name, input, ask.id);
@@ -892,7 +893,7 @@ export function createTools({
       (sent.kind !== 'thread' && sent.kind !== 'report') ||
       machineOf(sent.ref) !== peer
     )
-      throw new UserError('A machine can only speak for its own threads.', 403);
+      throw new UserError(NOT_ITS_THREAD, 403);
     // Stored with the name it has now, whatever it was called when it was sent.
     const from = { ...sent, ref: `${peer}/${idOf(sent.ref)}` };
     const thread = find(to);

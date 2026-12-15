@@ -71,7 +71,7 @@ export interface ApiDeps {
   agent: (kind: AgentKind) => AgentInfo | undefined;
   refreshMachine: () => Promise<Machine>;
   changeSettings: (change: Partial<Settings>) => Machine;
-  rename: (name: string) => Machine;
+  rename: (name: string) => Promise<Machine>;
   providers: Providers;
   signIns: SignIns;
   programs: Programs;
