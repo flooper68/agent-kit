@@ -62,10 +62,9 @@ const REGIONS: (() => HTMLElement | null | undefined)[] = [
   messageField,
   () => {
     const aside = document.querySelector<HTMLElement>('#activity');
-    return (
-      aside?.querySelector<HTMLElement>(
-        'button:not([disabled]), a[href], [tabindex="0"]'
-      ) ?? aside
+    // A panel with nothing to focus is skipped.
+    return aside?.querySelector<HTMLElement>(
+      'button:not([disabled]), a[href], [tabindex="0"]'
     );
   },
 ];
@@ -84,9 +83,9 @@ export function nextRegion(back: boolean) {
     const index = (at + (back ? -i : i) + count * 2) % count;
     // From nowhere, F6 begins with the sidebar and ⇧F6 with the activity.
     const target = REGIONS[at === -1 ? (back ? count - i : i - 1) : index]!();
-    if (target && target.getClientRects().length) {
-      target.focus();
-      return;
-    }
+    if (!target?.getClientRects().length) continue;
+    target.focus();
+    // What cannot take the focus is passed by, never stuck on.
+    if (document.activeElement === target) return;
   }
 }
