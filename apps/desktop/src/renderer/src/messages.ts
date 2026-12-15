@@ -30,6 +30,8 @@ export type Row = { key: string } & (
   | { kind: 'helper'; item: Of<'tool'>; last?: Item }
   /** A thread that this one started, or wrote to. */
   | { kind: 'thread'; item: Of<'tool'> }
+  /** A picture that an agent drew, or one that it still draws. */
+  | { kind: 'visual'; item: Of<'tool'> }
   | { kind: 'approval'; item: Of<'approval'> }
   | { kind: 'question'; item: Of<'question'> }
   | { kind: 'notice'; text: string; at: number }
@@ -332,6 +334,8 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
         !item.content.isError
       )
         rows.push({ key, kind: 'thread', item });
+      else if (tool === 'show_visual' && !item.content.isError)
+        rows.push({ key, kind: 'visual', item });
       else if (
         aboutPlan(tool) &&
         before?.kind === 'tool' &&

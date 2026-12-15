@@ -39,6 +39,7 @@ import { Log } from './Log.tsx';
 import { withMentions } from './mentions.tsx';
 import { isKind, toLines, toRows, type Row } from './messages.ts';
 import { Safe } from './Safe.tsx';
+import { Visual } from './Visual.tsx';
 import { FILES, FileLink } from './opening.tsx';
 import {
   describeTool,
@@ -424,6 +425,16 @@ function Helper({
       onOpen={() => onHelper(callId)}
     />
   );
+}
+
+/** A picture that the agent drew. A short one is asked for whole when it is near. */
+function VisualRow({
+  row: { item },
+  client,
+  agent,
+}: { row: RowOf<'visual'> } & Place) {
+  const waiting = useWhole(client, item, item.state !== 'open');
+  return <Visual item={item} agent={agent} waiting={waiting} />;
 }
 
 /** A thread this one started, or a message it sent to one. */
@@ -883,6 +894,8 @@ function RowBody(props: { row: Row } & Place) {
       return <Helper {...props} row={row} />;
     case 'thread':
       return <OtherThread {...props} row={row} />;
+    case 'visual':
+      return <VisualRow {...props} row={row} />;
     case 'approval':
       return <OldApproval row={row} />;
     case 'question':
