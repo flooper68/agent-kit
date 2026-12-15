@@ -34,6 +34,7 @@ const USAGE = `Agent Kit
                          [--effort <level>] [--permission <level>]
                          [--folder <path>] [--machine <name>] [--title <text>]
   agent-kit thread send <thread> <message> [--wait]
+  agent-kit thread unsend <thread>  Take back your message that still waits
   agent-kit thread read <thread> [--messages <count>] [--wait]
   agent-kit thread stop <thread>
   agent-kit thread settle <thread>  Take a finished one out of the list
@@ -216,6 +217,12 @@ const commands: [
     2,
     ([thread, text], _, o) =>
       threadCommand('thread_send', { thread, message: text }, o),
+  ],
+  [
+    'thread unsend',
+    1,
+    1,
+    ([thread], _, o) => threadCommand('thread_unsend', { thread }, o),
   ],
   [
     'thread read',
