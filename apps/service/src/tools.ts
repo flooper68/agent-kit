@@ -45,7 +45,7 @@ import {
   newProject,
   removeMember,
 } from './project-changes.ts';
-import { SUMMARY_LONGEST, type Projects } from './projects.ts';
+import { isPaused, SUMMARY_LONGEST, type Projects } from './projects.ts';
 import type { Threads } from './threads.ts';
 import type { Updates } from './updates.ts';
 
@@ -254,10 +254,17 @@ const projectCreate = z.object({
     ),
 });
 const projectRef = z.string().describe('The project, by its name or id');
+const pause = z
+  .boolean()
+  .optional()
+  .describe(
+    'true: finish the turn that runs and start nothing, the messages wait. false: go on'
+  );
 const projectUpdate = z.object({
   project: projectRef,
   name: z.string().optional(),
   description: z.string().optional().describe('The whole new description'),
+  paused: pause,
 });
 const agentAdd = z.object({
   project: projectRef,
@@ -289,7 +296,7 @@ const agentRef = z
 const agentUpdate = agentAdd
   .omit({ project: true })
   .partial()
-  .extend({ agent: agentRef, program: agentAdd.shape.agent });
+  .extend({ agent: agentRef, program: agentAdd.shape.agent, paused: pause });
 
 /** The thread that uses a tool, here or on another machine. */
 export interface Caller {
@@ -585,9 +592,16 @@ export function createTools({
   const changed = (input: object, names: string[]) =>
     names
       .filter((n) => (input as Record<string, unknown>)[n] !== undefined)
+      .map((n) =>
+        n !== 'paused'
+          ? n
+          : (input as { paused?: boolean }).paused
+            ? 'paused it'
+            : 'let it go on'
+      )
       .join(', ') || 'nothing';
   const about = (m: Member) =>
-    `${m.agent}${m.model ? ` ${m.model}` : ''}, permission "${m.permission}", on ${m.machine} in ${toHome(m.folder)}.`;
+    `${m.agent}${m.model ? ` ${m.model}` : ''}, permission "${m.permission}", on ${m.machine} in ${toHome(m.folder)}${m.paused ? ', paused' : ''}.`;
 
   /**
    * Program, model, folder and permission of an agent here, never with more
@@ -930,16 +944,18 @@ export function createTools({
 
     project_update: {
       about: () =>
-        'Renames a project or writes its description again. The earlier description is kept, and the person sees that you changed it.',
+        'Renames a project, writes its description again, or pauses all its agents: then no agent of it can resume it, only a person. The earlier description is kept, and the person sees that you changed it.',
       schema: projectUpdate,
       run: async (me: Caller, input: z.infer<typeof projectUpdate>) => {
         const before = findProject(projects.list(), input.project);
         const project = projects.put(changeProject(before, input), byOf(me));
         tell(
           me,
-          `changed the project “${project.name}”: ${changed(input, ['name', 'description'])}.`
+          `changed the project “${project.name}”: ${changed(input, ['name', 'description', 'paused'])}.`
         );
-        return { text: `Changed ${project.name}.` };
+        return {
+          text: `Changed ${project.name}.${input.paused === undefined ? '' : project.paused ? ' Its agents finish their turns and start nothing until it goes on.' : ' Its agents go on.'}${input.paused !== undefined && project.members.some((m) => !isHere(m.machine)) ? ' Agents on other machines hear of it when the app passes the record on.' : ''}`,
+        };
       },
     },
 
@@ -992,15 +1008,18 @@ export function createTools({
 
     agent_update: {
       about: () =>
-        'Changes an agent of a project: its name, role, folder, program, model or permission, or makes it the head of staff. It never gets more permission than you have. The earlier role is kept, and the person sees that you changed it.',
+        'Changes an agent of a project: its name, role, folder, program, model or permission, pauses it, or makes it the head of staff. It never gets more permission than you have. The earlier role is kept, and the person sees that you changed it.',
       schema: agentUpdate,
       run: async (me: Caller, input: z.infer<typeof agentUpdate>) => {
         const { project, member } = findMember(projects.list(), input.agent);
-        const { agent: _, program, name, role, head, ...rest } = input;
-        const where = Object.keys(rest).length > 0 || program !== undefined;
+        const { agent: _, program, name, role, head, paused, ...rest } = input;
+        const where =
+          Object.keys(rest).length > 0 ||
+          program !== undefined ||
+          paused !== undefined;
         if (where && !isHere(member.machine))
           throw new UserError(
-            `${member.name} works on ${member.machine}. Change its folder, program, model or permission from a thread there, or ask the person.`,
+            `${member.name} works on ${member.machine}. Change its folder, program, model or permission, or pause it, from a thread there, or ask the person.`,
             403
           );
         const fields = where
@@ -1022,6 +1041,7 @@ export function createTools({
         const changedMember = changeMember(project, member.id, {
           name,
           role,
+          paused,
           ...fields,
         });
         const next = projects.put(
@@ -1033,7 +1053,7 @@ export function createTools({
         const now = next.members.find((m) => m.id === member.id)!;
         tell(
           me,
-          `changed the agent “${now.name}”: ${changed(input, ['name', 'role', 'folder', 'program', 'model', 'effort', 'permission', 'head'])}.`.replace(
+          `changed the agent “${now.name}”: ${changed(input, ['name', 'role', 'folder', 'program', 'model', 'effort', 'permission', 'paused', 'head'])}.`.replace(
             /head\.$/,
             'now head of staff.'
           )
@@ -1264,9 +1284,12 @@ export function createTools({
           );
           ref = refOf(t.id);
         }
+        const waits = isPaused(project, member)
+          ? ` ${member.name} is paused: it starts when someone lets it go on.`
+          : '';
         const text = held
-          ? `${member.name} may do more without asking than you, so the person has to let your message through first. ${HEARS}`
-          : `${member.name} got it (${ref}). Its answer comes into this thread. End your turn when you have nothing else to do here.`;
+          ? `${member.name} may do more without asking than you, so the person has to let your message through first.${waits} ${HEARS}`
+          : `${member.name} got it (${ref}).${waits} Its answer comes into this thread. End your turn when you have nothing else to do here.`;
         return {
           text,
           about: { ref, working: true },

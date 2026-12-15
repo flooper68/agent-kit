@@ -139,7 +139,10 @@ of the first. `agent update <agent>` changes `--name`, `--role`, `--folder`,
 head of staff, which gets what is written to the project (also with `agent
 add`); `project update` the name and `--description`; `summary write <agent> <text>` replaces a summary. An agent
 is its id, its name, or `Project/Name`. `project remove` removes a project
-without agents, `agent remove` an agent, whose threads stay.
+without agents, `agent remove` an agent, whose threads stay. `agent pause
+<agent>` and `project pause <project>` let the agents finish their turns and
+start nothing, their messages wait; `agent resume` and `project resume` let them
+go on (`paused` in `agent_update` and `project_update`).
 
 Agents have the same as tools: `project_list`, `project_create`,
 `project_update`, `agent_add`, `agent_update`, `summary_read`, `agent_feed`, and

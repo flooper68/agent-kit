@@ -15,7 +15,9 @@ import {
   History,
   House,
   MessagesSquare,
+  Pause,
   Pencil,
+  Play,
   Plus,
   Trash2,
   UserPlus,
@@ -39,6 +41,7 @@ import {
   changeProject,
   clientOf,
   newProject,
+  pausedOf,
   removeMember,
   removeProject,
   saveProject,
@@ -98,6 +101,19 @@ export type Ask =
   | { kind: 'remove'; project: Project }
   | { kind: 'description'; project: Project };
 
+function PausedMark() {
+  return (
+    <span
+      role="img"
+      aria-label="Paused"
+      data-tip="Paused: starts nothing until it is resumed"
+      className="shrink-0 text-muted-foreground"
+    >
+      <Pause size={12} strokeWidth={2} />
+    </span>
+  );
+}
+
 export function useAsk() {
   const [ask, setAsk] = useState<Ask | null>(null);
   return { ask, setAsk };
@@ -112,7 +128,7 @@ export function ProjectMenu({
   onAsk: (ask: Ask) => void;
   trigger: ReactNode;
 }) {
-  const { showPage } = useProjects();
+  const { showPage, clients } = useProjects();
   const agents = project.members.length;
   return (
     <DropdownMenu>
@@ -135,6 +151,22 @@ export function ProjectMenu({
           onSelect={() => onAsk({ kind: 'description', project })}
         >
           Edit the description
+        </MenuItem>
+        <MenuItem
+          icon={project.paused ? Play : Pause}
+          about={
+            project.paused
+              ? 'Its agents start what waits'
+              : 'Its agents finish their turns and start nothing'
+          }
+          onSelect={() =>
+            void saveProject(
+              clients,
+              changeProject(project, { paused: !project.paused })
+            )
+          }
+        >
+          {project.paused ? 'Resume the project' : 'Pause the project'}
         </MenuItem>
         <DropdownMenu.Separator />
         <MenuItem
@@ -203,6 +235,24 @@ function MemberMenu({
             Make head of staff
           </MenuItem>
         )}
+        <MenuItem
+          icon={member.paused ? Play : Pause}
+          about={
+            member.paused
+              ? project.paused
+                ? 'The project stays paused'
+                : 'It starts what waits'
+              : 'It finishes its turn and starts nothing'
+          }
+          onSelect={() =>
+            void saveProject(
+              clients,
+              changeMember(project, member.id, { paused: !member.paused })
+            )
+          }
+        >
+          {member.paused ? 'Resume the agent' : 'Pause the agent'}
+        </MenuItem>
         <DropdownMenu.Separator />
         <MenuItem
           icon={Trash2}
@@ -269,6 +319,7 @@ export function ProjectsSection({
                   <Boxes {...icon} className="shrink-0 text-muted-foreground" />
                   <span className="truncate font-medium">{project.name}</span>
                 </button>
+                {project.paused && <PausedMark />}
                 <span className="project-end">
                   <span className="when-time">
                     {ago(lastOf(all, project), now)}
@@ -349,6 +400,7 @@ export function ProjectsSection({
                                 <Crown size={12} strokeWidth={2} />
                               </span>
                             )}
+                            {pausedOf(project, member) && <PausedMark />}
                             <span className="row-elsewhere max-w-[45%] truncate">
                               {member.machine}
                             </span>
@@ -774,6 +826,9 @@ function Agents({
                   )}
                 </span>
                 <span className="member-state text-xs text-muted-foreground">
+                  {pausedOf(project, member) && (
+                    <span className="block">Paused</span>
+                  )}
                   {newest ? <When thread={newest.thread} now={now} /> : 'Idle'}
                   {waits > 0 && <span className="block">queue {waits}</span>}
                 </span>

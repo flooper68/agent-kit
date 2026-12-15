@@ -94,6 +94,25 @@ it('does what the app does with projects, from a terminal', async () => {
     new RegExp(`^## .* \\(test/${id}, .*\\)\\n- A terminal: role\\n`)
   );
 
+  // Pause and resume, of one agent and of the whole project.
+  expect(await run('agent', 'pause', 'Builder')).toMatch(
+    /^Changed Builder: .*, paused\.\n$/
+  );
+  expect((await projects())[0]!.members[0]!.paused).toBe(true);
+  expect(await run('project', 'list')).toMatch(
+    /Builder \(m_\w+\), head of staff, paused:/
+  );
+  await run('agent', 'resume', 'Builder');
+  expect((await projects())[0]!.members[0]!.paused).toBeUndefined();
+  expect(await run('project', 'pause', 'Parser')).toBe(
+    'Changed Parser. Its agents finish their turns and start nothing until it goes on.\n'
+  );
+  expect((await projects())[0]!.paused).toBe(true);
+  expect(await run('project', 'resume', 'Parser')).toBe(
+    'Changed Parser. Its agents go on.\n'
+  );
+  expect((await projects())[0]!.paused).toBeUndefined();
+
   expect(await run('project', 'remove', 'Parser')).toBe(
     'Remove the agents of the project first.\n'
   );

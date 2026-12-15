@@ -247,3 +247,95 @@ it('is not there for a thread that is no topic of an agent', async () => {
   ]);
   expect(await threadsOf('m_rev')).toHaveLength(0);
 });
+
+it('pauses an agent: its messages wait, and it starts them when it goes on', async () => {
+  await put([member('m_lead', 'Lead'), member('m_rev', 'Reviewer')]);
+  // An agent may pause another one.
+  const pausing = await topic(
+    'm_lead',
+    'use agent_update {"agent":"Reviewer","paused":true}'
+  );
+  await until(pausing.id, 'idle');
+  const machine = await call<{ projects: Project[] }>('GET', 'machine');
+  const parser = machine.projects.find((p) => p.id === 'p_parser')!;
+  expect(parser.members[1]).toMatchObject({ id: 'm_rev', paused: true });
+
+  const asking = await topic(
+    'm_lead',
+    send({ agent: 'Reviewer', message: 'Check the lexer.' })
+  );
+  expect(await answered(asking.id)).toEqual([
+    expect.stringMatching(
+      /^Reviewer got it \(.+\)\. Reviewer is paused: it starts when someone lets it go on\./
+    ),
+  ]);
+  const [opened] = await threadsOf('m_rev');
+  await new Promise((r) => setTimeout(r, 100));
+  expect(firstMessage(await items(opened!.id))).toMatchObject({
+    state: 'queued',
+  });
+  expect((await thread(opened!.id)).status).not.toBe('working');
+
+  // Send now does not get past the pause, and says why.
+  const waiting = firstMessage(await items(opened!.id));
+  await expect(
+    call('POST', `threads/${opened!.id}/queue/${waiting.id}`)
+  ).rejects.toThrow(
+    'The agent is paused. Resume it, and this message starts first.'
+  );
+  // An agent on another machine is paused from there, or by the person.
+  await call('PUT', 'projects/p_parser', {
+    ...parser,
+    members: [...parser.members, member('m_far', 'Far')].map((m) =>
+      m.id === 'm_far' ? { ...m, machine: 'far-away' } : m
+    ),
+    updated: parser.updated + 1,
+  });
+  const far = await topic(
+    'm_lead',
+    'use agent_update {"agent":"Far","paused":true}'
+  );
+  await until(far.id, 'idle');
+  expect(
+    (await items(far.id)).find((i) => i.content.kind === 'tool')!.content
+  ).toMatchObject({
+    isError: true,
+    output: expect.stringContaining('Far works on far-away.'),
+  });
+
+  // The person lets it go on: what waits starts.
+  await call('PUT', 'projects/p_parser', {
+    ...parser,
+    members: parser.members.map(({ paused: _, ...m }) => m),
+    updated: parser.updated + 2,
+  });
+  await until(opened!.id, 'idle');
+  expect(firstMessage(await items(opened!.id))).toMatchObject({
+    state: 'done',
+  });
+});
+
+it('pauses all agents of a project', async () => {
+  await put([member('m_lead', 'Lead'), member('m_rev', 'Reviewer')]);
+  const machine = await call<{ projects: Project[] }>('GET', 'machine');
+  const parser = machine.projects.find((p) => p.id === 'p_parser')!;
+  await call('PUT', 'projects/p_parser', {
+    ...parser,
+    paused: true,
+    updated: parser.updated + 1,
+  });
+  const waiting = await topic('m_rev', 'Look at it.');
+  await new Promise((r) => setTimeout(r, 100));
+  expect(firstMessage(await items(waiting.id))).toMatchObject({
+    state: 'queued',
+  });
+
+  await call('PUT', 'projects/p_parser', {
+    ...parser,
+    updated: parser.updated + 2,
+  });
+  await until(waiting.id, 'idle');
+  expect(firstMessage(await items(waiting.id))).toMatchObject({
+    state: 'done',
+  });
+});

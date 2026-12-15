@@ -128,6 +128,8 @@ export interface Deps {
   setup: (agent: AgentKind, threadId: string) => Setup;
   /** Whether the program is signed in, as far as it is known. */
   signedIn?: (agent: AgentKind) => boolean;
+  /** A paused agent starts nothing: its messages wait. */
+  paused?: (member: string) => boolean;
   cacheMs?: number;
   /** Gives a session its access to the agent tools, and takes it away again. */
   grantTools?: (threadId: string) => SessionConfig['tools'];
@@ -638,6 +640,7 @@ export function createThreads(deps: Deps) {
     if (t.busy || t.thread.archived || !t.thread.queued) return false;
     const [item] = waiting(t);
     if (!item) return false;
+    if (t.thread.member && deps.paused?.(t.thread.member)) return false;
     const fresh =
       t.thread.member &&
       item.content.text.trim() === '/clear' &&
@@ -1341,6 +1344,11 @@ export function createThreads(deps: Deps) {
     if (!t.busy && t.thread.member && busyMember(t.thread.member, t))
       throw new UserError(
         'The agent works on another topic. This message starts when that ends.',
+        409
+      );
+    if (!t.busy && t.thread.member && deps.paused?.(t.thread.member))
+      throw new UserError(
+        'The agent is paused. Resume it, and this message starts first.',
         409
       );
     if (!t.busy) {
@@ -2267,6 +2275,10 @@ export function createThreads(deps: Deps) {
         if (t.thread.member) save(t, false);
         else if (!startNext(t)) save(t, false);
       }
+      for (const member of members) startMember(member);
+    },
+    /** Paused agents go on: the oldest waiting message of each starts. */
+    goOn: (members: string[]) => {
       for (const member of members) startMember(member);
     },
     /** A person lets a paused tree go on. */
