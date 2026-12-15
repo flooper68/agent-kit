@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   ArrowUpRight,
@@ -33,15 +33,12 @@ export function ThreadCard({
   entry,
   items,
   onPanel,
-  onFinished,
   onHelper,
 }: {
   entry: Entry;
   items: Timeline;
-  /** Opens the activity panel. */
-  onPanel: () => void;
-  /** Opens the activity panel at the threads that ended. */
-  onFinished: () => void;
+  /** Opens the activity panel, at its threads; with `finished` those that ended too. */
+  onPanel: (at?: { finished: boolean }) => void;
   onHelper: (callId: string) => void;
 }) {
   const { all, open } = useWorld();
@@ -52,7 +49,8 @@ export function ThreadCard({
     started.get(entry.key) ?? [],
     besides(items.items.values(), entry.thread.tasks).filter(
       (row) => row.kind === 'helper'
-    )
+    ),
+    entry.client.state === 'online'
   );
   const { card, finished, needs, running } = lineage;
   const now = useNow(card.length > 0);
@@ -78,7 +76,7 @@ export function ThreadCard({
           size={15}
           label="Show in the activity panel"
           keys={keysOf('toggle-activity')}
-          onClick={onPanel}
+          onClick={() => onPanel()}
         />
       </header>
       <ul>
@@ -93,16 +91,22 @@ export function ThreadCard({
                 ? memberOf(projects, line.entry.thread.member)?.member.name
                 : undefined
             }
-            onOpen={() =>
+            onOpen={
               line.kind === 'thread'
-                ? open(line.entry.key)
-                : line.row.callId && onHelper(line.row.callId)
+                ? () => open(line.entry.key)
+                : line.row.callId
+                  ? () => onHelper(line.row.callId!)
+                  : undefined
             }
           />
         ))}
         {more > 0 && (
           <li>
-            <button type="button" data-row onClick={onPanel}>
+            <button
+              type="button"
+              data-row
+              onClick={() => onPanel({ finished: false })}
+            >
               <span className="w-[15px]" />
               <span className="flex-1 text-muted-foreground">{more} more</span>
             </button>
@@ -110,7 +114,11 @@ export function ThreadCard({
         )}
         {finished.length > 0 && (
           <li>
-            <button type="button" data-row onClick={onFinished}>
+            <button
+              type="button"
+              data-row
+              onClick={() => onPanel({ finished: true })}
+            >
               <CircleCheck size={15} strokeWidth={1.75} />
               <span className="flex-1">Finished</span>
               <span className="when tabular-nums">{finished.length}</span>
@@ -135,15 +143,16 @@ function CardRow({
   /** The project agent's name, for its thread. */
   name?: string;
   now: number;
-  onOpen: () => void;
+  /** Missing for a helper that cannot be shown. */
+  onOpen?: () => void;
 }) {
   const asks = line.rank === NEEDS;
   const state = asks ? 'Needs you' : 'Working';
   const thread = line.kind === 'thread' ? line.entry.thread : null;
-  const away = line.kind === 'thread' && line.entry.client !== here.client;
+  const elsewhere = line.kind === 'thread' && line.entry.client !== here.client;
   return (
     <li className="group relative">
-      <button type="button" data-row onClick={onOpen}>
+      <Opens onOpen={onOpen}>
         <span
           className="mark"
           role="img"
@@ -160,7 +169,7 @@ function CardRow({
         <span className="min-w-0 flex-1 truncate">
           {name ??
             (line.kind === 'thread' ? line.entry.thread.title : line.row.title)}
-          {away && (
+          {elsewhere && (
             <span className="text-muted-foreground">
               {' · '}
               {line.entry.client.name}
@@ -180,11 +189,27 @@ function CardRow({
             ? (thread?.statusReason ?? 'Needs you')
             : brief(now - (thread?.startedAt ?? line.at))}
         </span>
-      </button>
+      </Opens>
       {line.kind === 'thread' && !asks && <RowMenu entry={line.entry} />}
     </li>
   );
 }
+
+/** A row that leads somewhere is a button, the others are text. */
+const Opens = ({
+  onOpen,
+  children,
+}: {
+  onOpen?: () => void;
+  children: ReactNode;
+}) =>
+  onOpen ? (
+    <button type="button" data-row onClick={onOpen}>
+      {children}
+    </button>
+  ) : (
+    <div data-row>{children}</div>
+  );
 
 /** Open, and Stop; helpers have no Stop. */
 function RowMenu({ entry }: { entry: Entry }) {

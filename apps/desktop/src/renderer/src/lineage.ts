@@ -33,7 +33,12 @@ const rankOf = (entry: Entry) => {
  * What still goes on, first what asks for you, the oldest on top; then what
  * ended, the newest first.
  */
-export function lineageOf(children: Entry[], helpers: Beside[]) {
+export function lineageOf(
+  children: Entry[],
+  helpers: Beside[],
+  /** The machine of the thread itself, where its helpers run, is online. */
+  online = true
+) {
   const lines: Line[] = [
     ...children.map(
       (entry): Line => ({
@@ -47,7 +52,12 @@ export function lineageOf(children: Entry[], helpers: Beside[]) {
       (row): Line => ({
         kind: 'helper',
         row,
-        rank: row.state === 'runs' ? WORKING : ENDED,
+        rank:
+          row.state === 'runs'
+            ? WORKING
+            : row.state === 'failed'
+              ? FAILED
+              : ENDED,
         at: row.startedAt,
       })
     ),
@@ -62,7 +72,7 @@ export function lineageOf(children: Entry[], helpers: Beside[]) {
   const card = active.filter(
     (l) =>
       (l.rank === NEEDS || l.rank === WORKING) &&
-      (l.kind === 'helper' || l.entry.client.state === 'online')
+      (l.kind === 'helper' ? online : l.entry.client.state === 'online')
   );
   return {
     active,

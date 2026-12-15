@@ -70,6 +70,12 @@ describe('the threads of a thread', () => {
     expect(lineageNote(lineage)).toBe('1 needs you · 3 running');
   });
 
+  it('keeps a failed helper in sight, and no helper on a machine that is away', () => {
+    const helpers = [helper('broke', 'failed', 1), helper('reads', 'runs', 2)];
+    expect(names(lineageOf([], helpers).active)).toEqual(['broke', 'reads']);
+    expect(lineageOf([], helpers, false).card).toEqual([]);
+  });
+
   it('says nothing when nothing goes on', () => {
     const quiet = lineageOf([entry('done', {})], []);
     expect(quiet.card).toEqual([]);

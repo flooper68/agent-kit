@@ -663,10 +663,10 @@ export function ThreadView({
               <ThreadCard
                 entry={entry}
                 items={items}
-                onPanel={activity.toggle}
-                onFinished={() => {
-                  localStorage.setItem(FINISHED_KEY, 'true');
-                  localStorage.setItem('activity:threads', 'false');
+                onPanel={(at) => {
+                  // The panel reads its folds when it opens.
+                  if (at) localStorage.setItem('activity:threads', 'false');
+                  if (at?.finished) localStorage.setItem(FINISHED_KEY, 'true');
                   activity.toggle();
                 }}
                 onHelper={openHelper}
