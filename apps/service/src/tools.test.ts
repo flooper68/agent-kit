@@ -79,6 +79,12 @@ it('describes the tools', async () => {
     'thread_stop',
     'thread_settle',
     'show_visual',
+    'project_list',
+    'project_create',
+    'project_update',
+    'agent_add',
+    'agent_update',
+    'summary_read',
     'app_shortcut',
     'thread_update',
   ]);
