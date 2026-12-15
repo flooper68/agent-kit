@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import {
   PROTOCOL_VERSION,
+  type Diagnostics,
   type FindResult,
   type Item,
   type Machine,
@@ -674,6 +675,8 @@ it('answers on the socket only what the command and the app need', async () => {
     ['GET', `${api}/folders`],
     ['GET', `${api}/threads/${t.id}/file?path=a`],
     ['GET', `${api}/search?q=one`],
+    ['GET', `${api}/diagnostics`],
+    ['GET', `${api}/log`],
     ['POST', `${api}/files`],
     ['POST', `${api}/pair`, { code: 'x' }],
     ['DELETE', `${api}/device`],
@@ -1123,4 +1126,30 @@ it('keeps the person’s shortcuts, checks only their form, and lets the newest 
   await expect(
     call('PATCH', 'machine', { shortcuts: { at: 11, keys: { 'A B': null } } })
   ).rejects.toThrow('no command');
+});
+
+it('reports only facts that may be passed on, and shows the log to the app', async () => {
+  const folder = join(home, 'payroll-acme-merger');
+  mkdirSync(folder, { recursive: true });
+  const t = await start('Read the salaries of Jane Roe', {
+    folder,
+    title: 'Acme merger salaries',
+  });
+  await until(t.id, 'idle');
+  const report = await call<Diagnostics>('GET', 'diagnostics');
+  expect(report).toMatchObject({
+    protocol: PROTOCOL_VERSION,
+    threads: 1,
+    working: 0,
+    outbox: 0,
+    endedUnexpectedly: null,
+  });
+  expect(report.events.map((e) => e.kind)).toContain('started');
+  expect(report.memory.total).toBeGreaterThan(0);
+  const text = JSON.stringify(report);
+  for (const word of ['payroll', 'acme', 'merger', 'Jane', 'salaries', home])
+    expect(text.toLowerCase()).not.toContain(word.toLowerCase());
+
+  writeFileSync(join(home, 'service.log'), 'one\ntwo\nthree\n');
+  expect(await call('GET', 'log?lines=2')).toEqual({ lines: ['two', 'three'] });
 });

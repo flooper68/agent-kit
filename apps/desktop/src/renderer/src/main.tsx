@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { ThemeProvider, ToastProvider } from '@agent-kit/ui';
 import type { DesktopApi, WindowState } from '../../shared.ts';
 import { App } from './App.tsx';
+import { CopyReport } from './Diagnostics.tsx';
 import { Failed, Safe } from './Safe.tsx';
 import { Tips } from './Tips.tsx';
 import './styles.css';
@@ -32,6 +33,7 @@ createRoot(document.getElementById('root')!).render(
             <Failed
               title="Something went wrong in this window"
               about="Your threads go on. Reload shows them again."
+              more={<CopyReport />}
             />
           </main>
         }

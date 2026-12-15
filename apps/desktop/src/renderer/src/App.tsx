@@ -9,6 +9,7 @@ import { useStored } from './hooks.ts';
 import { keysOf } from './keys.ts';
 import { useShortcuts } from './Shortcuts.tsx';
 import { NewThread } from './NewThread.tsx';
+import { known as windowClients } from './Diagnostics.tsx';
 import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
 import { Previews } from './Preview.tsx';
@@ -105,6 +106,7 @@ function useOutside(clients: Client[], all: Entry[], selected: string | null) {
 export function App() {
   const { clients, known, refresh } = useClients();
   useShortcuts(clients);
+  windowClients.clients = clients;
   const [selected, setSelected] = useStored<string | null>('selected', null);
   const [searching, setSearching] = useState(false);
   const [width, setWidth] = useStored('sidebar-width', WIDTH.usual);
@@ -474,6 +476,10 @@ export function App() {
               start={settings}
               onSection={onSection}
               onChanged={refresh}
+              onOverview={() => {
+                toPanel('overview');
+                setOverview(true);
+              }}
               onClose={() => setSettings(null)}
             />
           )}

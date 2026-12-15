@@ -752,3 +752,44 @@ export function findIn(items: Iterable<Item>, words: string): FindResult {
 }
 
 export * from './commands.ts';
+
+/**
+ * What a machine says about itself for a report: only facts that may be passed
+ * on. No name, no path, no address, nothing that somebody wrote.
+ * `GET diagnostics`, for apps only.
+ */
+export interface Diagnostics {
+  version: string;
+  protocol: number;
+  /** Such as `Linux 5.15` or `Darwin 25.1`. */
+  system: string;
+  startedAt: number;
+  /** When it ended last without stopping, before this start. */
+  endedUnexpectedly: number | null;
+  agents: {
+    kind: AgentKind;
+    version: string | null;
+    installed: boolean;
+    signedIn: boolean;
+    on: boolean;
+  }[];
+  threads: number;
+  working: number;
+  waiting: number;
+  peers: number;
+  /** Messages for other machines that wait until those are back. */
+  outbox: number;
+  databaseBytes: number;
+  logBytes: number;
+  memory: { free: number; total: number };
+  diskFree: number | null;
+  /** The newest last. Fixed words only. */
+  events: {
+    at: number;
+    kind: string;
+    agent?: AgentKind;
+    code?: string;
+    place?: string;
+    times?: number;
+  }[];
+}

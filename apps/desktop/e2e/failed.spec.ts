@@ -82,6 +82,11 @@ test('a window that fails says so, and Reload brings it back', async () => {
   await page.reload();
   const failed = page.getByRole('alert');
   await expect(failed).toContainText('Something went wrong in this window');
+  await failed.getByRole('button', { name: 'Copy report' }).click();
+  await expect(failed.getByRole('button', { name: 'Copied' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+    'This Mac'
+  );
   await title('"Write the notes"');
   await failed.getByRole('button', { name: 'Reload' }).click();
   await open('Write the notes');

@@ -15,6 +15,7 @@ import { createApi } from './api.ts';
 import { createAuth } from './auth.ts';
 import { message, nameMachine, UserError } from './common.ts';
 import { openDb } from './db.ts';
+import { diagnosticsOf, lastLines, logPath } from './diagnostics.ts';
 import { createEvents } from './events.ts';
 import { attachmentsFolder, createFiles } from './files.ts';
 import { createPeers, MACHINE_NAME } from './peers.ts';
@@ -114,6 +115,7 @@ export async function startService(options: ServiceOptions) {
     .catch((error) => log(`cleaning failed: ${message(error)}`));
 
   const events = createEvents(db, log);
+  const startedAt = Date.now();
   const { event } = events;
   const providers = createProviders({
     db,
@@ -474,6 +476,16 @@ export async function startService(options: ServiceOptions) {
     peerInfo,
     log,
     event,
+    diagnostics: () =>
+      diagnosticsOf({
+        home,
+        db,
+        threads,
+        machine,
+        events: events.list,
+        startedAt,
+      }),
+    logLines: (count) => lastLines(logPath(home), count),
     goneMs: options.goneMs,
   });
 
