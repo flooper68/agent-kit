@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import {
   fold,
   type HistoryHit,
@@ -42,15 +42,18 @@ export function SearchField({
   member,
   words,
   onWords,
+  inputRef,
 }: {
   member: Member;
   words: string;
   onWords: (words: string) => void;
+  inputRef?: RefObject<HTMLInputElement>;
 }) {
   return (
     <div className="agent-search">
       <Glass size={14} strokeWidth={1.75} className="text-muted-foreground" />
       <input
+        ref={inputRef}
         type="search"
         aria-label={`Search the topics of ${member.name}`}
         placeholder={`Search the topics of ${member.name}`}
@@ -85,21 +88,26 @@ export function SearchHits({
   words,
   now,
   onOpen,
+  onBack,
 }: {
   client: Client;
   member: Member;
   words: string;
   now: number;
   onOpen: (thread: string, item: string) => void;
+  /** Esc on a line: the feed again. */
+  onBack: () => void;
 }) {
   const [found, setFound] = useState<{
     words: string;
     answer: HistorySearch;
   } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const wanted = words.trim();
   useEffect(() => {
-    const wanted = words.trim();
     if (!wanted) return;
+    // An answer to words that were changed since comes too late.
+    let live = true;
     const timer = setTimeout(() => {
       client
         .call<HistorySearch>(
@@ -107,13 +115,24 @@ export function SearchHits({
           `members/${member.id}/search?q=${encodeURIComponent(wanted)}`
         )
         .then((answer) => {
+          if (!live) return;
           setFound({ words: wanted, answer });
           setProblem(null);
         })
-        .catch((e: Error) => setProblem(e.message));
+        .catch((e: Error & { status?: number }) => {
+          if (!live) return;
+          setProblem(
+            e.status === 404
+              ? `Agent Kit on ${client.name} must be updated to search the topics of ${member.name}.`
+              : e.message
+          );
+        });
     }, PAUSE);
-    return () => clearTimeout(timer);
-  }, [client, member.id, words]);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [client, member.id, member.name, wanted]);
 
   if (problem)
     return (
@@ -122,10 +141,15 @@ export function SearchHits({
       </p>
     );
   if (!found) return <p className="text-muted-foreground">Searching…</p>;
+  const searching = found.words !== wanted;
   const marked = fold(found.words);
   const groups = groupHits(found.answer.hits);
   return (
-    <section aria-label="Found" className="flex flex-col gap-3">
+    <section
+      aria-label="Found"
+      aria-busy={searching}
+      className={`flex flex-col gap-3 ${searching ? 'opacity-60' : ''}`}
+    >
       {!groups.length && (
         <p className="pt-8 text-center text-muted-foreground">
           No topic of {member.name} has “{found.words}”.
@@ -150,6 +174,12 @@ export function SearchHits({
                   type="button"
                   className="found-line"
                   onClick={() => onOpen(hit.thread, hit.item)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Escape') return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onBack();
+                  }}
                 >
                   <span className="text-xs text-muted-foreground">
                     {hit.from ?? 'You'} · {clock(hit.at)}

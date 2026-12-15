@@ -405,6 +405,7 @@ export function AgentPage({
   /** What is searched for in its topics; empty: the feed. */
   const [words, setWords] = useState('');
   const end = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const mine = threadsOf(all, member);
   // Loaded again when a topic starts, or one of them changes its state.
   const changes = mine
@@ -427,10 +428,11 @@ export function AgentPage({
       .catch((e: Error) => setProblem(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- as it changes
   }, [member.id, changes, online]);
+  const searching = Boolean(words.trim());
   useEffect(() => {
     // Not returned: here it gives a promise, which React would call.
-    void end.current?.scrollIntoView({ block: 'end' });
-  }, [topics]);
+    if (!searching) void end.current?.scrollIntoView({ block: 'end' });
+  }, [topics, searching]);
   const older = async () => {
     const oldest = topics.at(-1)?.thread.createdAt;
     const feed = await client!.call<Feed>(
@@ -554,11 +556,16 @@ export function AgentPage({
         <div className="flex min-w-0 flex-col">
           {client && (
             <div className="px-6">
-              <SearchField member={member} words={words} onWords={setWords} />
+              <SearchField
+                inputRef={field}
+                member={member}
+                words={words}
+                onWords={setWords}
+              />
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
-            {client && words.trim() ? (
+            {client && searching ? (
               <div className="mx-auto max-w-[680px]">
                 <SearchHits
                   client={client}
@@ -568,6 +575,10 @@ export function AgentPage({
                   onOpen={(thread, item) => {
                     const e = mine.find((m) => m.thread.id === thread);
                     if (e) open(e.key, item);
+                  }}
+                  onBack={() => {
+                    setWords('');
+                    field.current?.focus();
                   }}
                 />
               </div>

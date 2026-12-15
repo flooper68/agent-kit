@@ -97,6 +97,9 @@ it('does what the app does with projects, from a terminal', async () => {
   expect(await run('agent', 'search', 'Builder', 'ROLE')).toContain(
     `, A terminal, in "role" (test/${id}): role\n`
   );
+  expect(await run('agent', 'search', 'Builder', ' ')).toBe(
+    'Give words to search.\n'
+  );
   expect(await run('agent', 'search', 'Builder', 'nowhere')).toBe(
     'No topic of that agent here has "nowhere".\n'
   );

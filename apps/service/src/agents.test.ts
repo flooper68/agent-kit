@@ -421,7 +421,8 @@ it('searches the earlier topics of an agent, for the person and for the agent', 
   const long = `${'x '.repeat(400)}tabs end. ${'y '.repeat(400)}`;
   const longer = await topic('m_lead', long);
   await until(longer.id, 'idle');
-  await until((await topic('m_rev', 'Tabs are fine.')).id, 'idle');
+  const reviewer = await topic('m_rev', 'Tabs are fine.');
+  await until(reviewer.id, 'idle');
   const plain = await call<Thread>('POST', 'threads', {
     agent: 'fake',
     message: { text: 'tabs here too' },
@@ -467,9 +468,12 @@ it('searches the earlier topics of an agent, for the person and for the agent', 
   // Another agent's topics and ordinary threads are not searched.
   expect(
     (await call<HistorySearch>('GET', 'members/m_rev/search?q=tabs')).hits.map(
-      (h) => h.thread
+      (h) => [h.thread, h.from]
     )
-  ).not.toContain(plain.id);
+  ).toEqual([
+    [reviewer.id, 'Reviewer'],
+    [reviewer.id, null],
+  ]);
 });
 
 it('gives history_search only to a topic of an agent', async () => {

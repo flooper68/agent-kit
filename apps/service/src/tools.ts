@@ -60,9 +60,9 @@ const THREADS_ONLY = [
 ];
 /** Only for a person, in a terminal: removing asks the person first. */
 const OUTSIDE_ONLY = ['project_remove', 'agent_remove'];
-/** Only for a thread of an agent of a project, or from outside. */
 /** Lines that history_search gives at most. */
 const HISTORY_MOST = 10;
+/** Only for a thread of an agent of a project, or from outside. */
 const MEMBERS_ONLY = [
   'summary_write',
   'ask_owner',
@@ -1167,10 +1167,16 @@ export function createTools({
         input: { agent?: string; query: string; limit?: number }
       ) => {
         if (!input.query.trim()) throw new UserError('Give words to search.');
+        const named =
+          me.outside && input.agent
+            ? findMember(projects.list(), input.agent).member
+            : null;
+        if (named && !isHere(named.machine))
+          throw new UserError(
+            `${named.name} works on ${named.machine}: its topics are there. Search on that machine.`
+          );
         const of = me.outside
-          ? input.agent
-            ? findMember(projects.list(), input.agent).member.id
-            : null
+          ? (named?.id ?? null)
           : isHere(machineOf(me.ref)) && me.member;
         if (!of)
           throw new UserError(
