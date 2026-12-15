@@ -1022,11 +1022,12 @@ input:focus-visible,
   .row:has(:focus-visible) .row-buttons {
     @apply pointer-events-auto opacity-100;
   }
+  /* 16 of fade, then 8 clear before the dot or the first button. */
   .row-buttons::before {
     content: '';
     position: absolute;
     z-index: -1;
-    inset: 0 0 0 -20px;
+    inset: 0 0 0 -24px;
     background: linear-gradient(var(--row-back), var(--row-back)),
       hsl(var(--sidebar));
     mask-image: linear-gradient(to right, transparent, #000 16px);
