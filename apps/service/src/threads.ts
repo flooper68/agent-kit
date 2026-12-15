@@ -1410,7 +1410,8 @@ export function createThreads(deps: Deps) {
         t,
         {
           kind: 'notice',
-          text: `${others.join(', ')} ${others.length > 1 ? 'are' : 'is'} also working in this folder.`,
+          // It stays in the thread, so it says when it was so.
+          text: `When this thread started, ${others.join(', ')} ${others.length > 1 ? 'were' : 'was'} also working in this folder.`,
         },
         'done'
       );
