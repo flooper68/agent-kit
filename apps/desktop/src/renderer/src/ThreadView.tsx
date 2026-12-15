@@ -409,7 +409,13 @@ export function ThreadView({
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {/* Too narrow: the folder gets shorter first, then the title. */}
               <span
-                className="min-w-10 shrink-[999] truncate text-muted-foreground"
+                className={cn(
+                  'truncate text-muted-foreground',
+                  // A short name needs no room beyond its own.
+                  threadFolder(thread).length > 5
+                    ? 'min-w-10 shrink-[999]'
+                    : 'shrink-0'
+                )}
                 data-tip={thread.folder}
               >
                 {threadFolder(thread)}
