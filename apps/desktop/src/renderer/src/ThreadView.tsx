@@ -41,6 +41,7 @@ import { FindBar, type FindPlace } from './FindBar.tsx';
 import { useRestart } from './restart.tsx';
 import { Banner, Button, IconButton } from './ui.tsx';
 import { agentName, capital, dayAndTime, less, threadFolder } from './words.ts';
+import { memberOf, useProjects } from './projects.ts';
 import { findEntry, threadsBelow, useWorld, type Entry } from './world.ts';
 import type { Choices } from './choices.ts';
 
@@ -122,6 +123,8 @@ export function ThreadView({
   moreThanOne: boolean;
 }) {
   const { client, thread } = entry;
+  const { projects, showPage } = useProjects();
+  const of = memberOf(projects, thread.member);
   const { all, open } = useWorld();
   const attempt = useAttempt();
   const items = client.timeline(thread.id);
@@ -414,19 +417,44 @@ export function ThreadView({
         >
           <Header before={before}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              {/* Too narrow: the folder gets shorter first, then the title. */}
-              <span
-                className={cn(
-                  'truncate text-muted-foreground',
-                  // A short name needs no room beyond its own.
-                  threadFolder(thread).length > 5
-                    ? 'min-w-10 shrink-[999]'
-                    : 'shrink-0'
-                )}
-                data-tip={thread.folder}
-              >
-                {threadFolder(thread)}
-              </span>
+              {of ? (
+                // The way back to the agent and its project.
+                <>
+                  <button
+                    type="button"
+                    className="min-w-10 shrink-[999] truncate text-muted-foreground hover:text-foreground"
+                    onClick={() =>
+                      showPage({ kind: 'project', id: of.project.id })
+                    }
+                  >
+                    {of.project.name}
+                  </button>
+                  <span className="text-muted-foreground">/</span>
+                  <button
+                    type="button"
+                    className="min-w-10 shrink-[99] truncate text-muted-foreground hover:text-foreground"
+                    onClick={() =>
+                      showPage({ kind: 'member', id: of.member.id })
+                    }
+                  >
+                    {of.member.name}
+                  </button>
+                </>
+              ) : (
+                /* Too narrow: the folder gets shorter first, then the title. */
+                <span
+                  className={cn(
+                    'truncate text-muted-foreground',
+                    // A short name needs no room beyond its own.
+                    threadFolder(thread).length > 5
+                      ? 'min-w-10 shrink-[999]'
+                      : 'shrink-0'
+                  )}
+                  data-tip={thread.folder}
+                >
+                  {threadFolder(thread)}
+                </span>
+              )}
               <span className="text-muted-foreground">/</span>
               {renaming ? (
                 <TitleField

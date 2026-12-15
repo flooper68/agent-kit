@@ -33,6 +33,7 @@ import { createThreads } from './threads.ts';
 import { createTools } from './tools.ts';
 import { createUsage, type ReadHistory } from './usage/index.ts';
 import packageJson from '../package.json' with { type: 'json' };
+import { createFeed } from './feed.ts';
 import { createProjects } from './projects.ts';
 
 const PROBE_MS = 60 * 60_000;
@@ -364,6 +365,7 @@ export async function startService(options: ServiceOptions) {
     db,
     names: () => [machineName, ...formerNames()],
     onChange: () => changed(),
+    life: () => life,
   });
 
   let waited = false;
@@ -411,6 +413,10 @@ export async function startService(options: ServiceOptions) {
       token: auth.grantSession(id),
     }),
     revokeTools: (id) => auth.revokeSession(id),
+  });
+  const life = createFeed({
+    threads: () => threads.list(),
+    items: (id) => db.items(id),
   });
   const tools = createTools({
     threads,

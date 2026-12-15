@@ -13,8 +13,10 @@ import { known as windowClients } from './Diagnostics.tsx';
 import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
 import { Previews } from './Preview.tsx';
+import { AgentPage } from './AgentPage.tsx';
 import { Home, ProjectPage } from './Projects.tsx';
 import {
+  memberOf,
   outbox,
   ProjectContext,
   projectsOf,
@@ -204,6 +206,8 @@ export function App() {
     page?.kind === 'project'
       ? projects.find((p) => p.id === page.id)
       : undefined;
+  const shownMember =
+    page?.kind === 'member' ? memberOf(projects, page.id) : undefined;
   // Drawn again with every change of a machine, so always current.
   const world = { all, open, openLimits, openOverview, openSignIn };
   useReading(current);
@@ -513,6 +517,14 @@ export function App() {
                     moreThanOne={clients.length > 1}
                   />
                 </Safe>
+              ) : shownMember ? (
+                <AgentPage
+                  key={shownMember.member.id}
+                  project={shownMember.project}
+                  member={shownMember.member}
+                  before={before}
+                  now={now}
+                />
               ) : shownProject ? (
                 <ProjectPage
                   key={shownProject.id}

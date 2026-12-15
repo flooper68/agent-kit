@@ -206,6 +206,16 @@ export const clientOf = (clients: Client[], member: Member) =>
 export const summaryOf = (clients: Client[], member: Member) =>
   clientOf(clients, member)?.machine?.summaries?.[member.id] ?? null;
 
+/** The project and the agent of a member id, when the app knows it. */
+export function memberOf(projects: Project[], id: string | undefined) {
+  if (id === undefined) return undefined;
+  for (const project of projects) {
+    const member = project.members.find((m) => m.id === id);
+    if (member) return { project, member };
+  }
+  return undefined;
+}
+
 /** The threads of an agent, the newest first. */
 export const threadsOf = (all: Entry[], member: Member) =>
   all

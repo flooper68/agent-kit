@@ -10,6 +10,7 @@ import {
   keysText,
   parseKeys,
   type AgentInfo,
+  type FeedEntry,
   type Machine,
   type Member,
   type Outcome,
@@ -306,7 +307,7 @@ export interface ToolDeps {
   shortcuts: { get(): Shortcuts | null; set(next: Shortcuts): void };
   projects: Pick<
     Projects,
-    'writeSummary' | 'list' | 'put' | 'remove' | 'summary'
+    'writeSummary' | 'list' | 'put' | 'remove' | 'summary' | 'feed'
   >;
 }
 
@@ -989,6 +990,44 @@ export function createTools({
         const by = current.by === 'owner' ? 'the person' : member.name;
         return {
           text: `${current.text}\n\n(by ${by}, ${new Date(current.at).toISOString()}; ${earlier.length} earlier)`,
+        };
+      },
+    },
+
+    agent_feed: {
+      about: () =>
+        'Reads the life of an agent of a project whose threads run on this machine: its topics, the newest first, each with the messages to it, its last words in each turn and its work between.',
+      schema: z.object({
+        agent: agentRef,
+        before: z
+          .number()
+          .optional()
+          .describe('Only topics opened before this time, in ms since 1970'),
+      }),
+      run: async (_: Caller, input: { agent: string; before?: number }) => {
+        const { member } = findMember(projects.list(), input.agent);
+        const { topics, more } = projects.feed(member.id, input.before);
+        if (!topics.length)
+          return { text: `${member.name} has no topics here yet.` };
+        const line = (e: FeedEntry) =>
+          e.kind === 'in'
+            ? `- ${e.from ?? 'The person'}${e.queued ? ' (waits)' : ''}: ${e.text}`
+            : e.kind === 'out'
+              ? `- ${member.name}: ${e.text}`
+              : e.kind === 'work'
+                ? `- Worked for ${Math.max(1, Math.round(e.ms / 60_000))}m, ${e.steps} steps`
+                : `- ${member.name} wrote its summary again`;
+        const text = topics
+          .map(({ thread, entries }) =>
+            [
+              `## ${thread.title} (${refOf(thread.id)}, ${new Date(thread.createdAt).toISOString()})`,
+              ...entries.map(line),
+            ].join('\n')
+          )
+          .join('\n\n');
+        const oldest = topics.at(-1)!.thread.createdAt;
+        return {
+          text: more ? `${text}\n\nOlder topics: before ${oldest}.` : text,
         };
       },
     },
