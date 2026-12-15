@@ -14,6 +14,8 @@ export interface Command {
   ends?: true;
   /** Needs an open thread, and it then means that one. */
   thread?: true;
+  /** An agent may give it keys when the person asks. A new command may not. */
+  agent?: true;
 }
 
 /** The groups of Settings, Shortcuts. */
@@ -26,36 +28,42 @@ export const COMMANDS = [
     label: 'New thread',
     menu: 'New Thread',
     accelerator: 'CmdOrCtrl+N',
+    agent: true,
   },
   {
     id: 'search',
     label: 'Search',
     menu: 'Search…',
     accelerator: 'CmdOrCtrl+K',
+    agent: true,
   },
   {
     id: 'next-waiting',
     label: 'Next thread that needs you',
     menu: 'Next Thread That Needs You',
     accelerator: 'CmdOrCtrl+J',
+    agent: true,
   },
   {
     id: 'next-thread',
     label: 'Next thread',
     menu: 'Next Thread',
     accelerator: 'CmdOrCtrl+Alt+Down',
+    agent: true,
   },
   {
     id: 'previous-thread',
     label: 'Previous thread',
     menu: 'Previous Thread',
     accelerator: 'CmdOrCtrl+Alt+Up',
+    agent: true,
   },
   {
     id: 'message',
     label: 'Go to the message',
     menu: 'Go to the Message',
     accelerator: 'CmdOrCtrl+L',
+    agent: true,
   },
   {
     id: 'stop',
@@ -77,6 +85,7 @@ export const COMMANDS = [
     menu: 'Find in Thread…',
     accelerator: 'CmdOrCtrl+F',
     thread: true,
+    agent: true,
   },
   {
     id: 'find-next',
@@ -84,6 +93,7 @@ export const COMMANDS = [
     menu: 'Find Next',
     accelerator: 'CmdOrCtrl+G',
     thread: true,
+    agent: true,
   },
   {
     id: 'find-previous',
@@ -91,55 +101,61 @@ export const COMMANDS = [
     menu: 'Find Previous',
     accelerator: 'Shift+CmdOrCtrl+G',
     thread: true,
+    agent: true,
   },
-  { id: 'rename', label: 'Rename…', thread: true },
-  { id: 'pin', label: 'Pin', thread: true },
-  { id: 'unread', label: 'Mark as unread', thread: true },
+  { id: 'rename', label: 'Rename…', thread: true, agent: true },
+  { id: 'pin', label: 'Pin', thread: true, agent: true },
+  { id: 'unread', label: 'Mark as unread', thread: true, agent: true },
   { id: 'schedule', label: 'Schedule a message…', thread: true },
   { id: 'settle', label: 'Settle', ends: true, thread: true },
   { id: 'compact', label: 'Compact', thread: true },
   { id: 'clear', label: 'Clear', ends: true, thread: true },
   { id: 'restart', label: 'Restart agent', ends: true, thread: true },
   { id: 'delete', label: 'Delete…', ends: true, thread: true },
-  { id: 'parent', label: 'Open the parent', thread: true },
-  { id: 'attach-files', label: 'Attach files…' },
-  { id: 'attach-folder', label: 'Attach a folder…' },
+  { id: 'parent', label: 'Open the parent', thread: true, agent: true },
+  { id: 'attach-files', label: 'Attach files…', agent: true },
+  { id: 'attach-folder', label: 'Attach a folder…', agent: true },
   {
     id: 'toggle-sidebar',
     label: 'Show or hide the sidebar',
     menu: 'Toggle Sidebar',
     accelerator: 'CmdOrCtrl+B',
+    agent: true,
   },
   {
     id: 'toggle-activity',
     label: 'Show or hide the activity',
     menu: 'Toggle Activity',
     accelerator: 'CmdOrCtrl+Alt+B',
+    agent: true,
   },
   {
     id: 'overview',
     label: 'Overview',
     menu: 'Overview…',
     accelerator: 'CmdOrCtrl+Shift+U',
+    agent: true,
   },
   {
     id: 'usage',
     label: 'Usage',
     menu: 'Usage…',
     accelerator: 'CmdOrCtrl+U',
+    agent: true,
   },
   {
     id: 'settings',
     label: 'Settings',
     menu: 'Settings…',
     accelerator: 'CmdOrCtrl+,',
+    agent: true,
   },
-  { id: 'settings-machines', label: 'Machines' },
-  { id: 'settings-providers', label: 'Providers' },
-  { id: 'settings-threads', label: 'Threads' },
-  { id: 'settings-alone', label: 'Working alone' },
-  { id: 'settings-shortcuts', label: 'Shortcuts' },
-  { id: 'add-machine', label: 'Add a machine…' },
+  { id: 'settings-machines', label: 'Machines', agent: true },
+  { id: 'settings-providers', label: 'Providers', agent: true },
+  { id: 'settings-threads', label: 'Threads', agent: true },
+  { id: 'settings-alone', label: 'Working alone', agent: true },
+  { id: 'settings-shortcuts', label: 'Shortcuts', agent: true },
+  { id: 'add-machine', label: 'Add a machine…', agent: true },
 ] as const satisfies readonly Command[];
 
 export type CommandId = (typeof COMMANDS)[number]['id'];
@@ -277,6 +293,28 @@ export function shortcutProblem(
       usedBy,
     };
   return null;
+}
+
+/** Why an agent cannot give these keys to `id`. Null when it can. */
+export function agentProblem(
+  id: string,
+  keys: string | null,
+  own: Shortcuts['keys'] = {}
+): string | null {
+  const command = (COMMANDS as readonly Command[]).find((c) => c.id === id);
+  if (!command) return `There is no command ${id}.`;
+  if (!command.agent)
+    return `Only the person can give keys to ${command.label.replace(/…$/, '')}, in Settings, Shortcuts.`;
+  if (keys === null) return null;
+  const parsed = parseKeys(keys);
+  // A habit of stopping must not hit something else.
+  if (parsed?.text === 'CmdOrCtrl+.')
+    return `${keysText(parsed.text)} stops a thread. Choose another.`;
+  const found = shortcutProblem(id, keys, own);
+  if (!found) return null;
+  return found.usedBy
+    ? `${found.problem} Ask the person which one they want, or choose another.`
+    : found.problem;
 }
 
 /** What a service keeps: the form and the size, nothing about what the commands do. */
