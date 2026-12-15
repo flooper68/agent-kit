@@ -53,19 +53,33 @@ const isFolder = (path: string) =>
     () => false
   );
 
+/** Agent Kit's own data is no place to choose: it is not shown, nor opened. */
+const inside = (path: string, own: string) =>
+  path === own || path.startsWith(`${own}/`);
+const notOurs = (path: string, own: string) => {
+  if (inside(path, own))
+    throw new UserError(
+      `Agent Kit keeps its own data in ${toHome(own)}. Choose another folder.`
+    );
+};
+
 export async function listFolders(
   wanted: string | null,
-  machine: string
+  machine: string,
+  own: string
 ): Promise<Folders> {
   const asked = resolve(homedir(), fromHome(wanted || '~'));
+  notOurs(asked, resolve(own));
   try {
     const entries = await readdir(asked, { withFileTypes: true });
     const folders = await Promise.all(
       entries.map(async (e) =>
-        e.isDirectory() ||
-        (e.isSymbolicLink() && (await isFolder(join(asked, e.name))))
-          ? [e.name]
-          : []
+        inside(join(asked, e.name), resolve(own))
+          ? []
+          : e.isDirectory() ||
+              (e.isSymbolicLink() && (await isFolder(join(asked, e.name))))
+            ? [e.name]
+            : []
       )
     );
     return {
@@ -86,15 +100,17 @@ export async function listFolders(
 /** Makes one folder inside a folder that exists. */
 export async function makeFolder(
   wanted: unknown,
-  machine: string
+  machine: string,
+  own: string
 ): Promise<Folders> {
   if (typeof wanted !== 'string' || !wanted.trim())
     throw new UserError('The folder needs a name.');
   const path = resolve(homedir(), fromHome(wanted));
+  notOurs(path, resolve(own));
   await mkdir(path).catch((error: unknown) => {
     throw why(error, path, machine);
   });
-  return listFolders(path, machine);
+  return listFolders(path, machine, own);
 }
 
 const LARGEST = 100_000_000;

@@ -2,15 +2,27 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   mkdirSync,
+  mkdtempSync,
+  rmSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { Folders } from '@agent-kit/protocol';
 import { call, home, raw, service, start } from './harness.ts';
+
+// Somewhere else than the service's own data, which is not shown.
+let at: string;
+beforeEach(() => {
+  at = mkdtempSync(join(tmpdir(), 'agent-kit-place-'));
+});
+afterEach(() => {
+  chmodSync(at, 0o755);
+  rmSync(at, { recursive: true, force: true });
+});
 
 const list = (path?: string) =>
   call<Folders>(
@@ -19,14 +31,14 @@ const list = (path?: string) =>
   );
 
 it('lists the folders in a folder, without its files', async () => {
-  const at = join(home, 'work');
+  const work = join(at, 'work');
   for (const name of ['site 10', 'site 9', '.git'])
-    mkdirSync(join(at, name), { recursive: true });
-  writeFileSync(join(at, 'notes.md'), '');
-  symlinkSync(join(at, 'site 9'), join(at, 'linked'));
-  symlinkSync(join(at, 'gone'), join(at, 'broken'));
-  expect(await list(`${at}/`)).toEqual({
-    path: at,
+    mkdirSync(join(work, name), { recursive: true });
+  writeFileSync(join(work, 'notes.md'), '');
+  symlinkSync(join(work, 'site 9'), join(work, 'linked'));
+  symlinkSync(join(work, 'gone'), join(work, 'broken'));
+  expect(await list(`${work}/`)).toEqual({
+    path: work,
     home: homedir(),
     folders: ['.git', 'linked', 'site 9', 'site 10'],
   });
@@ -34,10 +46,24 @@ it('lists the folders in a folder, without its files', async () => {
 
 it('takes every name a folder can have', async () => {
   for (const name of ['a b', '100%', 'c#', 'x?y&z=1', '%20', 'über', '~']) {
-    const path = join(home, name);
+    const path = join(at, name);
     await call('POST', 'folders', { path });
     expect(await list(path)).toMatchObject({ path, folders: [] });
   }
+});
+
+it("never shows or makes folders in Agent Kit's own data", async () => {
+  mkdirSync(join(home, 'folders', 't_one'), { recursive: true });
+  const own = `Agent Kit keeps its own data in ${home}. Choose another folder.`;
+  await expect(list(home)).rejects.toThrow(own);
+  await expect(list(join(home, 'folders'))).rejects.toThrow(own);
+  await expect(
+    call('POST', 'folders', { path: join(home, 'folders', 'mine') })
+  ).rejects.toThrow(own);
+  // Nor beside the other folders where it is.
+  expect((await list(join(home, '..'))).folders).not.toContain(
+    home.split('/').at(-1)
+  );
 });
 
 it('begins in the home folder', async () => {
@@ -46,15 +72,15 @@ it('begins in the home folder', async () => {
 });
 
 it('says why a folder cannot be shown', async () => {
-  writeFileSync(join(home, 'file'), '');
-  await expect(list(join(home, 'none'))).rejects.toThrow(
-    `There is no folder ${join(home, 'none')} on test.`
+  writeFileSync(join(at, 'file'), '');
+  await expect(list(join(at, 'none'))).rejects.toThrow(
+    `There is no folder ${join(at, 'none')} on test.`
   );
   await expect(list('~/no such folder')).rejects.toThrow(
     'There is no folder ~/no such folder on test.'
   );
-  await expect(list(join(home, 'file'))).rejects.toThrow('is a file');
-  const closed = join(home, 'closed');
+  await expect(list(join(at, 'file'))).rejects.toThrow('is a file');
+  const closed = join(at, 'closed');
   mkdirSync(closed);
   chmodSync(closed, 0o000);
   await expect(list(closed)).rejects.toThrow('not allowed');
@@ -65,14 +91,14 @@ it('says why a folder cannot be shown', async () => {
 });
 
 it('makes a folder', async () => {
-  const path = join(home, 'new one');
+  const path = join(at, 'new one');
   expect(await call('POST', 'folders', { path })).toMatchObject({
     path,
     folders: [],
   });
   await expect(call('POST', 'folders', { path })).rejects.toThrow('already');
   await expect(
-    call('POST', 'folders', { path: join(home, 'a/b') })
+    call('POST', 'folders', { path: join(at, 'a/b') })
   ).rejects.toThrow('There is no folder');
   await expect(call('POST', 'folders', {})).rejects.toThrow('needs a name');
 });

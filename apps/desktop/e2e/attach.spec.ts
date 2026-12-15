@@ -222,6 +222,27 @@ test('writes the path of a folder that was chosen', async () => {
   await expect(message()).toHaveValue(`Compare ${other} now please`);
 });
 
+test('begins in the home folder for a thread without a folder', async () => {
+  await h.call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'full',
+    message: { text: 'Anywhere' },
+  });
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /^Anywhere/ })
+    .first()
+    .click();
+  await button('Attach').click();
+  await page.getByRole('menuitem').filter({ hasText: 'Folder…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('combobox', { name: 'Folder' })).toHaveValue(
+    '~/'
+  );
+  await expect(dialog.getByRole('listbox')).toBeVisible();
+  await expect(dialog.getByText(/^t_/)).toHaveCount(0);
+});
+
 test('keeps the files of a message that waits', async () => {
   const thread = await h.call<Thread>('POST', 'threads', {
     agent: 'fake',
