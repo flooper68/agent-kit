@@ -1,4 +1,11 @@
-import type { Feed, Item, Member, Project, Thread } from '@agent-kit/protocol';
+import type {
+  Feed,
+  Item,
+  Member,
+  Project,
+  SignIn,
+  Thread,
+} from '@agent-kit/protocol';
 import { expect, it } from 'vitest';
 import {
   boot,
@@ -193,6 +200,21 @@ it('keeps messages to an agent whose program is off, and starts the oldest when 
   await call('PATCH', 'providers/fake', { enabled: true });
   await until(a.id, 'idle');
   await expect.poll(async () => (await said(b.id)).length).toBe(1);
+  expect((await turns(a.id))[0]).toBeLessThan((await turns(b.id))[0]!);
+});
+
+it('keeps messages to an agent whose program is signed out, and starts the oldest after the sign-in', async () => {
+  await put();
+  await call('DELETE', 'providers/fake/account');
+  const a = await topic('a done');
+  const b = await topic('b done');
+  expect(a).toMatchObject({ status: 'idle', queued: 1 });
+  expect(b).toMatchObject({ status: 'idle', queued: 1 });
+  const open = await call<SignIn>('POST', 'providers/fake/signin');
+  await call('POST', `providers/fake/signin/${open.id}`, { code: 'good#code' });
+  await until(a.id, 'idle');
+  await expect.poll(async () => (await said(b.id)).length).toBe(1);
+  expect(await said(a.id)).toHaveLength(1);
   expect((await turns(a.id))[0]).toBeLessThan((await turns(b.id))[0]!);
 });
 

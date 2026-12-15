@@ -11,6 +11,7 @@ import type {
 import { DropdownMenu } from '@agent-kit/ui';
 import {
   ChevronDown,
+  CircleAlert,
   History,
   Layers,
   MessagesSquare,
@@ -35,9 +36,10 @@ import {
 import { ConnectionBanner } from './Service.tsx';
 import { Header } from './ThreadView.tsx';
 import { useAttempt } from './hooks.ts';
-import { Button, IconButton, MenuItem, TextArea } from './ui.tsx';
+import { Banner, Button, IconButton, MenuItem, TextArea } from './ui.tsx';
 import { When } from './When.tsx';
 import { agentName, brief, clock, count, dayAndTime } from './words.ts';
+import { canSignIn, setsOf } from './standing.ts';
 import { keyOf, useWorld } from './world.ts';
 
 // The life of an agent: its topics, oldest on top, the summary and the role
@@ -401,14 +403,19 @@ export function AgentPage({
   const today = new Date().setHours(0, 0, 0, 0);
   const busy = mine.find((e) => e.thread.status === 'working');
   const working = Boolean(busy);
-  const { open } = useWorld();
+  const { open, openSignIn } = useWorld();
   const info = client?.machine?.agents.find((a) => a.kind === member.agent);
   const program = agentName(member.agent);
+  // Its messages wait while the program is signed out (0.3 step 2).
+  const signedOut = Boolean(info?.installed && !info.signedIn && !info.off);
+  const set = client && setsOf(client).find((s) => s.kind === member.agent);
   const why = busy
     ? 'Next when this topic ends or waits.'
-    : info?.problem
-      ? `Next when ${program} is signed in.`
-      : 'Next when its topic goes on.';
+    : info?.off
+      ? `Next when ${program} is on.`
+      : signedOut
+        ? `Next when ${program} is signed in.`
+        : 'Next when its topic goes on.';
   // The choice of where a message goes: a new topic, the one that works, or
   // one of the five latest others.
   const others = mine.filter((e) => e !== busy).slice(0, 5);
@@ -523,7 +530,30 @@ export function AgentPage({
           </div>
           {client && (
             <div className="mx-auto w-full max-w-[720px] px-4 pb-4">
-              <ConnectionBanner client={client} />
+              <div className="mb-2 flex flex-col gap-2 empty:hidden">
+                <ConnectionBanner client={client} />
+                {online && signedOut && (
+                  <Banner
+                    icon={CircleAlert}
+                    tone="problem"
+                    action={
+                      set &&
+                      canSignIn(set) && (
+                        <Button
+                          small
+                          kind="quiet"
+                          onClick={() => openSignIn(client, member.agent)}
+                        >
+                          Sign in
+                        </Button>
+                      )
+                    }
+                  >
+                    {program} is not signed in on {client.name}. The messages to{' '}
+                    {member.name} wait until it is.
+                  </Banner>
+                )}
+              </div>
               <Composer
                 client={client}
                 draftKey={`member/${member.id}`}
