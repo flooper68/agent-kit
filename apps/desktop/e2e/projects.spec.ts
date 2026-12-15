@@ -229,3 +229,89 @@ test('is one project on two machines: the newer wins, and a change waits for a m
     await linux.close();
   }
 });
+
+test('shows the life of an agent: its topics, its summary, and what each thread started with', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_builder',
+    members: [
+      {
+        id: 'm_builder',
+        name: 'Builder',
+        role: 'Builds the parser, one small change at a time.',
+        machine: 'test-mac',
+        folder: work,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'edits',
+      },
+    ],
+    updated: 1_000,
+  });
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Builder' }).click();
+  await expect(page.getByRole('heading', { name: 'Builder' })).toBeVisible();
+  await expect(page.getByText('No topic yet.')).toBeVisible();
+  const rail = page.getByRole('complementary', { name: 'Details' });
+  await expect(rail).toContainText(
+    'No summary yet. Builder writes it, in its own words.'
+  );
+  await expect(rail).toContainText('Builds the parser');
+
+  // The agent writes its summary in its first topic.
+  const message = page.getByRole('textbox', { name: 'Message' });
+  await expect(message).toHaveAttribute('placeholder', 'Write to Builder');
+  await message.fill('use summary_write {"text":"The lexer is done."}');
+  await message.press('Enter');
+  await expect(rail).toContainText('The lexer is done.');
+  const topics = page.locator('section.topic');
+  await expect(topics).toHaveCount(1);
+  await expect(topics.first()).toContainText('Wrote its summary again');
+  await shot('agent-page');
+
+  // A topic is a thread, which shows what it started with and the way back.
+  await topics.first().getByRole('button').first().click();
+  const box = page.locator('details.start-box');
+  await expect(box).toContainText('This thread started with');
+  await expect(box).toContainText('Your summary · 1 line');
+  await box.locator('summary').click();
+  await shot('start-box');
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Builder', exact: true })
+    .click();
+  await expect(page.getByRole('heading', { name: 'Builder' })).toBeVisible();
+
+  // The next topic starts with the summary and the latest of the feed.
+  await message.fill('role');
+  await message.press('Enter');
+  await expect(topics).toHaveCount(2);
+  const { threads } = await h.call<{
+    threads: { id: string; createdAt: number; instructions?: string }[];
+  }>('GET', 'threads');
+  const newest = threads.sort((a, b) => b.createdAt - a.createdAt)[0]!;
+  expect(newest.instructions).toContain('# Your summary\n\nThe lexer is done.');
+  expect(newest.instructions).toContain(
+    '# The latest entries of your feed\n\n- The person to you: use summary_write'
+  );
+
+  // The person can write the summary too.
+  await rail.getByRole('button', { name: 'Edit the summary' }).click();
+  await rail.getByRole('textbox', { name: 'Summary' }).fill('The parser next.');
+  await shot('summary-edit');
+  await rail.getByRole('button', { name: 'Save' }).click();
+  await expect(rail).toContainText('by you');
+  const summary = await h.call<{ current: { text: string; by: string } }>(
+    'GET',
+    'members/m_builder/summary'
+  );
+  expect(summary.current).toMatchObject({
+    text: 'The parser next.',
+    by: 'owner',
+  });
+});
