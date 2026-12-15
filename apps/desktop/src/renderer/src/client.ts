@@ -55,6 +55,13 @@ const FILE_MS = 10 * 60_000;
 const seenKey = (id: string) => `seen/${id}`;
 /** What it said last about the history of its programs. */
 export const usageKey = (id: string) => `usage/${id}`;
+
+/**
+ * A service from before version 0.2, with the same protocol: it cannot rename,
+ * nor change waiting messages. It does not say its machine's former names.
+ */
+export const isOlder = (machine: { formerNames?: string[] } | null) =>
+  Boolean(machine) && machine!.formerNames === undefined;
 /** Settings that it has not got yet. */
 const wantedKey = (id: string) => `wanted/${id}`;
 

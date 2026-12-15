@@ -19,7 +19,7 @@ import {
   Unlink,
   X,
 } from 'lucide-react';
-import type { Client } from './client.ts';
+import { isOlder, type Client } from './client.ts';
 import { APP, layOut, otherOf, type Link } from './links.ts';
 import {
   obstacle,
@@ -727,7 +727,8 @@ function MachineDetails({
         ? older === 'app'
           ? 'Newer than this app'
           : 'Older than this app'
-        : machine?.version,
+        : machine?.version &&
+          `${machine.version}${isOlder(machine) ? ', from before 0.2' : ''}`,
     ],
     [
       'Now',
