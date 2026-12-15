@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import type { Item, ItemContent } from '@agent-kit/protocol';
-import { entryLine, outline } from './feed.ts';
+import type { Item, ItemContent, Thread } from '@agent-kit/protocol';
+import { createFeed, entryLine, outline } from './feed.ts';
 
 let order = 0;
 const item = (
@@ -82,4 +82,43 @@ it('tells a thread: messages, the last words of each turn, the work between', ()
     'You (Builder): Yes.',
     'The person to you: And then?',
   ]);
+});
+
+it('says "again" only from the second summary on', () => {
+  const topic = (id: string, at: number) => [
+    {
+      ...item(1, { kind: 'user', from, text: 'Go', attachments: [] }, at),
+      threadId: id,
+    },
+    {
+      ...item(1, { kind: 'turn', model: null, endedAt: at + 3 }, at + 1),
+      threadId: id,
+    },
+    { ...item(1, tool('mcp__agent-kit__summary_write'), at + 2), threadId: id },
+  ];
+  const items: Record<string, Item[]> = {
+    t_a: topic('t_a', 100),
+    t_b: topic('t_b', 200),
+  };
+  const threads = [
+    { id: 't_a', member: 'm_1', createdAt: 100 },
+    { id: 't_b', member: 'm_1', createdAt: 200 },
+  ] as Thread[];
+  const life = createFeed({
+    threads: () => threads,
+    items: (id) => items[id]!,
+  });
+  expect(life.latest('m_1', 'Builder', 10)).toEqual([
+    'The person to you: Go',
+    'You wrote your summary.',
+    'The person to you: Go',
+    'You wrote your summary again.',
+  ]);
+  const [newest, oldest] = life.feed('m_1').topics;
+  expect(oldest!.entries).toContainEqual({
+    kind: 'summary',
+    at: 102,
+    first: true,
+  });
+  expect(newest!.entries).toContainEqual({ kind: 'summary', at: 202 });
 });
