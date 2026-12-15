@@ -611,6 +611,7 @@ export function createThreads(deps: Deps) {
       );
     const { text, count, all } = handover(items, {
       from,
+      to: t.thread.agent,
       since: after !== null,
       ref: deps.refOf(t.thread.id),
       nameOf,
