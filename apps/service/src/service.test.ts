@@ -16,6 +16,7 @@ import { titleFrom } from './common.ts';
 import {
   boot,
   call,
+  codex,
   connect,
   fake,
   home,
@@ -932,4 +933,126 @@ it('says fast or not to each session, and only the person turns it on', async ()
   await expect(
     call('PATCH', `threads/${t.id}`, { fast: 'yes' })
   ).rejects.toThrow('"fast" must be true or false.');
+});
+
+const withCodex = async () => {
+  await service.close();
+  await boot(undefined, true);
+};
+const notices = async (id: string) =>
+  lines(await items(id)).filter((l) => l.startsWith('notice:'));
+
+it('hands a thread to another agent and back, each with what it missed', async () => {
+  await withCodex();
+  const t = await start('one', { model: 'small', fast: true });
+  await until(t.id, 'idle');
+  await say(t.id, 'two');
+  await until(t.id, 'idle');
+  const own = fake.opened[0]!;
+
+  const changed = await call<Thread>('PATCH', `threads/${t.id}`, {
+    agent: 'codex',
+  });
+  expect(changed).toMatchObject({
+    agent: 'codex',
+    model: null,
+    fast: false,
+    usage: null,
+    permission: 'full',
+  });
+  await say(t.id, 'three');
+  await until(t.id, 'idle');
+  expect(codex.opened[0]!.sessionId).toBeNull();
+  const given = codex.sent[0]!;
+  expect(given).toContain('Until now Fake worked in this thread');
+  expect(given).toContain('The person:\none');
+  expect(given).toContain('Fake:\ntwo');
+  expect(given.endsWith('The new message:\n\nthree')).toBe(true);
+  expect(lines(await items(t.id)).slice(4)).toEqual([
+    "notice:Codex works here now. It got all messages, without Fake's thoughts and commands.",
+    'user:three',
+    'text:Read 4 earlier.',
+    'text:three',
+  ]);
+  const turns = (await items(t.id)).flatMap((i) =>
+    i.content.kind === 'turn' ? [i.content.agent] : []
+  );
+  expect(turns).toEqual(['fake', 'fake', 'codex']);
+
+  // Back again: its own conversation, and only what it missed.
+  await call('PATCH', `threads/${t.id}`, { agent: 'fake' });
+  await say(t.id, 'four');
+  await until(t.id, 'idle');
+  expect(fake.opened.at(-1)!.sessionId).toBe(own.sessionId ?? 'fake-1');
+  expect(fake.sent.at(-1)).toContain('While you were away, Codex worked');
+  expect(fake.sent.at(-1)).not.toContain('two');
+  expect((await notices(t.id)).at(-1)).toBe(
+    'notice:Fake works here again. It got the 2 messages since then.'
+  );
+
+  // And there again: nothing is given twice.
+  await call('PATCH', `threads/${t.id}`, { agent: 'codex' });
+  await say(t.id, 'five');
+  await until(t.id, 'idle');
+  expect(codex.opened.at(-1)!.sessionId).toBe(
+    codex.opened[0]!.sessionId ?? 'fake-1'
+  );
+  expect(codex.sent.at(-1)).toMatch(/four[^]*The new message:\n\nfive$/);
+  expect(codex.sent.at(-1)).not.toContain('three');
+
+  // Chosen and taken back before a message: as if nothing happened.
+  await call('PATCH', `threads/${t.id}`, { agent: 'fake' });
+  await call('PATCH', `threads/${t.id}`, { agent: 'codex' });
+  const before = (await notices(t.id)).length;
+  await say(t.id, 'six');
+  await until(t.id, 'idle');
+  expect(codex.sent.at(-1)).toBe('six');
+  expect(await notices(t.id)).toHaveLength(before);
+});
+
+it('changes the agent only when nothing runs, and gives what was said once it starts', async () => {
+  await withCodex();
+  const busy = await start('wait 60000');
+  await settle();
+  await expect(
+    call('PATCH', `threads/${busy.id}`, { agent: 'codex' })
+  ).rejects.toThrow(
+    'Fake works here now. Stop it first, then Codex can go on.'
+  );
+  await call('POST', `threads/${busy.id}/stop`);
+
+  const behind = await start('background\nStarted.');
+  await until(behind.id, 'idle');
+  await expect(
+    call('PATCH', `threads/${behind.id}`, { agent: 'codex' })
+  ).rejects.toThrow(
+    'Fake still runs something in the background. Wait for it, or choose Restart agent in the menu of the thread.'
+  );
+  expect((await thread(behind.id)).agent).toBe('fake');
+
+  // A command goes alone, and a start that fails gives it again.
+  const t = await start('one');
+  await until(t.id, 'idle');
+  await call('PATCH', 'providers/codex', { ownModels: ['broken'] });
+  await call('PATCH', `threads/${t.id}`, { agent: 'codex', model: 'broken' });
+  await say(t.id, 'two');
+  await until(t.id, 'failed');
+  await call('PATCH', `threads/${t.id}`, { model: null });
+  await say(t.id, '/compact');
+  await until(t.id, 'idle');
+  expect(codex.sent.at(-1)).toBe('/compact');
+  // The service restarts between choosing and sending.
+  await withCodex();
+  await say(t.id, 'three');
+  await until(t.id, 'idle');
+  expect(codex.sent.at(-1)).toMatch(
+    /^\[Agent Kit\] Until now Fake[^]*The new message:\n\nthree$/
+  );
+  expect(
+    (await notices(t.id)).filter((l) => l.includes('works here'))
+  ).toHaveLength(1);
+  codex.sent.length = 0;
+  await say(t.id, 'four');
+  await until(t.id, 'idle');
+  expect(codex.sent).toEqual(['four']);
 });
