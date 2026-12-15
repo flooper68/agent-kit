@@ -25,6 +25,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { Access } from './Access.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useAttempt, useNarrow, useStored } from './hooks.ts';
@@ -407,8 +408,8 @@ export function Settings({
         : start
   );
   useEffect(() => onSection(section), [onSection, section]);
-  /** A page inside Machines: adding one, or what this one works with. */
-  const [page, setPage] = useState<'add' | Client | null>(
+  /** A page inside Machines: adding one, who has access, or what this one works with. */
+  const [page, setPage] = useState<'add' | 'access' | Client | null>(
     start === 'add' ? 'add' : null
   );
   const typed = useRef(false);
@@ -455,7 +456,12 @@ export function Settings({
   let pageTitle: string | null = null;
   if (section === 'machines' && page) {
     parents.push([title, back]);
-    pageTitle = page === 'add' ? 'Add a machine' : `${page.name} works with`;
+    pageTitle =
+      page === 'add'
+        ? 'Add a machine'
+        : page === 'access'
+          ? 'Who has access'
+          : `${page.name} works with`;
   }
   if (section === 'providers' && place.kind) {
     parents.push([
@@ -537,6 +543,11 @@ export function Settings({
               <span className="max-[759px]:sr-only">{title}</span>
             </h2>
           )}
+          {section === 'machines' && !page && (
+            <Button small kind="quiet" onClick={() => setPage('access')}>
+              Who has access
+            </Button>
+          )}
           {section === 'machines' && !page && !narrow && (
             <Segments
               label="View"
@@ -578,6 +589,8 @@ export function Settings({
               onTyped={onTyped}
               onClose={back}
             />
+          ) : page === 'access' ? (
+            <Access clients={clients} onWorksWith={setPage} />
           ) : page ? (
             <WorksWith client={page} clients={clients} onClose={back} />
           ) : map ? (

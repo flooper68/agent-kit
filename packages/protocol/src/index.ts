@@ -612,6 +612,10 @@ export interface Device {
   kind: 'app' | 'machine';
   createdAt: number;
   lastSeen: number | null;
+  /** An app that has the service's events open now. Older services leave it out. */
+  connected?: boolean;
+  /** The app that asked. */
+  current?: boolean;
 }
 
 export interface ApiError {

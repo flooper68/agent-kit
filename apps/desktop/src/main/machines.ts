@@ -80,7 +80,7 @@ export async function addMachine({
       field: 'address',
     };
   try {
-    const body: Pair = { code, name: hostname().replace(/\.local$/, '') };
+    const body: Pair = { code, name: computerName() };
     const { token, machine } = await ask<Paired>(`${url}/api/v1/pair`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -118,6 +118,10 @@ const leave = (url: string, token: string) =>
   }).catch(() => {});
 
 /** Forgets the machine, and the token there too when it answers. */
+/** Tests give the computer an invented name, as they do the service. */
+export const computerName = () =>
+  process.env.AGENT_KIT_MACHINE || hostname().replace(/\.local$/, '');
+
 export function removeMachine(name: string) {
   const machines = read();
   const found = machines.find((m) => m.name === name);

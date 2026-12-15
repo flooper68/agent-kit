@@ -39,7 +39,10 @@ export function useClients() {
     const now = () => clients.forEach((client) => client.reconnect());
     window.addEventListener('focus', now);
     window.addEventListener('online', now);
+    const again = () => void refresh();
+    window.addEventListener('agent-kit-machines', again);
     return () => {
+      window.removeEventListener('agent-kit-machines', again);
       window.removeEventListener('focus', now);
       window.removeEventListener('online', now);
     };
