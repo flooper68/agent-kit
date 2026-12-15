@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { Harness } from './harness.ts';
+import { addMachine, Harness } from './harness.ts';
 
 // A small model writes the title of a new thread. The fake one takes the first
 // four words of the message.
@@ -42,4 +42,48 @@ test('is chosen in Settings, and names a new thread after its first message', as
       .getByRole('navigation')
       .getByRole('button', { name: /^Hi, can you please/ })
   ).toBeVisible();
+});
+
+test('offers the models of every machine, and says where one is missing', async () => {
+  await h.close();
+  const linux = new Harness('linux-box', 'all');
+  h = new Harness('studio-mac', 'all');
+  try {
+    await Promise.all([h.startService(), linux.startService()]);
+    h.programs({}, 'codex');
+    linux.programs({}, 'claude');
+    ({ page } = await h.openApp());
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await addMachine(page, linux, true);
+    const panel = page.getByRole('dialog', { name: 'Settings' });
+    await panel.getByRole('button', { name: 'Threads', exact: true }).click();
+    await panel.getByRole('button', { name: /^Titles:/ }).click();
+    const item = page.getByRole('menuitem');
+    // First words, and two models of Claude, Antigravity and Codex each.
+    await expect(item).toHaveCount(7);
+    const notOn = (name: string) =>
+      item.filter({ hasText: `Not on ${name}: first words there.` });
+    await expect(notOn('linux-box')).toHaveCount(2);
+    await expect(notOn('studio-mac')).toHaveCount(2);
+    await notOn('studio-mac').first().click();
+    for (const one of [h, linux])
+      await expect
+        .poll(
+          async () =>
+            (await one.call<{ settings: object }>('GET', 'machine')).settings
+        )
+        .toMatchObject({ titleModel: { agent: 'codex', model: 'small' } });
+    if (process.env.SHOTS) {
+      await panel.getByRole('button', { name: /^Titles:/ }).click();
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForTimeout(500);
+        await page.screenshot({
+          path: `${process.env.SHOTS}/titles-${theme}.png`,
+        });
+      }
+    }
+  } finally {
+    await linux.close();
+  }
 });
