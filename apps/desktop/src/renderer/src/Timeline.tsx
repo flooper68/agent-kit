@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { AgentKind, Item } from '@agent-kit/protocol';
+import { fold, type AgentKind, type Item } from '@agent-kit/protocol';
 import { cn, MarkdownRenderer } from '@agent-kit/ui';
 import {
   Ban,
@@ -31,6 +31,7 @@ import {
   SquareTerminal,
 } from 'lucide-react';
 import type { Client, Timeline as Items } from './client.ts';
+import type { FindPlace } from './FindBar.tsx';
 import { isPicture } from './attached.ts';
 import { FileChip, ShotButton } from './FileChip.tsx';
 import { useNow, useSignal } from './hooks.ts';
@@ -78,12 +79,25 @@ const small = { size: 14, strokeWidth: 1.75 } as const;
  * left.
  */
 const Opened = createContext<Map<string, boolean>>(new Map());
+/**
+ * What Find opened to show its place, and the step of that place. It folds
+ * again when Find moves on, unless the person opened it too.
+ */
+const Shown = createContext<{ keys: Set<string>; item: string | null }>({
+  keys: new Set(),
+  item: null,
+});
 function useOpen<T extends boolean | null>(key: string, first: T) {
   const opened = useContext(Opened);
+  const shown = useContext(Shown);
   const [open, setOpen] = useState<boolean | T>(opened.get(key) ?? first);
+  // Folded by hand while Find shows it.
+  const [letGo, setLetGo] = useState<object | null>(null);
+  const forced = shown.keys.has(key) && letGo !== shown;
   return [
-    open,
+    (forced || open) as boolean | T,
     (now: boolean) => {
+      if (forced) setLetGo(shown);
       opened.set(key, now);
       setOpen(now);
     },
@@ -740,6 +754,7 @@ function StepsLine({ row: line, ...place }: { row: RowOf<'steps'> } & Place) {
   const { key, rows, live } = line;
   // The first step has the same key, and is opened on its own.
   const [open, setOpen] = useOpen(`${key}:steps`, false);
+  const shown = useContext(Shown);
   const now = useNow(live);
   const ends = rows.map(endOf);
   const count = (end: string) => ends.filter((e) => e === end).length;
@@ -827,7 +842,10 @@ function StepsLine({ row: line, ...place }: { row: RowOf<'steps'> } & Place) {
               key={row.key}
               row={row}
               // Lines without gaps; an opened thought keeps a little.
-              className={row.kind === 'thinking' && i > 0 ? 'mt-0.5' : ''}
+              className={cn(
+                row.kind === 'thinking' && i > 0 && 'mt-0.5',
+                row.key === shown.item && 'found-here'
+              )}
               {...place}
             />
           ))}
@@ -926,6 +944,93 @@ const sameRow = (a: Row, b: Row): boolean =>
         ([key, value]) => value === b[key as keyof Row]
       ) && Object.keys(a).length === Object.keys(b).length;
 
+/**
+ * Marks the words of Find in its place, and moves them into view: also inside
+ * a box that scrolls on its own, such as a long result.
+ */
+function useMarks(found: FindPlace | undefined, version: number) {
+  const moved = useRef<string | null>(null);
+  useEffect(() => {
+    const highlights = CSS.highlights;
+    if (!found) {
+      moved.current = null;
+      highlights.delete('find');
+      return;
+    }
+    // The innermost: a line of steps has the key of its first step.
+    const place = [
+      ...document.querySelectorAll<HTMLElement>(
+        `[role="log"] [data-key="${CSS.escape(found.item)}"]`
+      ),
+    ]
+      .filter((el) => el.offsetParent)
+      .at(-1);
+    if (!place) return;
+    const ranges = marked(place, fold(found.words.trim()));
+    highlights.set('find', new Highlight(...ranges));
+    const now = `${found.item} ${found.words}`;
+    if (moved.current === now) return;
+    if (ranges[0]) {
+      moved.current = now;
+      reveal(ranges[0]);
+    } else if (moved.current !== `${now} row`) {
+      // Its words come with the rest of a long result.
+      moved.current = `${now} row`;
+      place.scrollIntoView({ block: 'center' });
+    }
+  });
+  useEffect(() => () => void CSS.highlights.delete('find'), []);
+  void version;
+}
+
+/** Where the folded words stand in the text of an element. */
+function marked(element: Element, words: string): Range[] {
+  if (!words) return [];
+  const nodes: Text[] = [];
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  const starts: number[] = [];
+  let text = '';
+  for (const node of nodes) {
+    starts.push(text.length);
+    text += fold(node.data);
+  }
+  const at = (index: number) => {
+    let i = starts.length - 1;
+    while (i > 0 && starts[i]! > index) i--;
+    return [nodes[i]!, Math.min(index - starts[i]!, nodes[i]!.length)] as const;
+  };
+  const ranges: Range[] = [];
+  for (
+    let i = text.indexOf(words);
+    i >= 0;
+    i = text.indexOf(words, i + words.length)
+  ) {
+    const range = new Range();
+    range.setStart(...at(i));
+    // The end belongs to the node where the last character is.
+    const [node, offset] = at(i + words.length - 1);
+    range.setEnd(node, offset + 1);
+    ranges.push(range);
+  }
+  return ranges;
+}
+
+/** Into the middle of each box that scrolls, from the inside out. */
+function reveal(range: Range) {
+  for (
+    let box = range.startContainer.parentElement;
+    box;
+    box = box.parentElement
+  ) {
+    if (box.scrollHeight <= box.clientHeight + 1) continue;
+    if (!/auto|scroll/.test(getComputedStyle(box).overflowY)) continue;
+    const r = range.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    box.scrollTop += r.top - b.top - (b.height - r.height) / 2;
+  }
+}
+
 /** How many rows are added at once, and how many are drawn at most. */
 const STEP = 100;
 const MOST = 400;
@@ -936,6 +1041,7 @@ export function Timeline({
   from,
   follow,
   goTo,
+  found,
   ...place
 }: {
   items: Items;
@@ -946,6 +1052,8 @@ export function Timeline({
   follow: number;
   /** The message that a search found. */
   goTo?: string;
+  /** The place that Find shows. */
+  found?: FindPlace;
 } & Place) {
   const version = useSignal(items.changed);
   const rows = useMemo(
@@ -974,11 +1082,34 @@ export function Timeline({
     setFollowed(follow);
     setPart({ from: null, to: null });
   }
-  const at = goTo ? rows.findIndex((row) => row.key === goTo) : -1;
+  // A place of Find may be a step inside a line of steps.
+  const line = found
+    ? rows.find(
+        (row) =>
+          row.key === found.item ||
+          (row.kind === 'steps' && row.rows.some((r) => r.key === found.item))
+      )
+    : undefined;
+  const target = found ? line?.key : goTo;
+  const shown = useMemo(
+    () => ({
+      keys: new Set(
+        found && line
+          ? [
+              found.item,
+              ...(line.kind === 'steps' ? [`${line.key}:steps`] : []),
+            ]
+          : []
+      ),
+      item: found?.item ?? null,
+    }),
+    [found, line?.key, line?.kind] // eslint-disable-line react-hooks/exhaustive-deps -- the line by its key
+  );
+  const at = target ? rows.findIndex((row) => row.key === target) : -1;
   const [placed, setPlaced] = useState<string>();
-  if (at >= 0 && placed !== goTo) {
+  if (at >= 0 && placed !== target) {
     // A found row is drawn with what stands around it.
-    setPlaced(goTo);
+    setPlaced(target);
     if (at < last(part.from) || at >= (part.to ?? rows.length))
       setPart({
         from: Math.max(0, at - STEP / 2),
@@ -1008,36 +1139,40 @@ export function Timeline({
     });
   const onEnd = () => setPart({ from: null, to: null });
   const drawn = rows.slice(start, stop);
+  useMarks(found, version);
 
   return (
     <Log
       follow={follow}
-      goTo={drawn.some((row) => row.key === goTo) ? goTo : undefined}
+      goTo={drawn.some((row) => row.key === target) ? target : undefined}
       atEnd={stop === rows.length}
       onNear={onNear}
       onEnd={onEnd}
     >
       <Opened.Provider value={opened}>
-        {isKind(task, 'tool') &&
-          typeof task.content.input.prompt === 'string' && (
-            <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13px] leading-5">
-              <p className="mb-0.5 text-xs text-muted-foreground">
-                Task from {from}
-              </p>
-              {task.content.input.prompt}
-            </div>
-          )}
-        {drawn.map((row, i) => (
-          <RowView
-            key={row.key}
-            row={row}
-            className={cn(
-              spacing(row, rows[start + i - 1]),
-              row.key === goTo && 'found'
+        <Shown.Provider value={shown}>
+          {isKind(task, 'tool') &&
+            typeof task.content.input.prompt === 'string' && (
+              <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13px] leading-5">
+                <p className="mb-0.5 text-xs text-muted-foreground">
+                  Task from {from}
+                </p>
+                {task.content.input.prompt}
+              </div>
             )}
-            {...place}
-          />
-        ))}
+          {drawn.map((row, i) => (
+            <RowView
+              key={row.key}
+              row={row}
+              className={cn(
+                spacing(row, rows[start + i - 1]),
+                row.key === goTo && 'found',
+                row.key === found?.item && row.kind !== 'steps' && 'found-here'
+              )}
+              {...place}
+            />
+          ))}
+        </Shown.Provider>
       </Opened.Provider>
     </Log>
   );

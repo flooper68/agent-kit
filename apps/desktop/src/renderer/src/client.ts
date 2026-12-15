@@ -1,9 +1,11 @@
 import {
   ALIVE_MS,
+  findIn,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
   type AgentInfo,
   type Attachment,
+  type FindResult,
   type Item,
   type Machine,
   type ServerEvent,
@@ -338,6 +340,22 @@ export class Client {
     );
     const timeline = this.timelines.get(item.threadId);
     if (timeline) this.putItem(timeline, whole);
+  }
+
+  /**
+   * The places in a thread where the words stand. An older service, or one
+   * that does not answer: in what the app has.
+   */
+  async find(threadId: string, words: string): Promise<FindResult> {
+    try {
+      return await this.call<FindResult>(
+        'GET',
+        `threads/${threadId}/find?q=${encodeURIComponent(words)}`
+      );
+    } catch {
+      const items = this.timelines.get(threadId)?.items.values() ?? [];
+      return findIn([...items], words);
+    }
   }
 
   private putItem(timeline: Timeline, item: Item) {

@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import {
   PROTOCOL_VERSION,
+  type FindResult,
   type Item,
   type Thread,
   type ThreadList,
@@ -851,4 +852,16 @@ it('keeps the beginning and the end of a very long result', () => {
     `${'a'.repeat(50_000)}\n… 20,000 characters left out …\n${'b'.repeat(50_000)}`
   );
   expect(middleCut('short')).toBe('short');
+});
+
+it('finds the places in a thread, also in commands', async () => {
+  const t = await start('run grep trailing\nThe trailing comma is gone.');
+  await until(t.id, 'idle');
+  const found = await call<FindResult>(
+    'GET',
+    `threads/${t.id}/find?q=${encodeURIComponent('TRAILING')}`
+  );
+  // The message, the command (once, though in its input and output), the reply.
+  expect(found.found.map((f) => f.in)).toEqual(['text', 'input', 'text']);
+  expect(found.helpers).toBe(0);
 });
