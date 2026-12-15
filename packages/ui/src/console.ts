@@ -6,8 +6,6 @@ export { AppLayout } from './components/AppLayout';
 export { Avatar } from './components/Avatar';
 export { ChatInput } from './components/Chat/Core/ChatInput';
 export { EmptyState } from './components/Chat/States/EmptyState';
-export { CommandPalette } from './components/CommandPalette';
-export { CommandPaletteButton } from './components/Chat/Controls/CommandPaletteButton';
 export { HistoryToggleButton } from './components/Chat/Controls/HistoryToggleButton';
 export { NewTaskButton } from './components/Chat/Controls/NewTaskButton';
 export { IconButton } from './components/IconButton';
