@@ -271,7 +271,7 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   await expect(rail).toContainText('The lexer is done.');
   const topics = page.locator('section.topic');
   await expect(topics).toHaveCount(1);
-  await expect(topics.first()).toContainText('Wrote its summary again');
+  await expect(topics.first()).toContainText(/Wrote its summary(?! again)/);
   await shot('agent-page');
 
   // A topic is a thread, which shows what it started with and the way back.
