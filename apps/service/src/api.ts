@@ -365,6 +365,9 @@ export function createApi(deps: ApiDeps) {
             { kind: 'person' }
           ),
         };
+      /** The person has read what an agent only told. */
+      case 'DELETE threads/:id/ask':
+        return threads.clearAsk(id!);
       /** The message as it was, to write it again. */
       case 'DELETE threads/:id/queue/:part':
         return threads.unqueue(id!, part!);

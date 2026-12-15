@@ -43,6 +43,7 @@ import {
 import type { Db, ThreadSecret } from './db.ts';
 import type { Events, Reasons } from './events.ts';
 import { isPicture, type Files } from './files.ts';
+import { ASK_OWNER } from './feed.ts';
 import type { Found } from './projects.ts';
 import { noFolder } from './folders.ts';
 import { isInside } from './places.ts';
@@ -1214,7 +1215,15 @@ export function createThreads(deps: Deps) {
     )
       throw new UserError(offText(t.thread.agent), 409);
     if (input.id) db.isNew(input.id);
-    if (from.kind === 'person') personIsHere(t);
+    if (from.kind === 'person') {
+      personIsHere(t);
+      // The answer: the topic waits for the person no more. A command for
+      // the program is no answer.
+      if (t.thread.ask && !/^\/(clear|compact)\s*$/.test(text)) {
+        t.thread.ask = null;
+        save(t, false);
+      }
+    }
     if (from.kind === 'report' && !from.background) awaits(id, from.ref, false);
     const session = t.session;
     if (
@@ -1684,6 +1693,7 @@ export function createThreads(deps: Deps) {
       if (typeof input[key] === 'boolean') thread[key] = input[key];
     if (thread.archived && !wasArchived) {
       thread.pinned = false;
+      if (thread.ask) thread.ask = null;
       t.secret.settled = true;
       const { background } = thread;
       closeSession(t);
@@ -2119,8 +2129,47 @@ export function createThreads(deps: Deps) {
     );
   };
 
+  /** An agent of a project writes to the person. A second one replaces the first. */
+  const askOwner = (
+    id: string,
+    input: { text: string; answers?: string[]; wanted: boolean }
+  ) => {
+    const t = get(id);
+    // The call of the tool, for the card in the thread.
+    const call = db
+      .itemsIn(id, 'open')
+      .findLast(
+        (i) =>
+          i.content.kind === 'tool' &&
+          ASK_OWNER.test(i.content.name) &&
+          (i.content.input as { text?: string } | null)?.text?.trim() ===
+            input.text
+      );
+    t.thread.ask = {
+      text: input.text,
+      ...(input.answers?.length && { answers: input.answers }),
+      wanted: input.wanted,
+      at: Date.now(),
+      ...(call && { item: call.id }),
+    };
+    t.thread.unread = true;
+    save(t);
+    return structuredClone(t.thread);
+  };
+  /** The person has read what was only told. */
+  const clearAsk = (id: string) => {
+    const t = get(id);
+    if (t.thread.ask) {
+      t.thread.ask = null;
+      save(t, false);
+    }
+    return structuredClone(t.thread);
+  };
+
   return {
     askedByPerson,
+    askOwner,
+    clearAsk,
     note,
     /** A line in the thread from the service itself. */
     notice: (id: string, text: string) =>

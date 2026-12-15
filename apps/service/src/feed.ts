@@ -10,6 +10,9 @@ import { ENTRY_LONGEST } from './projects.ts';
 
 // The life of an agent: its threads, newest first, each told in a few lines.
 
+/** The tool of Agent Kit, whatever the program calls it. */
+export const ASK_OWNER = /agent[-_]kit(\W|_)+ask_owner$/;
+
 /** Topics for each call of the feed. */
 export const TOPICS = 20;
 
@@ -70,6 +73,23 @@ export function outline(items: Item[]): FeedEntry[] {
         !tool.content.isError
       )
         entries.push({ kind: 'summary', at: tool.createdAt });
+    for (const tool of tools)
+      if (
+        tool.content.kind === 'tool' &&
+        ASK_OWNER.test(tool.content.name) &&
+        !tool.content.isError
+      ) {
+        const input = tool.content.input as {
+          text?: string;
+          wanted?: boolean;
+        };
+        entries.push({
+          kind: 'ask',
+          text: cut(String(input.text ?? '')),
+          wanted: input.wanted !== false,
+          at: tool.createdAt,
+        });
+      }
     if (last?.content.kind === 'text' && last.content.text.trim())
       entries.push({
         kind: 'out',
@@ -105,6 +125,8 @@ export const entryLine = (entry: FeedEntry, name: string) => {
       return `${entry.from ?? 'The person'} to you: ${entry.text}`;
     case 'out':
       return `You (${name}): ${entry.text}`;
+    case 'ask':
+      return `You (${name}) to the person: ${entry.text}`;
     case 'summary':
       return entry.first
         ? 'You wrote your summary.'
@@ -134,10 +156,16 @@ export function createFeed(deps: {
     }
     return undefined;
   };
-  const told = (threadId: string, first: number | undefined) =>
-    outline(deps.items(threadId)).map((e) =>
+  const told = (thread: Thread, first: number | undefined) => {
+    const entries = outline(deps.items(thread.id)).map((e) =>
       e.kind === 'summary' && e.at === first ? { ...e, first: true } : e
     );
+    // Only the newest question can still wait, and only until it is answered.
+    const last = entries.findLast((e) => e.kind === 'ask');
+    if (last?.kind === 'ask' && last.wanted && thread.ask?.wanted)
+      last.open = true;
+    return entries;
+  };
 
   /** The waiting messages of all topics of an agent, the oldest first. */
   const queueOf = (member: string): Waiting[] =>
@@ -169,7 +197,7 @@ export function createFeed(deps: {
     return {
       topics: all
         .slice(0, TOPICS)
-        .map((thread) => ({ thread, entries: told(thread.id, first) })),
+        .map((thread) => ({ thread, entries: told(thread, first) })),
       more: all.length > TOPICS,
       queue: queueOf(member),
     };
@@ -180,7 +208,7 @@ export function createFeed(deps: {
     const lines: string[] = [];
     const first = firstSummary(member);
     for (const thread of of(member)) {
-      const more = told(thread.id, first)
+      const more = told(thread, first)
         .map((e) => entryLine(e, name))
         .filter((l): l is string => l !== null);
       lines.unshift(...more);
