@@ -623,6 +623,7 @@ export function ThreadView({
                     )}
                     <ModelPicker
                       {...picker}
+                      conversation={list.some((i) => isKind(i, 'turn'))}
                       agents={agent ? [agent] : []}
                       onOpen={() => client.refresh()}
                     />

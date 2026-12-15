@@ -57,6 +57,7 @@ export const readMessage = (input: SendMessage): SendMessage =>
 const CHOICES = {
   model: TEXT_OR_NULL,
   effort: TEXT_OR_NULL,
+  fast: YES_OR_NO,
   permission: oneOf(...LEVELS),
   instructions: TEXT_OR_NULL,
   title: TEXT,

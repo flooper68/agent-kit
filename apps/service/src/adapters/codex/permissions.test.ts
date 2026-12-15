@@ -69,6 +69,7 @@ const asked = async (
       folder,
       model: null,
       effort: null,
+      fast: false,
       permission,
       instructions: null,
       sessionId,
