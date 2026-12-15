@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   expect,
@@ -80,8 +80,14 @@ test('says what is wrong on each machine, shows the log, and a report without na
     { timeout: 20_000 }
   );
   await expect(studio).toContainText('Codex: not signed in.');
+  const { version } = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+  ) as { version: string };
   await expect(studio).toContainText(
-    new RegExp(`This ${COMPUTER} · version \\S+, running since`)
+    `This ${COMPUTER} · version ${version}, running since`
+  );
+  await expect(panel()).toContainText(
+    `This app: version ${version} · protocol 4`
   );
   // Worst first.
   await expect(
