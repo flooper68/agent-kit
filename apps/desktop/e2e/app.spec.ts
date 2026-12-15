@@ -1050,3 +1050,29 @@ test('finds a message and opens the thread there', async () => {
   await expect(log().locator('.found')).toBeInViewport();
   await page.getByRole('button', { name: 'Latest' }).click();
 });
+
+test('puts a short folder name right before the title', async () => {
+  const folder = join(h.folder, 'rc');
+  mkdirSync(folder);
+  await h.call('POST', 'threads', {
+    agent: 'fake',
+    folder,
+    title: 'Bg real',
+    message: { text: 'say Done.' },
+  });
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /^Bg real/ })
+    .first()
+    .click();
+  const head = page.getByRole('heading', { name: 'Bg real' }).locator('..');
+  const name = head.getByText('rc', { exact: true });
+  const slash = head.getByText('/', { exact: true });
+  // Where its letters end, not its box.
+  const end = await name.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getBoundingClientRect().right;
+  });
+  expect((await slash.boundingBox())!.x - end).toBeLessThan(8);
+});
