@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Running } from '@agent-kit/protocol';
 import {
+  CircleAlert,
   CircleHelp,
   Download,
   SquareTerminal,
@@ -187,6 +188,9 @@ export function UpdateService({ client }: { client: Client }) {
   );
 }
 
+/** Tells the app to look again which machines it knows. */
+export const MACHINES_CHANGED = 'agent-kit-machines';
+
 /** Says why a machine cannot be used now. Nothing while it can. */
 export function ConnectionBanner({ client }: { client: Client }) {
   const { busy, failure, install } = useInstall(() => client.reconnect());
@@ -263,11 +267,33 @@ export function ConnectionBanner({ client }: { client: Client }) {
           : 'The service on this Mac is not running. Agents cannot work until it starts.'}
       </Banner>
     );
+  if (state === 'refused')
+    return (
+      <Banner
+        icon={CircleAlert}
+        tone="warning"
+        action={
+          <Button
+            small
+            kind="second"
+            onClick={() =>
+              void window.desktop
+                .removeMachine(client.connection.id)
+                .then(() => window.dispatchEvent(new Event(MACHINES_CHANGED)))
+            }
+          >
+            Remove machine
+          </Button>
+        }
+      >
+        {name} does not accept this app any more. To add it again you need a new
+        code.
+      </Banner>
+    );
   return (
     <Banner icon={WifiOff} tone="quiet">
-      {state === 'refused'
-        ? `${name} does not accept this app any more. Remove it in Settings and add it again.`
-        : `${name} is offline. Trying again by itself. You can write now and send later.`}
+      {name} is offline. Trying again by itself. You can write now and send
+      later.
     </Banner>
   );
 }

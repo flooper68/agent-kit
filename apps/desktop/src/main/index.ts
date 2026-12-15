@@ -21,7 +21,12 @@ import type {
 } from '../shared.ts';
 import trayIcon from '../../resources/trayTemplate.png?inline';
 import trayIcon2x from '../../resources/trayTemplate@2x.png?inline';
-import { addMachine, remoteConnections, removeMachine } from './machines.ts';
+import {
+  addMachine,
+  computerName,
+  remoteConnections,
+  removeMachine,
+} from './machines.ts';
 import { openFile, removeOldCopies } from './open.ts';
 import { installService, localConnection } from './service.ts';
 
@@ -57,7 +62,11 @@ function createWindow() {
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,
-      additionalArguments: [`--locale=${region()}`],
+      additionalArguments: [
+        `--locale=${region()}`,
+        // The name this app gives itself when it is added to a machine.
+        `--computer=${encodeURIComponent(computerName())}`,
+      ],
       // A hidden window still notices when a thread needs you.
       backgroundThrottling: false,
     },

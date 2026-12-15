@@ -161,6 +161,8 @@ export const sendJson = (
 export function createApi(deps: ApiDeps) {
   const { files, threads, auth, db, peers } = deps;
   const clients = new Map<WebSocket, string>();
+  /** The service stops, and its data with it. */
+  let closing = false;
 
   const publish = (event: ServerEvent) => {
     const data = JSON.stringify(event);
@@ -354,8 +356,16 @@ export function createApi(deps: ApiDeps) {
       case 'DELETE device':
         auth.revoke(device.id);
         return {};
-      case 'GET devices':
-        return { devices: auth.devices() };
+      case 'GET devices': {
+        const open = new Set(clients.values());
+        return {
+          devices: auth.devices().map((each) => ({
+            ...each,
+            connected: each.kind === 'app' ? open.has(each.id) : undefined,
+            current: each.id === device.id,
+          })),
+        };
+      }
       case 'DELETE devices/:id':
         peers.dropDevice(id!);
         auth.revoke(id!);
@@ -600,6 +610,7 @@ export function createApi(deps: ApiDeps) {
       clearInterval(ping);
       clearInterval(pulse);
       clients.delete(client);
+      if (!closing) auth.seen(deviceId);
       setTimeout(() => {
         if (![...clients.values()].includes(deviceId))
           deps.signIns.leave(deviceId);
@@ -632,6 +643,7 @@ export function createApi(deps: ApiDeps) {
         if (id === deviceId) client.terminate();
     },
     close: async () => {
+      closing = true;
       for (const client of clients.keys()) client.terminate();
       await Promise.all(
         [server, local].map((each) => {

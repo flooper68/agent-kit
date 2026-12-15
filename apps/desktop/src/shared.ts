@@ -59,6 +59,8 @@ export interface DesktopApi {
   platform: string;
   /** The region of this computer, such as `en-CZ`. */
   locale: string;
+  /** The name of this computer, which machines know this app by. */
+  computer: string;
   /** The services this app knows. The token of the local one is new at every start. */
   connections(): Promise<Connection[]>;
   /** Installs the background service on this computer and starts it. */

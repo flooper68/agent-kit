@@ -519,8 +519,13 @@ test('says that a machine does not accept the app any more', async () => {
     timeout: 15_000,
   });
   await expect(machine('linux-box')).toContainText(
-    'does not accept this app any more'
+    'linux-box does not accept this app any more. To add it again you need a new code.'
   );
+  // It asks nothing: the machine has ended it already.
+  await machine('linux-box')
+    .getByRole('button', { name: 'Remove machine' })
+    .click();
+  await expect(machine('linux-box')).toHaveCount(0);
 });
 
 test('shows a child on another machine under its parent, and stops both', async () => {

@@ -172,10 +172,20 @@ it('pairs an app with a code that works once, and revokes it', async () => {
   ]);
   await new Promise((resolve) => socket.once('open', resolve));
   const closed = new Promise((resolve) => socket.once('close', resolve));
-  const { devices } = await call<{ devices: Device[] }>(a, 'GET', 'devices');
-  expect(devices.map((d) => [d.name, d.kind])).toEqual([['Other Mac', 'app']]);
+  const second = await pair(await code(a));
+  const list = async (as?: string) =>
+    (await call<{ devices: Device[] }>(a, 'GET', 'devices', undefined, as))
+      .devices;
+  const devices = await list(second.token);
+  expect(devices.map((d) => [d.name, d.kind, d.connected, d.current])).toEqual([
+    ['Other Mac', 'app', true, false],
+    ['Other Mac', 'app', false, true],
+  ]);
+  // The app on this computer is not in the list.
+  expect((await list()).map((d) => d.current)).toEqual([false, false]);
   await call(a, 'DELETE', `devices/${devices[0]!.id}`);
   await closed;
+  expect((await list()).map((d) => d.name)).toEqual(['Other Mac']);
   await expect(call(a, 'GET', 'threads', undefined, token)).rejects.toThrow(
     'valid token'
   );
