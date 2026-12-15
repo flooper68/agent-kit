@@ -178,7 +178,19 @@ export function createThreads(deps: Deps) {
 
   const save = (t: Live, active = true) => {
     if (active) t.thread.updatedAt = Date.now();
-    db.saveThread(t.thread, t.secret);
+    // Waiting only for a person to let a message through, no turn runs. An
+    // older service takes "needs you" for a turn, so it is stored as idle.
+    const { thread } = t;
+    const held =
+      thread.status === 'needs_you' &&
+      !t.busy &&
+      !t.requests.size &&
+      !thread.paused;
+    const stored = held
+      ? { ...thread, status: 'idle' as const, statusReason: null }
+      : thread;
+    db.saveThread(stored, t.secret);
+    thread.seq = stored.seq;
     publish({
       type: 'thread',
       seq: t.thread.seq,
@@ -320,6 +332,8 @@ export function createThreads(deps: Deps) {
       steering: new Set(),
     };
     live.set(thread.id, t);
+    // A message that waits for a person: see `save`.
+    if (thread.status === 'idle' && thread.queued) showStatus(t);
     return t;
   };
 

@@ -655,6 +655,28 @@ describe('renaming a machine', () => {
     expect(a.service.db.all('SELECT * FROM outbox')).toEqual([]);
   });
 
+  it('names the new name in a report that comes back after a renaming', async () => {
+    await link(a, b);
+    const me = await idle(a);
+    const other = await idle(b);
+    await stop(b);
+    await tool(a, me, 'thread_send', {
+      thread: `linux/${other}`,
+      message: 'say Done.',
+    });
+    // mac sleeps while linux gets its new name, and wakes after.
+    await stop(a);
+    b = await boot('studio', b.home, b.port);
+    a = await restart(a);
+    expect(
+      await eventually(
+        // The first call may still meet the connection of the stopped service.
+        () => heard(a, me).catch(() => []),
+        (h) => h.some((x) => x.startsWith('report'))
+      )
+    ).toEqual([expect.stringMatching(`^report studio/${other}: `)]);
+  });
+
   it('refuses a name that is taken, a wrong one, and one that a linked machine would not follow', async () => {
     await link(a, b);
     await expect(rename(b, 'mac')).rejects.toThrow(
