@@ -207,7 +207,11 @@ export type ItemContent =
       endedAt?: number;
       outcome?: Outcome;
     }
-  | { kind: 'notice'; text: string }
+  /**
+   * `start`: what a thread of an agent of a project started with, or started
+   * again with after a fresh start.
+   */
+  | { kind: 'notice'; text: string; start?: boolean }
   | { kind: 'error'; text: string };
 
 /**
