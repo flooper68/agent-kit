@@ -107,6 +107,13 @@ export function startRpc(
     refuse: (id: RequestId, message: string) =>
       write({ id, error: { code: -32601, message } }),
     pid: () => child.pid,
-    kill: () => child.kill(),
+    /** With a reason, those who wait hear it at once. A program that hangs may not hear TERM. */
+    kill: (reason?: string) => {
+      if (reason) end(reason);
+      child.kill();
+      const hard = setTimeout(() => child.kill('SIGKILL'), 3_000);
+      hard.unref();
+      child.once('exit', () => clearTimeout(hard));
+    },
   };
 }

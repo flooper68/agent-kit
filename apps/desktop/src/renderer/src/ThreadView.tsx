@@ -33,6 +33,7 @@ import { Schedules } from './Schedules.tsx';
 import { PlaceContext } from './opening.tsx';
 import { Timeline } from './Timeline.tsx';
 import { FindBar, type FindPlace } from './FindBar.tsx';
+import { useRestart } from './restart.tsx';
 import { Banner, Button, IconButton } from './ui.tsx';
 import { agentName, capital, dayAndTime, less, threadFolder } from './words.ts';
 import { findEntry, threadsBelow, useWorld, type Entry } from './world.ts';
@@ -230,6 +231,7 @@ export function ThreadView({
   const turn = list.findLast((i) => isKind(i, 'turn'));
   const stopped =
     isKind(turn, 'turn') && turn.content.outcome === 'interrupted';
+  const restart = useRestart(entry);
   const behind = thread.tasks;
   const edit = (written: Written) => {
     addToDraft(entry.key, written);
@@ -531,21 +533,14 @@ export function ThreadView({
                 icon={SquareTerminal}
                 tone="quiet"
                 action={
-                  <Button
-                    small
-                    kind="second"
-                    onClick={() =>
-                      void call('POST', `${path}/stop`, { background: true })
-                    }
-                  >
-                    {behind.length > 1 ? 'Stop all' : 'Stop it'}
+                  <Button small kind="second" onClick={restart.restart}>
+                    Restart agent
                   </Button>
                 }
               >
                 {behind.length > 1
-                  ? `${behind.length} things still run`
-                  : `A ${behind[0]!.kind} still runs`}{' '}
-                in the background.
+                  ? `${behind.length} things still run in the background. Restarting the agent ends them.`
+                  : `A ${behind[0]!.kind} still runs in the background. Restarting the agent ends it.`}
               </Banner>
             )}
             {request && (
