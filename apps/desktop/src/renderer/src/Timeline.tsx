@@ -24,6 +24,7 @@ import {
   Clock,
   CornerDownRight,
   GitBranch,
+  Layers,
   RotateCw,
   Send,
   SquareTerminal,
@@ -34,10 +35,17 @@ import { FileChip, ShotButton } from './FileChip.tsx';
 import { useNow, useSignal } from './hooks.ts';
 import { Log } from './Log.tsx';
 import { withMentions } from './mentions.tsx';
-import { isKind, toRows, type Row } from './messages.ts';
+import { isKind, toLines, toRows, type Row } from './messages.ts';
 import { Safe } from './Safe.tsx';
 import { FILES, FileLink } from './opening.tsx';
-import { describeTool, fileOf, toolDetails, toolName } from './tools.ts';
+import {
+  describeTool,
+  fileOf,
+  readable,
+  stepKinds,
+  toolDetails,
+  toolName,
+} from './tools.ts';
 import { CopyButton, Spin, WithCode } from './ui.tsx';
 import {
   agentName,
@@ -155,7 +163,7 @@ function ToolLine({
       state === 'done' && !failed && !declined
     ),
     ...(content.output && !declined
-      ? [{ title: 'Output', text: content.output }]
+      ? [{ title: 'Output', text: readable(content.output, content.short) }]
       : []),
   ];
   const Icon = declined
@@ -246,8 +254,7 @@ function ToolLine({
 }
 
 function Thinking({ row: { key, item, endedAt } }: { row: RowOf<'thinking'> }) {
-  const [chosen, setChosen] = useOpen(key, null);
-  const open = chosen ?? endedAt === null;
+  const [open, setChosen] = useOpen(key, false);
   return (
     <div>
       <button
@@ -660,7 +667,11 @@ const Problem = ({ text }: { text: string }) => (
 
 /** Lines that follow each other have no gap, outlined rows a small one. */
 const spacing = (row: Row, before: Row | undefined) => {
-  const line = (r?: Row) => r?.kind === 'tool' || r?.kind === 'approval';
+  const line = (r?: Row) =>
+    r?.kind === 'tool' ||
+    r?.kind === 'approval' ||
+    r?.kind === 'thinking' ||
+    r?.kind === 'steps';
   const event = (r?: Row) =>
     r?.kind === 'helper' ||
     r?.kind === 'thread' ||
@@ -670,6 +681,118 @@ const spacing = (row: Row, before: Row | undefined) => {
   if (row.kind === 'end') return '-mt-1';
   return '';
 };
+
+/** How a step ended, for the counts of its line. */
+const endOf = (row: RowOf<'steps'>['rows'][number]) => {
+  if (row.kind !== 'tool') return 'done';
+  const answer = row.approval?.content.answer;
+  if (answer?.kind === 'approval' && !answer.approved) return 'declined';
+  if (row.item.state === 'cancelled') return 'stopped';
+  if (row.item.content.isError) return 'failed';
+  return 'done';
+};
+
+/** Steps that follow each other, folded into one line. */
+function StepsLine({ row: line, ...place }: { row: RowOf<'steps'> } & Place) {
+  const { key, rows, live } = line;
+  // The first step has the same key, and is opened on its own.
+  const [open, setOpen] = useOpen(`${key}:steps`, false);
+  const now = useNow(live);
+  const ends = rows.map(endOf);
+  const count = (end: string) => ends.filter((e) => e === end).length;
+  const kinds = stepKinds(
+    rows.flatMap((row, i) =>
+      row.kind === 'tool' && ends[i] === 'done' ? [row.item.content.name] : []
+    ),
+    rows.filter((row) => row.kind === 'thinking').length
+  );
+  const last = rows.at(-1)!;
+  const asking = rows.find(
+    (row) => row.kind === 'tool' && row.approval?.state === 'open'
+  );
+  const running = live && last.kind === 'tool' && last.item.state === 'open';
+  const steps = `${rows.length} steps`;
+  const tool =
+    (asking ?? (running ? last : undefined))?.kind === 'tool'
+      ? (asking ?? last)
+      : undefined;
+  const said =
+    tool?.kind === 'tool'
+      ? describeTool(tool.item.content, tool.item.state, place.folder)
+      : undefined;
+  const took = tool && now - tool.item.createdAt;
+  return (
+    <div>
+      <button
+        type="button"
+        className="line"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {asking ? (
+          <CircleHelp {...small} className="text-warning-text" />
+        ) : live ? (
+          <Spin />
+        ) : (
+          <Layers {...small} />
+        )}
+        {said && !open ? (
+          <>
+            <span className="shrink-0">{asking ? said.before : said.verb}</span>
+            <code className="truncate">{said.arg}</code>
+            {asking ? (
+              <span className="shrink-0 text-xs text-warning-text">
+                Waiting for you
+              </span>
+            ) : (
+              took! >= 2000 && (
+                <span className="shrink-0 text-xs">{duration(took!)}</span>
+              )
+            )}
+            <span className="shrink-0 text-xs">{steps}</span>
+          </>
+        ) : live && !open ? (
+          <>
+            <span className="shrink-0">Thinking</span>
+            <span className="shrink-0 text-xs">{steps}</span>
+          </>
+        ) : (
+          <>
+            <span className="shrink-0">{steps}</span>
+            <span className="truncate text-xs">{kinds.join(', ')}</span>
+            {count('failed') > 0 && (
+              <span className="shrink-0 text-xs text-destructive-text">
+                {count('failed')} failed
+              </span>
+            )}
+            {(['declined', 'stopped'] as const).map(
+              (end) =>
+                count(end) > 0 && (
+                  <span key={end} className="shrink-0 text-xs">
+                    {count(end)} {end}
+                  </span>
+                )
+            )}
+          </>
+        )}
+        <Fold open={open} />
+      </button>
+      {open && (
+        <div className="steps">
+          {rows.map((row, i) => (
+            <RowView
+              key={row.key}
+              row={row}
+              // Lines without gaps; an opened thought keeps a little.
+              className={row.kind === 'thinking' && i > 0 ? 'mt-0.5' : ''}
+              {...place}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function RowBody(props: { row: Row } & Place) {
   const { row, client } = props;
@@ -692,6 +815,8 @@ function RowBody(props: { row: Row } & Place) {
       return <Thinking row={row} />;
     case 'tool':
       return <ToolLine {...props} row={row} />;
+    case 'steps':
+      return <StepsLine {...props} row={row} />;
     case 'helper':
       return <Helper {...props} row={row} />;
     case 'thread':
@@ -749,9 +874,14 @@ const RowView = memo(
 );
 
 /** Items are replaced when they change, so the same ones look the same. */
-const sameRow = (a: Row, b: Row) =>
-  Object.entries(a).every(([key, value]) => value === b[key as keyof Row]) &&
-  Object.keys(a).length === Object.keys(b).length;
+const sameRow = (a: Row, b: Row): boolean =>
+  a.kind === 'steps' && b.kind === 'steps'
+    ? a.live === b.live &&
+      a.rows.length === b.rows.length &&
+      a.rows.every((row, i) => sameRow(row, b.rows[i]!))
+    : Object.entries(a).every(
+        ([key, value]) => value === b[key as keyof Row]
+      ) && Object.keys(a).length === Object.keys(b).length;
 
 /** How many rows are added at once, and how many are drawn at most. */
 const STEP = 100;
@@ -776,7 +906,7 @@ export function Timeline({
 } & Place) {
   const version = useSignal(items.changed);
   const rows = useMemo(
-    () => toRows(items.items.values(), within),
+    () => toLines(toRows(items.items.values(), within)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the map changes in place
     [items, version, within]
   );
