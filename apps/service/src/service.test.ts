@@ -35,6 +35,16 @@ import {
 } from './harness.ts';
 import { middleCut, RESTARTED } from './threads.ts';
 
+it('answers 400 to an address with a broken % sign', async () => {
+  for (const path of ['threads/%E0%A4%A', 'threads/%', 'files/%zz/x']) {
+    const res = await raw(path);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: 'The address has a broken % sign.',
+    });
+  }
+});
+
 it('runs a turn and stores what the agent said', async () => {
   const t = await start('think hm\nrun ls\nAll done.');
   await until(t.id, 'idle');
