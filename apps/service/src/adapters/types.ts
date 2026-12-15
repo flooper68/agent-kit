@@ -165,6 +165,11 @@ export interface AgentSession {
   /** The number of its process, if the agent says it. */
   pid?(): number | undefined;
   close(): Promise<void>;
+  /**
+   * Closes it, and ends the agent's program also where it serves other
+   * threads, if it does not answer. Without it: `close`.
+   */
+  restart?(): Promise<void>;
 }
 
 export interface AgentAdapter {
