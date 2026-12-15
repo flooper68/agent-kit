@@ -91,6 +91,10 @@ export async function runService() {
           : SOURCES,
     keepMs: process.env.AGENT_KIT_FAKE ? 0 : undefined,
     onWorking: createKeepAwake(log),
+    // A service of its own folder is for development: it is never updated so.
+    updates: {
+      allowed: !process.env.AGENT_KIT_HOME && !process.env.AGENT_KIT_FAKE,
+    },
     findAddress,
     log,
     readHistory: readInProcess,

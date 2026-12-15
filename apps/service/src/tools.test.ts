@@ -88,6 +88,7 @@ it('describes the tools', async () => {
     'agent_feed',
     'app_shortcut',
     'thread_update',
+    'service_update',
     'thread_context',
   ]);
 });

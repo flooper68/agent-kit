@@ -23,7 +23,13 @@ bun run --cwd apps/service build
 node apps/service/dist/agent-kit.js update --all
 ```
 
-The command asks the machines installed from here about pending work. If one is busy or unreachable, resolve it and try again. A separately installed machine needs its own update. Skipping offline machines can leave incompatible versions.
+The command asks the machines installed from here about pending work. While a thread works on one of them, it waits and asks again, then updates all of them together; no turn is cut off. Add `--no-wait` to stop instead. If a machine is unreachable, it stops; `--skip-offline` updates the others. A separately installed machine needs its own update. Skipping offline machines can leave incompatible versions.
+
+From a checkout on `main`, `bun run update` does the same after pulling, checking and building; on a Mac, `bun run update:mac` also replaces the app.
+
+## Let an agent update
+
+An agent with full access can ask for the update with the tool `service_update`, or by running `agent-kit update --all` or one of the scripts in its thread. It starts when the agent's turn has ended, waits until no thread works on any machine, and restarts the services. Afterwards the agent gets a message from "Agent Kit update" saying how it went. A service that runs from its own folder, for development, is never updated this way.
 
 <Callout tone="warning">
 

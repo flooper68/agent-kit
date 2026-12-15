@@ -25,6 +25,9 @@ export let codex: ReturnType<typeof createFakeAdapter>;
 
 /** The numbers of the machine, as a test wants them, and how often they were read. */
 export const meter = { numbers: {} as Invented, reads: 0 };
+/** The updates that the service started, instead of running them. */
+export const launched: { command: string[]; folder: string; log: string }[] =
+  [];
 export const log: string[] = [];
 export const boot = async (
   idleMs?: number,
@@ -51,6 +54,14 @@ export const boot = async (
     goneMs: 20,
     sources: fakeSources(programs, ['fake', 'codex']),
     keepMs: 0,
+    updates: {
+      allowed: true,
+      launch: (command, folder, log) => {
+        launched.push({ command, folder, log });
+        return { pid: process.pid };
+      },
+      everyMs: 20,
+    },
     meter: {
       measure: async () => {
         meter.reads++;
@@ -62,6 +73,7 @@ export const boot = async (
   await service.ready;
 };
 beforeEach(async () => {
+  launched.length = 0;
   home = mkdtempSync(join(tmpdir(), 'agent-kit-'));
   await boot();
 });
