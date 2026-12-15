@@ -580,7 +580,6 @@ test('shows every part of the setup of a Claude thread at once', async () => {
   await expect(setup).toContainText('Fast');
   await shot('activity-claude-setup');
   await expect(setup.getByRole('listitem')).toHaveCount(6);
-  await expect(setup).toContainText('Fast');
   await expect(setup).toContainText('Context');
   await expect(setup.getByRole('button', { name: /^Show/ })).toHaveCount(0);
 });
