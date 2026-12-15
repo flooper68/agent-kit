@@ -24,6 +24,7 @@ import {
   Moon,
   PenLine,
   Plus,
+  Stethoscope,
   Trash2,
   X,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useAttempt, useNarrow, useStored } from './hooks.ts';
 import { otherOf, type Link } from './links.ts';
+import { DiagnosticsSection, Log, Report } from './Diagnostics.tsx';
 import { MachineMap } from './MachineMap.tsx';
 import {
   AddMachine,
@@ -395,6 +397,7 @@ const SECTIONS = {
   threads: { title: 'Threads', icon: MessageSquare },
   alone: { title: 'Working alone', icon: Moon },
   shortcuts: { title: 'Shortcuts', icon: Keyboard },
+  diagnostics: { title: 'Diagnostics', icon: Stethoscope },
 };
 export type Section = keyof typeof SECTIONS;
 /** Where it opens. `add` is the page that adds a machine. */
@@ -411,10 +414,13 @@ export function Settings({
   start,
   onSection,
   onChanged,
+  onOverview,
   onClose,
 }: {
   clients: Client[];
   start: Start;
+  /** Closes Settings and opens the overview of all machines. */
+  onOverview: () => void;
   /** Says which section is open, to begin there the next time. */
   onSection: (section: Section) => void;
   onChanged: () => Promise<void>;
@@ -434,14 +440,19 @@ export function Settings({
   );
   const typed = useRef(false);
   const onTyped = useCallback((is: boolean) => void (typed.current = is), []);
-  const back = () => setPage(null);
+  /** A page inside Diagnostics: the report, or the log of one machine. */
+  const [diagnosis, setDiagnosis] = useState<'report' | Client | null>(null);
+  const back = () => {
+    setPage(null);
+    setDiagnosis(null);
+  };
   const [place, setPlace] = useState<Place>(
     typeof start === 'object' ? start : { machine: null, kind: null }
   );
   const shown = clientOf(clients, place);
   const sync = useSync(clients, shown, place.kind);
   const openProvider = (client: Client, kind: AgentKind) => {
-    setPage(null);
+    back();
     setPlace({ machine: client.connection.id, kind });
     setSection('providers');
   };
@@ -482,6 +493,10 @@ export function Settings({
         : page === 'access'
           ? 'Who has access'
           : `${page.name} works with`;
+  }
+  if (section === 'diagnostics' && diagnosis) {
+    parents.push([title, back]);
+    pageTitle = diagnosis === 'report' ? 'Report' : `Log of ${diagnosis.name}`;
   }
   if (section === 'providers' && place.kind) {
     parents.push([
@@ -590,6 +605,11 @@ export function Settings({
           )}
           {section === 'providers' && !place.page && sync.button}
           {section === 'shortcuts' && <ResetAll clients={clients} />}
+          {section === 'diagnostics' && !diagnosis && (
+            <Button small kind="second" onClick={() => setDiagnosis('report')}>
+              Copy report
+            </Button>
+          )}
           <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
         <div className="panel-body" data-map={map || undefined}>
@@ -638,6 +658,20 @@ export function Settings({
                 />
               ))}
             </ul>
+          ) : section === 'diagnostics' ? (
+            diagnosis === 'report' ? (
+              <Report clients={clients} />
+            ) : diagnosis ? (
+              <Log client={diagnosis} />
+            ) : (
+              <DiagnosticsSection
+                clients={clients}
+                onLog={setDiagnosis}
+                onProvider={openProvider}
+                onOverview={onOverview}
+                onChanged={onChanged}
+              />
+            )
           ) : section === 'shortcuts' ? (
             <ShortcutsSection clients={clients} />
           ) : section === 'providers' ? (

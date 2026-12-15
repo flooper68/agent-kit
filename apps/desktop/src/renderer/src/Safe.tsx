@@ -30,7 +30,16 @@ export class Safe extends Component<
 }
 
 /** For the whole window, or a whole thread. */
-export const Failed = ({ title, about }: { title: string; about: string }) => (
+export const Failed = ({
+  title,
+  about,
+  more,
+}: {
+  title: string;
+  about: string;
+  /** Beside Reload. */
+  more?: ReactNode;
+}) => (
   <div
     role="alert"
     className="flex min-h-0 flex-1 items-center justify-center px-4 pb-12"
@@ -47,7 +56,10 @@ export const Failed = ({ title, about }: { title: string; about: string }) => (
         <h1 className="text-xl font-semibold tracking-[-0.01em]">{title}</h1>
         <p className="text-sm leading-[22px] text-muted-foreground">{about}</p>
       </div>
-      <Button onClick={() => location.reload()}>Reload</Button>
+      <div className="flex gap-2">
+        <Button onClick={() => location.reload()}>Reload</Button>
+        {more}
+      </div>
     </div>
   </div>
 );

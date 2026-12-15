@@ -36,6 +36,7 @@ import {
   removeMachine,
 } from './machines.ts';
 import { openFile, removeOldCopies } from './open.ts';
+import { reasonOf } from './reason.ts';
 import { installService, localConnection } from './service.ts';
 
 // Tests and trials beside the installed app use their own folder.
@@ -324,6 +325,8 @@ else {
   );
   ipcMain.handle('remove-machine', (_, id: string) => removeMachine(id));
   ipcMain.handle('open-file', (_, what: ToOpen) => openFile(what));
+  ipcMain.handle('reason-of', (_, address: string) => reasonOf(address));
+  ipcMain.handle('app-version', () => app.getVersion());
   ipcMain.on('show-threads', (_, next: ThreadSummary[]) => {
     threads = next;
     drawStatus();
