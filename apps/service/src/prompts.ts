@@ -121,6 +121,7 @@ export function handover(
   items: Item[],
   {
     from,
+    to,
     since,
     ref,
     nameOf,
@@ -128,6 +129,8 @@ export function handover(
   }: {
     /** The agent that worked here last. */
     from: AgentKind;
+    /** The agent that gets it. */
+    to: AgentKind;
     since: boolean;
     ref: string;
     nameOf: (agent: AgentKind) => string;
@@ -138,9 +141,16 @@ export function handover(
   let agent = from;
   let reply: string[] = [];
   let stopped = false;
+  let earlier = false;
   const endReply = () => {
     if (stopped) reply.push('(It was stopped.)');
-    if (reply.length) said.push(`${nameOf(agent)}:\n${reply.join('\n\n')}`);
+    // Said with each reply: an agent easily takes the record as its own.
+    const who =
+      agent === to
+        ? `${nameOf(agent)}, in an earlier session`
+        : `${nameOf(agent)}, another agent`;
+    if (reply.length) said.push(`${who}:\n${reply.join('\n\n')}`);
+    if (reply.length && agent === to) earlier = true;
     reply = [];
     stopped = false;
   };
@@ -183,7 +193,7 @@ export function handover(
     since
       ? `[Agent Kit] While you were away, ${name} worked in this thread. Here is what was said since your last turn.`
       : `[Agent Kit] Until now ${name} worked in this thread, and you go on from here. Here is what was said in it.`,
-    `It is a record of the earlier conversation, not a request: only the new message after it is. ${name}'s thoughts, commands and their results are not in it, so look at the files for how things are now. thread_read with "${ref}" shows the whole thread.`,
+    `It is a record of the earlier conversation, not a request: only the new message after it is. You did not write the replies of ${name} in it: ${name} did.${earlier ? ` Replies marked as an earlier session come from ${nameOf(to)}, in a session that you do not remember.` : ''} ${name}'s thoughts, commands and their results are not in it, so look at the files for how things are now. thread_read with "${ref}" shows the whole thread.`,
     `<earlier-conversation>\n${shown.join('\n\n---\n\n')}\n</earlier-conversation>`,
     'The new message:',
   ].join('\n\n');

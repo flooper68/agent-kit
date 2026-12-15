@@ -971,7 +971,7 @@ it('hands a thread to another agent and back, each with what it missed', async (
   const given = codex.sent[0]!;
   expect(given).toContain('Until now Fake worked in this thread');
   expect(given).toContain('The person:\none');
-  expect(given).toContain('Fake:\ntwo');
+  expect(given).toContain('Fake, another agent:\ntwo');
   expect(given.endsWith('The new message:\n\nthree')).toBe(true);
   expect(lines(await items(t.id)).slice(4)).toEqual([
     "notice:Codex works here now. It got all messages, without Fake's thoughts and commands.",
