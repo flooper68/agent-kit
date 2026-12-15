@@ -70,8 +70,11 @@ export const readStart = (input: StartThread): StartThread => {
     agent: TEXT,
     folder: TEXT_OR_NULL,
     message: OBJECT,
+    member: TEXT,
   });
-  if (!start.agent) throw new UserError('Choose an agent.');
+  // An agent of a project brings its own program.
+  if (!start.agent && start.member === undefined)
+    throw new UserError('Choose an agent.');
   if (start.message) start.message = readMessage(start.message);
   return start;
 };
