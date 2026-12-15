@@ -1,65 +1,96 @@
 # Agent Kit
 
-A desktop app, with a small background service on each machine, for running
-Claude Code, Codex and Antigravity threads on several computers from one place
-and letting them start and message each other.
+Run **Claude Code, Codex and Antigravity** from one desktop window. Choose the machine, working directory and permissions for each thread. Keep using the command-line tools and accounts you already have.
 
-It is built for one owner, who uses it every day, so far on two machines. It is
-public to read, not a product: there are no releases, no support and no promise
-that it works elsewhere or stays as it is.
+[Website](https://agent-kit.flooper.me/) · [Try it locally](#try-it-locally) · [Documentation](https://agent-kit.flooper.me/docs/) · [CLI and MCP](#cli-and-mcp)
 
-## What works
+<a href="apps/site/public/media/handoff.mp4">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/media/question-dark.webp">
+    <img alt="A Codex thread on kiln asks how to handle a filename mismatch found while checking a Claude thread’s import." src="apps/site/public/media/question.webp" width="100%">
+  </picture>
+</a>
 
-- Start threads, follow them, write to them while they work, answer what they
-  ask, and stop them. They go on when the app is closed.
-- Threads on other machines, in the same list. The machines reach each other
-  inside a Tailscale network.
-- Agents start other threads, also on another machine, and get their reports.
-  Other programs can do the same from a terminal or over MCP.
-- Messages at a set time, and threads that go on by themselves after a usage
-  limit.
-- Usage and limits of all agents, and what the machines are busy with.
-- Files of any kind, long pastes and folders can be attached. Files that a
-  reply names open with a click, pictures and videos are shown in the app.
-- Long threads stay fast, steps are folded, and a thread can be searched.
-  Replies can hold math formulas and still pictures that an agent draws.
-- The agent of a thread can be changed or restarted. A child never has more
-  access than its parent.
-- A command palette, keys that can be changed, renaming machines, a list of
-  who has access, and a Diagnostics page with a report that holds no names.
-- Everything can be reached with the keyboard.
-- The app runs on macOS, the service on macOS and Linux, also in WSL.
+**[Watch the cross-machine handoff](apps/site/public/media/handoff.mp4)** · 1 min 18 s · [Transcript](apps/site/public/media/handoff.txt)
 
-Each agent's own program does the work, with the sign-in that it has on that
-machine.
+The screenshots and walkthroughs use the desktop app with scripted replies, fictional computers and example usage data.
 
-## Folders
+## Keep control of your setup
 
-| Folder              | Holds                                                    |
-| ------------------- | -------------------------------------------------------- |
-| `apps/service`      | The background service and the `agent-kit` command       |
-| `apps/desktop`      | The desktop app, in Electron and React                   |
-| `apps/storybook`    | Storybook, to look at the chat components by themselves  |
-| `apps/site`         | The landing page at `agent-kit.flooper.me`               |
-| `packages/protocol` | What the service and the app say to each other, as types |
-| `packages/ui`       | Chat components: React and Tailwind 3                    |
+- **Switch providers in a thread.** Start with Claude and use Codex for the next turn. The new provider gets conversation messages. The previous program’s reasoning and command history stay out of the handoff.
+- **Choose which machines cooperate.** Pair each service with your window. Connect two services separately to let their threads exchange messages.
+- **Delegate a specific check.** Ask a thread on your Mac to start a Linux test on another host. Its final reply comes back to the caller. Questions and approvals go to you.
+- **Leave work running.** Close the app while the service continues on an awake machine. Schedule a follow-up or queue a message during a turn.
+- **Inspect resource use.** Check running threads, available memory, token counts and the limits each provider reports.
 
-## Run it
+| [Machine connections](apps/site/public/media/machines.webp)                          | [Provider selection](apps/site/public/media/switch.webp)                   | [Token history](apps/site/public/media/tokens.webp)                      |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| ![Map of two services paired with the desktop](apps/site/public/media/machines.webp) | ![Context available to a new provider](apps/site/public/media/switch.webp) | ![Example usage by day and provider](apps/site/public/media/tokens.webp) |
 
-Needs [Bun](https://bun.sh) 1.3 and Node 24. This starts the service and the app
-with a scripted agent and data of their own:
+## Try it locally
+
+On macOS, install Git, [Bun](https://bun.sh/) 1.3 and [Node.js](https://nodejs.org/) 24. This runs the window and service from source in separate demo directories. It needs no provider sign-in.
 
 ```sh
+git clone https://github.com/flooper68/agent-kit.git
+cd agent-kit
 bun install
-AGENT_KIT_HOME=$PWD/tmp/home AGENT_KIT_PORT=4790 AGENT_KIT_FAKE=1 bun run dev
+AGENT_KIT_HOME="$PWD/tmp/demo/service" \
+AGENT_KIT_APP_DATA="$PWD/tmp/demo/app" \
+AGENT_KIT_MACHINE=demo \
+AGENT_KIT_PORT=4790 \
+AGENT_KIT_FAKE=all bun run dev
 ```
 
-Check it:
+Open **New thread**, send `ask Which drink?`, choose an answer and press **Answer**. The scripted agent repeats your choice. Quit the window and press Ctrl+C in the terminal to stop the demo.
+
+For real work, [install the service and app](docs/running.md#service) and sign in to a provider on each machine that will run it.
+
+## Where the work runs
+
+```mermaid
+flowchart LR
+  app[Desktop app] --- a[Service on atlas]
+  app --- b[Service on kiln]
+  a <-->|Optional peer connection| b
+  a --> claude[Claude Code]
+  a --> agy[Antigravity]
+  b --> codex[Codex]
+```
+
+A service stores its own threads and starts programs in local folders. You manage your checkouts and file synchronization. The desktop app can reach other machines over Tailscale. There is no hosted Agent Kit account. Provider requests can leave your network, including older messages if you switch programs.
+
+[Data and permissions](https://agent-kit.flooper.me/docs/privacy/) · [Pair a machine](docs/running.md#more-machines) · [Setup walkthrough](apps/site/public/media/setup.mp4)
+
+## CLI and MCP
+
+With the service installed, run a thread in the current folder and print its reply.
 
 ```sh
-bun run check                              # format, lint, types, tests and build
-bun run --cwd apps/desktop test:e2e        # drives the app in a window
+agent-kit thread start "Check import paths for case mismatches" --agent codex --permission ask --wait
+agent-kit thread list
 ```
 
-Installing it, adding machines and packaging are in
-[Running, testing and packaging](docs/running.md).
+MCP clients can use `agent-kit mcp` over standard input and output. An external client can request full access. Only connect clients you trust and review their requests. See [commands and MCP configuration](docs/running.md#from-a-terminal-and-from-other-programs).
+
+## Development
+
+| Path                                                            | Contents                              |
+| --------------------------------------------------------------- | ------------------------------------- |
+| [apps/desktop](apps/desktop)                                    | Electron and React window             |
+| [apps/service](apps/service)                                    | Background service, CLI and MCP tools |
+| [packages/protocol](packages/protocol)                          | Shared types and commands             |
+| [packages/ui](packages/ui) and [apps/storybook](apps/storybook) | Components and examples               |
+| [apps/docs](apps/docs) and [apps/site](apps/site)               | Public guides, homepage and media     |
+
+```sh
+bun run check
+bun run --cwd apps/desktop test:e2e
+bun run build:site
+```
+
+[Running, testing and packaging](docs/running.md) · [Writing docs](apps/docs/README.md) · [Previewing the site](apps/site/README.md)
+
+## Status
+
+A personal project for one owner. The desktop app targets macOS. The service runs on macOS and Linux, including WSL. Projects and their agents are in development on the way to 0.3. The source is public, with no packaged release, support commitment or compatibility guarantee.

@@ -1,0 +1,28 @@
+---
+title: 'Build the macOS app'
+description: 'Package a local copy of the desktop window and its bundled service.'
+group: Install
+order: 1
+parent: install
+---
+
+## Build on the Mac
+
+Start from an installed checkout with dependencies. Build the service first because the app includes the resulting file.
+
+```sh
+bun run --cwd apps/service build
+bun run --cwd apps/desktop package
+```
+
+For an Apple silicon build the app is in `apps/desktop/dist/mac-arm64/Agent Kit.app`. Check the build output for the exact path on your Mac.
+
+## Launch it
+
+Quit an older copy before replacing it. The app is signed locally and has no Apple developer identity. Only run builds whose source and build environment you trust.
+
+A new build may prompt for access to the keychain. The desktop app uses it to protect access tokens for remote services. Verify which application is requesting access.
+
+## Connect a service
+
+Use the local service, install one from the app or choose **Connect to another machine**. Each new copy of the app needs its own pairing with remote machines. [Check connections](/docs/machines/) after the first launch.

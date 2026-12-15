@@ -6,6 +6,9 @@ Brain, project `agent-kit`, not here.
 | Doc                                            | Read it when                                                                                 |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | [running.md](running.md)                       | You install, run, test or package Agent Kit, or use it from a terminal                       |
+| [Public guides](../apps/docs/README.md)        | You add a guide, a reference page or a navigation group                                      |
+| [Site](../apps/site/README.md)                 | You build, preview or deploy the website and docs                                            |
+| [Walkthroughs](../apps/site/media.md)          | You update public screenshots, captions or films                                             |
 | [architecture.md](architecture.md)             | A change crosses the app, the service and the protocol, or you need to know how a part works |
 | [processes/develop.md](processes/develop.md)   | You change code: the loop, which checks to run, code conventions                             |
 | [processes/git.md](processes/git.md)           | Any commit, branch, pull request or merge                                                    |

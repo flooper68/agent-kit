@@ -1,0 +1,38 @@
+---
+title: 'MCP tools'
+description: 'Let an MCP client on the same machine communicate with the service over standard input and output.'
+group: Reference
+order: 2
+---
+
+## Connect a client
+
+Use `~/.local/bin/agent-kit` as the executable and `mcp` as its single argument. For a client that does not expand `~`, use the full path. In Claude Code, the following adds the server to your user configuration.
+
+```sh
+claude mcp add --scope user agent-kit -- ~/.local/bin/agent-kit mcp
+```
+
+<Callout tone="warning">
+
+An external client runs as your local user. It can ask for a thread with full access. Only connect trusted clients and review requests to start threads.
+
+</Callout>
+
+## Thread tools
+
+| Tool            | Purpose                                            |
+| --------------- | -------------------------------------------------- |
+| `thread_start`  | Start a conversation with a first message          |
+| `thread_list`   | Find thread references and states                  |
+| `thread_send`   | Give a thread another message                      |
+| `thread_read`   | Read status and recent messages                    |
+| `thread_stop`   | Interrupt the current turn                         |
+| `thread_settle` | Remove eligible finished work from the active list |
+| `thread_update` | Rename a thread the caller started                 |
+
+## Results and permissions
+
+Agent Kit threads already receive tools from the service. A child’s final reply goes to the requesting thread as a message. An external program cannot be woken in the same way. Use `thread_read` with `wait` when the client needs the reply.
+
+A command inside a thread acts as that thread. The service limits the child to its parent’s permissions. For a complete example, see [Delegate across machines](/docs/handoff/).

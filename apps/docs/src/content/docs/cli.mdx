@@ -1,0 +1,44 @@
+---
+title: 'Command line'
+description: 'Start, inspect and stop threads from a terminal on a machine with the service installed.'
+group: Reference
+order: 1
+---
+
+## Start a thread
+
+```sh
+agent-kit status
+agent-kit thread start "List the import tests without editing files" --agent codex --permission ask --wait
+agent-kit thread list
+```
+
+The current folder is the default working directory. `--wait` prints the answer after the turn ends. Answer questions in the desktop app. Without `--wait`, keep the thread reference returned by the command.
+
+## Continue a conversation
+
+Replace the example reference with one from the list.
+
+```sh
+agent-kit thread read atlas/t_8f3k2a --messages 5
+agent-kit thread send atlas/t_8f3k2a "Check the path casing" --wait
+agent-kit thread stop atlas/t_8f3k2a
+agent-kit thread settle atlas/t_8f3k2a
+```
+
+Use `stop` only to interrupt active work. Use `settle` after the work is finished. A terminal can settle threads started from a terminal and their descendants, subject to the service’s checks.
+
+## Options
+
+| Option                           | Scope                                                    |
+| -------------------------------- | -------------------------------------------------------- |
+| `--agent`, `--model`, `--effort` | Pick a program and supported model settings at start     |
+| `--permission`                   | One of `ask`, `edits`, `auto` or `full`, where supported |
+| `--folder`, `--machine`          | Start on the target in its own folder                    |
+| `--title`                        | Name the new thread                                      |
+| `--wait`                         | Wait on start, send or read                              |
+| `--messages`                     | Number of messages to read, default 10                   |
+
+Use `agent-kit thread list --machine kiln` for a remote list. Run `agent-kit` without arguments for the complete syntax. Inside a thread the command inherits that thread’s identity and access limits.
+
+See also [project commands](/docs/projects/), [machine pairing](/docs/machines/) and [service installation](/docs/install/).

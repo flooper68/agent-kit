@@ -1,0 +1,35 @@
+---
+import { href, type Topic } from '../navigation';
+interface Props {
+  page: Topic;
+  path: string[];
+  childrenFor: (group: string, parent: string) => Topic[];
+}
+const { page, path, childrenFor } = Astro.props;
+const sub = childrenFor(page.data.group, page.id);
+const current = path.at(-1) === page.id;
+---
+
+<li>
+  <div class:list={['entry', { current }]}>
+    <a href={href(page.id)} aria-current={current ? 'page' : undefined}>
+      {page.data.title}
+    </a>
+    {sub.length > 0 && (
+      <button
+        aria-expanded={path.includes(page.id)}
+        aria-label={`Sections of ${page.data.title}`}
+        aria-controls={'sub-' + page.id}
+      >
+        ›
+      </button>
+    )}
+  </div>
+  {sub.length > 0 && (
+    <ul id={'sub-' + page.id}>
+      {sub.map((child) => (
+        <Astro.self page={child} path={path} childrenFor={childrenFor} />
+      ))}
+    </ul>
+  )}
+</li>

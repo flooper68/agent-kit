@@ -1,0 +1,38 @@
+---
+title: 'Projects and agents'
+description: 'Group ongoing work under a named agent and keep separate topics for separate conversations.'
+group: Projects
+order: 1
+---
+
+<Callout>
+
+**Preview.** These project commands are part of the work on 0.3. An earlier installation may only support ordinary threads.
+
+</Callout>
+
+## Create a project
+
+Run the following from the folder the agent should use. Choose a provider that is installed and signed in on this machine.
+
+```sh
+agent-kit project create Palette --description "A portable asset loader"
+agent-kit agent add Palette Maintainer --role "Maintain the loader" --agent claude
+agent-kit project list
+```
+
+A project agent has a name, role, folder and provider. Use the qualified name `Palette/Maintainer` if several projects have an agent with the same name.
+
+## Give the agent a topic
+
+```sh
+agent-kit agent send Palette/Maintainer "Explain the import rules"
+agent-kit agent feed Palette/Maintainer
+agent-kit summary Palette/Maintainer
+```
+
+Sending a new topic starts a fresh thread. One topic of an agent works at a time. Other topics wait in its queue. Use the agent page to return to an existing topic.
+
+## Keep the context short
+
+The summary carries information across topics. Review it after a substantial change and update facts that no longer hold. Keep credentials and temporary access codes out of it. The app synchronizes project records across its machines. Working files still live in their own folders.

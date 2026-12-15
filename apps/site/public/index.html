@@ -3,122 +3,420 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agent Kit · One app for all your coding agents</title>
+    <title>Agent Kit · Run coding agents on your own machines</title>
     <meta
       name="description"
-      content="Agent Kit is a desktop app for running Claude Code, Codex and Antigravity sessions across your computers, and letting them work together. In development."
+      content="Control Claude Code, Codex and Antigravity from one desktop app. Choose the machine, working directory and provider for each thread."
     />
-    <meta name="color-scheme" content="light dark" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preload" href="/Geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="canonical" href="https://agent-kit.flooper.me/" />
+    <meta
+      property="og:title"
+      content="Agent Kit · Run coding agents on your own machines"
+    />
+    <meta
+      property="og:description"
+      content="Keep your command-line tools and accounts. Change providers in a thread or delegate work across machines."
+    />
+    <meta
+      property="og:image"
+      content="https://agent-kit.flooper.me/media/share.png"
+    />
+    <meta
+      property="og:image:alt"
+      content="Agent Kit connects Claude Code, Codex and Antigravity on two machines."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.svg" />
+    <link
+      rel="preload"
+      href="/Geist.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/site.css" />
+    <script src="/theme.js"></script>
+    <script src="/site.js" defer></script>
   </head>
   <body>
-    <header class="top">
-      <a class="brand" href="/" aria-label="Agent Kit home">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" />
-        </svg>
-        Agent Kit
-      </a>
-      <a class="quiet" href="https://github.com/flooper68/agent-kit">GitHub</a>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="wrap">
+      <a class="brand" href="/"
+        ><img src="/favicon.svg" width="28" height="28" alt="" /> Agent Kit</a
+      >
+      <nav aria-label="Main">
+        <a href="#how">How it works</a>
+        <a href="#walkthroughs">Walkthroughs</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/flooper68/agent-kit"
+          >GitHub <span aria-hidden="true">↗</span></a
+        >
+        <button class="theme icon" aria-label="Switch light or dark theme">
+          ◐
+        </button>
+      </nav>
     </header>
-
-    <main>
-      <section class="hero">
-        <div>
-          <span class="status"><i></i>In development</span>
-          <h1>One app for all your coding agents</h1>
-          <p class="lede">
-            Agent Kit is a desktop app for running Claude Code, Codex and
-            Antigravity sessions across your computers, and letting them work
-            together.
-          </p>
-          <p class="note">
-            A personal project. There is nothing to download yet. The source
-            is on <a href="https://github.com/flooper68/agent-kit">GitHub</a>.
+    <main id="main">
+      <div class="wrap">
+        <section class="intro">
+          <div>
+            <h1 aria-label="Run coding agents on your machines.">
+              Run coding agents<br />on <em>your machines.</em>
+            </h1>
+            <p>
+              Use Claude Code, Codex and Antigravity from one desktop app. Keep
+              your CLI setup and accounts. Choose the host for each thread and
+              switch providers without starting over.
+            </p>
+            <div class="links">
+              <a class="primary" href="/docs/quickstart/"
+                >Try locally <span aria-hidden="true">→</span></a
+              >
+              <a href="#handoff" class="watch"
+                ><svg
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  width="19"
+                  height="19"
+                  aria-hidden="true"
+                >
+                  <circle cx="10" cy="10" r="8.5" stroke-width="1.5" />
+                  <path d="M8 6.5 14 10 8 13.5Z" fill="currentColor" />
+                </svg>
+                Watch a handoff <small>1:18</small></a
+              >
+            </div>
+          </div>
+          <svg
+            class="map"
+            viewBox="0 0 470 320"
+            role="img"
+            aria-labelledby="diagram-title"
+          >
+            <title id="diagram-title">
+              The app connects to two services. Atlas runs Claude Code and
+              Antigravity. Kiln runs Codex.
+            </title>
+            <g class="wires">
+              <path
+                d="M60 160H98C159 160 105 85 168 85H197M98 160C159 160 105 235 168 235H197"
+              />
+              <path
+                d="M197 85H232C268 85 240 47 283 47H316M232 85C268 85 240 123 283 123H316M197 235H316"
+              />
+              <path stroke-dasharray="3 5" d="M197 97V223" />
+            </g>
+            <rect
+              x="18"
+              y="130"
+              width="60"
+              height="60"
+              rx="15"
+              class="map-logo"
+            />
+            <path
+              d="M34 160H45C54 160 51 148 62 148M45 160C54 160 51 172 62 172"
+              fill="none"
+              stroke="#dcfff0"
+              stroke-width="4"
+              stroke-linecap="round"
+            />
+            <g fill="#dcfff0">
+              <circle cx="34" cy="160" r="5" />
+              <circle cx="62" cy="148" r="5" />
+              <circle cx="62" cy="172" r="5" />
+            </g>
+            <g class="ports">
+              <circle cx="197" cy="85" r="10" />
+              <circle cx="197" cy="235" r="10" />
+              <circle cx="316" cy="47" r="5" />
+              <circle cx="316" cy="123" r="5" />
+              <circle cx="316" cy="235" r="5" />
+            </g>
+            <g text-anchor="middle" class="hosts">
+              <text x="48" y="213">app</text>
+              <text x="197" y="48">atlas</text>
+              <text x="197" y="66" class="os">macOS</text>
+              <text x="197" y="265">kiln</text>
+              <text x="197" y="283" class="os">Linux</text>
+            </g>
+            <g class="programs">
+              <text x="335" y="52">Claude Code</text>
+              <text x="335" y="128">Antigravity</text>
+              <text x="335" y="240">Codex</text>
+            </g>
+          </svg>
+        </section>
+        <figure
+          class="demo"
+          aria-label="Desktop preview with simulated replies"
+        >
+          <div class="strip" hidden>
+            <div class="choices" role="group" aria-label="Preview">
+              <button
+                data-clip="delegation"
+                aria-pressed="true"
+                data-summary="Claude delegates a Linux test to Codex. The result comes back to the original thread."
+              >
+                Thread handoff
+              </button>
+              <button
+                data-clip="program"
+                aria-pressed="false"
+                data-summary="Check what Codex receives before switching the program for this conversation."
+              >
+                Providers
+              </button>
+              <button
+                data-clip="machine"
+                aria-pressed="false"
+                data-summary="Inspect the connections between the desktop app and two independent services."
+              >
+                Machines
+              </button>
+            </div>
+            <button id="motion" class="icon" aria-label="Play preview">
+              ▶
+            </button>
+          </div>
+          <div class="window">
+            <video
+              id="preview"
+              poster="/media/question.webp"
+              preload="none"
+              playsinline
+              muted
+              loop
+              aria-describedby="description"
+              width="1600"
+              height="900"
+            ></video>
+          </div>
+          <figcaption>
+            <span id="description" aria-live="polite"
+              >Claude delegates a Linux test to Codex. The result comes back to
+              the original thread.</span
+            ><span>Simulated replies</span>
+          </figcaption>
+        </figure>
+      </div>
+      <section class="wrap details" id="how">
+        <div class="heading">
+          <p class="label">How it works</p>
+          <h2>One service per machine.</h2>
+          <p>
+            The service starts a program in the folder you choose and keeps the
+            conversation on that computer. Work continues when you close the
+            app. You can still use each CLI on its own.
           </p>
         </div>
-
-        <figure class="sketch" aria-label="Sketch of the thread list: threads grouped by machine, each with an agent and a status">
-          <div class="win">
-            <div class="bar"><b></b><b></b><b></b></div>
-            <div class="group">work-laptop</div>
-            <div class="row sel"><i class="s working"></i><span>Refactor the parser</span><em class="codex">Codex</em></div>
-            <div class="row child"><i class="s needs"></i><span>Review the parser change</span><em class="claude">Claude</em></div>
-            <div class="row child"><i class="s idle"></i><span>Update the docs</span><em class="agy">Antigravity</em></div>
-            <div class="group">personal-desktop</div>
-            <div class="row"><i class="s idle"></i><span>Researcher</span><em class="claude">Claude</em></div>
-            <div class="row"><i class="s working"></i><span>Nightly summary</span><em class="codex">Codex</em></div>
-            <div class="group off">coding-laptop · asleep</div>
+        <div class="pair">
+          <div>
+            <h3>Choose a provider per turn</h3>
+            <p>
+              Start in Claude Code and send the next message to Codex. The new
+              program receives conversation messages. The previous program’s
+              reasoning and command history stay out of the handoff.
+            </p>
+            <a href="/docs/threads/switch/">How switching works →</a>
           </div>
-          <figcaption>A sketch of the thread list.</figcaption>
-        </figure>
+          <div>
+            <h3>Decide which machines can talk</h3>
+            <p>
+              Pair a service with your app over Tailscale. Connect two services
+              when you want a thread on one to start work on the other. Each
+              machine uses its own tools, files and sign-ins.
+            </p>
+            <a href="/docs/machines/">Pair a machine →</a>
+          </div>
+        </div>
+        <div class="split">
+          <div>
+            <h3>Inspect what runs where</h3>
+            <p>
+              See which threads need your input, how busy a host is and when a
+              provider’s limit resets. Compare token counts by machine and
+              provider.
+            </p>
+            <p>
+              Provider requests still go to the services you configure. Agent
+              Kit has no hosted control plane.
+            </p>
+            <a href="/docs/privacy/">Data and permissions →</a>
+          </div>
+          <figure>
+            <a
+              href="/media/tokens.webp"
+              aria-label="Open full-size example usage chart"
+              ><img
+                class="screen"
+                data-dark="/media/tokens-dark.webp"
+                src="/media/tokens.webp"
+                alt="Usage for two example hosts, grouped by provider over 30 days"
+                width="2560"
+                height="1440"
+                loading="lazy"
+            /></a>
+            <figcaption>
+              Example usage data · <a href="/docs/usage/">Read the charts →</a>
+            </figcaption>
+          </figure>
+        </div>
       </section>
-
-      <section class="three">
-        <article>
-          <h2>Every session in one place</h2>
-          <p>
-            One list of every thread on every machine: what is working, what
-            is waiting for you, what finished while you were away.
-          </p>
-        </article>
-        <article>
-          <h2>Agents that hand work to each other</h2>
-          <p>
-            A thread can start another thread with any agent, model or
-            machine, and is woken when it reports back. Review loops and
-            swarms are just instructions.
-          </p>
-        </article>
-        <article>
-          <h2>Your machines, your subscriptions</h2>
-          <p>
-            Agents run where they are installed, with the sign-ins already
-            there. Nothing is hosted and nothing leaves your private network.
-          </p>
-        </article>
+      <section class="band" id="walkthroughs">
+        <div class="wrap">
+          <div class="heading">
+            <p class="label">Walkthroughs</p>
+            <h2>Inside the desktop app</h2>
+            <p>
+              Three recordings of the development build with fictional machines,
+              scripted responses and example usage data. Each includes captions
+              and a text transcript.
+            </p>
+          </div>
+          <div class="films">
+            <nav aria-label="Choose a walkthrough">
+              <a id="setup" href="#setup" aria-current="true"
+                ><strong>Your own setup</strong><small>1:08</small
+                ><span
+                  >Check available providers, connections and usage.</span
+                ></a
+              >
+              <a id="handoff" href="#handoff"
+                ><strong>Across machines</strong><small>1:18</small
+                ><span
+                  >Reproduce a file path error on Linux and answer a question
+                  from the remote thread.</span
+                ></a
+              >
+              <a id="first-thread" href="#first-thread"
+                ><strong>Your first thread</strong><small>2:08</small
+                ><span
+                  >Set permissions, send a message and switch providers.</span
+                ></a
+              >
+            </nav>
+            <div class="players">
+              <figure data-player="setup">
+                <video
+                  controls
+                  playsinline
+                  preload="none"
+                  width="1920"
+                  height="1080"
+                  poster="/media/machines.webp"
+                  aria-label="Your own setup"
+                  src="/media/setup.mp4"
+                >
+                  <track
+                    kind="captions"
+                    src="/media/setup.vtt"
+                    srclang="en"
+                    label="English"
+                  />
+                </video>
+                <figcaption>
+                  <a href="/media/setup.txt">Read transcript</a
+                  ><a href="/media/setup.mp4" download>Download MP4 ↓</a>
+                </figcaption>
+              </figure>
+              <figure data-player="handoff">
+                <video
+                  controls
+                  playsinline
+                  preload="none"
+                  width="1920"
+                  height="1080"
+                  poster="/media/question.webp"
+                  aria-label="Across machines"
+                  src="/media/handoff.mp4"
+                >
+                  <track
+                    kind="captions"
+                    src="/media/handoff.vtt"
+                    srclang="en"
+                    label="English"
+                  />
+                </video>
+                <figcaption>
+                  <a href="/media/handoff.txt">Read transcript</a
+                  ><a href="/media/handoff.mp4" download>Download MP4 ↓</a>
+                </figcaption>
+              </figure>
+              <figure data-player="first-thread">
+                <video
+                  controls
+                  playsinline
+                  preload="none"
+                  width="1920"
+                  height="1080"
+                  poster="/media/new.webp"
+                  aria-label="Your first thread"
+                  src="/media/start.mp4"
+                >
+                  <track
+                    kind="captions"
+                    src="/media/start.vtt"
+                    srclang="en"
+                    label="English"
+                  />
+                </video>
+                <figcaption>
+                  <a href="/media/start.txt">Read transcript</a
+                  ><a href="/media/start.mp4" download>Download MP4 ↓</a>
+                </figcaption>
+              </figure>
+            </div>
+          </div>
+        </div>
       </section>
-
-      <section class="how">
-        <h2>How it works</h2>
-        <ol>
-          <li>
-            <b>A small service on each machine</b> runs the agents, keeps
-            them going when the app is closed, and stores the conversations.
-          </li>
-          <li>
-            <b>The desktop app is a window</b> onto those services: the
-            chat, tool calls, approvals and questions, with notifications
-            when you are needed.
-          </li>
-          <li>
-            <b>Four actions for every agent:</b> start, send, read and stop
-            another thread.
-          </li>
-          <li>
-            <b>One rule:</b> when a thread stops working, the thread that
-            started it gets a message.
-          </li>
-        </ol>
+      <section class="wrap split terminal">
+        <div>
+          <p class="label">CLI and MCP</p>
+          <h2>Start from a shell</h2>
+          <p>
+            Once the service is installed, run a thread in the current folder.
+            Use <code>--wait</code> to read the reply in a script, or give an
+            MCP client access to the same tools.
+          </p>
+          <div class="links">
+            <a href="/docs/cli/">CLI reference →</a
+            ><a href="/docs/mcp/">MCP tools →</a>
+          </div>
+        </div>
+        <div class="shell">
+          <div>
+            <span>Terminal</span><button aria-live="polite">Copy</button>
+          </div>
+          <pre><code>agent-kit thread start \
+  "Check import paths for case mismatches" \
+  --agent codex --permission ask --wait</code></pre>
+        </div>
       </section>
-
-      <section class="not">
-        <h2>What it leaves out</h2>
-        <p>
-          No cloud runtime, no Git screens, no terminal, no workflow engine.
-          The agents already have their own tools. Agent Kit shows what they
-          do and connects them.
-        </p>
+      <section class="wrap try">
+        <div>
+          <h2>Try it from source</h2>
+          <p>
+            Agent Kit is a personal project for one owner. Run a scripted
+            session with Bun and Node.js, without a provider account. There’s no
+            public installer.
+          </p>
+        </div>
+        <a class="primary" href="/docs/quickstart/"
+          >Run the local demo <span aria-hidden="true">→</span></a
+        >
       </section>
     </main>
-
-    <footer>
-      <p>
-        Agent Kit was earlier a hosted control plane. That service was
-        retired in December 2026.
-      </p>
+    <footer class="wrap">
+      <a class="brand" href="/"
+        ><img src="/favicon.svg" width="22" height="22" alt="" />Agent Kit</a
+      >
+      <nav aria-label="More">
+        <a href="/docs/">Docs</a><a href="/llms.txt">llms.txt</a
+        ><a href="https://github.com/flooper68/agent-kit">GitHub ↗</a>
+      </nav>
     </footer>
   </body>
 </html>

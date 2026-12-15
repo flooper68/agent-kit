@@ -1,0 +1,35 @@
+---
+title: 'Switch providers'
+description: 'Give the next turn to another program while keeping the thread on its original machine.'
+group: Threads
+order: 1
+parent: threads
+---
+
+## What transfers
+
+The next provider gets conversation messages as context. Private reasoning and the command history of the previous program stay out of that handoff. The working directory stays in place. If the conversation is long, check the handoff notice to see how much context the new agent received.
+
+<Callout>
+
+Changing providers can send existing messages to another provider. Check those messages for material you do not want to share before sending the next one.
+
+</Callout>
+
+## Move from Claude to Codex
+
+<Steps>
+
+1. Let the current turn finish or stop it. Open **Model** in the composer.
+2. Select **Codex**. Read the explanation of what it will receive and choose a model.
+3. Close the picker. You can still change your mind. The switch takes effect when you send the next message.
+
+</Steps>
+
+![Model picker showing the context Codex will receive](/media/switch.webp)
+
+## Check the handoff
+
+The conversation records the switch. Ask the new provider to check the file on disk or rerun a command if it needs evidence from the prior turn. A new provider may charge for processing earlier messages.
+
+To run work on a different computer, [delegate to another thread](/docs/handoff/).

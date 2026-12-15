@@ -1,0 +1,26 @@
+---
+title: 'Scheduled messages'
+description: 'Send a message once or at a recurring time on the machine that owns the thread.'
+group: Threads
+order: 4
+parent: threads
+---
+
+## Set a schedule
+
+Open the thread menu and choose **Schedule a message**. Enter an instruction, then choose a date and time, an interval in minutes or the days of the week and a time. Review the next run before leaving it enabled.
+
+```text
+Read the latest test report. Summarize new failures.
+Do not start a build or change files.
+```
+
+## What runs when
+
+The service uses its machine’s clock. It can deliver the message with the desktop window closed. If the machine sleeps through several runs, it makes up one missed delivery. A message that is still queued does not need another copy.
+
+A scheduled message can bring a settled thread back. Remove the schedule to stop future delivery. Stopping a running turn is separate.
+
+## After a provider limit
+
+When a provider reports a reset time, a thread can continue after that limit. The service schedules a follow-up around the reset. Starting a new turn first cancels that follow-up. Check [Usage and limits](/docs/usage/) to decide whether to wait or switch programs.

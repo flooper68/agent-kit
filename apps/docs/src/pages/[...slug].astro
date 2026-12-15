@@ -1,0 +1,30 @@
+---
+import { getCollection, render, type CollectionEntry } from 'astro:content';
+import Docs from '../layouts/Docs.astro';
+import Cards from '../components/Cards.astro';
+import Steps from '../components/Steps.astro';
+import Callout from '../components/Callout.astro';
+import Tabs from '../components/Tabs.astro';
+import Tab from '../components/Tab.astro';
+export async function getStaticPaths() {
+  const pages = await getCollection('docs');
+  return pages.map((page) => ({
+    params: { slug: page.id === 'index' ? undefined : page.id },
+    props: { page, pages },
+  }));
+}
+interface Props {
+  page: CollectionEntry<'docs'>;
+  pages: CollectionEntry<'docs'>[];
+}
+const { page, pages } = Astro.props;
+const { Content, headings } = await render(page);
+---
+
+<Docs
+  page={page}
+  pages={pages}
+  sections={headings.filter((h) => h.depth === 2)}
+>
+  <Content components={{ Cards, Steps, Callout, Tabs, Tab }} />
+</Docs>

@@ -1,0 +1,40 @@
+---
+title: 'How Agent Kit works'
+description: 'Run Claude Code, Codex and Antigravity from one desktop window, using the programs and accounts on your own machines.'
+group: Overview
+order: 1
+---
+
+A thread belongs to a machine. You choose the folder, provider, model and permissions. You can close the window and leave the work running, or give the next message to a different provider.
+
+## Where the work runs
+
+The **desktop app** connects directly to the services you pair with it. It keeps settings, drafts and access to those machines. The **service** on each computer starts the provider’s command-line program, stores the conversation and handles messages from other threads.
+
+![Two connected machines in the Agent Kit desktop app](/media/machines.webp)
+
+The machines in these examples are fictional. The app is running with scripted responses.
+
+## What you control
+
+- Keep one machine, or connect more over your own Tailscale network.
+- Install and sign in to each provider independently. Keep using its CLI, tools and configuration.
+- Change the program for a thread, or ask another thread to do part of the work.
+- Choose separately which services your app can reach and which services may contact each other.
+
+There is no hosted Agent Kit account. Providers still process requests according to their own settings and terms. Read [Data and permissions](/docs/privacy/) before working with private files.
+
+## Start here
+
+<Cards>
+
+- [Try the app](/docs/quickstart/) Run a scripted agent in a separate data folder.
+- [Start a thread](/docs/first-thread/) Choose a machine, model and permission level.
+- [Add a machine](/docs/machines/) Pair a second service and decide what to connect.
+- [Use the CLI](/docs/cli/) Start a thread from a terminal.
+
+</Cards>
+
+## Project status
+
+Agent Kit is a personal project for one owner. The source is public. There is no signed public installer, support contract or compatibility guarantee. The guides describe this checkout. [Projects and agents](/docs/projects/) are in development.

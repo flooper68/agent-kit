@@ -48,8 +48,13 @@ export default tseslint.config(
     },
   },
   {
+    files: ['apps/site/public/*.js'],
+    languageOptions: { globals: globals.browser },
+  },
+  {
     ignores: [
       '**/dist/**',
+      '**/.astro/**',
       '**/out/**',
       '**/.wrangler/**',
       '**/tmp/**',

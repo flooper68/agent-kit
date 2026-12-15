@@ -1,0 +1,24 @@
+---
+title: 'Data and permissions'
+description: 'Understand which process sees a message and which machine can act on it.'
+group: Help
+order: 2
+---
+
+## Where data lives
+
+Each service stores its own threads and attachments under `~/.agent-kit` by default. The desktop app stores settings, unsent drafts and connection information on the computer running the window. An app that can reach a service can act on its threads. Only pair devices you control.
+
+A machine’s provider programs use their own sign-ins. Values you enter in provider settings, including API keys and sensitive variables, can be stored by the service. Treat the entire service directory as private.
+
+## What crosses a network
+
+- The app talks to your services. Connected services exchange messages, reports and related data for delegated work. Remote attachments go to the destination machine.
+- Requests to a provider can leave your network. Files, tools, plug-ins and provider configuration affect what that provider can access. Switching providers can transmit earlier messages.
+- Usage estimates use a public price list. The service can download that list separately from agent activity. Usage history is read from local program files.
+
+## Limit access
+
+Start with **Ask first**. Use a dedicated test folder when evaluating a program. Review [approvals](/docs/threads/requests/) carefully. Check the provider’s own configuration and operating-system permissions. An approval setting alone does not isolate a process.
+
+Keep service endpoints on a private network. Inspect `agent-kit devices` and `agent-kit peers` periodically. [Revoke access](/docs/machines/) when a device leaves your setup.

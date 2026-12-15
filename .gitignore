@@ -64,3 +64,6 @@ tmp
 
 # Wrangler (apps/site)
 .wrangler/
+
+# Astro generated types
+.astro/

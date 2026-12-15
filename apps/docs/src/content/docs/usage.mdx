@@ -1,0 +1,28 @@
+---
+title: 'Usage and limits'
+description: 'Inspect three different measurements before deciding where to run the next task.'
+group: Machines
+order: 2
+---
+
+## Machine resources
+
+Open **Overview** to see which threads are working or waiting and how busy each machine is. Processor, memory and disk readings are samples. On WSL, the values describe the Linux environment.
+
+![Overview with readings for two fictional machines](/media/overview.webp)
+
+## Provider activity
+
+Open **Usage**. Choose **Tokens** and select a time range. Filter by machine or provider to compare like with like. **Cost** estimates the API price for recorded activity. A subscription bill can be different.
+
+![Token counts from invented histories](/media/tokens.webp)
+
+The service reads the programs’ local histories, including activity outside Agent Kit. It keeps up to 92 days of totals in `usage.db`. Available history varies by program. Turn off **Show how much is used** in provider settings to stop collection for that program.
+
+## Remaining capacity
+
+**Limits** shows the windows and reset times reported by each program. The service cannot tell whether two machines share a subscription. Avoid adding the remaining capacity of the same account twice.
+
+![Example subscription limits and reset times](/media/limits.webp)
+
+The screenshots use invented activity and limits.
