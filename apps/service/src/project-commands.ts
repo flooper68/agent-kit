@@ -70,6 +70,8 @@ export const agentUpdate = ([agent]: string[], o: ProjectOptions) =>
 export const agentRemove = ([agent]: string[]) =>
   tool('agent_remove', { agent });
 
+export const agentFeed = ([agent]: string[]) => tool('agent_feed', { agent });
+
 export const agentSend = ([agent, message]: string[]) =>
   tool('agent_send', { agent, message });
 

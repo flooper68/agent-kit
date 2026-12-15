@@ -1,0 +1,484 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type {
+  Feed,
+  FeedEntry,
+  Member,
+  Project,
+  SummaryVersions,
+  Topic,
+} from '@agent-kit/protocol';
+import { History, Layers, MessagesSquare, Pencil, User } from 'lucide-react';
+import { AgentIcon } from './AgentIcon.tsx';
+import type { Client } from './client.ts';
+import { Composer } from './Composer.tsx';
+import { Asked, historyOf, Versions, type Ask } from './Projects.tsx';
+import {
+  clientOf,
+  saveProject,
+  summaryOf,
+  threadsOf,
+  useProjects,
+} from './projects.ts';
+import { ConnectionBanner } from './Service.tsx';
+import { Header } from './ThreadView.tsx';
+import { Button, IconButton, TextArea } from './ui.tsx';
+import { When } from './When.tsx';
+import { brief, clock, count, dayAndTime } from './words.ts';
+import { keyOf, useWorld } from './world.ts';
+
+// The life of an agent: its topics, oldest on top, the summary and the role
+// beside them, and a message box that opens a new topic.
+
+const Tile = ({ children }: { children: ReactNode }) => (
+  <span className="tile h-6 w-6 rounded-[7px] text-[11px]">{children}</span>
+);
+
+function EntryLine({ entry, member }: { entry: FeedEntry; member: Member }) {
+  switch (entry.kind) {
+    case 'in':
+      return (
+        <li className="feed-entry">
+          <Tile>
+            {entry.from === null ? (
+              <User size={13} strokeWidth={1.75} />
+            ) : (
+              entry.from.slice(0, 1)
+            )}
+          </Tile>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-2">
+              <b className="font-medium">{entry.from ?? 'You'}</b>
+              {entry.queued && (
+                <span className="text-xs text-muted-foreground">waits</span>
+              )}
+              <span className="ml-auto text-xs text-muted-foreground">
+                {clock(entry.at)}
+              </span>
+            </div>
+            <p className="feed-text">{entry.text}</p>
+          </div>
+        </li>
+      );
+    case 'out':
+      return (
+        <li className="feed-entry">
+          <Tile>{member.name.slice(0, 1)}</Tile>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-2">
+              <b className="font-medium">{member.name}</b>
+              <span className="ml-auto text-xs text-muted-foreground">
+                {clock(entry.at)}
+              </span>
+            </div>
+            <p className="feed-text">{entry.text}</p>
+          </div>
+        </li>
+      );
+    case 'work':
+      return (
+        <li className="feed-line">
+          <Layers size={13} strokeWidth={1.75} />
+          Worked for {brief(entry.ms)} · {count(entry.steps, 'step')}
+        </li>
+      );
+    case 'summary':
+      return (
+        <li className="feed-line">
+          <Pencil size={13} strokeWidth={1.75} />
+          Wrote its summary again
+        </li>
+      );
+  }
+}
+
+function TopicCard({
+  topic,
+  member,
+  client,
+  now,
+}: {
+  topic: Topic;
+  member: Member;
+  client: Client;
+  now: number;
+}) {
+  const { open } = useWorld();
+  // The thread as the app knows it now, else as the feed brought it.
+  const thread = client.threads.get(topic.thread.id) ?? topic.thread;
+  const first = topic.entries.find((e) => e.kind === 'in');
+  return (
+    <section className="card topic" aria-label={thread.title}>
+      <button
+        type="button"
+        className="topic-head"
+        onClick={() => open(keyOf(client, thread))}
+      >
+        <MessagesSquare
+          size={14}
+          strokeWidth={1.75}
+          className="shrink-0 text-muted-foreground"
+        />
+        <b className="truncate font-medium">{thread.title}</b>
+        <span className="shrink-0 text-muted-foreground">
+          {first?.kind === 'in' && `from ${first.from ?? 'you'} · `}
+          {clock(thread.createdAt)}
+        </span>
+        <span className="ml-auto" />
+        <When thread={thread} now={now} />
+      </button>
+      <ul>
+        {topic.entries.map((entry, i) => (
+          <EntryLine key={i} entry={entry} member={member} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function SummaryPart({
+  project,
+  member,
+  client,
+}: {
+  project: Project;
+  member: Member;
+  client: Client | undefined;
+}) {
+  const { clients } = useProjects();
+  const summary = summaryOf(clients, member);
+  const [editing, setEditing] = useState(false);
+  const [versions, setVersions] = useState(false);
+  const [text, setText] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const online = client?.state === 'online';
+  const write = async (next: string) => {
+    try {
+      await client!.call('PUT', `members/${member.id}/summary`, {
+        text: next,
+      });
+      setEditing(false);
+      setVersions(false);
+      setProblem(null);
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  };
+  return (
+    <section aria-label="Summary">
+      <div className="page-label">
+        Summary
+        {summary && (
+          <span className="ml-auto font-normal">
+            by {summary.by === 'owner' ? 'you' : member.name},{' '}
+            {dayAndTime(summary.at).replace(/^today at /, '')}
+          </span>
+        )}
+        <IconButton
+          icon={History}
+          size={14}
+          label="Earlier summaries"
+          className={summary ? 'h-6 w-6' : 'ml-auto h-6 w-6'}
+          disabled={!online}
+          onClick={() => setVersions(!versions)}
+        />
+        <IconButton
+          icon={Pencil}
+          size={14}
+          label="Edit the summary"
+          className="h-6 w-6"
+          disabled={!online}
+          onClick={() => {
+            setText(summary?.text ?? '');
+            setEditing(true);
+          }}
+        />
+      </div>
+      {editing ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void write(text);
+          }}
+        >
+          <TextArea
+            autoFocus
+            aria-label="Summary"
+            rows={10}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <p className="mt-1 text-xs text-muted-foreground">
+            {member.name} gets your text with its next thread. It can change it
+            again.
+          </p>
+          {problem && (
+            <p role="alert" className="mt-1 text-xs text-destructive-text">
+              {problem}
+            </p>
+          )}
+          <div className="mt-2 flex justify-end gap-2">
+            <Button kind="second" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">Save</Button>
+          </div>
+        </form>
+      ) : summary ? (
+        <p className="whitespace-pre-wrap text-[13px] leading-[19px]">
+          {summary.text}
+        </p>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">
+          No summary yet. {member.name} writes it, in its own words.
+        </p>
+      )}
+      {versions && client && (
+        <Versions
+          project={project}
+          what="the summary"
+          load={async () => {
+            const { current, earlier } = await client.call<SummaryVersions>(
+              'GET',
+              `members/${member.id}/summary`
+            );
+            return [...(current ? [current] : []), ...earlier].map((s) => ({
+              text: s.text,
+              at: s.at,
+              by: s.by === 'owner' ? 'owner' : member.id,
+            }));
+          }}
+          after={`${member.name} gets it with its next thread.`}
+          onUse={(old) => void write(old)}
+          onClose={() => setVersions(false)}
+        />
+      )}
+    </section>
+  );
+}
+
+function RolePart({
+  project,
+  member,
+  onAsk,
+}: {
+  project: Project;
+  member: Member;
+  onAsk: (ask: Ask) => void;
+}) {
+  const { clients } = useProjects();
+  const [versions, setVersions] = useState(false);
+  return (
+    <section aria-label="Role">
+      <div className="page-label">
+        Role
+        <IconButton
+          icon={History}
+          size={14}
+          label="Earlier roles"
+          className="ml-auto h-6 w-6"
+          onClick={() => setVersions(!versions)}
+        />
+        <IconButton
+          icon={Pencil}
+          size={14}
+          label="Edit the role"
+          className="h-6 w-6"
+          onClick={() => onAsk({ kind: 'edit', project, member })}
+        />
+      </div>
+      <p className="whitespace-pre-wrap text-[13px] leading-[19px]">
+        {member.role || (
+          <span className="text-muted-foreground">No role yet.</span>
+        )}
+      </p>
+      {versions && (
+        <Versions
+          project={project}
+          what="the role"
+          load={async (all) =>
+            (await historyOf(all, project)).roles[member.id] ?? []
+          }
+          after={`${member.name} gets it with its next thread.`}
+          onUse={(old) => {
+            // As the dialog would: the whole record, newer.
+            const next = {
+              ...project,
+              members: project.members.map((m) =>
+                m.id === member.id ? { ...m, role: old } : m
+              ),
+              updated: Math.max(Date.now(), project.updated + 1),
+            };
+            void saveProject(clients, next).then(() => setVersions(false));
+          }}
+          onClose={() => setVersions(false)}
+        />
+      )}
+    </section>
+  );
+}
+
+export function AgentPage({
+  project,
+  member,
+  before,
+  now,
+}: {
+  project: Project;
+  member: Member;
+  before: ReactNode;
+  now: number;
+}) {
+  const { all } = useWorld();
+  const { clients, showPage } = useProjects();
+  const client = clientOf(clients, member);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [more, setMore] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const mine = threadsOf(all, member);
+  // Loaded again when a topic starts, or one of them changes its state.
+  const changes = mine
+    .map((e) => `${e.thread.id}:${e.thread.status}:${e.thread.startedAt}`)
+    .join();
+  const online = client?.state === 'online';
+  useEffect(() => {
+    if (!client || !online) return;
+    client
+      .call<Feed>('GET', `members/${member.id}/feed`)
+      .then((feed) => {
+        setTopics(feed.topics);
+        setMore(feed.more);
+        setProblem(null);
+      })
+      .catch((e: Error) => setProblem(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as it changes
+  }, [member.id, changes, online]);
+  useEffect(() => {
+    // Not returned: here it gives a promise, which React would call.
+    void end.current?.scrollIntoView({ block: 'end' });
+  }, [topics]);
+  const older = async () => {
+    const oldest = topics.at(-1)?.thread.createdAt;
+    const feed = await client!.call<Feed>(
+      'GET',
+      `members/${member.id}/feed?before=${oldest}`
+    );
+    setTopics([...topics, ...feed.topics]);
+    setMore(feed.more);
+  };
+  const today = new Date().setHours(0, 0, 0, 0);
+  const working = mine.some((e) => e.thread.status === 'working');
+  return (
+    <>
+      <Header before={before}>
+        <nav
+          aria-label="Way back"
+          className="flex min-w-0 items-center gap-1.5"
+        >
+          <button
+            type="button"
+            className="truncate text-muted-foreground hover:text-foreground"
+            onClick={() => showPage({ kind: 'project', id: project.id })}
+          >
+            {project.name}
+          </button>
+          <span className="text-muted-foreground">/</span>
+          <h1 className="truncate font-medium">{member.name}</h1>
+        </nav>
+      </Header>
+      <div className="agent-page">
+        <div className="flex min-w-0 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
+            <div className="mx-auto flex max-w-[680px] flex-col gap-4">
+              {more && (
+                <Button
+                  small
+                  kind="quiet"
+                  className="self-center"
+                  onClick={() => void older()}
+                >
+                  Older topics
+                </Button>
+              )}
+              {problem && (
+                <p role="alert" className="text-destructive-text">
+                  {problem}
+                </p>
+              )}
+              {!topics.length && !problem && (
+                <p className="pt-16 text-center text-muted-foreground">
+                  No topic yet. A message to {member.name} opens one: a fresh
+                  thread that starts with its role and summary.
+                </p>
+              )}
+              {client &&
+                [...topics]
+                  .reverse()
+                  .map((topic) => (
+                    <TopicCard
+                      key={topic.thread.id}
+                      topic={topic}
+                      member={member}
+                      client={client}
+                      now={now}
+                    />
+                  ))}
+              <div ref={end} />
+            </div>
+          </div>
+          {client && (
+            <div className="mx-auto w-full max-w-[720px] px-4 pb-4">
+              <ConnectionBanner client={client} />
+              <Composer
+                client={client}
+                draftKey={`member/${member.id}`}
+                folder={member.folder}
+                commands={[]}
+                placeholder={`Write to ${member.name}`}
+                off={!online}
+                left={
+                  <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+                    <MessagesSquare size={13} strokeWidth={1.75} />
+                    New topic
+                  </span>
+                }
+                onSend={async (message) => {
+                  await client.start({
+                    agent: member.agent,
+                    member: member.id,
+                    message,
+                  });
+                }}
+              />
+            </div>
+          )}
+          {!client && (
+            <p className="px-6 pb-6 text-muted-foreground">
+              {member.machine} is not one of the machines of this app.
+            </p>
+          )}
+        </div>
+        <aside className="agent-rail" aria-label="Details">
+          <SummaryPart project={project} member={member} client={client} />
+          <section aria-label="Now" className="text-[13px]">
+            <div className="page-label">Now</div>
+            <p className="flex items-center gap-1.5">
+              <AgentIcon kind={member.agent} size={13} />
+              {working ? 'Works' : 'Idle'} · {member.machine}
+            </p>
+            <p className="text-muted-foreground">
+              {count(
+                mine.filter((e) => e.thread.createdAt >= today).length,
+                'topic'
+              )}{' '}
+              today
+            </p>
+          </section>
+          <RolePart project={project} member={member} onAsk={setAsk} />
+        </aside>
+      </div>
+      <Asked ask={ask} onClose={() => setAsk(null)} />
+    </>
+  );
+}

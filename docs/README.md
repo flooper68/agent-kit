@@ -119,6 +119,7 @@ agent-kit project create Parser --description "A parser for our files."
 agent-kit agent add Parser Builder --role "Builds the parser." --agent claude
 agent-kit agent send Builder "Start with the lexer"
 agent-kit summary Builder
+agent-kit agent feed Builder
 agent-kit project list
 ```
 
@@ -132,7 +133,7 @@ is its id, its name, or `Project/Name`. `project remove` removes a project
 without agents, `agent remove` an agent, whose threads stay.
 
 Agents have the same as tools: `project_list`, `project_create`,
-`project_update`, `agent_add`, `agent_update`, `summary_read`, and
+`project_update`, `agent_add`, `agent_update`, `summary_read`, `agent_feed`, and
 `summary_write` for their own summary. They never give an agent more permission
 than they have, every change they make is kept with who made it and noted in
 their thread, and they cannot remove a project or an agent. Inside a thread the
@@ -145,7 +146,11 @@ of two records keeps the newer. A removed project stays removed everywhere.
 In the app, Home lists the projects, and the sidebar has them above the threads
 with their agents. A project's page has its description with earlier versions,
 the summary of the head of staff, its agents, and a message box that starts a
-thread of the head of staff. Threads of an agent are not under Threads.
+thread of the head of staff. Threads of an agent are not under Threads: the
+page of the agent shows them as its topics, oldest on top, with its summary,
+which you can edit, and its role beside them. Each thread of an agent shows
+what it started with, folded, and the way back to its agent and project.
+`agent feed` and `agent_feed` give the same topics as text.
 
 ## More machines
 

@@ -1,4 +1,5 @@
 import type {
+  Feed,
   Machine,
   Member,
   Project,
@@ -24,6 +25,7 @@ import {
   until,
 } from './harness.ts';
 import { HOW_IT_WORKS, KEPT_VERSIONS, startText } from './projects.ts';
+import { entryLine, outline } from './feed.ts';
 
 const builder = (more: Partial<Member> = {}): Member => ({
   id: 'm_builder',
@@ -281,10 +283,17 @@ it('gives the agent the text, the same after a restart, and a new one after /cle
   const turns = (await items(t.id)).filter((i) => i.content.kind === 'turn');
   await say(t.id, '/clear');
   await until(t.id, 'idle');
+  // What happened before /clear in this thread is now its feed.
+  const entries = outline(await items(t.id)).flatMap(
+    (e) => entryLine(e, 'Builder') ?? []
+  );
+  expect(entries[0]).toBe('The person to you: role');
+  expect(entries.at(-1)).toBe('The person to you: /clear');
   const now = startText({
     project: changed,
     member: changed.members[0]!,
     summary: null,
+    entries,
   });
   expect((await thread(t.id)).instructions).toBe(now);
   expect(await starts(t.id)).toEqual([text, now]);
@@ -373,6 +382,36 @@ it('lets an agent write its summary, and starts the next thread with it', async 
   expect(await tool(own.id, 'summary_write', { text: 'Mine.' })).toBe(
     'error: Only a thread of an agent has a summary.'
   );
+});
+
+it('tells the life of an agent, and starts its next thread with the latest of it', async () => {
+  await put(project());
+  expect(await status('GET', 'members/m_nobody/feed')).toEqual({
+    status: 404,
+    error: 'This machine does not know the agent.',
+  });
+  const first = await topic('first words');
+  const second = await topic('second words');
+  const feed = await call<Feed>('GET', 'members/m_builder/feed');
+  expect(feed.more).toBe(false);
+  expect(feed.topics.map((t) => t.thread.id)).toEqual([second.id, first.id]);
+  expect(feed.topics[1]!.entries[0]).toMatchObject({
+    kind: 'in',
+    from: null,
+    text: 'first words',
+  });
+  expect(feed.topics[1]!.entries.map((e) => e.kind)).toContain('out');
+  const older = await call<Feed>(
+    'GET',
+    `members/m_builder/feed?before=${second.createdAt}`
+  );
+  expect(older.topics.map((t) => t.thread.id)).toEqual([first.id]);
+
+  const third = await topic('role');
+  expect(third.instructions).toContain(
+    '# The latest entries of your feed\n\n- The person to you: first words'
+  );
+  expect(third.instructions).toContain('- The person to you: second words');
 });
 
 it('lets the owner write a summary, and keeps the earlier ones', async () => {

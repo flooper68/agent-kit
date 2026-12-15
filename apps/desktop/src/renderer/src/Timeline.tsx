@@ -910,6 +910,8 @@ function RowBody(props: { row: Row } & Place) {
       return <Answered row={row} />;
     case 'notice':
       return <p className="notice">{noticeText(row.text, row.at)}</p>;
+    case 'start':
+      return <StartBox text={row.text} />;
     case 'model':
       return (
         <p className="notice">
@@ -930,6 +932,38 @@ function RowBody(props: { row: Row } & Place) {
         </div>
       );
   }
+}
+
+/** The parts of what a thread of an agent started with, and their lines. */
+export const startParts = (text: string) =>
+  text
+    .split(/^# /m)
+    .filter((part) => part.trim())
+    .map((part) => {
+      const [title = '', ...rest] = part.split('\n');
+      const lines = rest.filter((l) => l.trim()).length;
+      return { title: title.replace(/:.*$/, ''), lines };
+    });
+
+/** Folded: what the agent knew when this thread started. */
+function StartBox({ text }: { text: string }) {
+  const parts = startParts(text);
+  return (
+    <details className="start-box">
+      <summary>
+        <span className="font-medium">This thread started with</span>
+        <span className="truncate text-muted-foreground">
+          {parts
+            .map(
+              (p) =>
+                `${p.title} · ${p.lines} ${p.lines === 1 ? 'line' : 'lines'}`
+            )
+            .join(', ')}
+        </span>
+      </summary>
+      <div className="mt-2 whitespace-pre-wrap border-t pt-2">{text}</div>
+    </details>
+  );
 }
 
 const RowView = memo(

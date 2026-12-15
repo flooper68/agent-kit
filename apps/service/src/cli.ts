@@ -47,6 +47,7 @@ const USAGE = `Agent Kit
   agent-kit agent remove <agent>    Its threads stay
   agent-kit agent send <agent> <message>
                                     Opens a new topic: a fresh thread
+  agent-kit agent feed <agent>      Its topics here, the newest first
   agent-kit summary <agent>         Its summary
   agent-kit summary write <agent> <text>
                                     An agent is its id, its name or
@@ -209,6 +210,7 @@ const commands: [
   ['agent update', 1, 1, (a, _, o) => project.agentUpdate(a, o)],
   ['agent remove', 1, 1, project.agentRemove],
   ['agent send', 2, 2, project.agentSend],
+  ['agent feed', 1, 1, project.agentFeed],
   ['summary', 1, 1, project.summaryRead],
   ['summary write', 2, 2, project.summaryWrite],
   ['version', 0, 0, version],
