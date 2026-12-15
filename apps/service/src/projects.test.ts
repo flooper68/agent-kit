@@ -3,12 +3,14 @@ import type {
   Member,
   Project,
   ProjectHistory,
+  SummaryVersions,
   Thread,
 } from '@agent-kit/protocol';
 import { expect, it } from 'vitest';
 import {
   boot,
   call,
+  fake,
   home,
   items,
   raw,
@@ -18,7 +20,7 @@ import {
   thread,
   until,
 } from './harness.ts';
-import { HOW_IT_WORKS, startText } from './projects.ts';
+import { HOW_IT_WORKS, KEPT_VERSIONS, startText } from './projects.ts';
 
 const builder = (more: Partial<Member> = {}): Member => ({
   id: 'm_builder',
@@ -288,4 +290,106 @@ it('passes /clear to the agent in a thread of a person', async () => {
   await until(t.id, 'idle');
   expect(await starts(t.id)).toEqual([]);
   expect((await thread(t.id)).instructions).toBeNull();
+});
+
+/** One MCP message with the token of a thread's open session. */
+const mcp = async (id: string, method: string, params?: unknown) => {
+  const { url, token } = fake.opened.findLast((c) => c.threadId === id)!.tools!;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  return ((await res.json()) as { result: Record<string, unknown> }).result;
+};
+const tool = async (id: string, name: string, args: object = {}) => {
+  const result = await mcp(id, 'tools/call', { name, arguments: args });
+  const [{ text }] = result.content as [{ text: string }];
+  return result.isError ? `error: ${text}` : text;
+};
+const toolNames = async (id: string) =>
+  ((await mcp(id, 'tools/list')).tools as { name: string }[]).map(
+    (t) => t.name
+  );
+const summaryOf = (member = 'm_builder') =>
+  call<SummaryVersions>('GET', `members/${member}/summary`);
+const topic = async (text = 'hi') => {
+  const t = await call<Thread>('POST', 'threads', {
+    member: 'm_builder',
+    message: { text },
+  });
+  return until(t.id, 'idle');
+};
+
+it('lets an agent write its summary, and starts the next thread with it', async () => {
+  await put(project());
+  const first = await topic();
+  expect(await toolNames(first.id)).toContain('summary_write');
+  expect((await summaryOf()).current).toBeNull();
+
+  expect(
+    await tool(first.id, 'summary_write', { text: 'The lexer is done.' })
+  ).toBe('Saved. Your next thread starts with it.');
+  const written = (await summaryOf()).current!;
+  expect(written).toMatchObject({
+    text: 'The lexer is done.',
+    by: 'agent',
+    thread: first.id,
+  });
+  expect((await call<Machine>('GET', 'machine')).summaries?.m_builder).toEqual(
+    written
+  );
+
+  await tool(first.id, 'summary_write', { text: 'The parser is next.' });
+  expect(await summaryOf()).toMatchObject({
+    current: { text: 'The parser is next.' },
+    earlier: [written],
+  });
+  const long = 'x'.repeat(6_001);
+  expect(await tool(first.id, 'summary_write', { text: long })).toBe(
+    'error: A summary can have 6,000 characters. This one has 6,001. Shorten it and write it again.'
+  );
+  expect((await summaryOf()).current?.text).toBe('The parser is next.');
+
+  const second = await topic('role');
+  expect(second.instructions).toContain(
+    '# Your summary\n\nThe parser is next.'
+  );
+
+  // A thread of a person has no summary.
+  const own = await start('hi');
+  await until(own.id, 'idle');
+  expect(await toolNames(own.id)).not.toContain('summary_write');
+  expect(await tool(own.id, 'summary_write', { text: 'Mine.' })).toBe(
+    'error: Only a thread of an agent has a summary.'
+  );
+});
+
+it('lets the owner write a summary, and keeps the earlier ones', async () => {
+  await put(project());
+  expect(await status('GET', 'members/m_nobody/summary')).toEqual({
+    status: 404,
+    error: 'This machine does not know the agent.',
+  });
+  const put21 = async (n: number) =>
+    call<SummaryVersions>('PUT', 'members/m_builder/summary', {
+      text: `Version ${n}.`,
+    });
+  for (let n = 1; n <= KEPT_VERSIONS + 1; n++) await put21(n);
+  const { current, earlier } = await summaryOf();
+  expect(current).toMatchObject({ text: 'Version 21.', by: 'owner' });
+  expect(current).not.toHaveProperty('thread');
+  expect(earlier).toHaveLength(KEPT_VERSIONS);
+  expect(earlier[0]!.text).toBe('Version 20.');
+  expect(earlier.at(-1)!.text).toBe('Version 1.');
+  expect(
+    await status('PUT', 'members/m_builder/summary', {
+      text: 'y'.repeat(7_312),
+    })
+  ).toEqual({
+    status: 400,
+    error:
+      'A summary can have 6,000 characters. This one has 7,312. Shorten it and write it again.',
+  });
+  expect((await topic('role')).instructions).toContain('Version 21.');
 });

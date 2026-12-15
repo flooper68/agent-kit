@@ -205,6 +205,7 @@ export async function startService(options: ServiceOptions) {
     ].slice(0, 30),
     settings: settings(),
     projects: projects.list(),
+    summaries: projects.summaries(),
   });
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({
@@ -421,6 +422,7 @@ export async function startService(options: ServiceOptions) {
       get: () => settings().shortcuts ?? null,
       set: (shortcuts) => changeSettings({ shortcuts }),
     },
+    projects,
   });
   const usage = createUsage({
     home,
