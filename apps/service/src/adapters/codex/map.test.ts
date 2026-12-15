@@ -67,6 +67,12 @@ describe('What Codex has and opens', () => {
             skills: [
               { name: 'triage', enabled: true },
               { name: 'unused', enabled: false },
+              { name: 'app-0a1b2c:spec-to-backlog', enabled: true },
+              {
+                name: 'app-0a1b2c:weekly',
+                enabled: true,
+                interface: { displayName: 'Weekly digest' },
+              },
             ],
           },
         ],
@@ -74,6 +80,13 @@ describe('What Codex has and opens', () => {
           {
             plugins: [
               { name: 'docs-kit', installed: true, enabled: true },
+              {
+                id: 'app-0a1b2c@remote',
+                name: 'app-0a1b2c',
+                installed: true,
+                enabled: true,
+                interface: { displayName: 'Tracker' },
+              },
               { name: 'other', installed: false, enabled: false },
             ],
           },
@@ -86,8 +99,8 @@ describe('What Codex has and opens', () => {
         { name: 'calendar', state: 'sign-in' },
         { name: 'browser', state: 'failed' },
       ],
-      skills: ['triage'],
-      plugins: ['docs-kit'],
+      skills: ['triage', 'Tracker:spec-to-backlog', 'Weekly digest'],
+      plugins: ['docs-kit', 'Tracker'],
       files: ['/home/someone/parser/AGENTS.md'],
     }));
 });
