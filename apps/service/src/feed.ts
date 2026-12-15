@@ -4,6 +4,7 @@ import type {
   Item,
   Sender,
   Thread,
+  Waiting,
 } from '@agent-kit/protocol';
 import { ENTRY_LONGEST } from './projects.ts';
 
@@ -138,6 +139,27 @@ export function createFeed(deps: {
       e.kind === 'summary' && e.at === first ? { ...e, first: true } : e
     );
 
+  /** The waiting messages of all topics of an agent, the oldest first. */
+  const queueOf = (member: string): Waiting[] =>
+    of(member)
+      .flatMap((thread) =>
+        deps.items(thread.id).flatMap((item) => {
+          const { content } = item;
+          if (item.state !== 'queued' || content.kind !== 'user') return [];
+          const from = senderOf(content.from);
+          return {
+            id: item.id,
+            thread: thread.id,
+            topic: thread.title,
+            from: from ?? null,
+            sender: content.from.kind,
+            text: cut(content.text.split('\n')[0] ?? ''),
+            at: item.createdAt,
+          };
+        })
+      )
+      .sort((a, b) => a.at - b.at);
+
   /** Topics of an agent, newest first, older than `before` when given. */
   const feed = (member: string, before?: number): Feed => {
     const first = firstSummary(member);
@@ -149,6 +171,7 @@ export function createFeed(deps: {
         .slice(0, TOPICS)
         .map((thread) => ({ thread, entries: told(thread.id, first) })),
       more: all.length > TOPICS,
+      queue: queueOf(member),
     };
   };
 
