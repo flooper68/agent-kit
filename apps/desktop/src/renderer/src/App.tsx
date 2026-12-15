@@ -247,6 +247,10 @@ export function App() {
       toPanel('settings');
       setSettings('providers');
     },
+    'settings-threads': () => {
+      toPanel('settings');
+      setSettings('threads');
+    },
     'settings-alone': () => {
       toPanel('settings');
       setSettings('alone');
@@ -323,6 +327,7 @@ export function App() {
       'settings',
       'settings-machines',
       'settings-providers',
+      'settings-threads',
       'settings-alone',
       'add-machine',
     ];

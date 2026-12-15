@@ -540,7 +540,7 @@ test('names every icon, on every screen', async () => {
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
-  for (const name of ['Machines', 'Providers', 'Working alone']) {
+  for (const name of ['Machines', 'Providers', 'Threads', 'Working alone']) {
     await settings.getByRole('button', { name, exact: true }).click();
     await look(`Settings, ${name}`);
   }

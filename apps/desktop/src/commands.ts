@@ -147,6 +147,7 @@ export const COMMANDS = [
   },
   { id: 'settings-machines', label: 'Machines' },
   { id: 'settings-providers', label: 'Providers' },
+  { id: 'settings-threads', label: 'Threads' },
   { id: 'settings-alone', label: 'Working alone' },
   { id: 'add-machine', label: 'Add a machine…' },
 ] as const satisfies readonly Command[];

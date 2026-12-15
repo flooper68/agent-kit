@@ -42,6 +42,7 @@ export const boot = async (
     adapters: withCodex ? [fake, codex] : [fake],
     idleMs,
     cacheMs: 0,
+    titleMs: 500,
     log: (line) => log.push(line),
     tickMs: 20,
     quietMs: 30,
