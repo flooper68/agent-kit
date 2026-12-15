@@ -61,6 +61,7 @@ import { ResetAll, ShortcutsSection } from './Shortcuts.tsx';
 import { useSync } from './Sync.tsx';
 import { agentName, capital, count, dayAndTime, listOf } from './words.ts';
 import { useWorld } from './world.ts';
+import { computer } from './computer.ts';
 
 /** A machine in the list: the same as on the map, in words. */
 function MachineRow({
@@ -97,10 +98,10 @@ function MachineRow({
   const working = workingOn(client).length;
   const outdated = state === 'mismatch' && older !== 'app' && !local;
   const about = outdated
-    ? 'Run `agent-kit update --all` on this Mac'
+    ? `Run \`agent-kit update --all\` on this ${computer()}`
     : capital(
         [
-          local && 'This Mac',
+          local && `This ${computer()}`,
           state === 'offline' &&
             lastSeen &&
             `last seen ${dayAndTime(lastSeen)}`,
@@ -596,7 +597,7 @@ export function Settings({
           {section === 'machines' && !page && !isHere && (
             <Button small kind="second" disabled={busy} onClick={install}>
               {busy && <Spin />}
-              Set up this Mac
+              Set up this {computer()}
             </Button>
           )}
           {section === 'machines' && !page && (
@@ -622,7 +623,10 @@ export function Settings({
                 strokeWidth={1.75}
                 className="mt-px shrink-0 text-destructive-text"
               />
-              <NotInstalled what="This Mac was not set up" failure={failure} />
+              <NotInstalled
+                what={`This ${computer()} was not set up`}
+                failure={failure}
+              />
             </div>
           )}
           {page === 'add' ? (

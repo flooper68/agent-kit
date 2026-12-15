@@ -51,6 +51,7 @@ import {
   whenText,
 } from './words.ts';
 import { findEntry, startedBy, useWorld, type Entry } from './world.ts';
+import { computer } from './computer.ts';
 
 /** Beside the sidebar. From here on the panel is a column, below it a card. */
 const ROOM = 900;
@@ -250,7 +251,7 @@ function Environment({ entry: { client, thread } }: { entry: Entry }) {
             !online ? (
               STATES[state]
             ) : local ? (
-              'This Mac'
+              `This ${computer()}`
             ) : (
               <>
                 <i className="h-[7px] w-[7px] rounded-full bg-success" />

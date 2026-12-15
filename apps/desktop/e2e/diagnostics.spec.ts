@@ -6,7 +6,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
-import { addMachine, Harness } from './harness.ts';
+import { addMachine, Harness, COMPUTER } from './harness.ts';
 
 // What goes wrong on each machine, the log, and a report without names.
 
@@ -80,7 +80,9 @@ test('says what is wrong on each machine, shows the log, and a report without na
     { timeout: 20_000 }
   );
   await expect(studio).toContainText('Codex: not signed in.');
-  await expect(studio).toContainText(/This Mac · version \S+, running since/);
+  await expect(studio).toContainText(
+    new RegExp(`This ${COMPUTER} · version \\S+, running since`)
+  );
   // Worst first.
   await expect(
     panel().getByRole('list', { name: 'Machines' }).getByRole('listitem')
@@ -107,7 +109,7 @@ test('says what is wrong on each machine, shows the log, and a report without na
   );
   const report = panel().getByLabel('Report');
   await expect(report).toContainText('Agent Kit report,');
-  await expect(report).toContainText('This Mac');
+  await expect(report).toContainText(`This ${COMPUTER}`);
   await expect(report).toContainText('Machine 2');
   await expect(report).toContainText('State: does not answer');
   await expect(report).toContainText(

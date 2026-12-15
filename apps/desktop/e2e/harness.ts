@@ -230,3 +230,25 @@ export async function addMachine(page: Page, h: Harness, connect: boolean) {
   await button(connect ? 'Connect' : 'Not now').click();
   await expect(panel.getByText(/ is added$/)).toBeHidden();
 }
+
+/** How the app calls the computer it runs on. */
+export const COMPUTER = process.platform === 'darwin' ? 'Mac' : 'computer';
+
+/** Keys as the app writes them here, from how a Mac writes them: `⇧⌘P`. */
+export const keys = (mac: string) => {
+  if (process.platform === 'darwin') return mac;
+  const SIGNS: Record<string, string> = {
+    '⌃': 'Ctrl',
+    '⌥': 'Alt',
+    '⇧': 'Shift',
+    '⌘': 'Ctrl',
+  };
+  const held = new Set<string>();
+  let rest = mac;
+  while (rest && SIGNS[rest[0]!]) {
+    held.add(SIGNS[rest[0]!]!);
+    rest = rest.slice(1);
+  }
+  const mods = ['Ctrl', 'Alt', 'Shift'].filter((m) => held.has(m));
+  return [...mods, rest].join('+');
+};

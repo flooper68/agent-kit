@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { writeKeysFor } from '@agent-kit/protocol';
 import { ThemeProvider, ToastProvider } from '@agent-kit/ui';
 import type { DesktopApi, WindowState } from '../../shared.ts';
 import { App } from './App.tsx';
@@ -21,6 +22,7 @@ const setWindow = ({ lights, shown }: WindowState) => {
   dataset.shown = `${shown}`;
 };
 setWindow({ lights: window.desktop.platform === 'darwin', shown: true });
+writeKeysFor(window.desktop.platform);
 window.desktop.onWindow(setWindow);
 
 createRoot(document.getElementById('root')!).render(

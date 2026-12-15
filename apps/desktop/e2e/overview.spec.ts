@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Thread } from '@agent-kit/protocol';
-import { addMachine, Harness } from './harness.ts';
+import { addMachine, Harness, COMPUTER } from './harness.ts';
 
 // The page that says what runs on each machine.
 
@@ -276,7 +276,9 @@ test('shows the numbers of each machine, and who has most room', async () => {
   });
   await start(mac, 'Fix the parser', 'wait 60000');
   await open();
-  await expect(card('studio-mac')).toContainText('This Mac · Battery 64%');
+  await expect(card('studio-mac')).toContainText(
+    `This ${COMPUTER} · Battery 64%`
+  );
   await expect(card('studio-mac')).toContainText(
     /Processor34%.*Memory17.8 of 36 GB.*Disk212 GB free/
   );
