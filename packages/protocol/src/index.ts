@@ -72,7 +72,10 @@ export interface Thread {
   /** The last activity. Renaming, pinning or reading a thread does not count. */
   updatedAt: number;
   seq: number;
-  /** A thread of an agent of a project: one topic of it. */
+  /**
+   * A thread of an agent of a project: one topic of it. A helper that a topic
+   * started has the project and no `member`.
+   */
   project?: string;
   member?: string;
   /**

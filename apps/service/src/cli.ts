@@ -27,7 +27,7 @@ const USAGE = `Agent Kit
   agent-kit version                 The version of this command and the service
   agent-kit logs                    Follow the service's log
 
-  agent-kit thread list [--machine <name>]
+  agent-kit thread list [--machine <name>] [--project <project>]
   agent-kit thread start <message> [--wait] [--agent <kind>] [--model <id>]
                          [--effort <level>] [--permission <level>]
                          [--folder <path>] [--machine <name>] [--title <text>]
@@ -376,6 +376,7 @@ const main = async () => {
       permission: { type: 'string' },
       folder: { type: 'string' },
       machine: { type: 'string' },
+      project: { type: 'string' },
       title: { type: 'string' },
       messages: { type: 'string' },
       name: { type: 'string' },

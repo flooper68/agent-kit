@@ -60,6 +60,7 @@ import {
   Option,
   TextArea,
 } from './ui.tsx';
+import { AllThreads } from './AllThreads.tsx';
 import { LatelyPart } from './Lately.tsx';
 import { When } from './When.tsx';
 import {
@@ -861,6 +862,7 @@ export function ProjectPage({
   const { clients } = useProjects();
   const [ask, setAsk] = useState<Ask | null>(null);
   const [editing, setEditing] = useState(false);
+  const [tab, setTab] = useState<'overview' | 'threads'>('overview');
   const head = project.members.find((m) => m.id === project.head);
   const summary = head && summaryOf(clients, head);
   const client = head && clientOf(clients, head);
@@ -884,39 +886,62 @@ export function ProjectPage({
         />
       </Header>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1">
-        <div className="project-columns">
-          <div className="flex min-w-0 flex-col gap-4">
-            {summary ? (
-              <section aria-label="Summary">
-                <div className="page-label">
-                  Summary
-                  <span className="ml-auto font-normal">
-                    by {summary.by === 'owner' ? 'you' : head.name}, head of
-                    staff · {ago(summary.at, now)}
-                  </span>
-                </div>
-                <p className="whitespace-pre-wrap text-[13.5px] leading-5">
-                  {summary.text}
-                </p>
-              </section>
-            ) : (
-              description
-            )}
-            {!summary && (
-              <section aria-label="Summary">
-                <div className="page-label">Summary</div>
-                <p className="text-[13px] text-muted-foreground">
-                  No summary yet. The head of staff writes it, in its own words.
-                </p>
-              </section>
-            )}
-            <LatelyPart project={project} now={now} />
-          </div>
-          <div className="flex min-w-0 flex-col gap-4">
-            <Agents project={project} now={now} onAsk={onAsk} />
-            {summary && description}
-          </div>
+        <div role="tablist" aria-label="Views" className="project-tabs">
+          {(
+            [
+              ['overview', 'Overview'],
+              ['threads', 'All threads'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
+        {tab === 'threads' ? (
+          <AllThreads project={project} now={now} />
+        ) : (
+          <div className="project-columns">
+            <div className="flex min-w-0 flex-col gap-4">
+              {summary ? (
+                <section aria-label="Summary">
+                  <div className="page-label">
+                    Summary
+                    <span className="ml-auto font-normal">
+                      by {summary.by === 'owner' ? 'you' : head.name}, head of
+                      staff · {ago(summary.at, now)}
+                    </span>
+                  </div>
+                  <p className="whitespace-pre-wrap text-[13.5px] leading-5">
+                    {summary.text}
+                  </p>
+                </section>
+              ) : (
+                description
+              )}
+              {!summary && (
+                <section aria-label="Summary">
+                  <div className="page-label">Summary</div>
+                  <p className="text-[13px] text-muted-foreground">
+                    No summary yet. The head of staff writes it, in its own
+                    words.
+                  </p>
+                </section>
+              )}
+              <LatelyPart project={project} now={now} />
+            </div>
+            <div className="flex min-w-0 flex-col gap-4">
+              <Agents project={project} now={now} onAsk={onAsk} />
+              {summary && description}
+            </div>
+          </div>
+        )}
       </div>
       {head && client && (
         <div className="mx-auto w-full max-w-[720px] px-4 pb-4">

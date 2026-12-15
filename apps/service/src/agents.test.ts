@@ -385,3 +385,30 @@ it('tells who wrote to whom lately, and what agents changed', async () => {
   );
   expect(older.entries).toEqual(lately.entries.filter((e) => e.at < at[1]!));
 });
+
+it('gives a helper of a topic the project, and no agent', async () => {
+  await put([member('m_lead', 'Lead'), member('m_rev', 'Reviewer')]);
+  const asking = await topic(
+    'm_lead',
+    'use thread_start {"message":"Count the lines.","agent":"fake"}'
+  );
+  await until(asking.id, 'idle');
+  const { threads } = await call<{ threads: Thread[] }>('GET', 'threads');
+  const helper = threads.find((t) => t.parent === asking.id)!;
+  expect(helper).toMatchObject({ project: 'p_parser' });
+  expect(helper.member).toBeUndefined();
+  // It is no topic of Lead: it does not wait in Lead's queue.
+  expect(await threadsOf('m_lead')).toHaveLength(1);
+  // An agent finds them by project.
+  const listing = await topic('m_rev', 'use thread_list {"project":"Parser"}');
+  await until(listing.id, 'idle');
+  const said = (await items(listing.id)).find(
+    (i) => i.content.kind === 'tool'
+  )!.content;
+  expect(said).toMatchObject({
+    output: expect.stringContaining('a helper of a topic'),
+  });
+  expect(said.kind === 'tool' && said.output).toContain(
+    `test/${helper.id} · "Count the lines."`
+  );
+});

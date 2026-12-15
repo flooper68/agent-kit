@@ -215,3 +215,56 @@ test('the project page tells lately who wrote to whom', async () => {
     })
   ).toBeVisible();
 });
+
+test('all threads of a project, helpers too', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_lead',
+    members: [
+      agent('m_lead', 'Lead', 'Plans the parser and hands out work.', work),
+      agent('m_rev', 'Reviewer', 'Reads every change.', work),
+    ],
+    updated: 1_000,
+  });
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Parser', exact: true }).click();
+  const message = page.getByRole('textbox', { name: 'Message' });
+  await message.fill(
+    'Plan the lexer\nuse thread_start {"message":"Count the lines of the grammar.","agent":"fake"}'
+  );
+  await message.press('Enter');
+  const threads = async () =>
+    (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+  await expect
+    .poll(async () => {
+      const all = await threads();
+      return all.length === 2 && all.every((t) => t.status === 'idle');
+    })
+    .toBe(true);
+  await side.getByRole('button', { name: 'Parser', exact: true }).click();
+  await page.getByRole('tab', { name: 'All threads' }).click();
+  const rows = page.locator('.all-threads tbody tr');
+  await expect(rows).toHaveCount(2);
+  // The topic heard from its helper last, so it is on top.
+  await expect(rows.nth(0)).toContainText('Plan the lexer');
+  await expect(rows.nth(0)).toContainText('Topic');
+  const helper = rows.nth(1);
+  await expect(helper).toContainText('Count the lines of the grammar.');
+  await expect(helper).toContainText('Helper');
+  await expect(helper).toContainText('Lead');
+  await expect(helper).toContainText('Plan the lexer');
+  await shot('project-threads');
+
+  // A row opens its thread.
+  await helper.click();
+  await expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: 'Count the lines of the grammar.',
+    })
+  ).toBeVisible();
+});

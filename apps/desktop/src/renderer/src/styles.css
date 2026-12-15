@@ -1059,6 +1059,33 @@ input:focus-visible,
   .topic-head:hover b {
     @apply underline;
   }
+  .project-tabs {
+    @apply mb-3 flex gap-1 border-b;
+  }
+  .project-tabs > button {
+    @apply -mb-px border-b-2 border-transparent px-2 py-1.5 text-[13px] text-muted-foreground hover:text-foreground;
+  }
+  .project-tabs > button[aria-selected='true'] {
+    @apply border-foreground font-medium text-foreground;
+  }
+  .all-threads {
+    @apply w-full table-fixed text-[13px];
+  }
+  .all-threads th {
+    @apply border-b px-2 py-1.5 text-left text-xs font-normal text-muted-foreground;
+  }
+  .all-threads td {
+    @apply max-w-0 border-b px-2 py-1.5 align-middle;
+  }
+  .all-threads td > button {
+    @apply block w-full;
+  }
+  .all-threads tbody tr {
+    @apply cursor-pointer hover:bg-accent;
+  }
+  .all-threads th:first-child {
+    @apply w-[38%];
+  }
   .lately {
     @apply -mx-2 flex flex-col;
   }

@@ -50,6 +50,10 @@ pause` / `project pause`, or with `paused` in `agent_update` and
 - The page of a project shows Lately: who wrote to whom in its topics, and
   what its agents changed, from all machines. Also `agent-kit project lately`
   and the tool `project_lately`.
+- All threads, a second tab of the page of a project: every thread of the
+  project with its agent, topic or helper, who started it and its state.
+  Threads that a topic starts belong to its project. `thread_list` and
+  `agent-kit thread list` take `project`.
 - The Inbox lists what waits for you from all projects and threads, the
   longest wait first: questions of agents with their answers as buttons,
   requests, and failed threads. A failed topic of an agent can start again from

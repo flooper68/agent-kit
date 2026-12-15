@@ -1397,6 +1397,11 @@ export function createThreads(deps: Deps) {
     return 'steered';
   };
 
+  const projectOf = (parent: string | null) => {
+    const project = parent ? live.get(parent)?.thread.project : undefined;
+    return project ? { project } : {};
+  };
+
   const start = async (
     asked: StartThread,
     from: Sender = { kind: 'person' },
@@ -1457,7 +1462,10 @@ export function createThreads(deps: Deps) {
         createdAt: now,
         updatedAt: now,
         seq: 0,
-        ...(of && { project: of.project.id, member: of.member.id }),
+        ...(of
+          ? { project: of.project.id, member: of.member.id }
+          : // A helper of a topic works for the same project, as no agent.
+            projectOf(parent)),
       },
       {
         sessionId: null,
