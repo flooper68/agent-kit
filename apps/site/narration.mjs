@@ -24,12 +24,21 @@ export function checkNarration(name, bytes, captions, transcript) {
   if (header !== 'WEBVTT' || !cues.length || !script)
     throw new Error(`${name} needs captions and a timed transcript`);
   const timestamp = (time) =>
-    time.split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0);
+    /^(?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3}$/.test(time)
+      ? time
+          .split(':')
+          .reduce((seconds, part) => seconds * 60 + Number(part), 0)
+      : NaN;
   let end = 0;
   const spoken = cues.map((cue) => {
     const [range, ...body] = cue.split(/\r?\n/);
-    const [a, b] = range.split(' --> ').map(timestamp);
-    if (!(a >= end && b > a) || body.length === 0)
+    const bounds = range.split(' --> ').map(timestamp);
+    const [a, b] = bounds;
+    if (
+      bounds.length !== 2 ||
+      !(a >= end && b > a) ||
+      !normalize(body.join(' '))
+    )
       throw new Error(`Invalid cue for ${name}: ${range}`);
     end = b;
     return body.join(' ');

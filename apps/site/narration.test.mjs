@@ -33,3 +33,17 @@ test('empty or overlapping cues fail the build', () => {
     /Invalid cue/
   );
 });
+
+test('rejects invalid WebVTT timestamps even when the words match', () => {
+  for (const range of [
+    '0 --> 1',
+    '00:00:00.100 --> 00:01:99.000',
+    '00:00:00.100 --> 00:00:01.500 --> 00:00:02.500',
+  ]) {
+    const invalid = track.replace(/^.* --> .*$/m, range);
+    assert.throws(
+      () => checkNarration('demo', withVoice, invalid, text),
+      /Invalid cue/
+    );
+  }
+});

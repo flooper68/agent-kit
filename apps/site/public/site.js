@@ -5,7 +5,7 @@ const voice = document.querySelector('#voice');
 let track = document.querySelector('#preview-track');
 function sound(on) {
   preview.muted = !on;
-  preview.loop = !on;
+  preview.loop = !on && !reduced.matches;
   track.track.mode = on ? 'showing' : 'disabled';
   const action = on ? 'Mute preview' : 'Play with narration';
   voice.querySelector('span').textContent = action;
@@ -42,11 +42,27 @@ new MutationObserver(appearance).observe(document.documentElement, {
 });
 appearance();
 
+function endNarration() {
+  if (preview.muted) return;
+  animate = false;
+  preview.pause();
+  sound(false);
+}
+
+// On short screens the controls can be visible above the fold while
+// the picture is below it. Start within the original click gesture.
+function revealPreview() {
+  const box = preview.getBoundingClientRect();
+  if (box.top >= innerHeight || box.bottom <= 0)
+    preview.scrollIntoView({ block: 'center' });
+  visible = true;
+}
+
 function playback() {
   const play = animate && visible && !document.hidden && !watching;
   if (!play) {
     preview.pause();
-    if (!visible || document.hidden || watching) sound(false);
+    if (!visible || document.hidden || watching) endNarration();
     return;
   }
   const url = '/media/' + selected + '-loop.mp4';
@@ -74,6 +90,7 @@ voice.onclick = () => {
   for (const player of document.querySelectorAll('.players video'))
     player.pause();
   watching = false;
+  revealPreview();
   animate = true;
   sound(true);
   preview.currentTime = 0;
@@ -86,10 +103,13 @@ preview.onended = () => {
 };
 motion.onclick = () => {
   animate = preview.paused;
+  if (animate) revealPreview();
   playback();
 };
+sound(false);
 reduced.onchange = () => {
-  animate = !reduced.matches;
+  sound(false);
+  animate = !reduced.matches && !navigator.connection?.saveData;
   playback();
 };
 document.addEventListener('visibilitychange', playback);
@@ -101,7 +121,7 @@ for (const button of buttons) {
   button.onclick = () => {
     if (button.dataset.clip === selected) return;
     selected = button.dataset.clip;
-    sound(false);
+    endNarration();
     // A reused track can keep the previous clip’s cues after a source change.
     const next = track.cloneNode();
     next.src = '/media/' + selected + '-loop.vtt';
