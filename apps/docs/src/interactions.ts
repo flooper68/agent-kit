@@ -107,6 +107,7 @@ for (const pre of all('.prose pre')) {
   wrapper.append(pre, button);
   copy(button, async () => pre.innerText);
 }
+const panels = new Map<string, () => void>();
 for (const group of all('.variants')) {
   const controls = document.createElement('div');
   controls.className = 'controls';
@@ -135,18 +136,18 @@ for (const group of all('.variants')) {
   group.prepend(controls);
   // Pagefind uses the panel heading as its section link. It is hidden
   // once the controls are available, so scroll to the group instead.
-  function reveal() {
-    const match = buttons.find(
-      ({ heading }) => '#' + heading.id === location.hash
-    );
-    if (!match) return false;
-    match.button.click();
-    group.scrollIntoView();
-    return true;
+  for (const { heading, button } of buttons) {
+    panels.set('#' + heading.id, () => {
+      button.click();
+      group.scrollIntoView();
+    });
   }
-  if (!reveal()) buttons[0]?.button.click();
-  window.addEventListener('hashchange', reveal);
+  if (!buttons.some(({ heading }) => '#' + heading.id === location.hash))
+    buttons[0]?.button.click();
 }
+const reveal = () => panels.get(location.hash)?.();
+reveal();
+window.addEventListener('hashchange', reveal);
 
 interface Hit {
   title: string;
@@ -216,9 +217,13 @@ field.oninput = search;
 // Keyboard activation also dispatches a click. A fragment on this page
 // won't reload the document, so dismiss both overlays before navigation.
 results.onclick = (event) => {
-  if (!(event.target instanceof Element) || !event.target.closest('a')) return;
+  const link =
+    event.target instanceof Element ? event.target.closest('a') : null;
+  if (!link) return;
   dialog.close();
   if (!shade.hidden) drawer(false);
+  // Reopening the same search hit won't trigger hashchange.
+  if (link.href === location.href) reveal();
 };
 dialog.onclick = (e) => {
   if (e.target === dialog) dialog.close();
