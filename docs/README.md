@@ -112,6 +112,33 @@ claude mcp add --scope user agent-kit -- ~/.local/bin/agent-kit mcp
 Such a program can start threads with any permission, so let it ask you before
 it calls `thread_start`.
 
+### Projects and their agents
+
+```sh
+agent-kit project create Parser --description "A parser for our files."
+agent-kit agent add Parser Builder --role "Builds the parser." --agent claude
+agent-kit agent send Builder "Start with the lexer"
+agent-kit summary Builder
+agent-kit project list
+```
+
+`agent add` puts the agent on this machine, in the folder you are in unless
+`--folder` says another. A second agent starts with the program and permission
+of the first. `agent update <agent>` changes `--name`, `--role`, `--folder`,
+`--agent`, `--model`, `--effort` or `--permission`; `project update` the name
+and `--description`; `summary write <agent> <text>` replaces a summary. An agent
+is its id, its name, or `Project/Name`. `project remove` removes a project
+without agents, `agent remove` an agent, whose threads stay.
+
+Agents have the same as tools: `project_list`, `project_create`,
+`project_update`, `agent_add`, `agent_update`, `summary_read`, and
+`summary_write` for their own summary. They never give an agent more permission
+than they have, every change they make is kept with who made it and noted in
+their thread, and they cannot remove a project or an agent. Inside a thread the
+commands act as that thread, with the same limits.
+
+A change is made on this machine. The app brings it to the other machines.
+
 ## More machines
 
 **Install.** From a machine that has the service and SSH access to the other one:

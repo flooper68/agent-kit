@@ -6,6 +6,8 @@ import type {
   SummaryVersions,
   Thread,
 } from '@agent-kit/protocol';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import {
   boot,
@@ -13,6 +15,7 @@ import {
   fake,
   home,
   items,
+  lines,
   raw,
   say,
   service,
@@ -392,4 +395,102 @@ it('lets the owner write a summary, and keeps the earlier ones', async () => {
       'A summary can have 6,000 characters. This one has 7,312. Shorten it and write it again.',
   });
   expect((await topic('role')).instructions).toContain('Version 21.');
+});
+
+it('lets an agent create a project and add and change its agents, never with more permission', async () => {
+  const mine = join(home, 'mine');
+  mkdirSync(mine);
+  const me = await start('hi', {
+    permission: 'edits',
+    title: 'Lead',
+    folder: mine,
+  });
+  await until(me.id, 'idle');
+  expect(await toolNames(me.id)).toEqual(
+    expect.arrayContaining([
+      'project_list',
+      'project_create',
+      'project_update',
+      'agent_add',
+      'agent_update',
+    ])
+  );
+  expect(await tool(me.id, 'project_list')).toBe('There is no project yet.');
+  expect(
+    await tool(me.id, 'project_create', {
+      name: 'Parser',
+      description: 'A parser.',
+    })
+  ).toMatch(/^Created Parser \(p_\w+\)\. Add its agents with agent_add\.$/);
+
+  // More than it has itself becomes what it has.
+  expect(
+    await tool(me.id, 'agent_add', {
+      project: 'parser',
+      name: 'Builder',
+      role: 'Builds it.',
+      permission: 'full',
+    })
+  ).toMatch(/^Added Builder \(m_\w+\): fake, permission "edits", on test in /);
+  // In a folder that is not its own, and where nobody allowed more: "ask".
+  const elsewhere = join(home, 'elsewhere');
+  mkdirSync(elsewhere);
+  expect(
+    await tool(me.id, 'agent_add', {
+      project: 'Parser',
+      name: 'Reviewer',
+      role: 'Reviews it.',
+      folder: elsewhere,
+    })
+  ).toContain('permission "ask"');
+  expect(
+    await tool(me.id, 'agent_add', {
+      project: 'Parser',
+      name: 'reviewer',
+      role: 'Again.',
+    })
+  ).toBe('error: Parser already has an agent reviewer.');
+
+  const [parser] = await projects();
+  expect(parser!.head).toBe(parser!.members[0]!.id);
+  expect(
+    await tool(me.id, 'agent_update', {
+      agent: 'Parser/Builder',
+      role: 'Builds the lexer.',
+      permission: 'full',
+    })
+  ).toContain('permission "edits"');
+  expect(
+    await tool(me.id, 'project_update', {
+      project: 'Parser',
+      description: 'A parser for invented files.',
+    })
+  ).toBe('Changed Parser.');
+
+  // Each change shows who made it.
+  const ref = `test/${me.id}`;
+  const { description, roles } = await history(parser!.id);
+  expect(description.map((v) => [v.text, v.by])).toEqual([
+    ['A parser for invented files.', ref],
+    ['A parser.', ref],
+  ]);
+  expect(roles[parser!.members[0]!.id]!.map((v) => v.by)).toEqual([ref, ref]);
+  expect(
+    lines(await items(me.id)).filter((l) => l.startsWith('notice:'))
+  ).toEqual([
+    'notice:Fake created the project “Parser”.',
+    'notice:Fake added the agent “Builder” to “Parser”.',
+    'notice:Fake added the agent “Reviewer” to “Parser”.',
+    'notice:Fake changed the agent “Builder”: role, permission.',
+    'notice:Fake changed the project “Parser”: description.',
+  ]);
+  expect(await tool(me.id, 'project_list')).toContain('  - Builder (m_');
+  // Removing asks the person, and agents write to agents with step 4.
+  const names = await toolNames(me.id);
+  for (const name of ['agent_remove', 'project_remove', 'agent_send'])
+    expect(names).not.toContain(name);
+  expect(await tool(me.id, 'agent_remove', { agent: 'Builder' })).toBe(
+    'error: Only the person removes projects and agents, in the app or with `agent-kit`. Ask them.'
+  );
+  expect((await projects())[0]!.members).toHaveLength(2);
 });
