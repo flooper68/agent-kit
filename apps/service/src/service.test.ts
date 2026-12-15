@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import {
   PROTOCOL_VERSION,
+  type Item,
   type Thread,
   type ThreadList,
 } from '@agent-kit/protocol';
@@ -773,4 +774,55 @@ it('starts a thread for an older app that still gives it a name', async () => {
   });
   expect(t).toMatchObject({ title: 'New thread', instructions: 'Be strict.' });
   expect(t).not.toHaveProperty('name');
+});
+
+it('packs a long answer for whoever can unpack it', async () => {
+  const long = 'word'.repeat(20_000);
+  const t = await start(long);
+  await until(t.id, 'idle');
+  const packed = await raw(`threads/${t.id}/items`, {
+    headers: { 'accept-encoding': 'gzip' },
+  });
+  expect(packed.headers.get('content-encoding')).toBe('gzip');
+  const { items: list } = (await packed.json()) as { items: unknown[] };
+  expect(JSON.stringify(list)).toContain(long);
+  // Short answers, and those who do not ask, get it plain.
+  const plain = await raw(`threads/${t.id}/items`, {
+    headers: { 'accept-encoding': 'identity' },
+  });
+  expect(plain.headers.get('content-encoding')).toBeNull();
+  const short = await raw(`threads/${t.id}`, {
+    headers: { 'accept-encoding': 'gzip' },
+  });
+  expect(short.headers.get('content-encoding')).toBeNull();
+});
+
+it('cuts the long texts of a tool until the step is asked for', async () => {
+  const command = `echo ${'x'.repeat(3000)}`;
+  const t = await start(`run ${command}\nDone.`);
+  await until(t.id, 'idle');
+  const { items: cut } = await call<{ items: Item[] }>(
+    'GET',
+    `threads/${t.id}/items?short`
+  );
+  const tool = cut.find((i) => i.content.kind === 'tool')!;
+  expect(tool.content).toMatchObject({ short: true });
+  const { input, output } = tool.content as { input: object; output?: string };
+  expect(input).toEqual({ command: command.slice(0, 2000) });
+  expect(output?.length ?? 0).toBeLessThanOrEqual(2000);
+  // The rest stays as it is.
+  expect(cut.find((i) => i.content.kind === 'user')!.content).toMatchObject({
+    text: `run ${command}\nDone.`,
+  });
+  const whole = await call<Item>('GET', `threads/${t.id}/items/${tool.id}`);
+  expect(whole.content).toMatchObject({ input: { command } });
+  expect(whole.content).not.toHaveProperty('short');
+  // Who does not ask gets all, as before.
+  const all = await items(t.id);
+  expect(all.find((i) => i.id === tool.id)!.content).toMatchObject({
+    input: { command },
+  });
+  await expect(call('GET', `threads/${t.id}/items/i_none`)).rejects.toThrow(
+    'This step is not there.'
+  );
 });

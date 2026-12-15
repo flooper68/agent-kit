@@ -317,7 +317,8 @@ export class Client {
     try {
       const { items } = await this.call<{ items: Item[] }>(
         'GET',
-        `threads/${threadId}/items`
+        // Long texts of tools come when a step is opened.
+        `threads/${threadId}/items?short`
       );
       for (const item of items) this.putItem(timeline, item);
       timeline.loaded = true;
@@ -325,6 +326,18 @@ export class Client {
     } catch {
       // Loaded again after the next connection.
     }
+  }
+
+  /** A step that came short, now whole. */
+  async whole(item: Item) {
+    const whole = await this.call<Item>(
+      'GET',
+      `threads/${item.threadId}/items/${item.id}`,
+      undefined,
+      30_000
+    );
+    const timeline = this.timelines.get(item.threadId);
+    if (timeline) this.putItem(timeline, whole);
   }
 
   private putItem(timeline: Timeline, item: Item) {

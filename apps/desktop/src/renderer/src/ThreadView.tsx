@@ -424,7 +424,13 @@ export function ThreadView({
             <Schedules entry={entry} onClose={() => setScheduling(false)} />
           )}
           <PlaceContext.Provider value={inThread}>
-            <Timeline items={items} follow={follow} goTo={goTo} {...place} />
+            <Timeline
+              key={entry.key}
+              items={items}
+              follow={follow}
+              goTo={goTo}
+              {...place}
+            />
           </PlaceContext.Provider>
           <div className="column col-start-1 row-start-3 flex flex-col gap-2 pb-4">
             <ConnectionBanner client={client} />
