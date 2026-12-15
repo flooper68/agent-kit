@@ -1,0 +1,214 @@
+import type {
+  Feed,
+  Item,
+  Member,
+  PermissionLevel,
+  Project,
+  Thread,
+} from '@agent-kit/protocol';
+import { expect, it } from 'vitest';
+import { call, home, items, start, thread, until } from './harness.ts';
+
+// Agents of a project write to each other (0.3 step 4).
+
+const member = (
+  id: string,
+  name: string,
+  permission: PermissionLevel = 'full'
+): Member => ({
+  id,
+  name,
+  role: `${name} of the parser.`,
+  machine: 'test',
+  folder: home,
+  agent: 'fake',
+  model: null,
+  effort: null,
+  permission,
+});
+const put = (members: Member[]) =>
+  call<Project>('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: members[0]!.id,
+    members,
+    updated: 1_000,
+  });
+const topic = (memberId: string, text: string) =>
+  call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    member: memberId,
+    message: { text },
+  });
+const send = (input: object) => `use agent_send ${JSON.stringify(input)}`;
+const outputs = async (id: string) =>
+  (await items(id)).flatMap(({ content: c }) =>
+    c.kind === 'tool' && c.name.endsWith('agent_send')
+      ? [`${c.isError ? 'error: ' : ''}${c.output ?? ''}`]
+      : []
+  );
+/** A topic may wait in the queue of its agent before it runs. */
+const answered = async (id: string, count = 1) => {
+  for (let i = 0; i < 400; i++) {
+    const said = await outputs(id);
+    if (said.length >= count && (await thread(id)).status !== 'working')
+      return said;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`${id} never called agent_send ${count} times.`);
+};
+const threadsOf = async (memberId: string) =>
+  (await call<{ threads: Thread[] }>('GET', 'threads')).threads.filter(
+    (t) => t.member === memberId
+  );
+const firstMessage = (list: Item[]) =>
+  list.find((i) => i.content.kind === 'user')!;
+
+it('opens a topic at another agent, and its answer comes back', async () => {
+  await put([member('m_lead', 'Lead'), member('m_rev', 'Reviewer')]);
+  const asking = await topic(
+    'm_lead',
+    `${send({ agent: 'reviewer', message: 'Check the lexer.' })}\nSent.`
+  );
+  await until(asking.id, 'idle');
+  const [opened] = await threadsOf('m_rev');
+  expect(opened).toMatchObject({ member: 'm_rev', parent: null });
+  expect(await outputs(asking.id)).toEqual([
+    `Reviewer got it (test/${opened!.id}). Its answer comes into this thread. End your turn when you have nothing else to do here.`,
+  ]);
+  // It says which agent wrote, beside the title of its topic.
+  expect(firstMessage(await items(opened!.id)).content).toMatchObject({
+    text: 'Check the lexer.',
+    from: { kind: 'thread', agent: 'Lead', ref: `test/${asking.id}` },
+  });
+  await until(opened!.id, 'idle');
+
+  // The last reply goes into the topic that asked, as a report.
+  for (let i = 0; i < 200; i++) {
+    const back = (await items(asking.id)).filter(
+      (i) => i.content.kind === 'user' && i.content.from.kind === 'report'
+    );
+    if (back.length) {
+      expect(back[0]!.content).toMatchObject({
+        text: 'Check the lexer.',
+        from: { kind: 'report', agent: 'Reviewer', outcome: 'completed' },
+      });
+
+      break;
+    }
+    if (i === 199) throw new Error('No answer came back.');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  await until(asking.id, 'idle');
+  // The agent reads who answered, and how to write into its topic again.
+  const said = (await items(asking.id)).flatMap((i) =>
+    i.content.kind === 'text' ? [i.content.text] : []
+  );
+  expect(said.join('\n')).toContain(
+    `Use thread_read to see more, agent_send with agent "Reviewer" and topic "test/${opened!.id}" to write into it again.`
+  );
+
+  // The feeds say who wrote to whom.
+  const lead = await call<Feed>('GET', 'members/m_lead/feed');
+  expect(lead.topics[0]!.entries).toContainEqual(
+    expect.objectContaining({
+      kind: 'send',
+      to: 'reviewer',
+      text: 'Check the lexer.',
+    })
+  );
+  expect(lead.topics[0]!.entries).toContainEqual(
+    expect.objectContaining({ kind: 'in', from: 'Reviewer' })
+  );
+  const reviewer = await call<Feed>('GET', 'members/m_rev/feed');
+  expect(reviewer.topics[0]!.entries[0]).toMatchObject({
+    kind: 'in',
+    from: 'Lead',
+    text: 'Check the lexer.',
+  });
+});
+
+it('writes into a topic it opened, and to no other', async () => {
+  await put([
+    member('m_lead', 'Lead'),
+    member('m_rev', 'Reviewer'),
+    member('m_writer', 'Writer'),
+  ]);
+  const asking = await topic(
+    'm_lead',
+    send({ agent: 'Reviewer', message: 'First look.' })
+  );
+  await until(asking.id, 'idle');
+  const [opened] = await threadsOf('m_rev');
+  await until(opened!.id, 'idle');
+
+  // A later topic of the same agent may write into it.
+  const later = await topic(
+    'm_lead',
+    send({
+      agent: 'Reviewer',
+      topic: `test/${opened!.id}`,
+      message: 'And the parser.',
+    })
+  );
+  expect(await answered(later.id)).toEqual([
+    expect.stringMatching(/^Reviewer got it/),
+  ]);
+  expect(await threadsOf('m_rev')).toHaveLength(1);
+
+  const other = await topic(
+    'm_writer',
+    send({ agent: 'Reviewer', topic: opened!.id, message: 'Me too.' })
+  );
+  expect(await answered(other.id)).toEqual([
+    `error: Your agent did not open test/${opened!.id}. Write to Reviewer without topic, and a new topic starts.`,
+  ]);
+  const wrong = await topic(
+    'm_writer',
+    send({ agent: 'Lead', topic: opened!.id, message: 'Here?' })
+  );
+  expect(await answered(wrong.id)).toEqual([
+    `error: test/${opened!.id} is not a topic of Lead.`,
+  ]);
+});
+
+it('says who can be written to, and holds a message to an agent that may do more', async () => {
+  await put([member('m_lead', 'Lead', 'ask'), member('m_rev', 'Reviewer')]);
+  const wrong = await topic(
+    'm_lead',
+    [
+      send({ agent: 'Nobody', message: 'Hello?' }),
+      send({ agent: 'Lead', message: 'Hello me.' }),
+      send({ agent: 'Reviewer', message: ' ' }),
+    ].join('\n')
+  );
+  expect(await answered(wrong.id, 3)).toEqual([
+    'error: Parser has no agent "Nobody". Its agents: Lead, Reviewer.',
+    'error: You cannot send a message to yourself.',
+    'error: The message is empty.',
+  ]);
+
+  const less = await topic(
+    'm_lead',
+    send({ agent: 'Reviewer', message: 'Delete the old lexer.' })
+  );
+  expect(await answered(less.id)).toEqual([
+    'Reviewer may do more without asking than you, so the person has to let your message through first. You will get a message when it has answered, or when the person removed yours.',
+  ]);
+  const [opened] = await threadsOf('m_rev');
+  const held = firstMessage(await items(opened!.id));
+  expect(held).toMatchObject({ state: 'queued', content: { held: true } });
+  // It waits for a person, and nothing runs there.
+  expect((await thread(opened!.id)).status).toBe('needs_you');
+});
+
+it('is not there for a thread that is no topic of an agent', async () => {
+  await put([member('m_lead', 'Lead'), member('m_rev', 'Reviewer')]);
+  const plain = await start(send({ agent: 'Reviewer', message: 'Hi.' }));
+  await until(plain.id, 'idle');
+  expect(await outputs(plain.id)).toEqual([
+    'error: Only a topic of an agent of a project writes to the agents of its project. Use thread_start or thread_send.',
+  ]);
+  expect(await threadsOf('m_rev')).toHaveLength(0);
+});

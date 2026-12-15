@@ -97,7 +97,7 @@ export const ENTRY_LONGEST = 300;
 
 /** The part from the app, the same for every agent. The place to tune. */
 export const HOW_IT_WORKS =
-  'You are one agent of this project. This thread is one topic. When the topic is done, or when you learned something that your next thread must know, write your summary again with `summary_write`. It replaces the old one, so write all of it. Your next thread starts with it and with nothing else from this one. When you need the person, ask with `ask_owner` and end your turn: the answer comes into this thread, and meanwhile you take your next message.';
+  'You are one agent of this project. This thread is one topic. When the topic is done, or when you learned something that your next thread must know, write your summary again with `summary_write`. It replaces the old one, so write all of it. Your next thread starts with it and with nothing else from this one. When you need the person, ask with `ask_owner` and end your turn: the answer comes into this thread, and meanwhile you take your next message. To give work to another agent of the project, or to ask it something, use `agent_send` with its name: its answer comes into this thread too.';
 
 const cut = (text: string, longest: number) =>
   text.length > longest ? `${text.slice(0, longest - 1)}…` : text;
@@ -121,7 +121,7 @@ export function startText({
     `# Your role: you are ${member.name}`,
     [
       project.head === member.id &&
-        'You are the head of staff of this project.',
+        'You are the head of staff. What the person writes to the project comes to you. Your summary is what the person reads about the whole project. You can give work to the other agents with `agent_send`.',
       member.role.trim() || 'You have no role yet.',
     ]
       .filter(Boolean)

@@ -146,7 +146,10 @@ Agents have the same as tools: `project_list`, `project_create`,
 `summary_write` for their own summary, and `ask_owner`, with which an agent
 asks or tells the person something and goes on with its next message (the
 answer comes into the thread that asked; up to four answers to click, or
-`wanted: false` when it only tells). They never give an agent more permission
+`wanted: false` when it only tells), and `agent_send`, with which a topic of
+an agent writes to another agent of its project by name (a new topic there, or
+`topic` for one it opened; the last reply comes back; a message to an agent
+with more permission waits for the person). They never give an agent more permission
 than they have, every change they make is kept with who made it and noted in
 their thread, and they cannot remove a project or an agent. Inside a thread the
 commands act as that thread, with the same limits.

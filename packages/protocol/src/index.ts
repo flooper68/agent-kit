@@ -185,8 +185,17 @@ export type Sender =
   | { kind: 'restart'; own: boolean; others?: number }
   /** A program on the same computer that is no thread. */
   | { kind: 'outside'; title: string }
-  /** `child`: it was started by the thread it writes to. */
-  | { kind: 'thread'; ref: string; title: string; child?: boolean }
+  /**
+   * `child`: it was started by the thread it writes to. `agent`: the name of
+   * the agent of a project whose topic it is.
+   */
+  | {
+      kind: 'thread';
+      ref: string;
+      title: string;
+      child?: boolean;
+      agent?: string;
+    }
   /** The service tells a parent that a thread it started has stopped. */
   | {
       kind: 'report';
@@ -197,6 +206,8 @@ export type Sender =
       removed?: boolean;
       /** Something still runs there, so another report follows. */
       background?: boolean;
+      /** The name of the agent of a project whose topic stopped. */
+      agent?: string;
     };
 
 /** A thread that an update or a restart of the service would interrupt. */
@@ -552,6 +563,8 @@ export type FeedEntry =
    * thread's question that still waits for an answer.
    */
   | { kind: 'ask'; text: string; wanted: boolean; at: number; open?: boolean }
+  /** The agent wrote to another agent of its project, with `agent_send`. */
+  | { kind: 'send'; to: string; text: string; at: number }
   | { kind: 'work'; ms: number; steps: number }
   /** `first`: the agent had no summary before. */
   | { kind: 'summary'; at: number; first?: boolean };

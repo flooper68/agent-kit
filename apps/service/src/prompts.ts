@@ -94,7 +94,7 @@ export function toPrompt(
       return `[Agent Kit] Message from "${from.title}", a program outside Agent Kit. It can read your reply, but you cannot write to it.\n\n${text}`;
     case 'thread':
       return [
-        `[Agent Kit] Message from thread "${from.title}" (${from.ref}). ${
+        `[Agent Kit] Message from ${from.agent ? `${from.agent}, an agent of your project, in its topic` : 'thread'} "${from.title}" (${from.ref}). ${
           hears
             ? 'It gets your final reply by itself, so do not send it one.'
             : 'It does not see your reply. To answer, use thread_send.'
@@ -105,7 +105,7 @@ export function toPrompt(
       if (from.removed)
         return `[Agent Kit] A person did not let your message to thread "${from.title}" (${from.ref}) through. That thread never saw it.`;
       return [
-        `[Agent Kit] Thread "${from.title}" (${from.ref}) ${
+        `[Agent Kit] ${from.agent ? `The topic of ${from.agent}` : 'Thread'} "${from.title}" (${from.ref}) ${
           from.background
             ? `${from.outcome === 'completed' ? 'ended its turn' : OUTCOME[from.outcome]}, but is not finished: it still runs something in the background. You get another message when that is done`
             : OUTCOME[from.outcome]
@@ -113,7 +113,9 @@ export function toPrompt(
         from.outcome === 'failed'
           ? `The error: ${text}`
           : `Its last reply:\n${text}`,
-        'Use thread_read to see more, thread_send to continue it.',
+        from.agent
+          ? `Use thread_read to see more, agent_send with agent "${from.agent}" and topic "${from.ref}" to write into it again.`
+          : 'Use thread_read to see more, thread_send to continue it.',
       ].join('\n\n');
   }
 }

@@ -40,6 +40,7 @@ import {
   changeProject,
   describe as describeProjects,
   findMember,
+  same,
   findProject,
   newProject,
   removeMember,
@@ -57,11 +58,10 @@ const THREADS_ONLY = [
   'service_update',
   'ask_owner',
 ];
-/**
- * Only for a person, in a terminal: removing asks the person first, and agents
- * writing to agents come with step 4 of version 0.3.
- */
-const OUTSIDE_ONLY = ['project_remove', 'agent_remove', 'agent_send'];
+/** Only for a person, in a terminal: removing asks the person first. */
+const OUTSIDE_ONLY = ['project_remove', 'agent_remove'];
+/** Only for a thread of an agent of a project, or from outside. */
+const MEMBERS_ONLY = ['summary_write', 'ask_owner', 'agent_send'];
 
 /** In seconds. Many MCP clients give up on a call after a minute. */
 const MAX_WAIT = 50;
@@ -416,8 +416,19 @@ export function createTools({
     folder: t.folder,
     ...(t.member && { member: t.member }),
   });
-  const senderOf = ({ ref, title, outside }: Caller): Sender =>
-    outside ? { kind: 'outside', title } : { kind: 'thread', ref, title };
+  /** The name of an agent of a project, from its id. */
+  const agentName = (member: string | undefined) =>
+    member === undefined
+      ? undefined
+      : projects
+          .list()
+          .flatMap((p) => p.members)
+          .find((m) => m.id === member)?.name;
+  const senderOf = ({ ref, title, outside, member }: Caller): Sender => {
+    if (outside) return { kind: 'outside', title };
+    const agent = agentName(member);
+    return { kind: 'thread', ref, title, ...(agent && { agent }) };
+  };
   const nameOf = (from: Sender) => {
     switch (from.kind) {
       case 'person':
@@ -1129,7 +1140,9 @@ export function createTools({
                 ? `- Worked for ${Math.max(1, Math.round(e.ms / 60_000))}m, ${e.steps} steps`
                 : e.kind === 'ask'
                   ? `- ${member.name} to the person${e.open ? ' (waits for an answer)' : ''}: ${e.text}`
-                  : `- ${member.name} wrote its summary${e.first ? '' : ' again'}`;
+                  : e.kind === 'send'
+                    ? `- ${member.name} to ${e.to}: ${e.text}`
+                    : `- ${member.name} wrote its summary${e.first ? '' : ' again'}`;
         const text =
           waits +
           topics
@@ -1148,22 +1161,107 @@ export function createTools({
     },
 
     agent_send: {
-      about: () =>
-        'Writes to an agent of a project. Each message opens a new topic: a fresh thread that starts with its role and summary. While the agent works on another topic, it waits in its queue. To write into a topic that exists, use thread_send.',
-      schema: z.object({ agent: agentRef, message: z.string() }),
-      run: async (me: Caller, input: { agent: string; message: string }) => {
-        const { member } = findMember(projects.list(), input.agent);
+      about: (outside: boolean) =>
+        outside
+          ? 'Writes to an agent of a project. Each message opens a new topic: a fresh thread that starts with its role and summary. While the agent works on another topic, it waits in its queue. To write into a topic that exists, use thread_send.'
+          : `Writes to another agent of your project, by name. Without topic it opens a new topic there: a fresh thread with that agent's role and summary, which waits in its queue while it works on another topic. With topic it writes into a topic of that agent that your agent opened. Its last reply comes back into this thread. ${WAKES_YOU}`,
+      schema: z.object({
+        agent: agentRef,
+        message: z.string(),
+        topic: z
+          .string()
+          .optional()
+          .describe('A topic of that agent to write into, as machine/id'),
+      }),
+      run: async (
+        me: Caller,
+        input: { agent: string; message: string; topic?: string },
+        id?: string
+      ) => {
         if (!input.message.trim()) throw new UserError('The message is empty.');
-        const t = await threads.start(
-          {
-            member: member.id,
-            message: { text: input.message },
-          } as StartThread,
-          senderOf(me)
+        if (me.outside) {
+          const { member } = findMember(projects.list(), input.agent);
+          const t = await threads.start(
+            {
+              member: member.id,
+              message: { text: input.message },
+            } as StartThread,
+            senderOf(me)
+          );
+          return {
+            text: `Started ${refOf(t.id)} for ${member.name}.`,
+            about: { ref: refOf(t.id), working: true },
+          };
+        }
+        const project = projects
+          .list()
+          .find((p) => p.members.some((m) => m.id === me.member));
+        if (!me.member || !project)
+          throw new UserError(
+            'Only a topic of an agent of a project writes to the agents of its project. Use thread_start or thread_send.',
+            403
+          );
+        const member = project.members.find(
+          (m) => m.id === input.agent.trim() || same(m.name, input.agent)
         );
+        if (!member)
+          throw new UserError(
+            `${project.name} has no agent "${input.agent}". Its agents: ${project.members.map((m) => m.name).join(', ')}.`,
+            404
+          );
+        if (member.id === me.member)
+          throw new UserError('You cannot send a message to yourself.');
+        if (!isHere(member.machine))
+          throw new UserError(
+            `${member.name} works on ${member.machine}. Writing to an agent on another machine is not possible yet.`
+          );
+        const held = less(me.permission, member.permission);
+        let ref: string;
+        if (input.topic) {
+          const to = find(input.topic);
+          if (to.member !== member.id)
+            throw new UserError(
+              `${refOf(to.id)} is not a topic of ${member.name}.`
+            );
+          const first = threads
+            .items(to.id)
+            .find((i) => i.content.kind === 'user')?.content;
+          const opener =
+            first?.kind === 'user' && first.from.kind === 'thread'
+              ? threads.find(idOf(first.from.ref))?.member
+              : undefined;
+          if (opener !== me.member)
+            throw new UserError(
+              `Your agent did not open ${refOf(to.id)}. Write to ${member.name} without topic, and a new topic starts.`,
+              403
+            );
+          await threads.send(
+            to.id,
+            { text: input.message, id },
+            senderOf(me),
+            held
+          );
+          ref = refOf(to.id);
+        } else {
+          const t = await threads.start(
+            {
+              member: member.id,
+              message: { text: input.message },
+              id,
+            } as StartThread,
+            senderOf(me),
+            null,
+            held
+          );
+          ref = refOf(t.id);
+        }
+        const text = held
+          ? `${member.name} may do more without asking than you, so the person has to let your message through first. ${HEARS}`
+          : `${member.name} got it (${ref}). Its answer comes into this thread. End your turn when you have nothing else to do here.`;
         return {
-          text: `Started ${refOf(t.id)} for ${member.name}.`,
-          about: { ref: refOf(t.id), working: true },
+          text,
+          about: { ref, working: true },
+          reports: { ref, will: true },
         };
       },
     },
@@ -1523,7 +1621,7 @@ export function createTools({
             tools: Object.entries(tools)
               .filter(
                 ([name]) =>
-                  ((name !== 'summary_write' && name !== 'ask_owner') ||
+                  (!MEMBERS_ONLY.includes(name) ||
                     outside ||
                     Boolean(me.member)) &&
                   (outside
@@ -1601,12 +1699,14 @@ export function createTools({
         : shorten(threads.lastReply(child.id));
     const text = said || '(It said nothing.)';
     const { title } = child;
+    const agent = agentName(child.member);
     post(ref, text, {
       kind: 'report',
       ref: refOf(child.id),
       title,
       outcome,
       ...(child.background && { background: true }),
+      ...(agent && { agent }),
     });
   };
 
