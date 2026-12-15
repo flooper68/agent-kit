@@ -1,7 +1,9 @@
 import {
   forwardRef,
   memo,
+  useEffect,
   useMemo,
+  useState,
   type ComponentType,
   type ReactNode,
 } from 'react';
@@ -14,10 +16,31 @@ import { cn } from '../../../../lib/utils';
 import { useTheme } from '../../../../theme';
 import { CodeBlock } from '../CodeBlock';
 import { MermaidDiagram } from '../MermaidDiagram';
+import { KATEX_OPTIONS, prepareMath } from './math';
+
+type Plugins = NonNullable<
+  Parameters<typeof ReactMarkdown>[0]['remarkPlugins']
+>;
+/** Loaded with their style sheet and fonts only when a reply has a formula. */
+let math: { remark: Plugins; rehype: Plugins } | null = null;
+let loading: Promise<void> | null = null;
+const loadMath = () =>
+  (loading ??= Promise.all([
+    import('remark-math'),
+    import('rehype-katex'),
+    import('katex/dist/katex.min.css'),
+  ]).then(([remark, rehype]) => {
+    math = {
+      remark: [remarkGfm, remark.default],
+      rehype: [[rehype.default, KATEX_OPTIONS]],
+    };
+  }));
 
 export interface MarkdownRendererProps
   extends React.HTMLAttributes<HTMLDivElement> {
   content: string;
+  /** Draws formulas. Only for what an agent wrote. */
+  math?: boolean;
   /** What an app draws itself. It has to be the same object every time. */
   parts?: MarkdownParts;
 }
@@ -52,7 +75,17 @@ const proseClasses = `
 
 export const MarkdownRenderer = memo(
   forwardRef<HTMLDivElement, MarkdownRendererProps>(
-    ({ content, className, parts, ...props }, ref) => {
+    ({ content, className, parts, math: withMath, ...props }, ref) => {
+      const prepared = useMemo(
+        () => (withMath ? prepareMath(content) : null),
+        [withMath, content]
+      );
+      const wanted = Boolean(prepared?.found);
+      const [, loaded] = useState(0);
+      useEffect(() => {
+        if (wanted && !math) void loadMath().then(() => loaded((n) => n + 1));
+      }, [wanted]);
+      const drawn = wanted && math;
       // Use theme context for reactive dark mode detection
       const { resolvedTheme } = useTheme();
       const isDark = resolvedTheme === 'dark';
@@ -129,13 +162,14 @@ export const MarkdownRenderer = memo(
       return (
         <div ref={ref} className={cn(proseClasses, className)} {...props}>
           <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
+            remarkPlugins={drawn ? math!.remark : [remarkGfm]}
+            rehypePlugins={drawn ? math!.rehype : undefined}
             urlTransform={(url) =>
               parts?.keeps?.(url) ? url : defaultUrlTransform(url)
             }
             components={components}
           >
-            {content}
+            {drawn ? prepared!.text : content}
           </ReactMarkdown>
         </div>
       );
