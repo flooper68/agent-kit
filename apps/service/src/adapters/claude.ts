@@ -19,6 +19,7 @@ import type {
 import { UserError, within } from '../common.ts';
 import { agentEnv, findProgram, notFound, THREAD_ENV } from '../system.ts';
 import {
+  contextOf,
   createClaudeMapper,
   instructionFiles,
   toCommands,
@@ -131,6 +132,17 @@ const envOf = (setup: Setup) => ({
   ...setup.env,
 });
 
+const settingsOf = (window: number | null | undefined, fast?: boolean) =>
+  window || fast !== undefined
+    ? {
+        settings: {
+          ...(window && { autoCompactWindow: window }),
+          ...(fast !== undefined && { fastMode: fast }),
+        },
+        settingsDelivery: 'argv' as const,
+      }
+    : {};
+
 /** How the owner wants Claude Code to start, for a thread and for a look at it. */
 export const launch = (
   setup: Setup,
@@ -138,6 +150,8 @@ export const launch = (
     thread?: string;
     /** For a thread always said: the owner's own setting does not count here. */
     fast?: boolean;
+    /** The thread's own window to compact at, in place of the owner's setting. */
+    compactAt?: number | null;
     pid?: (pid?: number) => void;
     error?: (text: string) => void;
   } = {}
@@ -164,15 +178,7 @@ export const launch = (
   },
   // Before the service's own, which therefore win.
   executableArgs: setup.args,
-  ...(setup.compactAfter || on.fast !== undefined
-    ? {
-        settings: {
-          ...(setup.compactAfter && { autoCompactWindow: setup.compactAfter }),
-          ...(on.fast !== undefined && { fastMode: on.fast }),
-        },
-        settingsDelivery: 'argv',
-      }
-    : {}),
+  ...settingsOf(on.compactAt ?? setup.compactAfter, on.fast),
 });
 
 /** The words beside the switch. No price: it changes, and the program does not say it. */
@@ -328,6 +334,7 @@ async function open(
     ...launch(setup, {
       thread: config.threadId,
       fast: config.fast,
+      compactAt: config.compactAt,
       pid: (id) => (pid = id),
       error: (text) => (errors = `${errors}${text}`.slice(-2_000)),
     }),
@@ -518,6 +525,9 @@ async function open(
       return true;
     },
     endTask: (id) => session.stopTask(id),
+    // The quick estimate: no turn, nothing sent to the token count.
+    context: async () =>
+      contextOf(await session.getContextUsage({ detail: 'summary' })),
     pid: () => pid,
     close,
   };

@@ -23,6 +23,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   thread can be opened or stopped from it.
 - Threads in the activity panel show a project agent's name, and fold those
   that ended under Finished.
+- The context of a thread opens as a card from the composer's ring and from
+  the activity panel: how full it is and, for Claude, what it holds, with MCP
+  servers, memory files, skills and agents.
+- Choose per Claude thread where it compacts by itself, from the next start of
+  its session.
+- Agents and the `agent-kit` command read and set a thread's context with
+  `thread_context` and `agent-kit thread context`.
 
 ### Fixed
 

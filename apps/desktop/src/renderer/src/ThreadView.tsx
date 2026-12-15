@@ -725,15 +725,7 @@ export function ThreadView({
                 }
                 right={
                   <>
-                    {usage && (
-                      <ContextRing
-                        usage={usage}
-                        disabled={!online || closed || working}
-                        onSay={(text) =>
-                          void call('POST', `${path}/messages`, { text })
-                        }
-                      />
-                    )}
+                    {usage && <ContextRing entry={entry} usage={usage} />}
                     <ModelPicker
                       {...picker}
                       {...(next && {

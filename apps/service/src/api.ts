@@ -347,6 +347,8 @@ export function createApi(deps: ApiDeps) {
         if (!whole) throw new UserError('This step is not there.', 404);
         return whole;
       }
+      case 'GET threads/:id/context':
+        return threads.context(id!);
       case 'GET threads/:id/commands': {
         const agent = threads.get(id!).agent;
         return (

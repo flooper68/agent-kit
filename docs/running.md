@@ -88,6 +88,7 @@ agent-kit thread send my-mac/t_8f3k2a "Now commit it"
 agent-kit thread read my-mac/t_8f3k2a
 agent-kit thread stop my-mac/t_8f3k2a
 agent-kit thread settle my-mac/t_8f3k2a
+agent-kit thread context my-mac/t_8f3k2a 400K
 ```
 
 A thread started like this works in the folder you are in and asks before it
@@ -106,7 +107,8 @@ and its next message brings it back.
 
 Programs that speak MCP get the same six as tools, `thread_start` to
 `thread_settle`, from `agent-kit mcp`, and `thread_update`, which renames a
-thread they started. For Claude Code:
+thread they started, and `thread_context`, which says how full a thread's
+context is and sets where Claude compacts it. For Claude Code:
 
 ```sh
 claude mcp add --scope user agent-kit -- ~/.local/bin/agent-kit mcp

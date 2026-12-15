@@ -1,6 +1,7 @@
 import type {
   AgentInfo,
   AgentKind,
+  ContextDetail,
   Outcome,
   RequestAnswer,
   UsageWindow,
@@ -76,6 +77,92 @@ const fakeWindows = (kind: AgentKind): UsageWindow[] => {
       return fakeInfo.windows;
   }
 };
+
+/** Parts as Claude gives them, with invented names. */
+export const fakeContext = (total: number): ContextDetail => ({
+  used: 116_500,
+  total,
+  compactsAt: total - 33_000,
+  parts: [
+    { id: 'messages', name: 'Messages', kind: 'used', tokens: 48_200 },
+    { id: 'mcp_tools', name: 'MCP tools', kind: 'used', tokens: 24_900 },
+    { id: 'system_tools', name: 'System tools', kind: 'used', tokens: 15_800 },
+    {
+      id: 'system_prompt',
+      name: 'System prompt',
+      kind: 'used',
+      tokens: 12_400,
+    },
+    { id: 'skills', name: 'Skills', kind: 'used', tokens: 7_200 },
+    {
+      id: 'mcp_instructions',
+      name: 'MCP server instructions',
+      kind: 'used',
+      tokens: 3_900,
+    },
+    { id: 'memory_files', name: 'Memory files', kind: 'used', tokens: 2_600 },
+    { id: 'custom_agents', name: 'Custom agents', kind: 'used', tokens: 1_500 },
+    {
+      id: 'autocompact_buffer',
+      name: 'Autocompact buffer',
+      kind: 'buffer',
+      tokens: 33_000,
+    },
+    {
+      id: 'free_space',
+      name: 'Free space',
+      kind: 'free',
+      tokens: total - 116_500 - 33_000,
+    },
+    {
+      id: 'mcp_tools_deferred',
+      name: 'MCP tools, not loaded',
+      kind: 'deferred',
+      tokens: 702_400,
+    },
+    {
+      id: 'system_tools_deferred',
+      name: 'System tools, not loaded',
+      kind: 'deferred',
+      tokens: 18_900,
+    },
+  ],
+  lists: [
+    {
+      kind: 'mcp',
+      items: [
+        { name: 'issues', count: 18, tokens: 9_800 },
+        { name: 'docs-search', count: 6, tokens: 4_100 },
+        { name: 'calendar', count: 11, tokens: 11_000 },
+      ],
+    },
+    {
+      kind: 'memory',
+      items: [
+        {
+          name: 'CLAUDE.md',
+          path: '/home/sam/parser/CLAUDE.md',
+          tokens: 1_700,
+        },
+        { name: 'CLAUDE.md', path: '/home/sam/.claude/CLAUDE.md', tokens: 900 },
+      ],
+    },
+    {
+      kind: 'skills',
+      items: ['release-notes', 'changelog', 'grammar', 'pdf'].map((name) => ({
+        name,
+        tokens: 1_800,
+      })),
+    },
+    {
+      kind: 'agents',
+      items: [
+        { name: 'reviewer', tokens: 800 },
+        { name: 'tester', tokens: 700 },
+      ],
+    },
+  ],
+});
 
 export function createFakeAdapter(
   options: {
@@ -671,6 +758,10 @@ export function createFakeAdapter(
           return true;
         },
         endTask: async (task) => endTask(task, 'interrupted'),
+        // Only the stand-in for Claude says what its context is made of.
+        ...((kind === 'fake' || kind === 'claude') && {
+          context: async () => fakeContext(config.compactAt ?? 400_000),
+        }),
         async close() {
           closed = true;
         },
