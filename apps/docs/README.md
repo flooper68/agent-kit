@@ -29,6 +29,7 @@ slash.
 
 Use `Steps` around an ordered list, `Cards` around a list of linked pages,
 `Callout` for notes and `Tabs` with labelled `Tab` children for alternatives.
+Give each tab a unique lowercase `id` so search can link directly to the panel.
 Use these as blocks with blank lines around their Markdown contents.
 Add a text equivalent in [markdown.ts](src/markdown.ts) when adding any
 new component. The build rejects unrecognized components.

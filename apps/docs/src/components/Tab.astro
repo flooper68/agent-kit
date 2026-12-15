@@ -1,4 +1,11 @@
+---
+interface Props {
+  label: string;
+  id: string;
+}
+const { id, label } = Astro.props;
+---
 <div class="variant">
-  <h3>{Astro.props.label}</h3>
+  <h3 id={id}>{label}</h3>
   <slot />
 </div>

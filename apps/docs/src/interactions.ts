@@ -117,6 +117,9 @@ for (const group of all('.variants')) {
       button.textContent = heading.textContent;
       heading.hidden = true;
       button.onclick = () => {
+        if (buttons.some((pair) => '#' + pair.heading.id === location.hash)) {
+          history.replaceState(history.state, '', '#' + heading.id);
+        }
         for (const pair of buttons) {
           pair.panel.hidden = pair.panel !== panel;
           pair.button.setAttribute(
@@ -126,11 +129,23 @@ for (const group of all('.variants')) {
         }
       };
       controls.append(button);
-      return { button, panel };
+      return { button, panel, heading };
     }
   );
   group.prepend(controls);
-  buttons[0]?.button.click();
+  // Pagefind uses the panel heading as its section link. It is hidden
+  // once the controls are available, so scroll to the group instead.
+  function reveal() {
+    const match = buttons.find(
+      ({ heading }) => '#' + heading.id === location.hash
+    );
+    if (!match) return false;
+    match.button.click();
+    group.scrollIntoView();
+    return true;
+  }
+  if (!reveal()) buttons[0]?.button.click();
+  window.addEventListener('hashchange', reveal);
 }
 
 interface Hit {
@@ -198,6 +213,13 @@ get('#search').onclick = openSearch;
 if (/Mac|iPhone|iPad/.test(navigator.userAgent))
   get('#search kbd').textContent = '⌘ K';
 field.oninput = search;
+// Keyboard activation also dispatches a click. A fragment on this page
+// won't reload the document, so dismiss both overlays before navigation.
+results.onclick = (event) => {
+  if (!(event.target instanceof Element) || !event.target.closest('a')) return;
+  dialog.close();
+  if (!shade.hidden) drawer(false);
+};
 dialog.onclick = (e) => {
   if (e.target === dialog) dialog.close();
 };
@@ -208,7 +230,10 @@ document.addEventListener('keydown', (e) => {
     else openSearch();
   } else if (dialog.open) {
     const links = all('#results a');
-    if (e.key === 'Enter' && e.target === field) links[0]?.click();
+    if (e.key === 'Enter' && e.target === field) {
+      e.preventDefault();
+      links[0]?.click();
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const i =
