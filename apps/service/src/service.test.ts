@@ -8,6 +8,7 @@ import {
   PROTOCOL_VERSION,
   type FindResult,
   type Item,
+  type Machine,
   type Thread,
   type ThreadList,
 } from '@agent-kit/protocol';
@@ -1098,4 +1099,28 @@ it('lets a small model write the title of a new thread, once and only for long f
   ).rejects.toThrow('cannot write titles');
   await call('PATCH', 'machine', { titleModel: null });
   expect(await titled(long)).toBe(long);
+});
+
+it('keeps the person’s shortcuts, checks only their form, and lets the newest win', async () => {
+  const settings = async () =>
+    (await call<Machine>('GET', 'machine')).settings.shortcuts;
+  expect(await settings()).toBeNull();
+  await call('PATCH', 'machine', {
+    shortcuts: { at: 10, keys: { usage: 'Cmd+9', stop: null } },
+  });
+  expect(await settings()).toEqual({
+    at: 10,
+    keys: { usage: 'CmdOrCtrl+9', stop: null },
+  });
+  // An older change from another app does not replace it.
+  await call('PATCH', 'machine', { shortcuts: { at: 5, keys: {} } });
+  expect((await settings())!.at).toBe(10);
+  await expect(
+    call('PATCH', 'machine', {
+      shortcuts: { at: 11, keys: { usage: 'Hyper+9' } },
+    })
+  ).rejects.toThrow('are no keys');
+  await expect(
+    call('PATCH', 'machine', { shortcuts: { at: 11, keys: { 'A B': null } } })
+  ).rejects.toThrow('no command');
 });

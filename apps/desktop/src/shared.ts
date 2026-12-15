@@ -77,6 +77,10 @@ export interface DesktopApi {
   pathOf(file: File): string;
   /** Opens it in its own program. Gives back why not, or null. */
   openFile(what: ToOpen): Promise<string | null>;
+  /** The person's own keys: the menu is built again with them. */
+  setShortcuts(own: Record<string, string | null>): void;
+  /** Keys go to the window, not to the menu, while this is on. */
+  recordKeys(on: boolean): void;
   onCommand(handle: (command: MenuCommand) => void): () => void;
   onOpenThread(handle: (key: string) => void): () => void;
   /** How the window stands: told at the start and with every change. */
