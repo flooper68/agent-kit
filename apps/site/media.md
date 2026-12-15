@@ -28,10 +28,11 @@ limits and cost estimates are simulated. No live accounts are needed.
    uses the page returned by `Harness.openApp()` and its browser context
    in place of launching a new page. Keep all takes, scripts, checks and
    contact sheets outside the public directory.
-5. The films use the instrumental score from those tools. Projects also has
-   ElevenLabs narration with the Jamie voice. Align the spoken lines with
-   each shot, mix the music below the voice and update both the English
-   captions and transcript. Render at
+5. Every published video, including each short preview, has an English
+   voiceover. Use the same ElevenLabs Jamie voice across each walkthrough.
+   Write a sentence for each shot and align it with the visible action. Keep
+   the instrumental score below the voice in full films. Use speech alone
+   on short clips. Render full films at
    1920 × 1080 and 30 fps. Check the title, captions, pointer, framing,
    loudness and frame consistency. Read every shot at full resolution.
    Reject any real path, host, user, code, credential or account data.
@@ -48,10 +49,15 @@ limits and cost estimates are simulated. No live accounts are needed.
 
 Keep a matching WebVTT track, accessible transcript and MP4 for each
 film. Use H.264 with 4:2:0 colour and a front-loaded MP4 index for web
-playback. Export the inline loops without sound and include a static
-alternative for reduced motion. The stills are WebP captures of the same
+playback. Keep autoplay muted. Selecting **Play with narration** starts
+the preview from the beginning with captions and plays it once. Include
+a static alternative for reduced motion. The stills are WebP captures of the same
 scenario in light and dark themes. The social preview is 1200 × 630.
 
-Before publishing, check playback, captions and the transcript links in
-the combined preview. A site build only packages these public assets.
-It never opens an app or runs an agent.
+Use a matching base filename for the MP4, WebVTT and text transcript.
+In the transcript, put each spoken line on its own line after its
+minute and second, for example `00:05  Start with the model.`. The build
+checks for an audio track and matching timed text. An audio track alone
+can contain music or silence, so listen to the finished delivery and
+check the cue timing before publishing. The build never calls a voice
+service or runs an agent.

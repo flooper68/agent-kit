@@ -37,6 +37,7 @@ const tabs = tree.sections.map((tab) => ({
     <meta property="og:image" content={origin + '/media/share.png'} />
     <link rel="stylesheet" href="/base.css" />
     <script is:inline src="/theme.js"></script>
+    <script is:inline src="/listen.js" defer></script>
   </head>
   <body>
     <a class="skip" href="#article">
@@ -134,6 +135,9 @@ const tabs = tree.sections.map((tab) => ({
               {parents.map((p) => (
                 <a href={href(p.id)}>{p.data.title}</a>
               ))}
+              <span data-reader data-pagefind-ignore hidden>
+                <button type="button" title="Use the browser’s English voice">Listen to page</button>
+              </span>
             </nav>
             <div class="headline">
               <h1 data-pagefind-meta="title">{page.data.title}</h1>

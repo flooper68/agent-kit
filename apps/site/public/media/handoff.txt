@@ -1,26 +1,20 @@
 Across machines
 
-This demonstration uses fictional machines, simulated responses and example usage data.
+This demonstration uses fictional machines, scripted responses and example data.
 
-00:00  Across machines
-Claude on atlas asks Codex on kiln to check an import. Simulated replies and machine data.
+Narration over instrumental music
 
-00:05  Reproduce
-An import works on one filesystem and fails on another.
-00:07  Read the failing import in the thread on atlas
-00:13  Ask Claude to check the path on kiln
-00:21  Claude starts a Codex thread on the second machine
-00:27  Open the child thread to see the Linux result
-
-00:34  Decide
-The remote thread needs a decision about case sensitivity.
-00:36  Choose the rule that imports must match the filename
-00:43  Answer the question so the remote check can finish
-
-00:50  Report back
-The service sends the last reply to the caller.
-00:52  Return to the original thread and read the report
-00:59  Ask for a regression test in the original thread
-01:07  Check the result in the same conversation
-
-01:14  The result returns to the thread that asked.
+00:00  Here, Claude on Atlas asks Codex on Kiln to investigate a file that won’t load.
+00:05  First, reproduce the problem.
+00:07  The import works on the Mac. But the name in the import starts with a capital letter, and the actual filename doesn’t.
+00:14  We’ll ask Claude to check both spellings on Kiln. That machine has a Linux checkout and its own copy of the files.
+00:21  Claude starts a separate thread for Codex. It appears below the original conversation, with the name of the other machine.
+00:27  Open that thread. The lowercase name works on Linux. With a capital letter, the same lookup fails.
+00:35  Now we need a decision.
+00:36  Should the loader try both spellings? We want the same behaviour everywhere, so we’ll choose Match the case.
+00:43  Select Answer. Codex finishes the check on Kiln and confirms which spelling to use on both machines.
+00:51  Here’s the report.
+00:52  The service sends the last reply back to Claude. The original conversation now has the result from Linux.
+00:59  We can give Claude the next assignment right here. Let’s ask for a regression test that catches the same mistake in future.
+01:07  The reply shows a new case-sensitive fixture and twelve passing tests. We can still open the remote thread to see the details.
+01:15  The result comes back to the caller.

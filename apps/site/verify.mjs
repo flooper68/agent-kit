@@ -2,6 +2,8 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { checkNarration } from './narration.mjs';
+
 const dist = join(import.meta.dirname, 'dist');
 const origin = 'https://agent-kit.flooper.me';
 const files = readdirSync(dist, { recursive: true });
@@ -12,6 +14,21 @@ const pages = new Map(
       '/' + name.replaceAll('\\', '/'),
       readFileSync(join(dist, name), 'utf8'),
     ])
+);
+const videos = files.filter((name) => name.endsWith('.mp4'));
+for (const video of videos) {
+  const media = join(dist, video.slice(0, -4));
+  checkNarration(
+    video,
+    readFileSync(media + '.mp4'),
+    readFileSync(media + '.vtt', 'utf8'),
+    readFileSync(media + '.txt', 'utf8')
+  );
+}
+console.log(
+  'Checked audio tracks, captions and transcripts for ' +
+    videos.length +
+    ' videos.'
 );
 const index = readFileSync(join(dist, 'llms.txt'), 'utf8');
 let count = 0;

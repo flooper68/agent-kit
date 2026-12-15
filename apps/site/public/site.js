@@ -1,6 +1,18 @@
 document.querySelector('.strip').hidden = false;
 const preview = document.querySelector('#preview');
 const motion = document.querySelector('#motion');
+const voice = document.querySelector('#voice');
+let track = document.querySelector('#preview-track');
+function sound(on) {
+  preview.muted = !on;
+  preview.loop = !on;
+  track.track.mode = on ? 'showing' : 'disabled';
+  const action = on ? 'Mute preview' : 'Play with narration';
+  voice.querySelector('span').textContent = action;
+  voice.setAttribute('aria-label', action);
+  voice.title = action;
+  voice.classList.toggle('audible', on);
+}
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const buttons = document.querySelectorAll('[data-clip]');
 const posters = {
@@ -32,11 +44,19 @@ appearance();
 
 function playback() {
   const play = animate && visible && !document.hidden && !watching;
-  if (!play) return preview.pause();
+  if (!play) {
+    preview.pause();
+    if (!visible || document.hidden || watching) sound(false);
+    return;
+  }
   const url = '/media/' + selected + '-loop.mp4';
   if (preview.getAttribute('src') !== url) preview.src = url;
   preview.play().catch((error) => {
-    if (error.name !== 'AbortError') animate = false;
+    if (error.name !== 'AbortError') {
+      animate = false;
+      sound(false);
+      showState();
+    }
   });
 }
 function showState() {
@@ -47,6 +67,23 @@ function showState() {
   );
 }
 preview.onplay = preview.onpause = showState;
+// Autoplay and looping stay silent. Narration starts at the beginning
+// on request and plays once. Do not follow a reader down the page.
+voice.onclick = () => {
+  if (!preview.muted) return sound(false);
+  for (const player of document.querySelectorAll('.players video'))
+    player.pause();
+  watching = false;
+  animate = true;
+  sound(true);
+  preview.currentTime = 0;
+  playback();
+};
+preview.onended = () => {
+  animate = false;
+  sound(false);
+  showState();
+};
 motion.onclick = () => {
   animate = preview.paused;
   playback();
@@ -64,6 +101,14 @@ for (const button of buttons) {
   button.onclick = () => {
     if (button.dataset.clip === selected) return;
     selected = button.dataset.clip;
+    sound(false);
+    // A reused track can keep the previous clip’s cues after a source change.
+    const next = track.cloneNode();
+    next.src = '/media/' + selected + '-loop.vtt';
+    track.replaceWith(next);
+    track = next;
+    document.querySelector('#preview-transcript').href =
+      '/media/' + selected + '-loop.txt';
     for (const other of buttons)
       other.setAttribute('aria-pressed', String(other === button));
     document.querySelector('#description').textContent = button.dataset.summary;
