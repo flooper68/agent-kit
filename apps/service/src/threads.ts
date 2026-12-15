@@ -1447,7 +1447,10 @@ export function createThreads(deps: Deps) {
         { kind: 'notice', text: input.instructions, start: true },
         'done'
       );
-    const others = workingIn(folder, [id, parent]).map((o) => `“${o.title}”`);
+    // Another topic of the same agent does not work beside it: this one waits.
+    const others = workingIn(folder, [id, parent])
+      .filter((o) => !t.thread.member || o.member !== t.thread.member)
+      .map((o) => `“${o.title}”`);
     if (others.length)
       addItem(
         t,
