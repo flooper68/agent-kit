@@ -108,7 +108,8 @@ it('refuses what is empty or too large, and keeps nothing of it', async () => {
   await settle(100);
   expect(readdirSync(folder())).toEqual([]);
   expect(service.db.all('SELECT * FROM files')).toEqual([]);
-});
+  // It sends over 200 MB, which takes longer than 5 seconds on a busy Mac.
+}, 30_000);
 
 it('gives the agent the path of every file, and pictures to see', async () => {
   const notes = await upload('my notes.txt');
