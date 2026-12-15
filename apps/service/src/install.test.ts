@@ -11,7 +11,12 @@ const run = (...words: string[]) =>
   new Promise<{ code: unknown; text: string }>((resolve) =>
     execFile(
       process.execPath,
-      [fileURLToPath(new URL('cli.ts', import.meta.url)), ...words],
+      [
+        // As the installed command: older Node 24 warns about SQLite.
+        '--disable-warning=ExperimentalWarning',
+        fileURLToPath(new URL('cli.ts', import.meta.url)),
+        ...words,
+      ],
       { env: { PATH: process.env.PATH, HOME: home, AGENT_KIT_HOME: home } },
       (error, out, errors) =>
         resolve({ code: error?.code ?? 0, text: out + errors })
