@@ -632,3 +632,72 @@ footer {
     align-items: start;
   }
 }
+.preview-controls,
+#voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.preview-controls {
+  flex-shrink: 0;
+}
+#voice {
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+#voice:hover,
+#voice.audible {
+  background: var(--tint);
+}
+#voice.audible .silent,
+#voice:not(.audible) .waves {
+  display: none;
+}
+#preview-transcript {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 680px) {
+  #voice {
+    height: 28px;
+    width: 28px;
+    justify-content: center;
+    padding: 0;
+  }
+  #voice span {
+    display: none;
+  }
+  .preview-controls {
+    gap: 4px;
+  }
+}
+@media (max-width: 365px) {
+  .strip {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .strip .choices,
+  .preview-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  #voice {
+    width: auto;
+    padding: 0 10px;
+  }
+  #voice span {
+    display: inline;
+  }
+  .strip .choices button {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .preview-controls {
+    gap: 1px;
+  }
+}

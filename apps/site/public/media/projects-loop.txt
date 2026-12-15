@@ -1,0 +1,9 @@
+Projects
+
+This demonstration uses fictional machines, scripted responses and example data.
+
+Narration
+
+00:00  In Night Routes, three agents share a project brief.
+00:04  Open the researcher’s page to see the current assignment,
+00:08  then queue a new topic about the cabin notes.

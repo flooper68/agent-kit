@@ -1,26 +1,20 @@
 Your own setup
 
-This demonstration uses fictional machines, simulated responses and example usage data.
+This demonstration uses fictional machines, scripted responses and example data.
 
-00:00  Your own setup
-Choose the program and the machine for each thread. Simulated replies and machine data.
+Narration over instrumental music
 
-00:05  Programs
-Each machine uses its own provider sign-ins.
-00:07  Open Model to see the programs available on this machine
-00:13  Codex can read messages from the existing thread
-00:19  Escape keeps this thread on Claude
-
-00:25  Machines
-The desktop app and the services have separate connections.
-00:27  Open Settings to see which machines are connected
-00:33  Select kiln to inspect its connection
-00:38  Overview shows running threads and available memory
-
-00:44  Usage
-Compare token counts and check the limits each program reports.
-00:46  Open Usage to compare estimated costs
-00:53  Switch to Tokens for a daily breakdown
-00:58  Check reset times under Limits
-
-01:04  One desktop window. Two independent services.
+00:00  In Agent Kit, each machine runs its own service and signs in to its own providers.
+00:05  Start with the model.
+00:07  Open Model to see which programs are available on this machine, and which one the thread uses now.
+00:13  Choosing Codex shows what it would receive from Claude. The conversation carries over, but private reasoning stays out.
+00:20  No change takes effect until the next message. Press Escape to stay with Claude.
+00:25  Now check the connections.
+00:28  In Settings, the map shows two machines paired with the desktop app.
+00:33  Select Kiln. Its connection to Atlas lets their agents send each other work.
+00:38  Overview shows which threads are running and how much memory each host has available.
+00:44  What about usage?
+00:46  Usage estimates what this activity would cost at published rates. Your subscription bill can be different.
+00:53  Switch to Tokens to compare the providers, day by day, across both machines.
+00:58  Under Limits, check when each allowance resets before deciding where to run the next task.
+01:04  One window, two independent services.

@@ -1,0 +1,9 @@
+Across machines
+
+This demonstration uses fictional machines, scripted responses and example data.
+
+Narration
+
+00:00  Claude asks Codex to check a filename on Linux.
+00:04  When Codex needs a decision, we answer in its thread.
+00:09  The result goes back to Claude.

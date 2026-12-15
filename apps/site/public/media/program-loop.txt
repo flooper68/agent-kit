@@ -1,0 +1,8 @@
+Cross Providers
+
+This demonstration uses fictional machines, scripted responses and example data.
+
+Narration
+
+00:00  Open Model and select Codex.
+00:04  The notice explains which messages it will receive from Claude before you send the next turn.
