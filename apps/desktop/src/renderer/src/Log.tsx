@@ -1,18 +1,39 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { ArrowDown } from 'lucide-react';
 
 /**
  * A conversation that stays at its end while it grows, until the person scrolls
  * up. A new number in `follow` starts that again.
  */
+/** How near to the top or bottom of what is drawn more is drawn, in px. */
+const NEAR = 1000;
+
 export function Log({
   follow,
   goTo,
+  atEnd = true,
+  onNear,
+  onEnd,
   children,
 }: {
   follow: number;
   /** The row to show instead of the end, once it is there. */
   goTo?: string;
+  /** The last row is drawn: the bottom of what is drawn is the end. */
+  atEnd?: boolean;
+  /**
+   * What is drawn comes near its top or bottom: draw more there. At the end,
+   * while it follows, what is far above may go.
+   */
+  onNear?: (side: 'top' | 'bottom' | 'end') => void;
+  /** "Latest": draw the end. */
+  onEnd?: () => void;
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -51,11 +72,36 @@ export function Log({
     const { scrollTop, scrollHeight, clientHeight } = box.current!;
     if (!clientHeight) return;
     const distance = scrollHeight - scrollTop - clientHeight;
-    if (distance <= 2) following.current = true;
+    if (distance <= 2 && atEnd) following.current = true;
     else if (scrollTop < last.current) following.current = false;
     last.current = scrollTop;
-    setAway(distance > 100 && !following.current);
+    setAway((distance > 100 || !atEnd) && !following.current);
+    if (!onNear) return;
+    if (following.current) onNear('end');
+    else if (scrollTop < NEAR || distance < NEAR) {
+      hold();
+      if (scrollTop < NEAR) onNear('top');
+      else onNear('bottom');
+    }
   };
+
+  // Rows added or dropped above move what is seen. Chromium keeps its place
+  // only when the page is not at its top, so the place is kept here.
+  const held = useRef<{ row: Element; y: number } | null>(null);
+  const hold = () => {
+    const top = box.current!.getBoundingClientRect().top;
+    const row = [...content.current!.children].find(
+      (r) => r.getBoundingClientRect().bottom > top
+    );
+    held.current = row ? { row, y: row.getBoundingClientRect().top } : null;
+  };
+  useLayoutEffect(() => {
+    const now = held.current;
+    held.current = null;
+    if (!now || following.current || !now.row.isConnected) return;
+    const moved = now.row.getBoundingClientRect().top - now.y;
+    if (moved) box.current!.scrollTop += moved;
+  });
 
   return (
     <div className="relative col-start-1 row-start-2 min-h-0 flex-1">
@@ -77,7 +123,10 @@ export function Log({
       {away && (
         <button
           type="button"
-          onClick={toEnd}
+          onClick={() => {
+            onEnd?.();
+            toEnd();
+          }}
           className="absolute bottom-3 left-1/2 inline-flex h-[30px] -translate-x-1/2 items-center gap-1.5 rounded-full bg-popover px-3 shadow-pop"
         >
           <ArrowDown size={14} strokeWidth={1.75} />

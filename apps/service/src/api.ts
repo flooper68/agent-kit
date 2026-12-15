@@ -8,6 +8,7 @@ import {
 import type { AddressInfo } from 'node:net';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { gzipSync } from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   ALIVE_MS,
@@ -41,7 +42,7 @@ import {
   readStart,
   readStop,
 } from './check.ts';
-import { UserError } from './common.ts';
+import { shorten, UserError } from './common.ts';
 import type { Events } from './events.ts';
 import type { Files } from './files.ts';
 import { listFolders, makeFolder, openFile } from './folders.ts';
@@ -131,13 +132,29 @@ export async function readJson<T>(req: IncomingMessage): Promise<T> {
   throw new UserError('The request body is not a JSON object.');
 }
 
+/** Larger answers go packed to whoever can unpack them: long threads. */
+const PACK_FROM = 64_000;
+
 export const sendJson = (
   res: ServerResponse,
   status: number,
-  value: unknown
+  value: unknown,
+  req?: IncomingMessage
 ) => {
+  const body = JSON.stringify(value);
+  if (
+    body.length >= PACK_FROM &&
+    /\bgzip\b/.test(String(req?.headers['accept-encoding'] ?? ''))
+  ) {
+    res.writeHead(status, {
+      'content-type': 'application/json',
+      'content-encoding': 'gzip',
+      vary: 'accept-encoding',
+    });
+    return void res.end(gzipSync(body, { level: 1 }));
+  }
   res.writeHead(status, { 'content-type': 'application/json' });
-  res.end(JSON.stringify(value));
+  res.end(body);
 };
 
 export function createApi(deps: ApiDeps) {
@@ -251,8 +268,18 @@ export function createApi(deps: ApiDeps) {
       case 'DELETE threads/:id':
         await threads.remove(id!);
         return {};
-      case 'GET threads/:id/items':
-        return { items: threads.items(id!, after), seq: db.seq() };
+      case 'GET threads/:id/items': {
+        const list = threads.items(id!, after);
+        return {
+          items: url.searchParams.has('short') ? list.map(shorten) : list,
+          seq: db.seq(),
+        };
+      }
+      case 'GET threads/:id/items/:part': {
+        const whole = threads.items(id!, 0).find((item) => item.id === part);
+        if (!whole) throw new UserError('This step is not there.', 404);
+        return whole;
+      }
       case 'GET threads/:id/commands': {
         const agent = threads.get(id!).agent;
         return (
@@ -462,7 +489,7 @@ export function createApi(deps: ApiDeps) {
       else if (device.kind === 'machine')
         result = await peerRoute(req, path, device);
       else result = await route(req, res, url, device, local);
-      if (!res.headersSent) sendJson(res, 200, result);
+      if (!res.headersSent) sendJson(res, 200, result, req);
     } catch (error) {
       const known = error instanceof UserError;
       if (!known) {
