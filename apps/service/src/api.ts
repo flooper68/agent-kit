@@ -31,6 +31,7 @@ import {
   type ThreadChange,
   type Variable,
   type AskUsage,
+  findIn,
 } from '@agent-kit/protocol';
 import type { Auth } from './auth.ts';
 import type { Db } from './db.ts';
@@ -275,6 +276,8 @@ export function createApi(deps: ApiDeps) {
           seq: db.seq(),
         };
       }
+      case 'GET threads/:id/find':
+        return findIn(threads.items(id!, 0), url.searchParams.get('q') ?? '');
       case 'GET threads/:id/items/:part': {
         const whole = threads.items(id!, 0).find((item) => item.id === part);
         if (!whole) throw new UserError('This step is not there.', 404);

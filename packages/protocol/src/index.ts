@@ -637,3 +637,80 @@ export function toAddress(typed: string, own: string | null): string | null {
 /** Without capitals and accents, for searching. Keeps the length of composed text. */
 export const fold = (text: string) =>
   text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/** Where in an item words were found: its text, or a tool's input or output. */
+export type FoundIn = 'text' | 'input' | 'output';
+/** The answer of `GET threads/:id/find?q=`. */
+export interface FindResult {
+  /** In the order of the thread, at most `FIND_MOST`. */
+  found: { item: string; in: FoundIn }[];
+  /** Helpers in whose work alone the words stand. */
+  helpers: number;
+  /** Some texts were cut, and their rest was not searched. */
+  cut?: boolean;
+}
+export const FIND_MOST = 1000;
+
+const textsOf = (content: ItemContent): [FoundIn, string][] => {
+  switch (content.kind) {
+    case 'user':
+    case 'text':
+    case 'reasoning':
+    case 'error':
+      return [['text', content.text]];
+    case 'tool':
+      return [
+        [
+          'input',
+          Object.values(content.input)
+            .map((v) => (typeof v === 'string' ? v : JSON.stringify(v)))
+            .join('\n'),
+        ],
+        ['output', content.output ?? ''],
+      ];
+    case 'question':
+      return [
+        [
+          'text',
+          content.questions
+            .flatMap((q) => [q.question, ...q.options.map((o) => o.label)])
+            .concat(
+              content.answer?.kind === 'question'
+                ? Object.values(content.answer.answers)
+                : []
+            )
+            .join('\n'),
+        ],
+      ];
+    default:
+      return [];
+  }
+};
+
+/**
+ * The places in a thread where the words stand, capitals and accents aside.
+ * A place is a message or a step, however often the words stand in it. The
+ * service and the app search with this alike.
+ */
+export function findIn(items: Iterable<Item>, words: string): FindResult {
+  const wanted = fold(words.trim());
+  const result: FindResult = { found: [], helpers: 0 };
+  if (wanted.length < 2) return result;
+  const helpers = new Set<string>();
+  const sorted = [...items]
+    .filter((item) => item.state !== 'queued')
+    .sort((a, b) => a.order - b.order);
+  for (const { id, content } of sorted) {
+    const where = textsOf(content).find(([, text]) =>
+      fold(text).includes(wanted)
+    )?.[0];
+    if (content.kind === 'tool' && content.short) result.cut = true;
+    if (!where) continue;
+    const parent = 'parentCall' in content ? content.parentCall : undefined;
+    if (parent) helpers.add(parent);
+    else if (result.found.length < FIND_MOST)
+      result.found.push({ item: id, in: where });
+  }
+  result.helpers = helpers.size;
+  return result;
+}

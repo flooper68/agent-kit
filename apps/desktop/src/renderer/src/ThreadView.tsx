@@ -32,6 +32,7 @@ import { onName, ThreadMenu, TitleField } from './ThreadMenu.tsx';
 import { Schedules } from './Schedules.tsx';
 import { PlaceContext } from './opening.tsx';
 import { Timeline } from './Timeline.tsx';
+import { FindBar, type FindPlace } from './FindBar.tsx';
 import { Banner, Button, IconButton } from './ui.tsx';
 import { agentName, capital, dayAndTime, less, threadFolder } from './words.ts';
 import { findEntry, threadsBelow, useWorld, type Entry } from './world.ts';
@@ -124,6 +125,8 @@ export function ThreadView({
   const [helper, setHelper] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [scheduling, setScheduling] = useState(false);
+  /** Open while the find bar is; the place it shows, if any. */
+  const [finding, setFinding] = useState<FindPlace | null | false>(false);
   const button = useRef<HTMLButtonElement>(null);
   const { shape, closeCard } = activity;
   const column = shape === 'column';
@@ -294,7 +297,8 @@ export function ThreadView({
     .join(' · ');
 
   const toggle = <ActivityButton activity={activity} button={button} />;
-  const panel = shape && (
+  // The find bar takes the place of the card until it closes.
+  const panel = shape && !(finding !== false && shape === 'card') && (
     <Activity
       entry={entry}
       shape={shape}
@@ -358,7 +362,13 @@ export function ThreadView({
             </p>
           </div>
         )}
-        <div className={helperItem ? 'hidden' : 'contents'}>
+        <div
+          className={
+            helperItem
+              ? 'hidden'
+              : cn('contents', finding !== false && 'finding')
+          }
+        >
           <Header before={before}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {/* Too narrow: the folder gets shorter first, then the title. */}
@@ -434,9 +444,16 @@ export function ThreadView({
               items={items}
               follow={follow}
               goTo={goTo}
+              found={finding || undefined}
               {...place}
             />
           </PlaceContext.Provider>
+          <FindBar
+            client={client}
+            threadId={thread.id}
+            onOpen={() => setHelper(null)}
+            onPlace={setFinding}
+          />
           <div className="column col-start-1 row-start-3 flex flex-col gap-2 pb-4">
             <ConnectionBanner client={client} />
             {closed && (
