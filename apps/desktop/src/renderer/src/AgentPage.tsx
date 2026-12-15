@@ -85,7 +85,7 @@ function EntryLine({ entry, member }: { entry: FeedEntry; member: Member }) {
       return (
         <li className="feed-line">
           <Pencil size={13} strokeWidth={1.75} />
-          Wrote its summary again
+          {entry.first ? 'Wrote its summary' : 'Wrote its summary again'}
         </li>
       );
   }
