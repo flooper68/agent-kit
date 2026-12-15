@@ -7,6 +7,7 @@ import {
   GitBranch,
   Globe,
   ListChecks,
+  PenLine,
   Search,
   Send,
   SquareTerminal,
@@ -92,6 +93,11 @@ const TOOLS: Record<string, { icon: LucideIcon; verbs: Verbs; arg: string[] }> =
       icon: CircleCheck,
       verbs: ['Settle', 'Settling', 'Settled'],
       arg: ['thread'],
+    },
+    thread_update: {
+      icon: PenLine,
+      verbs: ['Change thread', 'Changing thread', 'Changed thread'],
+      arg: ['title', 'thread'],
     },
   };
 
