@@ -106,6 +106,16 @@ test('changes a key, refuses what cannot be, and takes a key from another comman
   expect(await saved(mac)).toEqual({});
 });
 
+test('takes over keys that an agent changed, without a restart', async () => {
+  await open();
+  await expect(keysOf('Usage')).toHaveText('⌘U');
+  await mac.call('PATCH', 'machine', {
+    shortcuts: { at: Date.now() + 1, keys: { usage: 'CmdOrCtrl+9' } },
+  });
+  await expect(keysOf('Usage')).toHaveText('⌘9');
+  await expect.poll(() => menuKeys('Usage…')).toBe('CmdOrCtrl+9');
+});
+
 test('finds commands by name', async () => {
   await open();
   await panel().getByLabel('Search commands').fill('find');

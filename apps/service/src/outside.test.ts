@@ -77,6 +77,7 @@ describe('a program outside Agent Kit', () => {
     const read = tools.find((t) => t.name === 'thread_read')!;
     expect(JSON.stringify(read.inputSchema)).toContain('wait');
     expect(JSON.stringify(tools)).not.toContain('You will get a message');
+    expect(tools.map((t) => t.name)).not.toContain('app_shortcut');
   });
 
   it('settles what it started, and nothing of others', async () => {
