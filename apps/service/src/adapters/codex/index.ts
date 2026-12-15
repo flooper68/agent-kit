@@ -229,6 +229,9 @@ const info: Omit<AgentInfo, 'problem'> = {
   commands: COMMANDS,
 };
 
+/** The id of the Fast tier of each model, by name; null is the default model. */
+const fastTiers = new Map<string | null, string>();
+
 const modelsOf = async (rpc: Rpc) => {
   const models: ModelInfo[] = [];
   let cursor: string | null = null;
@@ -237,7 +240,12 @@ const modelsOf = async (rpc: Rpc) => {
       'model/list',
       { cursor }
     );
-    for (const model of page.data)
+    for (const model of page.data) {
+      const fast = model.serviceTiers?.find((tier) => tier.name === 'Fast');
+      if (fast) {
+        fastTiers.set(model.model, fast.id);
+        if (model.isDefault) fastTiers.set(null, fast.id);
+      }
       if (!model.hidden)
         models.push({
           id: model.model,
@@ -246,7 +254,10 @@ const modelsOf = async (rpc: Rpc) => {
           efforts: model.supportedReasoningEfforts.map(
             (e) => e.reasoningEffort
           ),
+          // Codex's own words, such as "2x speed, increased usage".
+          ...(fast && { fast: fast.description || 'Faster, at more usage.' }),
         });
+    }
     cursor = page.nextCursor;
   } while (cursor);
   return models;
@@ -521,6 +532,11 @@ async function open(
   const settings = (where: Where): ThreadStartParams & Where => ({
     cwd: config.folder,
     model: config.model,
+    // Null is the normal speed, also when the owner's settings say otherwise.
+    serviceTier:
+      (config.fast &&
+        fastTiers.get(config.model === 'default' ? null : config.model)) ||
+      null,
     developerInstructions: config.instructions,
     ...PERMISSIONS[config.permission],
     ...where,

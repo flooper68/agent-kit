@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import type { AgentEvent, Setup } from '../types.ts';
+import { readFileSync } from 'node:fs';
+import type { AgentEvent, SessionConfig, Setup } from '../types.ts';
 import { codexAdapter } from './index.ts';
 
 // The real adapter with a small program in the place of Codex. Each answer it
@@ -35,12 +36,25 @@ const results = {
   initialize: {},
   'account/read': { account: null, requiresOpenaiAuth: false },
   'account/rateLimits/read': { rateLimits: {} },
-  'model/list': { data: [], nextCursor: null },
+  'model/list': {
+    data: [
+      {
+        model: 'quick-1', displayName: 'Quick 1', description: '', hidden: false, isDefault: true,
+        supportedReasoningEfforts: [],
+        serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }],
+      },
+      { model: 'plain-1', displayName: 'Plain 1', description: '', hidden: false, isDefault: false, supportedReasoningEfforts: [], serviceTiers: [] },
+    ],
+    nextCursor: null,
+  },
   'thread/start': { thread: { id: 'x' } },
   'turn/start': { turn: { id: 'turn' } },
 };
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
+  // What a thread was started with, for the test to read.
+  if (method === 'thread/start')
+    require('node:fs').writeFileSync(require('node:path').join(__dirname, 'sent.json'), JSON.stringify(params));
   // One that hangs, and does not even end when asked.
   if (process.env.VALUE === 'hang' && method === 'thread/loaded/list') {
     process.on('SIGTERM', () => {});
@@ -61,7 +75,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-const open = async (value: string) => {
+const open = async (value: string, choice: Partial<SessionConfig> = {}) => {
   const events: AgentEvent[] = [];
   const session = await codexAdapter.open(
     {
@@ -69,10 +83,12 @@ const open = async (value: string) => {
       folder,
       model: null,
       effort: null,
+      fast: false,
       permission: 'ask',
       instructions: null,
       sessionId: null,
       tools: null,
+      ...choice,
     },
     setup(value),
     (event) => events.push(event)
@@ -140,3 +156,24 @@ test('a restart ends the one Codex for all threads only when it does not answer'
   expect(next.session.pid!()).not.toBe(pid);
   await next.session.close();
 }, 20_000);
+
+test('asks Codex for its Fast tier only when the thread is fast, and says its words', async () => {
+  const info = await codexAdapter.probe(setup('tiers'));
+  expect(info.models).toMatchObject([
+    { id: 'quick-1', fast: '2x speed, increased usage' },
+    { id: 'plain-1' },
+  ]);
+  expect(info.models[1]).not.toHaveProperty('fast');
+  const sent = () =>
+    JSON.parse(readFileSync(join(folder, 'sent.json'), 'utf8'));
+  for (const [choice, tier] of [
+    [{ fast: true, model: 'quick-1' }, 'priority'],
+    [{ fast: true, model: null }, 'priority'],
+    [{ fast: false, model: 'quick-1' }, null],
+    [{ fast: true, model: 'plain-1' }, null],
+  ] as const) {
+    const { session } = await open('tiers', choice);
+    expect(sent().serviceTier).toBe(tier);
+    await session.close();
+  }
+});

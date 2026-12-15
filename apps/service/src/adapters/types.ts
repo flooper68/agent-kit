@@ -62,6 +62,8 @@ export interface SessionConfig {
   folder: string;
   model: string | null;
   effort: string | null;
+  /** Always said, so that the agent's own setting does not count. */
+  fast: boolean;
   permission: PermissionLevel;
   instructions: string | null;
   /** The agent's own id for this conversation, to continue it. */
@@ -145,7 +147,7 @@ export type AgentEvent =
 
 /** The parts that are new. */
 export type SessionChange = Partial<
-  Pick<SessionConfig, 'model' | 'effort' | 'permission'>
+  Pick<SessionConfig, 'model' | 'effort' | 'fast' | 'permission'>
 >;
 
 /** The service knows when it began. */

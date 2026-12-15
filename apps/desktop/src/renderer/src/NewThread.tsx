@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CircleAlert, TriangleAlert } from 'lucide-react';
+import { sameModel, type Choices } from './choices.ts';
 import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
 import { useAttempt } from './hooks.ts';
@@ -26,6 +27,7 @@ export function NewThread({
   const chosen = usePlace(clients);
   const { client, agent, agents, place, change, chooseAgent } = chosen;
   const [checking, setChecking] = useState(false);
+  const [wantsFast, setFast] = useState(false);
   // Choosing a quick setup puts the cursor back into the message.
   const [focus, setFocus] = useState(0);
   if (!client) return null;
@@ -50,10 +52,22 @@ export function NewThread({
   const set = setsOf(client).find((s) => s.kind === agent?.kind);
   const signIn = set && !set.info?.signedIn && canSignIn(set);
   const off = !online || Boolean(problem);
+  // Faster costs more: off for each new thread, and not remembered.
+  const fast =
+    wantsFast &&
+    Boolean(
+      (
+        agent?.models.find((m) => sameModel(m.id, place.model)) ??
+        agent?.models[0]
+      )?.fast
+    );
   const picker = {
     agent,
-    value: place,
-    onChange: change,
+    value: { ...place, fast },
+    onChange: ({ fast: on, ...rest }: Partial<Choices>) => {
+      if (on !== undefined) setFast(on);
+      if (Object.keys(rest).length) change(rest);
+    },
     side: 'bottom',
     disabled: off,
   } as const;
@@ -141,7 +155,10 @@ export function NewThread({
             <ModelPicker
               {...picker}
               agents={agents}
-              onAgent={chooseAgent}
+              onAgent={(kind, model) => {
+                setFast(false);
+                chooseAgent(kind, model);
+              }}
               onOpen={() => client.refresh()}
               // Another agent may be the way out of a problem.
               disabled={!online}
@@ -154,6 +171,7 @@ export function NewThread({
               folder,
               model,
               effort,
+              ...(fast && { fast }),
               permission,
               message,
             });

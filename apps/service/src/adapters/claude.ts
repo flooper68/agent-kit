@@ -140,10 +140,12 @@ const envOf = (setup: Setup) => ({
 });
 
 /** How the owner wants Claude Code to start, for a thread and for a look at it. */
-const launch = (
+export const launch = (
   setup: Setup,
   on: {
     thread?: string;
+    /** For a thread always said: the owner's own setting does not count here. */
+    fast?: boolean;
     pid?: (pid?: number) => void;
     error?: (text: string) => void;
   } = {}
@@ -170,13 +172,31 @@ const launch = (
   },
   // Before the service's own, which therefore win.
   executableArgs: setup.args,
-  ...(setup.compactAfter
+  ...(setup.compactAfter || on.fast !== undefined
     ? {
-        settings: { autoCompactWindow: setup.compactAfter },
+        settings: {
+          ...(setup.compactAfter && { autoCompactWindow: setup.compactAfter }),
+          ...(on.fast !== undefined && { fastMode: on.fast }),
+        },
         settingsDelivery: 'argv',
       }
     : {}),
 });
+
+/** The words beside the switch. No price: it changes, and the program does not say it. */
+export const CLAUDE_FAST =
+  'Up to 2.5 times faster. Costs extra: paid from your usage credits, not from your plan.';
+
+/** Why a turn that should have been fast was not, in the words of the chat. */
+export const slowBecause = (
+  state: string | undefined,
+  reason: string | undefined
+) =>
+  state === 'cooldown'
+    ? 'Claude worked at normal speed: it pauses after a limit.'
+    : reason === 'extra_usage_disabled'
+      ? 'Claude worked at normal speed: usage credits are turned off.'
+      : `Claude worked at normal speed${reason ? ` (${reason.replaceAll('_', ' ')})` : ''}.`;
 
 /** What the program wrote last can arrive after its end. */
 const lastWords = () => new Promise((resolve) => setTimeout(resolve, 100));
@@ -240,6 +260,7 @@ async function probe(setup: Setup): Promise<AgentInfo> {
         name: model.displayName,
         description: model.description,
         efforts: model.supportedEffortLevels ?? [],
+        ...(model.supportsFastMode && { fast: CLAUDE_FAST }),
       })),
       commands: toCommands(init.commands),
     };
@@ -314,6 +335,7 @@ async function open(
   const options: Options = {
     ...launch(setup, {
       thread: config.threadId,
+      fast: config.fast,
       pid: (id) => (pid = id),
       error: (text) => (errors = `${errors}${text}`.slice(-2_000)),
     }),
@@ -359,6 +381,20 @@ async function open(
     try {
       for await (const message of session) {
         record(message);
+        // Asked for, but this turn was not fast.
+        if (
+          config.fast &&
+          message.type === 'result' &&
+          message.fast_mode_state &&
+          message.fast_mode_state !== 'on'
+        )
+          emit({
+            type: 'notice',
+            text: slowBecause(
+              message.fast_mode_state,
+              message.fast_mode_disabled_reason
+            ),
+          });
         for (const event of mapper.map(message)) {
           if (event.type === 'turn_ended' && after) {
             const next = after;

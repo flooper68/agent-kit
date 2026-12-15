@@ -59,6 +59,7 @@ const session = await adapter.open(
     folder: values.folder ?? mkdtempSync(join(tmpdir(), 'agent-kit-live-')),
     model: values.model ?? null,
     effort: null,
+    fast: false,
     permission: values.permission as PermissionLevel,
     instructions: null,
     sessionId: null,
