@@ -243,9 +243,9 @@ it('says that a child still runs something, and reports again after it', async (
   const runs = 'idle · still runs something in the background';
   expect(await tool(me.id, 'thread_list')).toContain(runs);
   expect(await tool(me.id, 'thread_read', ref)).toContain(runs);
-  expect(lines(await items(me.id)).join()).toContain(
-    'ended its turn, but is not finished'
-  );
+  await expect
+    .poll(async () => lines(await items(me.id)).join(), { timeout: 5_000 })
+    .toContain('ended its turn, but is not finished');
   await expect.poll(() => reports(me.id), { timeout: 10_000 }).toHaveLength(2);
   expect((await reports(me.id))[1]).toBe('A completed: All good.');
   expect(await thread(child!.id)).toMatchObject({ background: false });
