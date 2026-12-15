@@ -2,13 +2,20 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import type {
-  AgentInfo,
-  Machine,
-  Outcome,
-  PermissionLevel,
-  Sender,
-  Thread,
+import {
+  agentProblem,
+  COMMANDS,
+  commandOf,
+  keysOfAll,
+  keysText,
+  parseKeys,
+  type AgentInfo,
+  type Machine,
+  type Outcome,
+  type PermissionLevel,
+  type Sender,
+  type Shortcuts,
+  type Thread,
 } from '@agent-kit/protocol';
 import { less, LEVELS, message, UserError } from './common.ts';
 import type { Events } from './events.ts';
@@ -119,6 +126,18 @@ const update = z.object({
     .describe('Only for your own thread, at the top of the list'),
 });
 
+const shortcut = z.object({
+  command: z
+    .string()
+    .optional()
+    .describe('The command, by its id. Leave out to list them'),
+  keys: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Like CmdOrCtrl+9 or Shift+CmdOrCtrl+U. null takes the key away'),
+});
+
 /** The thread that uses a tool, here or on another machine. */
 export interface Caller {
   /** Only the machine, `my-mac/`, for a program that is no thread. */
@@ -185,6 +204,8 @@ export interface ToolDeps {
   refOf: (id: string) => string;
   log: (line: string) => void;
   event: Events['event'];
+  /** The person's own keys of the app. */
+  shortcuts: { get(): Shortcuts | null; set(next: Shortcuts): void };
 }
 
 export type Tools = ReturnType<typeof createTools>;
@@ -196,6 +217,7 @@ export function createTools({
   refOf,
   log,
   event,
+  shortcuts,
 }: ToolDeps) {
   const callerOf = (t: Thread): Caller => ({
     ref: refOf(t.id),
@@ -610,6 +632,56 @@ export function createTools({
       },
     },
 
+    app_shortcut: {
+      about: () =>
+        'Gives a command of the Agent Kit app other keys, on every machine of the person. Only when the person asks for it. Without input it lists the commands that you may change, with their keys.',
+      schema: shortcut,
+      run: async (me: Caller, input: z.infer<typeof shortcut>) => {
+        if (me.outside || !isHere(machineOf(me.ref)))
+          throw new UserError(
+            'Only a thread on this machine can change shortcuts.',
+            403
+          );
+        const now = shortcuts.get();
+        const own = now?.keys ?? {};
+        const all = keysOfAll(own);
+        const label = (id: string) => commandOf(id)!.label.replace(/…$/, '');
+        const shown = (keys: string | null | undefined) =>
+          keysText(keys) ?? 'none';
+        if (!input.command) {
+          const lines = COMMANDS.filter((c) => 'agent' in c).map(
+            (c) => `${c.id} (${label(c.id)}): ${all[c.id] ?? 'none'}`
+          );
+          return {
+            text: `${lines.join('\n')}\n\nNothing is changed yet. To change one, call app_shortcut again with "command" and "keys".`,
+          };
+        }
+        if (input.keys === undefined)
+          throw new UserError('Give keys, or null to take the key away.');
+        if (!threads.askedByPerson(idOf(me.ref)))
+          throw new UserError('Only when the person asks you directly.', 403);
+        const id = input.command.trim();
+        const problem = agentProblem(id, input.keys, own);
+        if (problem) throw new UserError(problem);
+        const value = input.keys && parseKeys(input.keys)!.text;
+        const before = all[id];
+        const rest = { ...own };
+        delete rest[id];
+        // The default again is no change.
+        const keys =
+          value && keysOfAll(rest)[id] === value
+            ? rest
+            : { ...rest, [id]: value };
+        shortcuts.set({ at: Math.max(Date.now(), (now?.at ?? 0) + 1), keys });
+        const name = label(id);
+        const change = `${name}: ${shown(before)} → ${shown(value)}`;
+        threads.note(idOf(me.ref), `changed a shortcut. ${change}.`);
+        return {
+          text: `${change}. The person can undo it in Settings, Shortcuts.`,
+        };
+      },
+    },
+
     thread_update: {
       about: () =>
         'Renames or pins your own thread, or renames a thread that you started or that one of those started. Only when a person asks for it, or when the title no longer says what the thread is about. A title that a person gave stays. The thread shows who changed it.',
@@ -828,11 +900,13 @@ export function createTools({
       case 'tools/list':
         return reply({
           result: {
-            tools: Object.entries(tools).map(([name, tool]) => ({
-              name,
-              description: tool.about(outside),
-              inputSchema: z.toJSONSchema(schemaOf(name, outside)),
-            })),
+            tools: Object.entries(tools)
+              .filter(([name]) => !outside || name !== 'app_shortcut')
+              .map(([name, tool]) => ({
+                name,
+                description: tool.about(outside),
+                inputSchema: z.toJSONSchema(schemaOf(name, outside)),
+              })),
           },
         });
       case 'tools/call': {

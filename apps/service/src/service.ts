@@ -388,7 +388,18 @@ export async function startService(options: ServiceOptions) {
     }),
     revokeTools: (id) => auth.revokeSession(id),
   });
-  const tools = createTools({ threads, peers, machine, refOf, log, event });
+  const tools = createTools({
+    threads,
+    peers,
+    machine,
+    refOf,
+    log,
+    event,
+    shortcuts: {
+      get: () => settings().shortcuts ?? null,
+      set: (shortcuts) => changeSettings({ shortcuts }),
+    },
+  });
   const usage = createUsage({
     home,
     kinds: adapters.map((a) => a.kind),
