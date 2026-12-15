@@ -95,7 +95,16 @@ test('opens the files that a reply names', async () => {
   await link('src').click();
   // It would run something, so it is only shown.
   await link('a link').click();
-  await log().getByText('this', { exact: true }).click();
+  // A link that leads nowhere looks like the text around it.
+  const nowhere = log().getByText('this', { exact: true });
+  expect(await nowhere.evaluate((el) => el.tagName)).toBe('SPAN');
+  expect(
+    await nowhere.evaluate(
+      (el) =>
+        getComputedStyle(el).color === getComputedStyle(el.parentElement!).color
+    )
+  ).toBe(true);
+  await nowhere.click();
   await expect
     .poll(opened)
     .toEqual([

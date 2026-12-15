@@ -164,11 +164,13 @@ export const FILES: MarkdownParts = {
     const inside = <InLink.Provider value>{children}</InLink.Provider>;
     return path ? (
       <FileLink path={path}>{inside}</FileLink>
-    ) : (
-      // Empty when the address was not safe. That would load the window again.
-      <a href={href || undefined} data-tip={title}>
+    ) : href ? (
+      <a href={href} data-tip={title}>
         {inside}
       </a>
+    ) : (
+      // Empty when the address was not safe: plain text, as it leads nowhere.
+      <span data-tip={title}>{inside}</span>
     );
   },
   picture: function Image({ src = '', alt = '' }) {
