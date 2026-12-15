@@ -1,21 +1,17 @@
 Projects in Agent Kit
 
-This demonstration uses fictional machines, simulated responses and example usage data.
+Night Routes is a fictional travel guide. The app shows scripted replies and example data. The editor uses Claude Code on atlas, the researcher uses Codex on kiln, and the fact checker uses Antigravity on atlas.
 
-00:00  Projects in Agent Kit
-One travel guide, three agents, two machines. Simulated responses.
+Narration over instrumental music
 
-00:04  One brief
-The editor, researcher and fact checker work from the same description.
-00:06  Open the project for an overnight rail guide
-00:10  The editor receives messages sent to the project
-00:15  Inspect the researcher’s role, summary and recent topics
-
-00:19  Separate topics
-The researcher can finish one assignment before starting another.
-00:21  Give the researcher a new topic
-00:25  The new topic waits while the researcher is busy
-00:30  Choose a new topic or continue an existing one
-00:34  Return to the project and its latest summary
-
-00:39  Each agent keeps its role, summary and topics.
+00:00  In Agent Kit, one project can span machines and providers.
+00:04  Here’s Night Routes.
+00:06  Three agents share a brief for an overnight rail guide.
+00:11  Project messages go to the editor, who uses Claude Code.
+00:15  The researcher runs Codex on a second machine.
+00:19  Let’s add a topic.
+00:21  We’ll ask the researcher to check the cabin notes.
+00:26  That work queues up behind the timetable comparison.
+00:30  For a follow-up, we can pick an existing topic instead.
+00:35  Back in Night Routes, the editor’s summary shows what’s left.
+00:39  Each agent keeps its own context.

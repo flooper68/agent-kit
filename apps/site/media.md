@@ -28,7 +28,10 @@ limits and cost estimates are simulated. No live accounts are needed.
    uses the page returned by `Harness.openApp()` and its browser context
    in place of launching a new page. Keep all takes, scripts, checks and
    contact sheets outside the public directory.
-5. The public films use the instrumental score from those tools. Render at
+5. The films use the instrumental score from those tools. Projects also has
+   ElevenLabs narration with the Jamie voice. Align the spoken lines with
+   each shot, mix the music below the voice and update both the English
+   captions and transcript. Render at
    1920 × 1080 and 30 fps. Check the title, captions, pointer, framing,
    loudness and frame consistency. Read every shot at full resolution.
    Reject any real path, host, user, code, credential or account data.
