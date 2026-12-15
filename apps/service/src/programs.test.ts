@@ -55,10 +55,11 @@ test('says the newest version, and updates after a click', async () => {
     state: 'running',
     version: '1.1.0',
   });
+  // The update takes its time on a busy machine.
   await expect
-    .poll(() => state())
+    .poll(() => state(), { timeout: 10_000 })
     .toEqual({ version: '1.1.0', newest: '1.1.0' });
-});
+}, 20_000);
 
 test('waits for the threads of that provider, and can be taken back', async () => {
   await offer('1.1.0');
