@@ -2,7 +2,7 @@ import type {
   SDKBackgroundTasksChangedMessage,
   SDKMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { Command, UsageWindow } from '@agent-kit/protocol';
+import type { Command, Outcome, UsageWindow } from '@agent-kit/protocol';
 import type { AgentEvent } from './types.ts';
 
 /** Sent by Claude Code 2.1.346 and missing from the SDK's types. */
@@ -109,16 +109,45 @@ export function createClaudeMapper() {
   const streams = new Map<string, { message: string; block: string | null }>();
   /** The tool call that began a task. The list of tasks does not say it. */
   const calls = new Map<string, string>();
-  let tasks: SDKBackgroundTasksChangedMessage['tasks'] = [];
+  type Listed = SDKBackgroundTasksChangedMessage['tasks'][number] & {
+    /** The helper that started it: then it is part of that helper. */
+    parent_task_id?: string;
+  };
+  let tasks: Listed[] = [];
+  /** Helpers by their task, so that their own commands can stand for them. */
+  const helpers = new Map<string, Listed>();
+  /**
+   * A helper says it is done also when it only waits for a command of its own.
+   * Whether it is done shows in the list that follows.
+   */
+  const ending = new Map<string, Outcome>();
+  /** What runs: a helper once, also while only its own commands run. */
+  const running = () => {
+    const shown = new Map<string, Listed>();
+    for (const task of tasks) {
+      const helper = task.parent_task_id && helpers.get(task.parent_task_id);
+      const one = helper || task;
+      shown.set(one.task_id, one);
+    }
+    return [...shown.values()];
+  };
   const background = (): AgentEvent => ({
     type: 'background',
-    tasks: tasks.map((task) => ({
+    tasks: running().map((task) => ({
       id: task.task_id,
       kind: task.task_type === 'local_agent' ? 'helper' : 'command',
       title: task.description,
       callId: calls.get(task.task_id),
     })),
   });
+  /** The helpers that said they are done and are not in the list any more. */
+  const ended = (out: AgentEvent[]) => {
+    const now = new Set(running().map((task) => task.task_id));
+    for (const [id, outcome] of ending) {
+      if (!now.has(id)) out.push({ type: 'task_ended', id, outcome });
+      ending.delete(id);
+    }
+  };
 
   const map = (raw: Raw): AgentEvent[] => {
     const out: AgentEvent[] = [];
@@ -150,6 +179,7 @@ export function createClaudeMapper() {
       case 'system':
         switch (raw.subtype) {
           case 'init':
+            ended(out);
             ensureTurn();
             adopt(raw.session_id);
             break;
@@ -180,19 +210,29 @@ export function createClaudeMapper() {
           case 'task_started':
             if (raw.tool_use_id) calls.set(raw.task_id, raw.tool_use_id);
             // It may be in the list already.
-            if (tasks.some((task) => task.task_id === raw.task_id))
+            if (running().some((task) => task.task_id === raw.task_id))
               out.push(background());
             break;
           case 'task_notification':
-            out.push({
-              type: 'task_ended',
-              id: raw.task_id,
-              outcome: ENDS[raw.status],
-            });
+            // A command of a helper is part of the helper.
+            if ((raw as { owned_by_subagent?: boolean }).owned_by_subagent)
+              break;
+            if (helpers.has(raw.task_id))
+              ending.set(raw.task_id, ENDS[raw.status]);
+            else
+              out.push({
+                type: 'task_ended',
+                id: raw.task_id,
+                outcome: ENDS[raw.status],
+              });
             break;
           // Always the whole list, so this alone says what runs.
           case 'background_tasks_changed':
             tasks = raw.tasks.filter((task) => !task.ambient);
+            for (const task of tasks)
+              if (task.task_type === 'local_agent')
+                helpers.set(task.task_id, task);
+            ended(out);
             out.push(background());
             break;
           case 'commands_changed':
