@@ -603,13 +603,22 @@ it('lets a message from less to more wait for a person', async () => {
   await say(other.id, 'mine');
   await until(other.id, 'needs_you');
   expect(await heard(other.id)).toEqual(['hi', 'mine']);
+  // Stored as idle: an older service on these data sees no turn that ran.
+  const row = service.db.one('SELECT data FROM threads WHERE id = ?', other.id);
+  expect(JSON.parse(row!.data as string)).toMatchObject({
+    status: 'idle',
+    statusReason: null,
+    queued: 1,
+  });
   // Also after a restart.
   await service.close();
   await boot();
   expect(await thread(other.id)).toMatchObject({
     status: 'needs_you',
+    statusReason: `Reviewer ${WAITS}`,
     queued: 1,
   });
+  expect(JSON.stringify(await items(other.id))).not.toContain('restarted');
   const [path] = await held(other.id);
   expect(await call('POST', path!)).toEqual({ delivery: 'started' });
   await quiet();
