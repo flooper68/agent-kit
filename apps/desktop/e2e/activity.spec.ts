@@ -280,14 +280,19 @@ test('shows helpers while they run and after, and opens them', async () => {
   // Helpers are threads beside this one.
   const rows = section('Threads').getByRole('listitem');
   await expect(rows.first()).toContainText('Working');
-  await expect(rows).toHaveText([/Look aroundFinished/, /CountFinished/], {
-    timeout: 10_000,
-  });
+  // Those that ended fold under Finished, the newest first.
+  await expect(rows).toHaveText([/^Finished2$/], { timeout: 10_000 });
   await rows.first().getByRole('button').click();
+  await expect(rows).toHaveText([
+    /^Finished2$/,
+    /CountFinished/,
+    /Look aroundFinished/,
+  ]);
+  await rows.nth(2).getByRole('button').click();
   await expect(title()).toHaveText('3000 Look around');
   await expect(page.getByRole('log')).toContainText('Helper result.');
   await expect(page.getByRole('log')).toContainText('Task from Boss');
-  await expect(rows.first().getByRole('button')).toHaveAttribute(
+  await expect(rows.nth(2).getByRole('button')).toHaveAttribute(
     'aria-current',
     'true'
   );
@@ -312,7 +317,7 @@ test('keeps in sight what runs in the background, and stops it', async () => {
   const rows = section('In the background').getByRole('listitem');
   const helpers = section('Threads').getByRole('listitem');
   await expect(rows).toHaveText([/sleep 60000Working\d+s/]);
-  await expect(helpers).toHaveText([/Look aroundWorking\d+s/, /CountFinished/]);
+  await expect(helpers).toHaveText([/Look aroundWorking\d+s/, /^Finished1$/]);
   // Over later turns, and also while one runs.
   for (const text of ['wait 1500', 'wait 60000']) {
     await message().fill(text);
@@ -321,7 +326,7 @@ test('keeps in sight what runs in the background, and stops it', async () => {
       page.getByRole('button', { name: 'Stop', exact: true })
     ).toBeVisible();
     await expect(rows).toHaveText([/sleep 60000Working/]);
-    await expect(helpers).toHaveText([/Look aroundWorking/]);
+    await expect(helpers.first()).toHaveText(/Look aroundWorking/);
     if (text === 'wait 1500')
       await expect(
         page.getByRole('button', { name: 'Stop', exact: true })
@@ -347,7 +352,8 @@ test('keeps in sight what runs in the background, and stops it', async () => {
   await page.getByRole('button', { name: 'Restart agent' }).click();
   await expect(behind).toBeHidden();
   await expect(section('In the background')).toBeHidden();
-  await expect(helpers).toHaveText([/Look aroundStopped/]);
+  // The helper of the earlier turn ended before this one.
+  await expect(helpers).toHaveText([/^Finished1$/]);
   expect((await h.call<Thread>('GET', `threads/${id}`)).tasks).toBeUndefined();
 });
 
@@ -485,7 +491,7 @@ test('says what the thread runs with and used, folds each part, and copies the s
   await open('Fix the parser');
   await toggle().click();
   await expect(section('In the background')).toContainText('sleep 60000');
-  await expect(section('Threads')).toContainText('Read the grammar notes');
+  await expect(section('Threads')).toContainText('Finished1');
 
   await expect(section('Setup')).toContainText('Edit files');
   // Sources and Tools start folded, with what they hold at the right.

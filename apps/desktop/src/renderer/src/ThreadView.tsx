@@ -22,7 +22,13 @@ import {
   Power,
   SquareTerminal,
 } from 'lucide-react';
-import { Activity, ActivityButton, type ActivityState } from './Activity.tsx';
+import {
+  Activity,
+  ActivityButton,
+  FINISHED_KEY,
+  type ActivityState,
+} from './Activity.tsx';
+import { ThreadCard } from './ThreadCard.tsx';
 import { isOlder, type Client } from './client.ts';
 import { Composer } from './Composer.tsx';
 import { useAttempt, useSignal } from './hooks.ts';
@@ -651,6 +657,19 @@ export function ThreadView({
                 onAnswer={(send) =>
                   reply(send ? 'POST' : 'DELETE', `queue/${toLet.id}`)
                 }
+              />
+            )}
+            {!shape && (
+              <ThreadCard
+                entry={entry}
+                items={items}
+                onPanel={activity.toggle}
+                onFinished={() => {
+                  localStorage.setItem(FINISHED_KEY, 'true');
+                  localStorage.setItem('activity:threads', 'false');
+                  activity.toggle();
+                }}
+                onHelper={openHelper}
               />
             )}
             <div>
