@@ -29,6 +29,8 @@ export interface ThreadSecret {
   held?: boolean;
   /** Its last turn is done, and the one who asked was not told: more waits. */
   untold?: boolean;
+  /** A stop or failure left its waiting messages: they wait for the next one. */
+  stands?: boolean;
   /**
    * It was settled, so its scheduled messages go on. Those of a thread that was
    * archived before there was this never did.

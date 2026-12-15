@@ -544,6 +544,7 @@ export function createThreads(deps: Deps) {
   const beginTurn = (t: Live) => {
     t.busy = true;
     t.secret.held = false;
+    t.secret.stands = false;
     t.secret.resumed = false;
     t.secret.untold = false;
     t.secret.stopped = null;
@@ -599,6 +600,30 @@ export function createThreads(deps: Deps) {
     save(t);
   };
 
+  // One topic of an agent works at a time (0.3 step 2). The others wait, and
+  // the oldest waiting message of the agent starts when the turn ends.
+  const topicsOf = (member: string) =>
+    [...live.values()].filter((t) => t.thread.member === member);
+  const busyMember = (member: string, except?: Live) =>
+    topicsOf(member).some((t) => t !== except && t.busy);
+  /** The topic with the oldest message that may start by itself. */
+  const nextOf = (member: string) => {
+    let next: Live | undefined;
+    let at = Infinity;
+    for (const t of topicsOf(member)) {
+      if (t.busy || t.thread.archived || t.secret.stands || !t.thread.queued)
+        continue;
+      const [first] = waiting(t);
+      if (first && first.createdAt < at) [next, at] = [t, first.createdAt];
+    }
+    return next;
+  };
+  const startMember = (member: string) => {
+    if (busyMember(member)) return false;
+    const next = nextOf(member);
+    return next ? startNext(next) : false;
+  };
+
   /** Rule 2: the next queued message starts the next turn. */
   const startNext = (t: Live) => {
     if (t.busy || t.thread.archived || !t.thread.queued) return false;
@@ -612,6 +637,7 @@ export function createThreads(deps: Deps) {
       startFresh(t, item, fresh);
       return startNext(t);
     }
+    if (t.thread.member && busyMember(t.thread.member, t)) return false;
     if (providers.isOff(t.thread.agent)) {
       t.secret.held = true;
       return false;
@@ -787,8 +813,10 @@ export function createThreads(deps: Deps) {
         const asker = askerAfter(t, next.content.from);
         if (asker !== (t.secret.asker ?? null)) tell(t, outcome);
       }
-      if (startNext(t)) return;
-    }
+      // A topic goes on only when its message is the oldest of the agent.
+      const { member } = t.thread;
+      if ((!member || nextOf(member) === t) && startNext(t)) return;
+    } else if (t.thread.member && waiting(t).length) t.secret.stands = true;
     // After a stop or a failure the queue waits for the next message.
     showStatus(t);
     if (outcome === 'failed') {
@@ -804,6 +832,7 @@ export function createThreads(deps: Deps) {
       outcome === 'completed' && waiting(t).length > 0 && !t.thread.archived;
     save(t);
     if (!t.secret.untold) tell(t, outcome);
+    if (t.thread.member) startMember(t.thread.member);
   };
 
   /** For work that ended with nobody there to end the turn. */
@@ -1159,8 +1188,10 @@ export function createThreads(deps: Deps) {
       ...(held && { held }),
     };
     // What comes by itself waits. A person or an agent hears it and can act.
+    // The messages of an agent wait in its queue until the program is on.
     if (
       providers.isOff(t.thread.agent) &&
+      !t.thread.member &&
       from.kind !== 'schedule' &&
       from.kind !== 'report' &&
       from.kind !== 'restart' &&
@@ -1202,6 +1233,7 @@ export function createThreads(deps: Deps) {
       seq: 0,
     };
     t.thread.queued++;
+    t.secret.stands = false;
     // Rule 6: any message brings a settled thread back.
     t.thread.archived = false;
     if (t.busy) {
@@ -1282,6 +1314,11 @@ export function createThreads(deps: Deps) {
       item.order = (waiting(t)[0]?.order ?? QUEUE_ORDER) - 1;
       saveItem(item);
     };
+    if (!t.busy && t.thread.member && busyMember(t.thread.member, t))
+      throw new UserError(
+        'The agent works on another topic. This message starts when that ends.',
+        409
+      );
     if (!t.busy) {
       toFront();
       t.thread.archived = false;
@@ -1342,7 +1379,7 @@ export function createThreads(deps: Deps) {
       throw new UserError(
         `${input.agent} is not available on ${deps.machine}.`
       );
-    if (providers.isOff(input.agent))
+    if (providers.isOff(input.agent) && !of)
       throw new UserError(offText(input.agent), 409);
     // Before there is a thread: without its message it would be an empty one.
     if (input.message) checkMessage(input.message);
@@ -1961,6 +1998,11 @@ export function createThreads(deps: Deps) {
       // It waits for a person, so whoever it works for has to know.
       if (own && how === 'queued') tell(to, 'failed');
     }
+    // Topics that waited for another one when the service stopped.
+    const members = new Set(
+      [...live.values()].flatMap((t) => t.thread.member ?? [])
+    );
+    for (const member of members) startMember(member);
   };
 
   /** Who wrote the first message. */
@@ -2085,11 +2127,16 @@ export function createThreads(deps: Deps) {
     },
     /** The agent is on again: what was kept goes on. */
     release: (agent: AgentKind) => {
-      for (const t of live.values())
-        if (t.thread.agent === agent && t.secret.held && !t.busy) {
-          t.secret.held = false;
-          if (!startNext(t)) save(t, false);
-        }
+      const members = new Set<string>();
+      for (const t of live.values()) {
+        if (t.thread.agent !== agent) continue;
+        if (t.thread.member) members.add(t.thread.member);
+        if (!t.secret.held || t.busy) continue;
+        t.secret.held = false;
+        if (t.thread.member) save(t, false);
+        else if (!startNext(t)) save(t, false);
+      }
+      for (const member of members) startMember(member);
     },
     /** A person lets a paused tree go on. */
     continue: (id: string) => personIsHere(get(id)),
