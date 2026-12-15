@@ -31,7 +31,7 @@ import {
 import { Access } from './Access.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
-import { useAttempt, useNarrow, useStored } from './hooks.ts';
+import { useAttempt, useNarrow, useReturnFocus, useStored } from './hooks.ts';
 import { otherOf, type Link } from './links.ts';
 import { DiagnosticsSection, Log, Report } from './Diagnostics.tsx';
 import { MachineMap } from './MachineMap.tsx';
@@ -468,6 +468,7 @@ export function Settings({
       : 'list';
   const map = section === 'machines' && !page && view === 'map' && !narrow;
   const escape = useRef<(() => boolean) | null>(null);
+  const returnFocus = useReturnFocus();
 
   // The service looks only now and then whether a program is still signed in.
   const online = clients.filter((c) => c.state === 'online');
@@ -515,6 +516,7 @@ export function Settings({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content
         className="panel h-[min(640px,100vh-96px)] w-[min(880px,100vw-64px)] max-w-none bg-background p-0 max-[759px]:h-[min(640px,100vh-64px)] max-[759px]:w-[calc(100vw-32px)]"
+        onCloseAutoFocus={returnFocus}
         // What was typed is not lost by a click beside the panel.
         onPointerDownOutside={(e) => {
           if (typed.current || document.querySelector('[data-typed]'))

@@ -1,8 +1,7 @@
-import { useState } from 'react';
 import { Dialog } from '@agent-kit/ui';
 import { X } from 'lucide-react';
 import type { Client } from './client.ts';
-import { useNow } from './hooks.ts';
+import { useNow, useReturnFocus } from './hooks.ts';
 import { MachineCard } from './MachineCard.tsx';
 import { waits } from './Meters.tsx';
 import { mostRoom } from './resources.ts';
@@ -41,7 +40,7 @@ export function Overview({
 }) {
   const { all, open } = useWorld();
   const now = useNow(true);
-  const [before] = useState(() => document.activeElement as HTMLElement | null);
+  const returnFocus = useReturnFocus();
   /** Goes there, and leaves this page. */
   const leave =
     <T extends unknown[]>(go: (...to: T) => void) =>
@@ -97,10 +96,7 @@ export function Overview({
         className="flex h-[min(720px,100vh-64px)] w-[min(1040px,100vw-64px)] max-w-none flex-col gap-0 overflow-hidden bg-background p-0 max-[799px]:w-[calc(100vw-32px)]"
         aria-describedby={undefined}
         // Back to where the focus was, unless another panel took its place.
-        onCloseAutoFocus={(e) => {
-          e.preventDefault();
-          if (!document.querySelector('[role="dialog"]')) before?.focus();
-        }}
+        onCloseAutoFocus={returnFocus}
       >
         <header className="usage-head">
           <Dialog.Title className="flex-1 text-[15px] font-semibold leading-5">

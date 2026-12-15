@@ -3,7 +3,7 @@ import { Dialog } from '@agent-kit/ui';
 import { RefreshCw, X } from 'lucide-react';
 import type { Client } from './client.ts';
 import { History, UsageFilters, chosenOf, type Filter } from './History.tsx';
-import { useNow, useStored } from './hooks.ts';
+import { useNow, useReturnFocus, useStored } from './hooks.ts';
 import { Limits } from './Limits.tsx';
 import { IconButton, Segments, Spin } from './ui.tsx';
 import { useUsage } from './useUsage.ts';
@@ -65,7 +65,7 @@ export function Usage({
   const [forced, setForced] = useState(start);
   const view = forced ?? stored;
   const now = useNow(true, 30_000);
-  const [before] = useState(() => document.activeElement as HTMLElement | null);
+  const returnFocus = useReturnFocus();
   const limits = useLimits(clients, view === 'limits');
   const [kept, setFilter] = useStored('usage-filter', ALL);
   // Without the machines that are not there any more.
@@ -103,10 +103,7 @@ export function Usage({
         className="flex h-[min(720px,100vh-64px)] w-[min(1040px,100vw-64px)] max-w-none flex-col gap-0 overflow-hidden bg-background p-0 max-[799px]:w-[calc(100vw-32px)]"
         aria-describedby={undefined}
         // Back to where the focus was, unless another panel took its place.
-        onCloseAutoFocus={(e) => {
-          e.preventDefault();
-          if (!document.querySelector('[role="dialog"]')) before?.focus();
-        }}
+        onCloseAutoFocus={returnFocus}
       >
         <header
           className="usage-head"

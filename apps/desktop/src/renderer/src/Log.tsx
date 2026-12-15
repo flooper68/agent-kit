@@ -13,6 +13,8 @@ import { ArrowDown } from 'lucide-react';
  */
 /** How near to the top or bottom of what is drawn more is drawn, in px. */
 const NEAR = 1000;
+/** Asks the conversation to go to its beginning. */
+export const TO_START = 'agent-kit:to-start';
 
 export function Log({
   follow,
@@ -20,6 +22,7 @@ export function Log({
   atEnd = true,
   onNear,
   onEnd,
+  onStart,
   children,
 }: {
   follow: number;
@@ -34,12 +37,32 @@ export function Log({
   onNear?: (side: 'top' | 'bottom' | 'end') => void;
   /** "Latest": draw the end. */
   onEnd?: () => void;
+  /** Draw the beginning. */
+  onStart?: () => void;
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [away, setAway] = useState(false);
+
+  /** At the beginning until what is drawn there has come. */
+  const atStart = useRef(false);
+  useEffect(() => {
+    const toStart = () => {
+      following.current = false;
+      held.current = null;
+      atStart.current = true;
+      onStart?.();
+      box.current!.scrollTop = 0;
+      // Two frames: the beginning is drawn, and then it stays.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => (atStart.current = false))
+      );
+    };
+    window.addEventListener(TO_START, toStart);
+    return () => window.removeEventListener(TO_START, toStart);
+  }, [onStart]);
 
   const toEnd = () => {
     following.current = true;
@@ -96,6 +119,11 @@ export function Log({
     held.current = row ? { row, y: row.getBoundingClientRect().top } : null;
   };
   useLayoutEffect(() => {
+    if (atStart.current) {
+      held.current = null;
+      box.current!.scrollTop = 0;
+      return;
+    }
     const now = held.current;
     held.current = null;
     if (!now || following.current || !now.row.isConnected) return;
