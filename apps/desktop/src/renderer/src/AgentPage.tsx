@@ -40,7 +40,7 @@ import { Banner, Button, IconButton, MenuItem, TextArea } from './ui.tsx';
 import { When } from './When.tsx';
 import { agentName, brief, clock, count, dayAndTime } from './words.ts';
 import { canSignIn, setsOf } from './standing.ts';
-import { keyOf, useWorld } from './world.ts';
+import { keyOf, useWorld, type Entry } from './world.ts';
 
 // The life of an agent: its topics, oldest on top, the summary and the role
 // beside them, and a message box that opens a new topic.
@@ -436,7 +436,12 @@ export function AgentPage({
         : 'Next when its topic goes on.';
   // The choice of where a message goes: a new topic, the one that works, or
   // one of the five latest others.
-  const others = mine.filter((e) => e !== busy).slice(0, 5);
+  // A topic that waits for your answer comes first.
+  const asked = (e: Entry) => Boolean(e.thread.ask?.wanted);
+  const others = mine
+    .filter((e) => e !== busy)
+    .sort((a, b) => Number(asked(b)) - Number(asked(a)))
+    .slice(0, 5);
   const into = mine.find((e) => e.thread.id === target);
   const choose = (
     <DropdownMenu>
@@ -448,7 +453,9 @@ export function AgentPage({
         >
           <MessagesSquare size={13} strokeWidth={1.75} className="shrink-0" />
           <span className="truncate">
-            {into ? `In ${into.thread.title}` : 'New topic'}
+            {into
+              ? `In ${into.thread.title}${asked(into) ? ' · Answers its question to you' : ''}`
+              : 'New topic'}
           </span>
           <ChevronDown size={13} strokeWidth={1.75} className="shrink-0" />
         </button>
@@ -479,7 +486,13 @@ export function AgentPage({
           <MenuItem
             key={e.thread.id}
             chosen={into === e}
-            about={working ? 'Waits in the queue.' : undefined}
+            about={
+              asked(e)
+                ? 'Answers its question to you.'
+                : working
+                  ? 'Waits in the queue.'
+                  : undefined
+            }
             onSelect={() => setTarget(e.thread.id)}
           >
             In {e.thread.title}

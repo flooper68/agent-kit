@@ -1,6 +1,9 @@
 import type { Item, ItemContent, Task } from '@agent-kit/protocol';
 import { aboutPlan, changesPlan, toolName } from './tools.ts';
 
+/** The tool with which an agent of a project writes to the person. */
+const ASK_OWNER = /(^|\W|_)ask_owner$/;
+
 type Of<K extends ItemContent['kind']> = Item & {
   content: Extract<ItemContent, { kind: K }>;
 };
@@ -32,6 +35,8 @@ export type Row = { key: string } & (
   | { kind: 'thread'; item: Of<'tool'> }
   /** A picture that an agent drew, or one that it still draws. */
   | { kind: 'visual'; item: Of<'tool'> }
+  /** An agent of a project asked or told the person, with when they answered. */
+  | { kind: 'ask'; item: Of<'tool'>; answeredAt?: number }
   | { kind: 'approval'; item: Of<'approval'> }
   | { kind: 'question'; item: Of<'question'> }
   | { kind: 'notice'; text: string; at: number }
@@ -328,6 +333,10 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
       const before = rows.at(-1);
       // The question itself is shown instead.
       if (tool === 'AskUserQuestion') return;
+      if (ASK_OWNER.test(name) && !item.content.isError) {
+        rows.push({ key, kind: 'ask', item });
+        return;
+      }
       if (last.has(callId) || tool === 'Agent' || tool === 'Task')
         rows.push({ key, kind: 'helper', item, last: last.get(callId) });
       else if (
@@ -367,6 +376,18 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
     }
   });
   endTurn();
+  // A question of an agent is answered by the person's next message.
+  rows.forEach((row, i) => {
+    if (row.kind !== 'ask') return;
+    const reply = rows.slice(i + 1).find(
+      (r) =>
+        r.kind === 'user' &&
+        r.item.content.from.kind === 'person' &&
+        // The service keeps the question open over these.
+        !/^\/(compact|clear)\b/.test(r.item.content.text.trim())
+    );
+    if (reply?.kind === 'user') row.answeredAt = reply.item.createdAt;
+  });
   return rows;
 }
 

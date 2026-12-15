@@ -194,6 +194,17 @@ export function ThreadView({
     setFollow((n) => n + 1);
   };
 
+  const sendNow = useRef(send);
+  sendNow.current = send;
+  const askItem = thread.ask?.item;
+  const asking = useMemo(
+    () => ({
+      open: askItem,
+      answer: (text: string) => sendNow.current({ text }),
+    }),
+    [askItem]
+  );
+
   const list = inOrder(items.items.values());
   const requests = list.filter(
     (i) =>
@@ -534,6 +545,7 @@ export function ThreadView({
               follow={follow}
               goTo={goTo}
               found={finding || undefined}
+              asking={asking}
               {...place}
             />
           </PlaceContext.Provider>

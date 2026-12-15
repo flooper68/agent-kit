@@ -142,7 +142,7 @@ test('goes from one thread that needs you to the next', async () => {
   const focused = () =>
     page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
   await h.menu('Next Thread That Needs You');
-  await expect(page.getByText('No thread needs you.')).toBeVisible();
+  await expect(page.getByText('Nothing waits for you.')).toBeVisible();
   await expect(title()).toHaveText('nothing to ask');
 
   // A child that still works wakes its parent, so nobody has to.
@@ -158,8 +158,8 @@ test('goes from one thread that needs you to the next', async () => {
     dot('ask What to drink?', 'Needs you: Has a question for you')
   ).toBeVisible();
 
-  // Those that wait, the longest first, then those that failed, round and
-  // round. It begins behind the open one.
+  // In the order of the Inbox: the longest wait first, round and round. It
+  // begins behind the open one.
   for (const name of ['Alone', 'run make build', 'ask What to drink?']) {
     await h.menu('Next Thread That Needs You');
     await expect(title()).toHaveText(name);
@@ -172,7 +172,7 @@ test('goes from one thread that needs you to the next', async () => {
   await page.getByRole('radio', { name: /Tea/ }).click();
   await page.getByRole('button', { name: 'Answer', exact: true }).click();
   await expect(page.getByText('You chose Tea.')).toBeVisible();
-  for (const name of ['run make build', 'Alone', 'run make build']) {
+  for (const name of ['Alone', 'run make build', 'Alone']) {
     await h.menu('Next Thread That Needs You');
     await expect(title()).toHaveText(name);
   }
@@ -186,7 +186,9 @@ test('goes from one thread that needs you to the next', async () => {
 test('says what waits while the sidebar is hidden, and leads there', async () => {
   await start('run make build');
   await expect(dot('run make build', /^Needs you/)).toBeVisible();
-  const mark = page.getByRole('button', { name: /needs? you$/ });
+  const mark = page.getByRole('button', {
+    name: /^\d+ waits? for your answer$/,
+  });
   await expect(mark).toHaveCount(0);
   await page.getByRole('button', { name: 'Hide the sidebar' }).click();
   await expect(mark).toHaveText('1');
@@ -196,7 +198,7 @@ test('says what waits while the sidebar is hidden, and leads there', async () =>
     folder: null,
     message: { text: 'ask What to drink?' },
   });
-  await expect(mark).toHaveAccessibleName('2 threads need you');
+  await expect(mark).toHaveAccessibleName('2 wait for your answer');
   await mark.click();
   await expect(title()).toHaveText('ask What to drink?');
   await mark.click();

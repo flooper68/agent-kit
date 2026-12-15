@@ -186,6 +186,37 @@ describe('toRows', () => {
     ]);
   });
 
+  it('shows a question to the person as its own row, answered by their next message', () => {
+    const go = user('go');
+    const started = turn();
+    const ask = item({
+      kind: 'tool',
+      callId: 'a1',
+      name: 'mcp__agent-kit__ask_owner',
+      input: { text: 'Merge it?', answers: ['Yes', 'No'] },
+    });
+    const before = [go, started, ask, tool('b1'), text('Asked.')];
+    const rows = toRows(before);
+    expect(rows.map((r) => r.kind)).toEqual([
+      'user',
+      'turn',
+      'ask',
+      'tool',
+      'text',
+      'end',
+    ]);
+    expect(rows.find((r) => r.kind === 'ask')).not.toHaveProperty('answeredAt');
+    const compact = user('/compact');
+    expect(
+      toRows([...before, compact]).find((r) => r.kind === 'ask')
+    ).not.toHaveProperty('answeredAt');
+    const answer = user('Yes');
+    const after = toRows([...before, compact, answer, turn()]);
+    expect(after.find((r) => r.kind === 'ask')).toMatchObject({
+      answeredAt: answer.createdAt,
+    });
+  });
+
   it('measures thinking until the next thing happens', () => {
     const thinking = item({ kind: 'reasoning', text: 'hm' });
     const next = text('so');

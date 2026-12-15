@@ -9,6 +9,7 @@ import {
   Gauge,
   Clock,
   House,
+  Inbox as Tray,
   Laptop,
   PanelLeft,
   Pin,
@@ -36,6 +37,7 @@ import {
   resumeOf,
   toTree,
   useWorld,
+  waitingForYou,
   type Entry,
   type Node,
 } from './world.ts';
@@ -376,13 +378,14 @@ export function Sidebar({
   width: number;
   onResize: (width: number) => void;
   onHide: () => void;
-  onPane: (pane: 'new' | 'home') => void;
+  onPane: (pane: 'new' | 'home' | 'inbox') => void;
   onSearch: () => void;
   onSettings: () => void;
   onOverview: () => void;
   onUsage: () => void;
 }) {
   const { all: everything, open } = useWorld();
+  const waiting = waitingForYou(everything).length;
   const { projects } = useProjects();
   const [ask, setAsk] = useState<Ask | null>(null);
   // A thread of an agent of a project is under the agent.
@@ -530,6 +533,26 @@ export function Sidebar({
         >
           <House size={17} strokeWidth={1.75} />
           Home
+        </button>
+        <button
+          type="button"
+          aria-current={pane === 'inbox' ? 'page' : undefined}
+          aria-label={
+            waiting
+              ? `Inbox, ${waiting} ${waiting === 1 ? 'waits' : 'wait'} for your answer`
+              : 'Inbox'
+          }
+          className="nav font-medium"
+          onClick={() => onPane('inbox')}
+        >
+          <Tray size={17} strokeWidth={1.75} />
+          Inbox
+          {waiting > 0 && (
+            <span className="ml-auto flex items-center gap-[7px] text-[13px] tabular-nums">
+              <Dot kind="needs" />
+              {waiting}
+            </span>
+          )}
         </button>
       </div>
       <div
