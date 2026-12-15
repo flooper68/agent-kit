@@ -99,7 +99,7 @@ export const removeMember = (
   });
 };
 
-const same = (a: string, b: string) =>
+export const same = (a: string, b: string) =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** By its id or its name. */

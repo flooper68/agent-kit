@@ -198,7 +198,7 @@ it('writes the text a thread of an agent starts with', () => {
       '# The project: Parser',
       'A parser for invented files.',
       '# Your role: you are Builder',
-      'You are the head of staff of this project.\n\nBuilds the parser.',
+      'You are the head of staff. What the person writes to the project comes to you. Your summary is what the person reads about the whole project. You can give work to the other agents with `agent_send`.\n\nBuilds the parser.',
       '# The other agents of the project',
       '- Reviewer: Reads every change.',
       '# Your summary',
