@@ -3,12 +3,13 @@ import {
   memo,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
-import type { Item } from '@agent-kit/protocol';
+import type { AgentKind, Item } from '@agent-kit/protocol';
 import { cn, MarkdownRenderer } from '@agent-kit/ui';
 import {
   Ban,
@@ -62,6 +63,8 @@ import { findEntry, useWorld } from './world.ts';
 type RowOf<K extends Row['kind']> = Extract<Row, { kind: K }>;
 interface Place {
   client: Client;
+  /** Whose thread it is. */
+  agent: AgentKind;
   /** The thread's folder: paths inside it are shown short. */
   folder: string;
   onHelper: (callId: string) => void;
@@ -143,6 +146,7 @@ function ToolLine({
   row: { key, item, approval },
   folder,
   client,
+  agent,
 }: { row: RowOf<'tool'> } & Place) {
   const [open, setOpen] = useOpen(key, false);
   const rest = useWhole(client, item, open);
@@ -153,6 +157,9 @@ function ToolLine({
   const asking = approval?.state === 'open';
   const stopped = state === 'cancelled';
   const failed = Boolean(content.isError) && !declined;
+  const running = state === 'open' && !asking;
+  const now = useNow(running);
+  const took = now - item.createdAt;
   const paths = fileOf(content);
   const details = open && [
     ...toolDetails(
@@ -204,6 +211,9 @@ function ToolLine({
                 : tool.verb}
         </span>
         <code className="truncate">{tool.arg}</code>
+        {running && took >= 2000 && (
+          <span className="shrink-0 text-xs">{duration(took)}</span>
+        )}
         {asking && (
           <span className="shrink-0 text-xs text-warning-text">
             Waiting for you
@@ -233,9 +243,21 @@ function ToolLine({
           {details.map(({ title, text }) => (
             <div key={title}>
               <h4>{title}</h4>
-              <pre>{text}</pre>
+              {running && title === 'Output' ? (
+                <Following text={text} />
+              ) : (
+                <pre>{text}</pre>
+              )}
             </div>
           ))}
+          {running && !content.output && agent !== 'codex' && (
+            <div>
+              <h4>Output</h4>
+              <p className="text-xs text-muted-foreground">
+                {agentName(agent)} shows the output when the command ends.
+              </p>
+            </div>
+          )}
           {!details.length && !paths.length && (
             <div className="text-xs text-muted-foreground">
               Nothing more to show
@@ -250,6 +272,27 @@ function ToolLine({
         </div>
       )}
     </div>
+  );
+}
+
+/** Output that grows, at its end until the person scrolls up in it. */
+function Following({ text }: { text: string }) {
+  const box = useRef<HTMLPreElement>(null);
+  const following = useRef(true);
+  useLayoutEffect(() => {
+    if (following.current && box.current)
+      box.current.scrollTop = box.current.scrollHeight;
+  }, [text]);
+  return (
+    <pre
+      ref={box}
+      onScroll={() => {
+        const { scrollTop, scrollHeight, clientHeight } = box.current!;
+        following.current = scrollHeight - scrollTop - clientHeight < 4;
+      }}
+    >
+      {text}
+    </pre>
   );
 }
 

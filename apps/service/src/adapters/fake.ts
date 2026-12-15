@@ -349,6 +349,25 @@ export function createFakeAdapter(
               output: `ran ${text}`,
             });
           }
+          case 'print': {
+            // `print 50 10` prints 50 lines, one every 10 ms, as Codex does.
+            const [lines = 0, every = 0] = text.split(' ').map(Number);
+            const callId = id('call');
+            emit({
+              type: 'tool_started',
+              callId,
+              name: 'Bash',
+              input: { command: `print ${lines}` },
+            });
+            let output = '';
+            for (let i = 1; i <= lines; i++) {
+              if (!live()) return;
+              output += `line ${i}\n`;
+              emit({ type: 'tool_updated', callId, output });
+              await sleep(every);
+            }
+            return emit({ type: 'tool_ended', callId, isError: false, output });
+          }
           case 'ask': {
             const reply = await ask({
               kind: 'question',
