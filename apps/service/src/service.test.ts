@@ -28,7 +28,7 @@ import {
   thread,
   until,
 } from './harness.ts';
-import { RESTARTED } from './threads.ts';
+import { middleCut, RESTARTED } from './threads.ts';
 
 it('runs a turn and stores what the agent said', async () => {
   const t = await start('think hm\nrun ls\nAll done.');
@@ -825,4 +825,30 @@ it('cuts the long texts of a tool until the step is asked for', async () => {
   await expect(call('GET', `threads/${t.id}/items/i_none`)).rejects.toThrow(
     'This step is not there.'
   );
+});
+
+it('sends a running command now and then, and its whole end at once', async () => {
+  const { events, socket } = await connect();
+  const t = await start('print 60 20');
+  await until(t.id, 'idle');
+  socket.close();
+  const tool = events.flatMap((e) =>
+    e.type === 'item' && e.item.content.kind === 'tool' ? [e.item] : []
+  );
+  // 60 pieces in about 1.2 s: a few saves, not sixty.
+  expect(tool.length).toBeGreaterThan(1);
+  expect(tool.length).toBeLessThan(8);
+  const last = tool.at(-1)!;
+  expect(last.state).toBe('done');
+  expect(last.content).toMatchObject({
+    output: Array.from({ length: 60 }, (_, i) => `line ${i + 1}\n`).join(''),
+  });
+});
+
+it('keeps the beginning and the end of a very long result', () => {
+  const cut = middleCut(`${'a'.repeat(60_000)}${'b'.repeat(60_000)}`);
+  expect(cut).toBe(
+    `${'a'.repeat(50_000)}\n… 20,000 characters left out …\n${'b'.repeat(50_000)}`
+  );
+  expect(middleCut('short')).toBe('short');
 });

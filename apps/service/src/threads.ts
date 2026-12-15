@@ -47,7 +47,19 @@ import { checkSchedule, nextTime } from './schedule.ts';
 
 const FLUSH_MS = 2_000;
 const STOP_MS = 10_000;
-const MAX_OUTPUT = 100_000;
+/** Of a long result the beginning and the end are kept. */
+const KEEP = 50_000;
+export const middleCut = (text: string) =>
+  text.length <= KEEP * 2
+    ? text
+    : `${text.slice(0, KEEP)}\n… ${(text.length - KEEP * 2).toLocaleString('en')} characters left out …\n${text.slice(-KEEP)}`;
+/** While a command runs: its end, at most this often. */
+const LIVE_TAIL = 4000;
+const LIVE_MS = 500;
+const lastShown = new WeakMap<
+  Item,
+  { at: number; timer?: ReturnType<typeof setTimeout> }
+>();
 const QUEUE_ORDER = 1e9;
 /** After a reset, so that the agent's servers know of it. */
 const RESUME_MS = 60_000;
@@ -867,6 +879,7 @@ export function createThreads(deps: Deps) {
       case 'tool_ended': {
         const item = t.tools.get(event.callId);
         if (item?.content.kind !== 'tool') return;
+        const shown = lastShown.get(item) ?? { at: 0 };
         if (event.output !== undefined) {
           const { output: all = '' } = raw as typeof event;
           const output =
@@ -874,10 +887,28 @@ export function createThreads(deps: Deps) {
               ? event.output
               : providers.hide(all.slice(0, providers.sure(all)));
           item.content.output =
-            output.length > MAX_OUTPUT
-              ? `${output.slice(0, MAX_OUTPUT)}\n… shortened`
-              : output;
+            event.type === 'tool_ended'
+              ? middleCut(output)
+              : output.length > LIVE_TAIL
+                ? `…${output.slice(-LIVE_TAIL)}`
+                : output;
+          if (event.type === 'tool_updated' && !event.input) {
+            // A running command: saved and sent now and then, not each piece.
+            const wait = shown.at + LIVE_MS - Date.now();
+            if (wait > 0) {
+              shown.timer ??= setTimeout(() => {
+                shown.timer = undefined;
+                shown.at = Date.now();
+                if (item.state === 'open') saveItem(item);
+              }, wait);
+              lastShown.set(item, shown);
+              return;
+            }
+            shown.at = Date.now();
+            lastShown.set(item, shown);
+          }
         }
+        if (event.type === 'tool_ended') clearTimeout(shown.timer);
         if (event.type === 'tool_updated') {
           if (event.input) item.content.input = event.input;
         } else if (!helperOf(t, event.callId)) {
