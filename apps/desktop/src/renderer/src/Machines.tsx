@@ -509,12 +509,15 @@ export function RenameMachine({
   onClose: () => void;
 }) {
   const { name, machine } = client;
-  const [value, setValue] = useState(name);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const blocked = machine?.renameBlockedBy ?? [];
   const older = Boolean(machine) && machine!.formerNames === undefined;
-  if (older || blocked.length)
+  // An earlier name is still allowed: it is the way back.
+  const earlier = blocked.length ? (machine?.formerNames ?? []) : [];
+  const [value, setValue] = useState(earlier.at(-1) ?? name);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const why = `Update Agent Kit on ${listOf(blocked)} first. Otherwise ${blocked.length > 1 ? 'their' : 'its'} threads lose the contact with this machine.`;
+  if (older || (blocked.length && !earlier.length))
     return (
       <Dialog
         title={`Rename ${name}`}
@@ -525,11 +528,7 @@ export function RenameMachine({
           </Button>
         }
       >
-        <p>
-          {older
-            ? `Update Agent Kit on ${name} to rename it.`
-            : `Update Agent Kit on ${listOf(blocked)} first. Otherwise ${blocked.length > 1 ? 'their' : 'its'} threads lose the contact with this machine.`}
-        </p>
+        <p>{older ? `Update Agent Kit on ${name} to rename it.` : why}</p>
       </Dialog>
     );
   /** Every name the others have or had: old addresses still lead there. */
@@ -542,7 +541,9 @@ export function RenameMachine({
     problem ??
     (taken.includes(name2)
       ? `${name2} is already the name of another machine.`
-      : null);
+      : earlier.length && name2 !== name && !earlier.includes(name2)
+        ? why
+        : null);
   const submit = async () => {
     if (!name2 || shown || busy) return;
     if (name2 === name) return onClose();
@@ -573,6 +574,11 @@ export function RenameMachine({
         </>
       }
     >
+      {earlier.length > 0 && (
+        <p>
+          {`Until ${listOf(blocked)} ${blocked.length > 1 ? 'have' : 'has'} the update, this machine can only take back an earlier name: ${earlier.join(' or ')}.`}
+        </p>
+      )}
       <Field
         label="Name"
         help="Small letters, digits and dashes"
