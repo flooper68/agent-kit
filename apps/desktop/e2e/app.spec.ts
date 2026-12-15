@@ -220,6 +220,39 @@ test('takes an answer in your own words', async () => {
   await expect(page.getByText('You chose Coffee.')).toBeVisible();
 });
 
+test('keeps the whole composer in the smallest window while the service is away', async () => {
+  await say(`run ${'make a-long-target '.repeat(60)}`);
+  await expect(
+    page.getByRole('region', { name: 'Run a command?' })
+  ).toBeVisible();
+  await page.setViewportSize({ width: 640, height: 400 });
+  // A small window hides the sidebar by itself: a person opens it again.
+  await page.getByRole('button', { name: 'Show the sidebar' }).click();
+  await expect(page.getByRole('navigation', { name: 'Threads' })).toBeVisible();
+  h.sleep();
+  await expect(page.getByText(/is not running|does not answer/)).toBeVisible({
+    timeout: 20_000,
+  });
+  for (const part of [
+    message(),
+    page.getByRole('button', { name: 'Permission' }),
+    page.getByRole('button', { name: 'Model' }),
+  ]) {
+    const { y, height } = (await part.boundingBox())!;
+    expect(y + height).toBeLessThanOrEqual(400);
+  }
+  // The note keeps all its lines.
+  const note = page.getByRole('status').filter({ hasText: 'is not running' });
+  expect(
+    await note.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)
+  ).toBe(true);
+  // The question scrolls, and its buttons can still be reached.
+  await expect(
+    page.getByRole('button', { name: 'Approve', exact: true })
+  ).toBeAttached();
+  h.wake();
+});
+
 test('leaves room for the message in the smallest window', async () => {
   await say(`run ${'make a-long-target '.repeat(60)}`);
   await page.setViewportSize({ width: 640, height: 400 });
