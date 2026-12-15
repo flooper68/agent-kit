@@ -440,7 +440,10 @@ export interface Member {
 export interface Version {
   text: string;
   at: number;
-  /** `owner`, or the id of the member that changed it. */
+  /**
+   * `owner` for the app, the id of the member or the reference of the thread
+   * that changed it, or the name of a program outside, such as `A terminal`.
+   */
   by: string;
 }
 
