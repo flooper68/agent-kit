@@ -606,7 +606,7 @@ function UserMessage({
           )}
           <span className="ml-auto">{clock(item.createdAt)}</span>
         </div>
-        <MarkdownRenderer className="md" content={text} parts={FILES} />
+        <MarkdownRenderer className="md" content={text} parts={FILES} math />
       </div>
     );
   }
@@ -625,7 +625,7 @@ function UserMessage({
             {from.title}
           </span>
         </button>
-        <MarkdownRenderer className="md" content={text} parts={FILES} />
+        <MarkdownRenderer className="md" content={text} parts={FILES} math />
       </div>
     );
   return (
@@ -868,6 +868,7 @@ function RowBody(props: { row: Row } & Place) {
           className="md"
           content={row.item.content.text}
           parts={FILES}
+          math
           data-pictures=""
           data-live={row.item.state === 'open' || undefined}
         />
