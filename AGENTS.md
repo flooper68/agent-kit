@@ -1,14 +1,41 @@
 # Agent Kit
 
-The plan, the decisions and the current state live in Brain, project
-`agent-kit`, not in this repository. Before you change anything, read these
-Brain pages:
+A desktop app, and a service on each machine that runs Claude Code, Codex and
+Antigravity threads.
 
-1. `index.md`
-2. `plans/start-here.md`: reading order, rules, and what needs the owner's word
-3. `knowledge/current-state.md`: the active step
+## Always
 
-If you cannot reach Brain, stop and say so.
+- The plan, the decisions and the current state live in Brain, project
+  `agent-kit`. Before you change anything, read `index.md`,
+  `plans/start-here.md` and `knowledge/current-state.md` there. If you cannot
+  reach Brain, stop and say so.
+- This repository is public. No private names, machine names, addresses, tokens
+  or real data in code, commits, pull requests or pictures.
+- The owner is the only author: no co-author lines and no "generated" text.
+- Commit, push, open or merge only when your task includes it.
+- Work in your own worktree outside the repository folder, and leave the
+  machine clean: [develop](docs/processes/develop.md#your-own-worktree).
 
-This repository is public. How to run and test it is in
-[docs/README.md](docs/README.md).
+## Docs
+
+Everything about working in this code is in `docs/`; the index is
+[docs/README.md](docs/README.md). When you add, move or change a doc, update
+that index in the same change.
+
+## Processes
+
+Read the file in full before you do the task it names.
+
+- [running](docs/running.md): install, run, test, package
+- [develop](docs/processes/develop.md): you change code; the loop, the checks,
+  code conventions
+- [git](docs/processes/git.md): any commit, branch, pull request or merge
+- [pictures](docs/processes/pictures.md): a change someone can see; pictures for
+  the pull request
+- [review](docs/processes/review.md): before a merge; the independent review
+  pass
+- [release](docs/processes/release.md): closing a version; changelog, tag,
+  GitHub release
+- [upgrades](docs/processes/upgrades.md): the monthly agent upgrade
+- [architecture](docs/architecture.md): a change that crosses the app, the
+  service and the protocol
