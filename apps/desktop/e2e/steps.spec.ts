@@ -97,3 +97,22 @@ test('says when it waits for you', async () => {
   await page.getByRole('button', { name: 'Decline' }).click();
   await expect(steps()).toHaveText(/^3 steps\s*2 edits\s*1 declined$/);
 });
+
+test('shows how long a command runs, and follows its output', async () => {
+  await start('print 120 50\nDone.');
+  const line = log().getByRole('button', { name: /^Running\s*print 120/ });
+  await expect(line).toHaveText(/\ds/, { timeout: 5000 });
+  await line.click();
+  const output = log().locator('.details pre').last();
+  await expect(output).toContainText('line 60', { timeout: 10_000 });
+  // At its end while it grows.
+  const atEnd = () =>
+    output.evaluate(
+      (pre) => pre.scrollHeight - pre.scrollTop - pre.clientHeight
+    );
+  await expect.poll(atEnd).toBeLessThan(4);
+  await expect(log().getByText('Done.', { exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(output).toContainText('line 120');
+});
