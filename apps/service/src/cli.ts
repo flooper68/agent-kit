@@ -28,6 +28,8 @@ const USAGE = `Agent Kit
   agent-kit logs                    Follow the service's log
 
   agent-kit thread list [--machine <name>] [--project <project>]
+  agent-kit thread search <words> [--machine <name>]
+                                    Threads whose title or messages have them
   agent-kit thread start <message> [--wait] [--agent <kind>] [--model <id>]
                          [--effort <level>] [--permission <level>]
                          [--folder <path>] [--machine <name>] [--title <text>]
@@ -43,6 +45,9 @@ const USAGE = `Agent Kit
   agent-kit project update <project> [--name <text>] [--description <text>]
   agent-kit project remove <project>  Only one without agents
   agent-kit project lately <project> Who wrote to whom, what agents changed
+  agent-kit project history <project>
+                                    Its descriptions and roles, the newest
+                                    first, and who wrote them
   agent-kit project pause <project> Its agents finish their turns and start
                                     nothing; \`project resume\` lets them go on
   agent-kit agent add <project> <name> [--role <text>] [--folder <path>]
@@ -193,6 +198,12 @@ const commands: [
   ['mcp', 0, 0, bridge],
   ['thread list', 0, 0, (_, __, o) => threadCommand('thread_list', {}, o)],
   [
+    'thread search',
+    1,
+    1,
+    ([words], _, o) => threadCommand('thread_search', { words }, o),
+  ],
+  [
     'thread start',
     1,
     1,
@@ -244,6 +255,7 @@ const commands: [
   ['project update', 1, 1, (a, _, o) => project.projectUpdate(a, o)],
   ['project remove', 1, 1, project.projectRemove],
   ['project lately', 1, 1, project.projectLately],
+  ['project history', 1, 1, project.projectHistory],
   ['project pause', 1, 1, project.projectPause(true)],
   ['project resume', 1, 1, project.projectPause(false)],
   ['agent add', 2, 2, (a, _, o) => project.agentAdd(a, o)],

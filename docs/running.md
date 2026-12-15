@@ -89,6 +89,7 @@ agent-kit thread read my-mac/t_8f3k2a
 agent-kit thread stop my-mac/t_8f3k2a
 agent-kit thread settle my-mac/t_8f3k2a
 agent-kit thread context my-mac/t_8f3k2a 400K
+agent-kit thread search timetable
 ```
 
 A thread started like this works in the folder you are in and asks before it
@@ -108,7 +109,8 @@ and its next message brings it back.
 Programs that speak MCP get the same six as tools, `thread_start` to
 `thread_settle`, from `agent-kit mcp`, and `thread_update`, which renames a
 thread they started, and `thread_context`, which says how full a thread's
-context is and sets where Claude compacts it. Threads also get `service_update`,
+context is and sets where Claude compacts it, and `thread_search`, which
+finds threads by words in their title or messages. Threads also get `service_update`,
 which updates Agent Kit after their turn (see Packaging). For Claude Code:
 
 ```sh
@@ -172,7 +174,10 @@ thread of the head of staff. Threads of an agent are not under Threads: the
 page of the agent shows them as its topics, oldest on top, with its summary,
 which you can edit, and its role beside them. Each thread of an agent shows
 what it started with, folded, and the way back to its agent and project.
-`agent feed` and `agent_feed` give the same topics as text. A field above the
+`agent feed` and `agent_feed` give the same topics as text. `project history`
+and `project_history` give the versions of a project's description and of its
+agents' roles. `thread read` says what a thread asks a person; a person
+answers it in the app. A field above the
 feed searches its topics (`GET members/:id/search`); an agent searches its own
 earlier topics with `history_search`, and `agent search` does it in a terminal.
 

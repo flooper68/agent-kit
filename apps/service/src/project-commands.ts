@@ -83,6 +83,9 @@ export const agentRemove = ([agent]: string[]) =>
 export const projectLately = ([project]: string[]) =>
   tool('project_lately', { project });
 
+export const projectHistory = ([project]: string[]) =>
+  tool('project_history', { project });
+
 export const agentFeed = ([agent]: string[]) => tool('agent_feed', { agent });
 
 export const agentSend = ([agent, message]: string[]) =>
