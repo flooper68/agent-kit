@@ -33,6 +33,7 @@ import { createThreads } from './threads.ts';
 import { createTools } from './tools.ts';
 import { createUsage, type ReadHistory } from './usage/index.ts';
 import packageJson from '../package.json' with { type: 'json' };
+import { createProjects } from './projects.ts';
 
 const PROBE_MS = 60 * 60_000;
 const MAX_TURNS_ALONE = 200;
@@ -203,6 +204,7 @@ export async function startService(options: ServiceOptions) {
       ),
     ].slice(0, 30),
     settings: settings(),
+    projects: projects.list(),
   });
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({
@@ -356,11 +358,18 @@ export async function startService(options: ServiceOptions) {
     retryMs: options.retryMs,
   });
 
+  const projects = createProjects({
+    db,
+    names: () => [machineName, ...formerNames()],
+    onChange: () => changed(),
+  });
+
   let waited = false;
   const refOf = (id: string) => `${machineName}/${id}`;
   const threads = createThreads({
     db,
     home,
+    forStart: projects.forStart,
     files,
     get machine() {
       return machineName;
@@ -463,6 +472,7 @@ export async function startService(options: ServiceOptions) {
     db,
     auth,
     home,
+    projects,
     files,
     threads,
     machine,

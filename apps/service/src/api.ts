@@ -44,6 +44,7 @@ import {
   readStart,
   readStop,
 } from './check.ts';
+import { readProject, type Projects } from './projects.ts';
 import { shorten, UserError } from './common.ts';
 import type { Events } from './events.ts';
 import type { Files } from './files.ts';
@@ -62,6 +63,7 @@ const GONE_MS = 10_000;
 
 export interface ApiDeps {
   db: Db;
+  projects: Projects;
   auth: Auth;
   home: string;
   files: Files;
@@ -285,10 +287,19 @@ export function createApi(deps: ApiDeps) {
       case 'GET threads':
         return { threads: threads.list(), seq: db.seq() };
       case 'POST threads': {
-        const input = readStart(await readJson<StartThread>(req));
+        const input = deps.projects.forStart(
+          readStart(await readJson<StartThread>(req))
+        );
         checkChoices(deps.agent(input.agent), input);
         return threads.start(input);
       }
+      case 'PUT projects/:id':
+        return deps.projects.put(readProject(await readJson(req), id!));
+      case 'DELETE projects/:id':
+        deps.projects.remove(id!);
+        return {};
+      case 'GET projects/:id/history':
+        return deps.projects.history(id!);
       case 'GET threads/:id':
         return threads.get(id!);
       case 'PATCH threads/:id': {
