@@ -232,7 +232,9 @@ it('lets a thread in the middle go on, and reports it when it stops', async () =
 
 it('says that a child still runs something, and reports again after it', async () => {
   const me = await idle();
-  const a = { title: 'A', message: 'background 300 All good.' };
+  // Long enough to be still running when the first report is written, also
+  // on a busy Mac.
+  const a = { title: 'A', message: 'background 3000 All good.' };
   await tool(me.id, 'thread_start', a);
   await expect.poll(() => reports(me.id)).toHaveLength(1);
   const [child] = await childrenOf(me.id);
@@ -244,11 +246,11 @@ it('says that a child still runs something, and reports again after it', async (
   expect(lines(await items(me.id)).join()).toContain(
     'ended its turn, but is not finished'
   );
-  await expect.poll(() => reports(me.id)).toHaveLength(2);
+  await expect.poll(() => reports(me.id), { timeout: 10_000 }).toHaveLength(2);
   expect((await reports(me.id))[1]).toBe('A completed: All good.');
   expect(await thread(child!.id)).toMatchObject({ background: false });
   expect(await tool(me.id, 'thread_read', ref)).not.toContain(runs);
-});
+}, 20_000);
 
 it('reports once more when background work ends without a turn', async () => {
   const me = await idle();
