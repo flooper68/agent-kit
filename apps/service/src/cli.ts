@@ -42,12 +42,15 @@ const USAGE = `Agent Kit
   agent-kit project create <name> [--description <text>]
   agent-kit project update <project> [--name <text>] [--description <text>]
   agent-kit project remove <project>  Only one without agents
+  agent-kit project pause <project> Its agents finish their turns and start
+                                    nothing; \`project resume\` lets them go on
   agent-kit agent add <project> <name> [--role <text>] [--folder <path>]
                       [--agent <kind>] [--model <id>] [--effort <level>]
                       [--permission <level>] [--head]
                                     On this machine. --head: the head of staff
   agent-kit agent update <agent> [--name <text>] [--role <text>] [the same]
   agent-kit agent remove <agent>    Its threads stay
+  agent-kit agent pause <agent>     The same for one agent; also \`agent resume\`
   agent-kit agent send <agent> <message>
                                     Opens a new topic: a fresh thread
   agent-kit agent feed <agent>      Its topics here, the newest first
@@ -237,9 +240,13 @@ const commands: [
   ['project create', 1, 1, (a, _, o) => project.projectCreate(a, o)],
   ['project update', 1, 1, (a, _, o) => project.projectUpdate(a, o)],
   ['project remove', 1, 1, project.projectRemove],
+  ['project pause', 1, 1, project.projectPause(true)],
+  ['project resume', 1, 1, project.projectPause(false)],
   ['agent add', 2, 2, (a, _, o) => project.agentAdd(a, o)],
   ['agent update', 1, 1, (a, _, o) => project.agentUpdate(a, o)],
   ['agent remove', 1, 1, project.agentRemove],
+  ['agent pause', 1, 1, project.agentPause(true)],
+  ['agent resume', 1, 1, project.agentPause(false)],
   ['agent send', 2, 2, project.agentSend],
   ['agent feed', 1, 1, project.agentFeed],
   ['summary', 1, 1, project.summaryRead],

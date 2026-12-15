@@ -497,6 +497,8 @@ export interface Project {
   members: Member[];
   /** When it was last changed, in milliseconds since 1970. */
   updated: number;
+  /** Its agents finish their turns and start nothing until it goes on. */
+  paused?: boolean;
 }
 
 /**
@@ -515,6 +517,8 @@ export interface Member {
   model: string | null;
   effort: string | null;
   permission: PermissionLevel;
+  /** It finishes its turn and starts nothing; its messages wait. */
+  paused?: boolean;
 }
 
 /** One text of a description or a role, and who wrote it. */

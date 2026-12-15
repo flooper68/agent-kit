@@ -371,6 +371,7 @@ export async function startService(options: ServiceOptions) {
     db,
     names: () => [machineName, ...formerNames()],
     onChange: () => changed(),
+    onGoOn: (members) => threads.goOn(members),
     life: () => life,
   });
 
@@ -406,6 +407,7 @@ export async function startService(options: ServiceOptions) {
     providers,
     setup,
     signedIn: (kind) => found.get(kind)?.signedIn !== false,
+    paused: (member) => projects.paused(member),
     cacheMs: options.cacheMs,
     idleMs: options.idleMs,
     tickMs: options.tickMs,

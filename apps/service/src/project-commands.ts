@@ -38,6 +38,16 @@ export const projectUpdate = ([project]: string[], o: ProjectOptions) =>
     description: o.description,
   });
 
+export const projectPause =
+  (paused: boolean) =>
+  ([project]: string[]) =>
+    tool('project_update', { project, paused });
+
+export const agentPause =
+  (paused: boolean) =>
+  ([agent]: string[]) =>
+    tool('agent_update', { agent, paused });
+
 export const projectRemove = ([project]: string[]) =>
   tool('project_remove', { project });
 

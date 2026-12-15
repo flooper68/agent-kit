@@ -43,6 +43,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   opens a topic at the other agent, or goes into one the writer opened, and
   the last reply comes back. The head of staff is told that it can hand out
   work, and the feed shows who wrote to whom.
+- Pause an agent or a whole project from its menu, with `agent-kit agent
+pause` / `project pause`, or with `paused` in `agent_update` and
+  `project_update`. It finishes its turn and starts nothing; messages wait
+  until it is resumed.
 - The Inbox lists what waits for you from all projects and threads, the
   longest wait first: questions of agents with their answers as buttons,
   requests, and failed threads. A failed topic of an agent can start again from
