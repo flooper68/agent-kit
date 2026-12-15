@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { home, start, thread, until } from './harness.ts';
@@ -19,6 +20,25 @@ const run = (...words: string[]) =>
 const restart = async (...more: string[]) =>
   (await run('service', 'restart', ...more)).text;
 const goesOn = 'The service is not installed';
+
+it('says the one version of the service, the app and the command', async () => {
+  const read = (path: string) =>
+    (
+      JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')) as {
+        version: string;
+      }
+    ).version;
+  const version = read('../package.json');
+  expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+  for (const other of [
+    '../../../package.json',
+    '../../desktop/package.json',
+    '../../../packages/protocol/package.json',
+  ])
+    expect(read(other)).toBe(version);
+  // The service of the tests runs in the same home, with the same version.
+  expect((await run('version')).text).toBe(`Agent Kit ${version}\n`);
+});
 
 it('says what works here before a restart, which --force does anyway', async () => {
   expect(await restart()).toContain(goesOn);
