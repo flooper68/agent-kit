@@ -1302,6 +1302,31 @@ export function createThreads(deps: Deps) {
         'Only your own messages and scheduled ones can be removed.',
         409
       );
+    return takeBack(t, item, true);
+  };
+  /**
+   * Whoever sent a message takes back the last one that still waits: a
+   * thread its own, a program outside Agent Kit one from the same program.
+   * Null when none waits. `still`: the thread will yet report to the sender.
+   */
+  const unsend = (id: string, by: Sender) => {
+    const t = get(id);
+    const mine = ({ content: { from } }: Message) =>
+      by.kind === 'thread'
+        ? from.kind === 'thread' && from.ref === by.ref
+        : by.kind === 'outside' &&
+          from.kind === 'outside' &&
+          from.title === by.title;
+    const item = queue(t).filter(mine).at(-1);
+    if (!item) return null;
+    const taken = takeBack(t, item, false);
+    const still =
+      queue(t).some(mine) ||
+      (by.kind === 'thread' && t.secret.asker === by.ref);
+    return { taken, still };
+  };
+  const takeBack = (t: Live, item: Message, tell: boolean) => {
+    const { from, held } = item.content;
     const before = structuredClone(item);
     // It stays as an empty item, because nothing tells an app of a missing one.
     Object.assign(item.content, { text: '', attachments: [] });
@@ -1312,7 +1337,7 @@ export function createThreads(deps: Deps) {
     saveItem(item);
     if (held && t.thread.status === 'needs_you') showStatus(t);
     save(t, false);
-    if (held && from.kind === 'thread')
+    if (tell && held && from.kind === 'thread')
       deps.onRemoved?.(structuredClone(t.thread), from.ref);
     tellLate(t);
     return before;
@@ -2189,6 +2214,7 @@ export function createThreads(deps: Deps) {
     askOwner,
     clearAsk,
     note,
+    unsend,
     /** A line in the thread from the service itself. */
     notice: (id: string, text: string) =>
       void addItem(get(id), { kind: 'notice', text }, 'done'),

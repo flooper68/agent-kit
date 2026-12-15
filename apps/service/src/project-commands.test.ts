@@ -199,3 +199,32 @@ it('reads what a thread asks, finds threads, and the earlier roles', async () =>
   await run('agent', 'remove', 'Atlas/Drawer');
   await run('project', 'remove', 'Atlas');
 });
+
+it('takes back a message from the terminal that still waits', async () => {
+  const busy = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'full',
+    title: 'Busy',
+    message: { text: 'wait 20000' },
+  });
+  await until(busy.id, 'working');
+  const writer = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'full',
+    message: {
+      text: `use thread_send {"thread":"${busy.id}","message":"From a thread."}`,
+    },
+  });
+  await until(writer.id, 'idle');
+  await run('thread', 'send', busy.id, 'Later.');
+  expect(await run('thread', 'unsend', busy.id)).toBe(
+    'Took back your message to "Busy". It was:\nLater.\n'
+  );
+  expect(await run('thread', 'unsend', busy.id)).toBe(
+    'No message of yours waits in the queue of "Busy".\n'
+  );
+  // The message of the thread stays.
+  expect((await call<Thread>('GET', `threads/${busy.id}`)).queued).toBe(1);
+  await call('POST', `threads/${busy.id}/stop`, {});
+  await until(busy.id, 'idle');
+}, 30_000);

@@ -58,6 +58,8 @@ pause` / `project pause`, or with `paused` in `agent_update` and
   search of the app does; `project_history` and `agent-kit project history`
   give the versions of a project's description and roles; `thread_read` says
   what a thread asks a person.
+- `thread_unsend` and `agent-kit thread unsend` take back your last message
+  while it still waits in a thread's queue.
 - Search the topics of an agent from a field above its feed, grouped by topic;
   a line opens its topic. The agent searches its own earlier topics with
   `history_search`, and `agent-kit agent search` does it from a terminal.

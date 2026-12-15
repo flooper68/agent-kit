@@ -949,3 +949,30 @@ describe('agents of one project on two machines', () => {
     ).toEqual([`report linux/${waiting!.thread}: Go.`]);
   });
 });
+
+it('takes back a message on another machine once although the answer was lost', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  const other = await idle(b);
+  const ref = `linux/${other}`;
+  await call(b, 'POST', `threads/${other}/messages`, {
+    text: 'wait 20000',
+  });
+  await tool(a, me, 'thread_send', { thread: ref, message: 'One.' });
+  await tool(a, me, 'thread_send', { thread: ref, message: 'Two.' });
+  const done = await losing(1);
+  const unsend = () => tool(a, me, 'thread_unsend', { thread: ref });
+  expect(await unsend()).toMatch(
+    /^error: linux does not answer.* It is not known whether thread_unsend arrived there. Call it again/
+  );
+  // Asked again, it gives the same answer and takes back nothing more.
+  expect(await unsend()).toMatch(/It was:\nTwo\.$/);
+  expect(await unsend()).toBe(
+    `Took back your message to "hi". You get no message from it for this one. It was:\nOne.`
+  );
+  expect(await unsend()).toBe(
+    'No message of yours waits in the queue of "hi".'
+  );
+  await call(b, 'POST', `threads/${other}/stop`, {});
+  done();
+});
