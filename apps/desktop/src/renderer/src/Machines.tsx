@@ -5,7 +5,7 @@ import { Check } from 'lucide-react';
 import { useAttempt } from './hooks.ts';
 import { linksOf, type Link } from './links.ts';
 import { Button, Dialog, Field, Input, Option, Spin } from './ui.tsx';
-import { foundAgents } from './words.ts';
+import { foundAgents, listOf } from './words.ts';
 
 // Letting this app into other machines, and other machines into each other.
 
@@ -324,6 +324,9 @@ export function AddMachine({
       code,
       own: local?.address ?? null,
       localName: local?.name ?? null,
+      renamed: clients
+        .filter((c) => !c.local && c.name !== c.connection.id)
+        .map((c) => c.connection.id),
     });
     setBusy(false);
     if ('problem' in result)
@@ -485,6 +488,107 @@ function Added({
       )}
       <Problem>{problem}</Problem>
     </Page>
+  );
+}
+
+/** What a name may hold: what `agent-kit service install` allows. */
+export const toMachineName = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 40);
+
+export function RenameMachine({
+  client,
+  clients,
+  onClose,
+}: {
+  client: Client;
+  clients: Client[];
+  onClose: () => void;
+}) {
+  const { name, machine } = client;
+  const [value, setValue] = useState(name);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const blocked = machine?.renameBlockedBy ?? [];
+  const older = Boolean(machine) && machine!.formerNames === undefined;
+  if (older || blocked.length)
+    return (
+      <Dialog
+        title={`Rename ${name}`}
+        onClose={onClose}
+        buttons={
+          <Button kind="second" autoFocus onClick={onClose}>
+            Close
+          </Button>
+        }
+      >
+        <p>
+          {older
+            ? `Update Agent Kit on ${name} to rename it.`
+            : `Update Agent Kit on ${listOf(blocked)} first. Otherwise ${blocked.length > 1 ? 'their' : 'its'} threads lose the contact with this machine.`}
+        </p>
+      </Dialog>
+    );
+  /** Every name the others have or had: old addresses still lead there. */
+  const taken = clients
+    .filter((c) => c !== client)
+    .flatMap((c) => [c.name, ...(c.machine?.formerNames ?? [])])
+    .concat(machine?.peers ?? []);
+  const name2 = value.replace(/-+$/, '');
+  const shown =
+    problem ??
+    (taken.includes(name2)
+      ? `${name2} is already the name of another machine.`
+      : null);
+  const submit = async () => {
+    if (!name2 || shown || busy) return;
+    if (name2 === name) return onClose();
+    setBusy(true);
+    try {
+      await client.call('PATCH', 'machine', { name: name2 });
+      onClose();
+    } catch (error) {
+      setProblem((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title={`Rename ${name}`}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+      buttons={
+        <>
+          <Button kind="second" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!name2 || Boolean(shown) || busy}>
+            {busy && <Spin />}
+            Rename
+          </Button>
+        </>
+      }
+    >
+      <Field
+        label="Name"
+        help="Small letters, digits and dashes"
+        problem={shown}
+      >
+        <Input
+          autoFocus
+          value={value}
+          aria-invalid={Boolean(shown)}
+          onChange={(e) => {
+            setProblem(null);
+            setValue(toMachineName(e.target.value));
+          }}
+        />
+      </Field>
+    </Dialog>
   );
 }
 

@@ -15,7 +15,7 @@ import { message, nameMachine, UserError } from './common.ts';
 import { openDb } from './db.ts';
 import { createEvents } from './events.ts';
 import { attachmentsFolder, createFiles } from './files.ts';
-import { createPeers } from './peers.ts';
+import { createPeers, MACHINE_NAME } from './peers.ts';
 import { createPrograms, type Source } from './programs.ts';
 import { createProviders } from './providers.ts';
 import {
@@ -38,6 +38,8 @@ export interface ServiceOptions {
   home: string;
   port: number;
   machineName: string;
+  /** The machine has another name now. The next start must know it. */
+  onRename?: (name: string) => void;
   adapters: AgentAdapter[];
   onWorking?: (count: number) => void;
   log?: (line: string) => void;
@@ -72,7 +74,9 @@ export interface ServiceOptions {
 export type Service = Awaited<ReturnType<typeof startService>>;
 
 export async function startService(options: ServiceOptions) {
-  const { home, adapters, machineName } = options;
+  const { home, adapters } = options;
+  /** It changes when the person renames the machine. */
+  let machineName = options.machineName;
   // One way into the log, so that no secret of the providers gets there.
   let hide = (line: string) => line;
   const log = (line: string) => options.log?.(hide(line));
@@ -82,11 +86,27 @@ export async function startService(options: ServiceOptions) {
     mkdirSync(folder, { recursive: true });
 
   const db = openDb(databaseFile(home));
+
+  // --- the names this machine had before
+
+  const formerNames = () =>
+    JSON.parse(db.getMeta('formerNames') ?? '[]') as string[];
+  const keepNames = (before: string, now: string) => {
+    if (before === now) return;
+    const names = [...new Set([...formerNames(), before])].filter(
+      (n) => n.toLowerCase() !== now.toLowerCase()
+    );
+    db.setMeta('formerNames', JSON.stringify(names));
+  };
+  // Renamed by the command while it was stopped, or by the computer.
+  const lastName = db.getMeta('machineName');
+  if (lastName) keepNames(lastName, machineName);
+  db.setMeta('machineName', machineName);
   const auth = createAuth(db, (id) => api.disconnect(id));
   // Up to protocol 2 the app read its token here.
   rmSync(join(home, 'device-token'), { force: true });
 
-  const files = createFiles(db, home, machineName, log);
+  const files = createFiles(db, home, () => machineName, log);
   void files
     .clean()
     .catch((error) => log(`cleaning failed: ${message(error)}`));
@@ -96,7 +116,9 @@ export async function startService(options: ServiceOptions) {
   const providers = createProviders({
     db,
     home,
-    machine: machineName,
+    get machine() {
+      return machineName;
+    },
     kinds: adapters.map((a) => a.kind),
     log,
     onChange: (kind, { restart, turnedOn }) => {
@@ -144,6 +166,8 @@ export async function startService(options: ServiceOptions) {
   let address: string | null = null;
   const machine = (): Machine => ({
     name: machineName,
+    formerNames: formerNames(),
+    renameBlockedBy: peers.tooOld(),
     address,
     peers: peers.list(),
     protocol: PROTOCOL_VERSION,
@@ -184,6 +208,37 @@ export async function startService(options: ServiceOptions) {
       db.getMeta('titleModel') ?? 'null'
     ) as TitleModel | null,
   });
+  /** The person gives the machine another name. Nothing stops for it. */
+  const rename = (wanted: string) => {
+    const name = wanted.trim();
+    if (name === machineName) return machine();
+    if (!MACHINE_NAME.test(name))
+      throw new UserError(
+        'A name has small letters, digits and dashes, at most 40.'
+      );
+    if (peers.current(name))
+      throw new UserError(
+        `${name} is already the name of another machine.`,
+        409
+      );
+    const old = peers.tooOld();
+    if (old.length)
+      throw new UserError(
+        `Update Agent Kit on ${old.join(' and ')} first. Otherwise ${old.length > 1 ? 'their' : 'its'} threads lose the contact with this machine.`,
+        409
+      );
+    const before = machineName;
+    keepNames(before, name);
+    machineName = name;
+    db.setMeta('machineName', name);
+    options.onRename?.(name);
+    threads.renameRefs(before, name);
+    log(`This machine is called ${name} now.`);
+    changed();
+    // The linked machines learn it with this.
+    void peers.refresh();
+    return machine();
+  };
   const changeSettings = (change: Partial<Settings>) => {
     const { maxTurnsAlone: max, continueAfterLimit } = change;
     if (max !== undefined) {
@@ -250,6 +305,8 @@ export async function startService(options: ServiceOptions) {
 
   const peerInfo = () => ({
     name: machineName,
+    formerNames: formerNames(),
+    renames: true as const,
     agents: seen().map(({ kind, name, problem, models }) => ({
       kind,
       name,
@@ -264,6 +321,7 @@ export async function startService(options: ServiceOptions) {
     address: () => address,
     onChange: changed,
     onLost: (lost, peer, reason) => tools.lost(lost, peer, reason),
+    onRenamed: (before, after) => threads.renameRefs(before, after),
     log,
     event,
     retryMs: options.retryMs,
@@ -275,7 +333,9 @@ export async function startService(options: ServiceOptions) {
     db,
     home,
     files,
-    machine: machineName,
+    get machine() {
+      return machineName;
+    },
     refOf,
     adapters,
     log,
@@ -329,7 +389,9 @@ export async function startService(options: ServiceOptions) {
   };
   const signIns = createSignIns({
     adapters,
-    machine: machineName,
+    get machine() {
+      return machineName;
+    },
     setup: (kind) => providers.setup(kind),
     onAccount: async (kind) => {
       await startAgain(kind);
@@ -339,7 +401,9 @@ export async function startService(options: ServiceOptions) {
   });
   const programs = createPrograms({
     sources: options.sources ?? {},
-    machine: machineName,
+    get machine() {
+      return machineName;
+    },
     setup: (kind) => providers.setup(kind),
     working: (kind) => threads.working(kind),
     version: (kind) => found.get(kind)?.version ?? null,
@@ -368,6 +432,7 @@ export async function startService(options: ServiceOptions) {
     },
     refreshMachine,
     changeSettings,
+    rename,
     providers,
     signIns,
     programs,

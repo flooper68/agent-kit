@@ -156,6 +156,17 @@ export function openDb(path: string) {
     one,
     all,
     run,
+    /** All of it or nothing. */
+    transaction(work: () => void) {
+      sql.exec('BEGIN');
+      try {
+        work();
+        sql.exec('COMMIT');
+      } catch (error) {
+        sql.exec('ROLLBACK');
+        throw error;
+      }
+    },
     /** The number of the latest stored change on this machine. */
     seq: () => seq,
     close: () => sql.close(),

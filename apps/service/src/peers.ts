@@ -31,7 +31,14 @@ const KEEP_DELIVERED = 60 * 24 * 60 * 60_000;
 export interface PeerInfo {
   name: string;
   agents: Pick<AgentInfo, 'kind' | 'name' | 'problem' | 'models'>[];
+  /** The names it had before. Its old thread addresses still lead to it. */
+  formerNames?: string[];
+  /** It follows another machine's new name. An older service does not. */
+  renames?: true;
 }
+
+/** What `agent-kit service install <name>` allows. */
+export const MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 export interface PeerMessage {
   id: string;
@@ -69,6 +76,8 @@ export interface PeerDeps {
   onChange: () => void;
   /** A message can never arrive: its thread or the machine is gone. */
   onLost: (message: PeerMessage, peer: string, reason: string) => void;
+  /** A linked machine has another name now. */
+  onRenamed: (before: string, after: string) => void;
   log: (line: string) => void;
   event: Events['event'];
   /** Shorter waits in tests. */
@@ -103,6 +112,66 @@ export function createPeers(deps: PeerDeps) {
     return row ? toPeer(row) : null;
   };
 
+  // --- names that a linked machine had before, and whether it knows renaming
+
+  const stored = <T>(key: string, empty: T): T =>
+    JSON.parse(db.getMeta(key) ?? JSON.stringify(empty)) as T;
+  const formerOf = () =>
+    stored<Record<string, string[]>>('peerFormerNames', {});
+  const renaming = () => new Set(stored<string[]>('peerRenames', []));
+  const keep = (key: string, value: unknown) =>
+    db.setMeta(key, JSON.stringify(value));
+  /** The present name of a linked machine, also when it is called by an old one. */
+  const current = (name: string) => {
+    const now = find(name);
+    if (now) return now.name;
+    const low = name.toLowerCase();
+    const [found] = Object.entries(formerOf()).find(([, names]) =>
+      names.some((n) => n.toLowerCase() === low)
+    ) ?? [null];
+    return found && find(found) ? found : null;
+  };
+
+  /** A linked machine calls itself otherwise: its token says that it is the same. */
+  const renamed = (deviceId: string, name: string) => {
+    const peer = list().find((p) => p.deviceId === deviceId);
+    if (!peer || peer.name === name) return;
+    const taken =
+      (find(name) && find(name)!.deviceId !== deviceId) ||
+      name.toLowerCase() === deps.info().name.toLowerCase();
+    if (!MACHINE_NAME.test(name) || taken) {
+      log(`${peer.name} calls itself ${name}, which is not allowed here.`);
+      return;
+    }
+    const before = peer.name;
+    const former = formerOf();
+    former[name] = [
+      ...new Set([...(former[before] ?? []), ...(former[name] ?? []), before]),
+    ].filter((n) => n !== name);
+    delete former[before];
+    const knows = renaming();
+    if (knows.delete(before)) knows.add(name);
+    db.transaction(() => {
+      db.run('UPDATE peers SET name = ? WHERE name = ?', name, before);
+      db.run('UPDATE outbox SET peer = ? WHERE peer = ?', name, before);
+      auth.renameDevice(deviceId, name);
+      keep('peerFormerNames', former);
+      keep('peerRenames', [...knows]);
+    });
+    const info = known.get(before);
+    known.delete(before);
+    if (info) known.set(name, { ...info, name });
+    if (away.delete(before)) away.add(name);
+    const timer = timers.get(before);
+    if (timer) clearTimeout(timer);
+    timers.delete(before);
+    attempts.delete(before);
+    log(`${before} is called ${name} now.`);
+    deps.onRenamed(before, name);
+    deps.onChange();
+    void flush(name);
+  };
+
   const request = async <T>(
     {
       name,
@@ -122,6 +191,8 @@ export function createPeers(deps: PeerDeps) {
         headers: {
           'content-type': 'application/json',
           'x-agent-kit-protocol': String(PROTOCOL_VERSION),
+          // The token says who calls; this says how it is called now.
+          'x-agent-kit-machine': deps.info().name,
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
         body: body && JSON.stringify(body),
@@ -149,6 +220,17 @@ export function createPeers(deps: PeerDeps) {
 
   const learn = async (peer: Peer) => {
     const info = await request<PeerInfo>(peer, 'GET', 'peer');
+    if (info.name !== peer.name) {
+      renamed(peer.deviceId, info.name);
+      if (!find(info.name)) return;
+      peer = find(info.name)!;
+    }
+    const knows = renaming();
+    if (Boolean(info.renames) !== knows.has(peer.name)) {
+      if (info.renames) knows.add(peer.name);
+      else knows.delete(peer.name);
+      keep('peerRenames', [...knows]);
+    }
     const changed =
       JSON.stringify(known.get(peer.name)) !== JSON.stringify(info);
     known.set(peer.name, info);
@@ -237,6 +319,12 @@ export function createPeers(deps: PeerDeps) {
     for (const lost of waiting(peer.name))
       deps.onLost(lost, peer.name, `${peer.name} was disconnected.`);
     db.run('DELETE FROM outbox WHERE peer = ?', peer.name);
+    const former = formerOf();
+    delete former[peer.name];
+    keep('peerFormerNames', former);
+    const knows = renaming();
+    knows.delete(peer.name);
+    keep('peerRenames', [...knows]);
     deps.onChange();
   };
 
@@ -317,6 +405,15 @@ export function createPeers(deps: PeerDeps) {
     },
     nameOf: (deviceId: string) =>
       list().find((p) => p.deviceId === deviceId)?.name ?? null,
+    current,
+    renamed,
+    /** Linked machines that would lose this one if it had another name. */
+    tooOld: () => {
+      const knows = renaming();
+      return list()
+        .map((p) => p.name)
+        .filter((name) => !knows.has(name));
+    },
 
     /** Runs a tool there, for a thread here. */
     call: async <T>(name: string, body: object): Promise<T> =>

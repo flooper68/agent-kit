@@ -378,6 +378,13 @@ export interface Machine {
   providers?: Partial<Record<AgentKind, Provider>>;
   /** When the agents were last asked what they have. */
   checkedAt?: number | null;
+  /**
+   * The names it had before. Old thread addresses with them still lead here.
+   * A service without it cannot be renamed from the app.
+   */
+  formerNames?: string[];
+  /** Linked machines that would lose this one if it had another name. */
+  renameBlockedBy?: string[];
   /** What it has too little of. Missing when its service is too old to say. */
   short?: ('memory' | 'disk')[];
 }
