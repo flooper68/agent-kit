@@ -359,6 +359,8 @@ export interface AgentInfo {
   models: Model[];
   permissions: PermissionLevel[];
   commands: Command[];
+  /** Its models can write the titles of threads. */
+  titles?: boolean;
 }
 
 export interface Machine {
@@ -479,6 +481,16 @@ export interface Settings {
   maxTurnsAlone: number;
   /** A thread that stopped at a limit goes on by itself after the reset. */
   continueAfterLimit: boolean;
+  /**
+   * The model that writes the titles of new threads. Null: their first words.
+   * An older service does not have it.
+   */
+  titleModel?: TitleModel | null;
+}
+
+export interface TitleModel {
+  agent: AgentKind;
+  model: string | null;
 }
 
 // HTTP bodies, all under /api/v1.

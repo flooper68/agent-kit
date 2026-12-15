@@ -60,3 +60,18 @@ export const shorten = (item: Item): Item => {
     },
   };
 };
+
+/** Fails with `text` when it takes longer than `ms`. */
+export const within = <T>(
+  promise: Promise<T>,
+  ms: number,
+  text: string
+): Promise<T> => {
+  let timer: NodeJS.Timeout;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(text)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+};

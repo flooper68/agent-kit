@@ -6,19 +6,26 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { AgentKind, Settings as Values } from '@agent-kit/protocol';
+import type {
+  AgentKind,
+  Settings as Values,
+  TitleModel,
+} from '@agent-kit/protocol';
 import { Dialog, DropdownMenu } from '@agent-kit/ui';
 import {
   Blocks,
+  ChevronDown,
   CircleAlert,
   Ellipsis,
   Link2,
+  MessageSquare,
   Monitor,
   Moon,
   Plus,
   Trash2,
   X,
 } from 'lucide-react';
+import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { useAttempt, useNarrow, useStored } from './hooks.ts';
 import { otherOf, type Link } from './links.ts';
@@ -237,6 +244,94 @@ function Turns({
   );
 }
 
+/** First words at first: a model sends the message to its provider. */
+function Titles({ clients }: { clients: Client[] }) {
+  const attempt = useAttempt();
+  const online = clients.filter((c) => c.state === 'online');
+  const settings = online[0]?.machine?.settings;
+  const chosen = settings?.titleModel ?? null;
+  // An older service has no such setting.
+  const old = online.filter(
+    (c) => !('titleModel' in (c.machine?.settings ?? {}))
+  );
+  const agents = (online[0]?.machine?.agents ?? []).filter(
+    (a) => a.titles && !a.problem && a.models.length
+  );
+  const nameOf = (value: TitleModel | null) => {
+    if (!value) return 'First words';
+    const agent = agents.find((a) => a.kind === value.agent);
+    return value.model === null
+      ? `${agentName(value.agent)} default`
+      : (agent?.models.find((m) => m.id === value.model)?.name ?? value.model);
+  };
+  const choose = (value: TitleModel | null) =>
+    void attempt(setAll(clients, { titleModel: value }));
+  const same = (value: TitleModel) =>
+    chosen?.agent === value.agent && chosen.model === value.model;
+  return (
+    <div className="flex items-center gap-4 px-3.5 py-3">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span id="titles" className="font-medium">
+          Titles
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {old.length
+            ? `Update Agent Kit on ${listOf(old.map((c) => c.name))} to choose a model.`
+            : chosen
+              ? `${nameOf(chosen)} reads the first message and writes the title. The message goes to ${agentName(chosen.agent)}, and it uses a little of your plan.`
+              : "A model reads the first message and writes the title. The message goes to that model's provider, and it uses a little of your plan."}
+        </span>
+      </div>
+      <DropdownMenu>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            aria-label={`Titles: ${nameOf(chosen)}`}
+            disabled={!settings || old.length > 0}
+            className="field w-[184px] shrink-0 justify-between"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {chosen && <AgentIcon kind={chosen.agent} />}
+              <span className="truncate">{nameOf(chosen)}</span>
+            </span>
+            <ChevronDown
+              size={14}
+              strokeWidth={1.75}
+              className="text-muted-foreground"
+            />
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="end" className="w-[248px]">
+          <MenuItem chosen={!chosen} onSelect={() => chosen && choose(null)}>
+            First words
+          </MenuItem>
+          {agents.map((agent) => (
+            <Fragment key={agent.kind}>
+              <DropdownMenu.Separator />
+              {agent.models.map((model) => {
+                const value = { agent: agent.kind, model: model.id };
+                return (
+                  <MenuItem
+                    key={model.id}
+                    chosen={same(value)}
+                    note={/haiku/i.test(model.name) ? 'Recommended' : undefined}
+                    onSelect={() => !same(value) && choose(value)}
+                  >
+                    <span className="flex items-center gap-2">
+                      <AgentIcon kind={agent.kind} />
+                      {model.name}
+                    </span>
+                  </MenuItem>
+                );
+              })}
+            </Fragment>
+          ))}
+        </DropdownMenu.Content>
+      </DropdownMenu>
+    </div>
+  );
+}
+
 /** Off at first: it spends the subscription with nobody there. */
 function AfterLimit({ clients }: { clients: Client[] }) {
   const { openLimits } = useWorld();
@@ -277,6 +372,7 @@ function AfterLimit({ clients }: { clients: Client[] }) {
 const SECTIONS = {
   machines: { title: 'Machines', icon: Monitor },
   providers: { title: 'Providers', icon: Blocks },
+  threads: { title: 'Threads', icon: MessageSquare },
   alone: { title: 'Working alone', icon: Moon },
 };
 export type Section = keyof typeof SECTIONS;
@@ -519,8 +615,14 @@ export function Settings({
           ) : (
             <div className="flex flex-col gap-2.5">
               <div className="card">
-                <Turns clients={clients} onTyped={onTyped} />
-                <AfterLimit clients={clients} />
+                {section === 'threads' ? (
+                  <Titles clients={clients} />
+                ) : (
+                  <>
+                    <Turns clients={clients} onTyped={onTyped} />
+                    <AfterLimit clients={clients} />
+                  </>
+                )}
               </div>
               <Note>
                 {away.length === clients.length
