@@ -383,4 +383,26 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   await expect(rail.getByRole('region', { name: 'Queue' })).toHaveCount(0, {
     timeout: 15_000,
   });
+  // While the program is signed out, what you write waits for the sign-in.
+  await h.call('DELETE', 'providers/fake/account');
+  const banner = page.getByText(
+    /is not signed in on test-mac\. The messages to Builder wait until it is\./
+  );
+  await expect(banner).toBeVisible();
+  await where.click();
+  await page.getByRole('menuitem', { name: /^New topic/ }).click();
+  await message.fill('after the sign-in');
+  await message.press('Enter');
+  await expect(topics.last()).toContainText('Waits in the queue');
+  const queue2 = rail.getByRole('region', { name: 'Queue' });
+  await expect(queue2).toContainText('is signed in.');
+  await shot('agent-signed-out');
+  const open = await h.call<{ id: string }>('POST', 'providers/fake/signin');
+  await h.call('POST', `providers/fake/signin/${open.id}`, {
+    code: 'good#code',
+  });
+  await expect(banner).toHaveCount(0);
+  await expect(topics.last()).not.toContainText('Waits in the queue', {
+    timeout: 15_000,
+  });
 });
