@@ -480,7 +480,8 @@ export type FeedEntry =
     }
   | { kind: 'out'; text: string; at: number }
   | { kind: 'work'; ms: number; steps: number }
-  | { kind: 'summary'; at: number };
+  /** `first`: the agent had no summary before. */
+  | { kind: 'summary'; at: number; first?: boolean };
 
 /** A thread of an agent, with what happened in it. */
 export interface Topic {

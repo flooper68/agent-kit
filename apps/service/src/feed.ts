@@ -105,7 +105,9 @@ export const entryLine = (entry: FeedEntry, name: string) => {
     case 'out':
       return `You (${name}): ${entry.text}`;
     case 'summary':
-      return 'You wrote your summary again.';
+      return entry.first
+        ? 'You wrote your summary.'
+        : 'You wrote your summary again.';
     case 'work':
       return null;
   }
@@ -121,15 +123,31 @@ export function createFeed(deps: {
       .filter((t) => t.member === member)
       .sort((a, b) => b.createdAt - a.createdAt);
 
+  /** When the agent wrote its first summary: in the oldest topic that has one. */
+  const firstSummary = (member: string) => {
+    for (const thread of of(member).reverse()) {
+      const entry = outline(deps.items(thread.id)).find(
+        (e) => e.kind === 'summary'
+      );
+      if (entry) return entry.at;
+    }
+    return undefined;
+  };
+  const told = (threadId: string, first: number | undefined) =>
+    outline(deps.items(threadId)).map((e) =>
+      e.kind === 'summary' && e.at === first ? { ...e, first: true } : e
+    );
+
   /** Topics of an agent, newest first, older than `before` when given. */
   const feed = (member: string, before?: number): Feed => {
+    const first = firstSummary(member);
     const all = of(member).filter(
       (t) => before === undefined || t.createdAt < before
     );
     return {
       topics: all
         .slice(0, TOPICS)
-        .map((thread) => ({ thread, entries: outline(deps.items(thread.id)) })),
+        .map((thread) => ({ thread, entries: told(thread.id, first) })),
       more: all.length > TOPICS,
     };
   };
@@ -137,8 +155,9 @@ export function createFeed(deps: {
   /** The last lines of an agent's feed, the oldest first. */
   const latest = (member: string, name: string, count: number) => {
     const lines: string[] = [];
+    const first = firstSummary(member);
     for (const thread of of(member)) {
-      const more = outline(deps.items(thread.id))
+      const more = told(thread.id, first)
         .map((e) => entryLine(e, name))
         .filter((l): l is string => l !== null);
       lines.unshift(...more);
