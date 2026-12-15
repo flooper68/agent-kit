@@ -315,12 +315,15 @@ export async function startService(options: ServiceOptions) {
           const info = providers.hide(await probe(setup(kind)));
           if (asked.get(kind) !== turn) return;
           const { problem } = info;
-          if (found.get(kind)?.signedIn && info.installed && !info.signedIn)
+          const was = found.get(kind)?.signedIn;
+          if (was && info.installed && !info.signedIn)
             event('signed out', { agent: kind });
           found.set(kind, {
             ...info,
             problem: problem && nameMachine(problem, machineName),
           });
+          // What waited for the sign-in goes on.
+          if (was === false && info.signedIn) threads.release(kind);
         })
     );
     changed();
@@ -398,6 +401,7 @@ export async function startService(options: ServiceOptions) {
     },
     providers,
     setup,
+    signedIn: (kind) => found.get(kind)?.signedIn !== false,
     cacheMs: options.cacheMs,
     idleMs: options.idleMs,
     tickMs: options.tickMs,
