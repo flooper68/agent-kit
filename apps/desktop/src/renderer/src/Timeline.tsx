@@ -973,7 +973,11 @@ const RowView = memo(
   }: { row: Row; className: string } & Place) {
     const { row } = props;
     return (
-      <div data-key={row.key} className={cn('flex flex-col', className)}>
+      <div
+        data-key={row.key}
+        data-sent={row.kind === 'user' ? '' : undefined}
+        className={cn('flex flex-col', className)}
+      >
         <Safe
           of={row}
           instead={<p className="notice">This could not be shown.</p>}
