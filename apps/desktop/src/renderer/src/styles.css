@@ -1059,6 +1059,15 @@ input:focus-visible,
   .topic-head:hover b {
     @apply underline;
   }
+  .lately {
+    @apply -mx-2 flex flex-col;
+  }
+  .lately-row {
+    @apply flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] leading-[18px];
+  }
+  button.lately-row:hover {
+    @apply bg-accent;
+  }
   .feed-entry {
     @apply flex gap-3 border-t py-2 text-[13px] leading-[18px];
   }

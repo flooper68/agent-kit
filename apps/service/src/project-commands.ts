@@ -80,6 +80,9 @@ export const agentUpdate = ([agent]: string[], o: ProjectOptions) =>
 export const agentRemove = ([agent]: string[]) =>
   tool('agent_remove', { agent });
 
+export const projectLately = ([project]: string[]) =>
+  tool('project_lately', { project });
+
 export const agentFeed = ([agent]: string[]) => tool('agent_feed', { agent });
 
 export const agentSend = ([agent, message]: string[]) =>

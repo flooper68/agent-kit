@@ -42,6 +42,7 @@ const USAGE = `Agent Kit
   agent-kit project create <name> [--description <text>]
   agent-kit project update <project> [--name <text>] [--description <text>]
   agent-kit project remove <project>  Only one without agents
+  agent-kit project lately <project> Who wrote to whom, what agents changed
   agent-kit project pause <project> Its agents finish their turns and start
                                     nothing; \`project resume\` lets them go on
   agent-kit agent add <project> <name> [--role <text>] [--folder <path>]
@@ -240,6 +241,7 @@ const commands: [
   ['project create', 1, 1, (a, _, o) => project.projectCreate(a, o)],
   ['project update', 1, 1, (a, _, o) => project.projectUpdate(a, o)],
   ['project remove', 1, 1, project.projectRemove],
+  ['project lately', 1, 1, project.projectLately],
   ['project pause', 1, 1, project.projectPause(true)],
   ['project resume', 1, 1, project.projectPause(false)],
   ['agent add', 2, 2, (a, _, o) => project.agentAdd(a, o)],
