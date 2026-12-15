@@ -35,6 +35,8 @@ export type Row = { key: string } & (
   | { kind: 'approval'; item: Of<'approval'> }
   | { kind: 'question'; item: Of<'question'> }
   | { kind: 'notice'; text: string; at: number }
+  /** What a thread of an agent of a project started with. */
+  | { kind: 'start'; text: string; at: number }
   | { kind: 'model'; model: string | null }
   | { kind: 'error'; item: Of<'error'> }
   /** Under the last thing said in a turn that has ended. */
@@ -358,7 +360,7 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
       if (turn && item.turn !== turn.turn) endTurn();
       rows.push({
         key,
-        kind: 'notice',
+        kind: content.start ? 'start' : 'notice',
         text: content.text,
         at: item.createdAt,
       });

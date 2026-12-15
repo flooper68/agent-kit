@@ -90,6 +90,9 @@ it('does what the app does with projects, from a terminal', async () => {
   const id = /^Started test\/(t_\w+) for Builder\.\n$/.exec(sent)![1]!;
   await until(id, 'idle');
   expect(lines(await items(id)).join('\n')).toContain('Done so far.');
+  expect(await run('agent', 'feed', 'Builder')).toMatch(
+    new RegExp(`^## .* \\(test/${id}, .*\\)\\n- A terminal: role\\n`)
+  );
 
   expect(await run('project', 'remove', 'Parser')).toBe(
     'Remove the agents of the project first.\n'

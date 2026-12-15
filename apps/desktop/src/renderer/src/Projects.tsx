@@ -1,5 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { Member, Project, ProjectHistory } from '@agent-kit/protocol';
+import type {
+  Member,
+  Project,
+  ProjectHistory,
+  Version,
+} from '@agent-kit/protocol';
 import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   Boxes,
@@ -68,7 +73,7 @@ import { keyOf, useWorld, type Entry } from './world.ts';
 // `agent-kit` command, which use the same records.
 
 const icon = { size: 15, strokeWidth: 1.75 } as const;
-const by = (author: string, project: Project) =>
+export const by = (author: string, project: Project) =>
   author === 'owner'
     ? 'you'
     : (project.members.find((m) => m.id === author)?.name ?? author);
@@ -209,18 +214,10 @@ function MemberMenu({
   );
 }
 
-/** Opens what an agent did: its newest thread, until it has a page. */
+/** Opens the life of an agent. */
 export function useOpenMember() {
-  const { all, open } = useWorld();
-  const { projects, showPage } = useProjects();
-  return (member: Member) => {
-    const newest = threadsOf(all, member)[0];
-    if (newest) return open(newest.key);
-    const project = projects.find((p) =>
-      p.members.some((m) => m.id === member.id)
-    );
-    if (project) showPage({ kind: 'project', id: project.id });
-  };
+  const { showPage } = useProjects();
+  return (member: Member) => showPage({ kind: 'member', id: member.id });
 }
 
 export function ProjectsSection({
@@ -315,7 +312,10 @@ export function ProjectsSection({
                           data-line
                           data-key={`member/${member.id}`}
                           data-selected={
-                            (newest && newest.key === selected) || undefined
+                            (page?.kind === 'member' &&
+                              page.id === member.id) ||
+                            (newest && newest.key === selected) ||
+                            undefined
                           }
                           onClick={() => openMember(member)}
                         >
@@ -455,45 +455,59 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
   );
 }
 
-function Versions({
+/** Where the history of a project is: a machine that is online and has it. */
+export const historyOf = (clients: Client[], project: Project) => {
+  const client = clients.find(
+    (c) =>
+      c.state === 'online' &&
+      c.machine?.projects?.some((p) => p.id === project.id)
+  );
+  if (!client) throw new Error('No machine with this project is online.');
+  return client.call<ProjectHistory>('GET', `projects/${project.id}/history`);
+};
+
+/** Earlier texts, newest first; the first one is the current one. */
+export function Versions({
   project,
+  what,
+  load,
+  after,
   onUse,
   onClose,
 }: {
   project: Project;
+  /** `the description`, `the role`. */
+  what: string;
+  load: (clients: Client[]) => Promise<Version[]>;
+  /** What happens when an earlier one is used. */
+  after: string;
   onUse: (text: string) => void;
   onClose: () => void;
 }) {
   const { clients } = useProjects();
-  const [history, setHistory] = useState<ProjectHistory | null>(null);
+  const [versions, setVersions] = useState<Version[]>([]);
   const [chosen, setChosen] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
-    const client = clients.find(
-      (c) =>
-        c.state === 'online' &&
-        c.machine?.projects?.some((p) => p.id === project.id)
-    );
-    if (!client) return setProblem('No machine with this project is online.');
-    client
-      .call<ProjectHistory>('GET', `projects/${project.id}/history`)
-      .then(setHistory, (e: Error) => setProblem(e.message));
+    load(clients).then(setVersions, (e: Error) => setProblem(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once
-  }, [project.id]);
-  const versions = history?.description ?? [];
+  }, []);
   const shown = versions[chosen];
   return (
     <section className="card mt-2 p-3 text-[13px]" aria-label="Versions">
       <div className="mb-1 flex items-center font-medium text-muted-foreground">
-        Earlier versions of the description
+        Earlier versions of {what}
         <Button small kind="quiet" className="ml-auto" onClick={onClose}>
           Close
         </Button>
       </div>
       {problem && <p className="text-destructive-text">{problem}</p>}
+      {!problem && versions.length < 2 && (
+        <p className="text-muted-foreground">No earlier version yet.</p>
+      )}
       <ul>
         {versions.map((v, i) => (
-          <li key={v.at}>
+          <li key={`${v.at}-${i}`}>
             <button
               type="button"
               aria-current={i === chosen || undefined}
@@ -516,9 +530,7 @@ function Versions({
             <Button small onClick={() => onUse(shown.text)}>
               Use this version
             </Button>
-            <span className="text-xs text-muted-foreground">
-              Every new thread of the project gets it.
-            </span>
+            <span className="text-xs text-muted-foreground">{after}</span>
           </div>
         </div>
       )}
@@ -611,6 +623,11 @@ function Description({
       {versions && (
         <Versions
           project={project}
+          what="the description"
+          load={async (clients) =>
+            (await historyOf(clients, project)).description
+          }
+          after="Every new thread of the project gets it."
           onUse={(old) => void save(old)}
           onClose={() => setVersions(false)}
         />

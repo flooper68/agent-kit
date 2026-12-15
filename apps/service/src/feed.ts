@@ -1,0 +1,149 @@
+import type {
+  Feed,
+  FeedEntry,
+  Item,
+  Sender,
+  Thread,
+} from '@agent-kit/protocol';
+import { ENTRY_LONGEST } from './projects.ts';
+
+// The life of an agent: its threads, newest first, each told in a few lines.
+
+/** Topics for each call of the feed. */
+export const TOPICS = 20;
+
+const cut = (text: string) => {
+  const one = text.replace(/\s+/g, ' ').trim();
+  return one.length > ENTRY_LONGEST
+    ? `${one.slice(0, ENTRY_LONGEST - 1)}…`
+    : one;
+};
+
+/** Who wrote a message, or null for the person. Undefined: nobody to name. */
+const senderOf = (from: Sender): string | null | undefined => {
+  switch (from.kind) {
+    case 'person':
+      return null;
+    case 'schedule':
+      return 'A schedule';
+    case 'restart':
+      return undefined;
+    default:
+      return 'title' in from ? from.title : undefined;
+  }
+};
+
+/**
+ * What happened in one thread: the messages to it, the last text of each turn,
+ * the work between, and each new summary. Helpers inside a turn count as work.
+ */
+export function outline(items: Item[]): FeedEntry[] {
+  const entries: FeedEntry[] = [];
+  const mine = items.filter(
+    (i) =>
+      !('parentCall' in i.content && i.content.parentCall) &&
+      i.state !== 'cancelled'
+  );
+  const turns = new Map<number, Item[]>();
+  for (const item of mine)
+    if (item.turn > 0)
+      turns.set(item.turn, [...(turns.get(item.turn) ?? []), item]);
+  const told = new Set<number>();
+  const tell = (turn: number) => {
+    if (told.has(turn)) return;
+    told.add(turn);
+    const its = turns.get(turn) ?? [];
+    const start = its.find((i) => i.content.kind === 'turn');
+    const tools = its.filter((i) => i.content.kind === 'tool');
+    const last = its.filter((i) => i.content.kind === 'text').at(-1);
+    if (tools.length && start?.content.kind === 'turn')
+      entries.push({
+        kind: 'work',
+        ms: (start.content.endedAt ?? Date.now()) - start.createdAt,
+        steps: tools.length,
+      });
+    for (const tool of tools)
+      if (
+        tool.content.kind === 'tool' &&
+        /summary_write$/.test(tool.content.name) &&
+        !tool.content.isError
+      )
+        entries.push({ kind: 'summary', at: tool.createdAt });
+    if (last?.content.kind === 'text' && last.content.text.trim())
+      entries.push({
+        kind: 'out',
+        text: cut(last.content.text),
+        at: last.createdAt,
+      });
+  };
+  for (const item of mine) {
+    const { content } = item;
+    if (content.kind !== 'user') continue;
+    const from = senderOf(content.from);
+    if (from === undefined) continue;
+    entries.push({
+      kind: 'in',
+      from,
+      text: cut(content.text),
+      at: item.createdAt,
+      ...(item.state === 'queued' && { queued: true }),
+    });
+    if (item.state !== 'queued') tell(item.turn);
+  }
+  // Turns that no message began, such as one after a restart.
+  for (const turn of [...turns.keys()].sort((a, b) => a - b)) tell(turn);
+  return entries;
+}
+
+/** An entry as a line of the text a thread starts with. */
+export const entryLine = (entry: FeedEntry, name: string) => {
+  switch (entry.kind) {
+    case 'in':
+      return `${entry.from ?? 'The person'} to you: ${entry.text}`;
+    case 'out':
+      return `You (${name}): ${entry.text}`;
+    case 'summary':
+      return 'You wrote your summary again.';
+    case 'work':
+      return null;
+  }
+};
+
+export function createFeed(deps: {
+  threads: () => Thread[];
+  items: (threadId: string) => Item[];
+}) {
+  const of = (member: string) =>
+    deps
+      .threads()
+      .filter((t) => t.member === member)
+      .sort((a, b) => b.createdAt - a.createdAt);
+
+  /** Topics of an agent, newest first, older than `before` when given. */
+  const feed = (member: string, before?: number): Feed => {
+    const all = of(member).filter(
+      (t) => before === undefined || t.createdAt < before
+    );
+    return {
+      topics: all
+        .slice(0, TOPICS)
+        .map((thread) => ({ thread, entries: outline(deps.items(thread.id)) })),
+      more: all.length > TOPICS,
+    };
+  };
+
+  /** The last lines of an agent's feed, the oldest first. */
+  const latest = (member: string, name: string, count: number) => {
+    const lines: string[] = [];
+    for (const thread of of(member)) {
+      const more = outline(deps.items(thread.id))
+        .map((e) => entryLine(e, name))
+        .filter((l): l is string => l !== null);
+      lines.unshift(...more);
+      if (lines.length >= count) break;
+    }
+    return lines.slice(-count);
+  };
+
+  return { feed, latest };
+}

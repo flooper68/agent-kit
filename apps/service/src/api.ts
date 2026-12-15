@@ -300,6 +300,10 @@ export function createApi(deps: ApiDeps) {
         return {};
       case 'GET projects/:id/history':
         return deps.projects.history(id!);
+      case 'GET members/:id/feed': {
+        const before = url.searchParams.get('before');
+        return deps.projects.feed(id!, before ? Number(before) : undefined);
+      }
       case 'GET members/:id/summary':
         return deps.projects.summary(id!);
       case 'PUT members/:id/summary': {

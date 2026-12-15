@@ -10,6 +10,7 @@ import type {
 } from '@agent-kit/protocol';
 import { LEVELS, UserError } from './common.ts';
 import type { Db } from './db.ts';
+import type { createFeed } from './feed.ts';
 
 // Projects and their agents. The app writes the same record to every machine;
 // each machine keeps it whole and starts the threads of its own agents.
@@ -157,12 +158,15 @@ export interface Found {
 }
 
 export type Projects = ReturnType<typeof createProjects>;
+type Life = ReturnType<typeof createFeed>;
 
 export function createProjects(deps: {
   db: Db;
   /** The names of this machine, now and before. */
   names: () => string[];
   onChange: () => void;
+  /** The threads of the agents, told as a feed. Asked only after the start. */
+  life?: () => Life;
 }) {
   const { db } = deps;
   const key = (id: string) => `project/${id}`;
@@ -319,7 +323,15 @@ export function createProjects(deps: {
     startText({
       ...found,
       summary: current(found.member.id)?.text ?? null,
+      entries:
+        deps.life?.().latest(found.member.id, found.member.name, ENTRIES) ?? [],
     });
+
+  /** The topics of an agent here, the newest first. */
+  const feed = (memberId: string, before?: number) => {
+    known(memberId);
+    return deps.life?.().feed(memberId, before) ?? { topics: [], more: false };
+  };
 
   /** A topic of an agent starts with the agent's choices, whatever was sent. */
   const forStart = (input: StartThread): StartThread & { of?: Found } => {
@@ -360,5 +372,6 @@ export function createProjects(deps: {
     writeSummary,
     summaries,
     removed,
+    feed,
   };
 }

@@ -465,6 +465,35 @@ export interface Summary {
   thread?: string;
 }
 
+/**
+ * One line of the feed of an agent, from the items of one of its threads:
+ * a message to it, the last text of a turn, the work between, or a new summary.
+ */
+export type FeedEntry =
+  /** `from`: null for the person, else who wrote it. */
+  | {
+      kind: 'in';
+      from: string | null;
+      text: string;
+      at: number;
+      queued?: boolean;
+    }
+  | { kind: 'out'; text: string; at: number }
+  | { kind: 'work'; ms: number; steps: number }
+  | { kind: 'summary'; at: number };
+
+/** A thread of an agent, with what happened in it. */
+export interface Topic {
+  thread: Thread;
+  entries: FeedEntry[];
+}
+
+/** The topics of an agent, the newest first. `more`: older ones are there. */
+export interface Feed {
+  topics: Topic[];
+  more: boolean;
+}
+
 /** A summary and the ones it replaced, the newest first. */
 export interface SummaryVersions {
   current: Summary | null;
