@@ -304,3 +304,50 @@ test('says once that an older service cannot change waiting messages', async () 
   await expect(line('message 1').getByRole('button')).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('says to update an older service instead of letting a message through', async () => {
+  await page.routeWebSocket(/\/events/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((data) => {
+      const event = JSON.parse(String(data)) as ServerEvent;
+      if (event.type === 'machine') delete event.machine.formerNames;
+      socket.send(JSON.stringify(event));
+    });
+  });
+  await page.reload();
+  const begin = (title: string, permission: string, text: string) =>
+    h.call<Thread>('POST', 'threads', {
+      agent: 'fake',
+      permission,
+      folder: h.folder,
+      title,
+      message: { text },
+    });
+  const builder = await begin('Builder', 'full', 'wait 60000');
+  await begin(
+    'Reviewer',
+    'ask',
+    `use thread_send ${JSON.stringify({ thread: builder.id, message: 'first' })}`
+  );
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /^Builder/ })
+    .first()
+    .click();
+  await expect(lines()).toHaveCount(1);
+  await stop();
+  const card = page.getByRole('region', {
+    name: 'Let a message from Reviewer through?',
+  });
+  await expect(card).toContainText(
+    'Update Agent Kit on test-mac to let it through or remove it.'
+  );
+  await expect(card.getByRole('button')).toHaveCount(0);
+  if (process.env.SHOTS)
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({
+        path: `${process.env.SHOTS}/qa36-${colorScheme}.png`,
+      });
+    }
+});
