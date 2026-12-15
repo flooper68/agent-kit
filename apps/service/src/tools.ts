@@ -29,6 +29,7 @@ import {
 } from './peers.ts';
 import { isInside, isWorktreeOf } from './places.ts';
 import { INSTRUCTIONS, INSTRUCTIONS_OUTSIDE, shorten } from './prompts.ts';
+import { SUMMARY_LONGEST, type Projects } from './projects.ts';
 import type { Threads } from './threads.ts';
 
 // What agents can do with other threads, offered as an MCP server.
@@ -148,6 +149,14 @@ const shortcut = z.object({
     .describe('Like CmdOrCtrl+9 or Shift+CmdOrCtrl+U. null takes the key away'),
 });
 
+const summary = z.object({
+  text: z
+    .string()
+    .describe(
+      `Your whole summary, at most ${SUMMARY_LONGEST.toLocaleString('en')} characters. It replaces the one before`
+    ),
+});
+
 /** The thread that uses a tool, here or on another machine. */
 export interface Caller {
   /** Only the machine, `my-mac/`, for a program that is no thread. */
@@ -162,6 +171,8 @@ export interface Caller {
   parent: string | null;
   /** Null for a thread on another machine: its folder is not here. */
   folder: string | null;
+  /** The agent of a project that the thread is a topic of. */
+  member?: string;
 }
 
 export interface PeerCall {
@@ -216,6 +227,7 @@ export interface ToolDeps {
   event: Events['event'];
   /** The person's own keys of the app. */
   shortcuts: { get(): Shortcuts | null; set(next: Shortcuts): void };
+  projects: Pick<Projects, 'writeSummary'>;
 }
 
 export type Tools = ReturnType<typeof createTools>;
@@ -228,6 +240,7 @@ export function createTools({
   log,
   event,
   shortcuts,
+  projects,
 }: ToolDeps) {
   const callerOf = (t: Thread): Caller => ({
     ref: refOf(t.id),
@@ -239,6 +252,7 @@ export function createTools({
     permission: t.permissionNext ?? t.permission,
     parent: t.parent && (t.parent.includes('/') ? t.parent : refOf(t.parent)),
     folder: t.folder,
+    ...(t.member && { member: t.member }),
   });
   const senderOf = ({ ref, title, outside }: Caller): Sender =>
     outside ? { kind: 'outside', title } : { kind: 'thread', ref, title };
@@ -662,6 +676,20 @@ export function createTools({
       },
     },
 
+    summary_write: {
+      about: () =>
+        'Writes your summary again, as an agent of a project. Your next thread starts with it and with nothing else from this one, so write all you need: what you know, what is done, what is open. It replaces the old one, which is kept for the person.',
+      schema: summary,
+      run: async (me: Caller, input: z.infer<typeof summary>) => {
+        if (me.outside || !me.member || !isHere(machineOf(me.ref)))
+          throw new UserError('Only a thread of an agent has a summary.', 403);
+        projects.writeSummary(me.member, input.text, 'agent', idOf(me.ref));
+        return {
+          text: 'Saved. Your next thread starts with it.',
+        };
+      },
+    },
+
     app_shortcut: {
       about: () =>
         'Gives a command of the Agent Kit app other keys, on every machine of the person. Only when the person asks for it. Without input it lists the commands that you may change, with their keys.',
@@ -933,8 +961,9 @@ export function createTools({
             tools: Object.entries(tools)
               .filter(
                 ([name]) =>
-                  !outside ||
-                  (name !== 'app_shortcut' && name !== 'show_visual')
+                  (name !== 'summary_write' || Boolean(me.member)) &&
+                  (!outside ||
+                    (name !== 'app_shortcut' && name !== 'show_visual'))
               )
               .map(([name, tool]) => ({
                 name,
