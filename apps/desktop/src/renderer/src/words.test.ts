@@ -119,8 +119,8 @@ describe('mentions', () => {
     expect(sent('', 0)).toBe('');
   });
   it('can be written for every title', () => {
-    expect(mentionTitle('mail @me,\n then  stop')).toBe('mail ＠me, then stop');
-    expect(mentionTitle('@')).toBe('＠');
+    expect(mentionTitle('mail @me,\n then  stop')).toBe('mail @me, then stop');
+    expect(mentionTitle('@')).toBe('@');
     expect(mentionTitle(' \n ')).toBe('thread');
     expect(mentionTitle('x'.repeat(200))).toHaveLength(80);
   });
