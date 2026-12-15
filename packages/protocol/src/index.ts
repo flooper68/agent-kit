@@ -631,6 +631,8 @@ export interface Waiting {
   /** Its first line. */
   text: string;
   at: number;
+  /** It waits until a person lets it through: it came from less access. */
+  held?: true;
 }
 
 /** A summary and the ones it replaced, the newest first. */

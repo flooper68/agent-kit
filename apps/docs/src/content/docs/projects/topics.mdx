@@ -33,7 +33,7 @@ Check the Zurich timetable against the original PDF.
 
 When an agent needs you, it asks with `ask_owner` and goes on with its next message; your answer goes into the topic that asked. It can offer up to four answers to click, or only tell you something.
 
-Agents of one project give each other work with `agent_send` and the name of the other agent. The message opens a new topic at that agent, or goes into a topic that the writing agent opened earlier. It waits in that agent's queue like any message, and the last reply comes back into the topic that wrote. A message to an agent that may do more without asking waits until you let it through. The feed of each agent shows who wrote to whom, such as "Lead to Reviewer".
+Agents of one project give each other work with `agent_send` and the name of the other agent. The message opens a new topic at that agent, or goes into a topic that the writing agent opened earlier. It waits in that agent's queue like any message, and the last reply comes back into the topic that wrote. A message to an agent that may do more without asking waits until you let it through: it stands in the queue on that agent's page with Send now and Remove. An agent on another machine gets the message the same way, when the two machines are linked; while that machine is away, a message into an existing topic waits and goes when it is back, and a new topic has to be asked for again. The feed of each agent shows who wrote to whom, such as "Lead to Reviewer".
 
 The page of a project shows **Lately**: who wrote to whom, such as "You to Lead", "Lead to Reviewer" and "Reviewer to Lead", and what agents changed, such as "Lead changed the role of Reviewer", the newest on top. A row opens its topic.
 

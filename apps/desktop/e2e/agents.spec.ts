@@ -87,6 +87,59 @@ test('shows in the feeds who gave work to whom, and the answer', async () => {
   await shot('agent-send-lead');
 });
 
+test('a message from an agent with less access waits in the queue for you', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_lead',
+    members: [
+      {
+        ...agent('m_lead', 'Lead', 'Plans the parser.', work),
+        permission: 'ask',
+      },
+      agent('m_rev', 'Reviewer', 'Reads every change.', work),
+    ],
+    updated: 1_000,
+  });
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Lead' }).click();
+  const message = page.getByRole('textbox', { name: 'Message' });
+  await message.fill(
+    'use agent_send {"agent":"Reviewer","message":"Read the new lexer."}\nAsked Reviewer.'
+  );
+  await message.press('Enter');
+  const threads = async () =>
+    (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+  await expect
+    .poll(async () => (await threads()).filter((t) => t.member).length)
+    .toBe(2);
+
+  await side.getByRole('button', { name: 'Reviewer' }).click();
+  const queue = page.getByRole('region', { name: 'Queue' });
+  await expect(queue).toContainText('Lead');
+  await expect(queue).toContainText('waits for you');
+  await expect(queue).toContainText('An agent with less access wrote.');
+  await expect(
+    queue.getByRole('button', { name: 'Remove: Read the new lexer.' })
+  ).toBeVisible();
+  await shot('agent-queue-held');
+  await queue
+    .getByRole('button', { name: 'Send now: Read the new lexer.' })
+    .click();
+  await expect(queue).toHaveCount(0);
+  // Its answer goes back to Lead, which was not held.
+  await expect
+    .poll(async () => (await threads()).every((t) => t.status === 'idle'), {
+      timeout: 10_000,
+    })
+    .toBe(true);
+  const reviewer = (await threads()).find((t) => t.member === 'm_rev')!;
+  expect(reviewer.queued).toBe(0);
+});
+
 test('pauses an agent and the project, and lets them go on', async () => {
   const work = join(h.folder, 'work');
   mkdirSync(work);
