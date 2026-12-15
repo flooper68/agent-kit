@@ -143,7 +143,10 @@ without agents, `agent remove` an agent, whose threads stay.
 
 Agents have the same as tools: `project_list`, `project_create`,
 `project_update`, `agent_add`, `agent_update`, `summary_read`, `agent_feed`, and
-`summary_write` for their own summary. They never give an agent more permission
+`summary_write` for their own summary, and `ask_owner`, with which an agent
+asks or tells the person something and goes on with its next message (the
+answer comes into the thread that asked; up to four answers to click, or
+`wanted: false` when it only tells). They never give an agent more permission
 than they have, every change they make is kept with who made it and noted in
 their thread, and they cannot remove a project or an agent. Inside a thread the
 commands act as that thread, with the same limits.

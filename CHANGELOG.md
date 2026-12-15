@@ -36,6 +36,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 - An agent with full access can ask for the update with `service_update` or
   `agent-kit update --all`. It runs after the agent's turn, and the agent gets a
   message with how it went after the restart.
+- An agent of a project can ask or tell you something with `ask_owner` and goes
+  on with its next message meanwhile; the answer comes into the thread that
+  asked. The question shows in the agent's feed.
 
 ### Fixed
 
