@@ -317,3 +317,36 @@ test('keeps a long paste that cannot be stored', async () => {
   await paste(LOG);
   await expect(message()).toHaveValue(`Look: ${LOG}`);
 });
+
+test('ends a message with pictures above the composer', async () => {
+  // Pictures large enough to grow the message after it is drawn.
+  const picture = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    canvas.getContext('2d')!.fillRect(0, 0, 640, 480);
+    return canvas.toDataURL('image/png').split(',')[1]!;
+  });
+  const shot = (name: string) => ({
+    name,
+    mimeType: 'image/png',
+    buffer: Buffer.from(picture, 'base64'),
+  });
+  await message().fill('One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight');
+  await message().press('Enter');
+  await expect(log()).toContainText('Eight');
+  await choose(shot('one.png'), shot('two.png'), shot('three.png'));
+  await expect(page.locator('.attached img')).toHaveCount(3);
+  await message().press('Enter');
+
+  const last = log().locator('.small-shot').last();
+  await expect(last.locator('img')).toHaveJSProperty('naturalWidth', 640);
+  const composer = page.locator('.composer');
+  await expect
+    .poll(async () => {
+      const shot = (await last.boundingBox())!;
+      return shot.y + shot.height <= (await composer.boundingBox())!.y;
+    })
+    .toBe(true);
+  await expect(button('Latest')).toHaveCount(0);
+});
