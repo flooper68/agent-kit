@@ -138,6 +138,8 @@ interface Live {
   allowed: PermissionLevel;
   lastActive: number;
   stopTimer: NodeJS.Timeout | null;
+  /** A person restarted the agent: its own notice, not that of a stop. */
+  restarting?: boolean;
   /** Its background work ended, and no turn has begun yet. */
   quietTimer: NodeJS.Timeout | null;
   texts: Map<string, Text>;
@@ -309,7 +311,7 @@ export function createThreads(deps: Deps) {
 
   // --- the agent session
 
-  const closeSession = (t: Live) => {
+  const closeSession = (t: Live, restart = false) => {
     const session = t.session;
     t.session = null;
     t.stale = false;
@@ -321,7 +323,9 @@ export function createThreads(deps: Deps) {
     }
     t.thread.background = false;
     deps.revokeTools?.(t.thread.id);
-    session?.close().catch(() => {});
+    (restart && session?.restart ? session.restart() : session?.close())?.catch(
+      () => {}
+    );
   };
 
   /**
@@ -632,7 +636,7 @@ export function createThreads(deps: Deps) {
     const reason = error || 'The agent stopped without saying why.';
     if (outcome === 'failed')
       addItem(t, { kind: 'error', text: reason }, 'done');
-    if (stoppedBy)
+    if (stoppedBy && !t.restarting)
       addItem(
         t,
         {
@@ -1294,6 +1298,39 @@ export function createThreads(deps: Deps) {
     return true;
   };
 
+  /**
+   * Ends the agent's program, also what it runs in the background. The next
+   * message starts it again with the same conversation.
+   */
+  const restartAgent = (id: string) => {
+    const t = get(id);
+    const { background } = t.thread;
+    const by = { kind: 'person' } as const;
+    t.restarting = true;
+    try {
+      if (t.busy) {
+        t.stoppedBy = by;
+        closeSession(t, true);
+        endTurn(t, 'interrupted');
+      } else {
+        closeSession(t, true);
+        if (background) tell(t, 'interrupted');
+      }
+    } finally {
+      t.restarting = false;
+    }
+    addItem(
+      t,
+      {
+        kind: 'notice',
+        text: 'You restarted the agent. It starts again with your next message.',
+      },
+      'done'
+    );
+    save(t);
+    return structuredClone(t.thread);
+  };
+
   /** Ends all that runs in the background, and nothing else. */
   const endTasks = async (id: string): Promise<boolean> => {
     const t = get(id);
@@ -1614,6 +1651,7 @@ export function createThreads(deps: Deps) {
     unqueue,
     sendNow,
     stop,
+    restartAgent,
     endTasks,
     parentOf,
     answer,

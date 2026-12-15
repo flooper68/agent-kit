@@ -118,6 +118,8 @@ interface Server {
 
 let running: Promise<Server> | null = null;
 let runningWith = '';
+/** How long a restart waits for Codex to answer before it ends the program. */
+const ANSWER_MS = 3_000;
 let idle: NodeJS.Timeout | null = null;
 
 const envOf = (setup: Setup) => ({
@@ -618,6 +620,13 @@ async function open(
   }
   const threadId = id!;
 
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    detach();
+    await rpc.call('thread/unsubscribe', { threadId }).catch(() => {});
+  };
+
   return {
     async send(input, how) {
       if (how === 'steer') {
@@ -656,11 +665,19 @@ async function open(
     // the session of the next one.
     update: async () => false,
     pid: rpc.pid,
-    async close() {
-      if (closed) return;
+    close,
+    /** One program serves all Codex threads. It ends only if it hangs. */
+    async restart() {
+      const answers = await rpc.call('thread/loaded/list', {}, ANSWER_MS).then(
+        () => true,
+        () => false
+      );
+      if (answers) return close();
       closed = true;
       detach();
-      await rpc.call('thread/unsubscribe', { threadId }).catch(() => {});
+      if (running && (await running.catch(() => null)) === server)
+        running = null;
+      rpc.kill('Codex was restarted, because it did not answer.');
     },
   };
 }

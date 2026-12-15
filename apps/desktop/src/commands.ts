@@ -105,6 +105,7 @@ export const COMMANDS = [
   { id: 'settle', label: 'Settle', ends: true, thread: true },
   { id: 'compact', label: 'Compact', thread: true },
   { id: 'clear', label: 'Clear', ends: true, thread: true },
+  { id: 'restart', label: 'Restart agent', ends: true, thread: true },
   { id: 'delete', label: 'Delete…', ends: true, thread: true },
   { id: 'parent', label: 'Open the parent', thread: true },
   { id: 'attach-files', label: 'Attach files…' },

@@ -865,3 +865,48 @@ it('finds the places in a thread, also in commands', async () => {
   expect(found.found.map((f) => f.in)).toEqual(['text', 'input', 'text']);
   expect(found.helpers).toBe(0);
 });
+
+const RESTARTED_AGENT =
+  'notice:You restarted the agent. It starts again with your next message.';
+
+it('restarts the agent of a thread that works, and goes on with the next message', async () => {
+  const t = await start('wait 60000');
+  await settle();
+  await say(t.id, 'queued');
+  const restarted = await call<Thread>('POST', `threads/${t.id}/restart`);
+  expect(restarted).toMatchObject({ status: 'idle', queued: 1, unread: false });
+  // Not also the notice of a stop.
+  expect(lines(await items(t.id)).slice(1)).toEqual([
+    RESTARTED_AGENT,
+    'user:queued',
+  ]);
+  await say(t.id, 'new');
+  await until(t.id, 'idle');
+  expect(lines(await items(t.id)).slice(2)).toEqual([
+    'user:queued',
+    'text:queued',
+    'user:new',
+    'text:new',
+  ]);
+});
+
+it('restarts an agent that waits for an answer, or runs something in the background', async () => {
+  const asks = await start('run ls', { permission: 'ask' });
+  await until(asks.id, 'needs_you');
+  await call('POST', `threads/${asks.id}/restart`);
+  expect(await thread(asks.id)).toMatchObject({ status: 'idle' });
+  expect(lines(await items(asks.id))).toContain(RESTARTED_AGENT);
+
+  const behind = await start('background\nStarted.');
+  expect(await until(behind.id, 'idle')).toMatchObject({ background: true });
+  await call('POST', `threads/${behind.id}/restart`);
+  const ended = await thread(behind.id);
+  expect(ended).toMatchObject({ background: false });
+  expect(ended.tasks).toBeUndefined();
+
+  // Twice in a row, and with nothing to end.
+  await call('POST', `threads/${behind.id}/restart`);
+  expect(
+    lines(await items(behind.id)).filter((l) => l === RESTARTED_AGENT)
+  ).toHaveLength(2);
+});

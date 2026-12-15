@@ -20,6 +20,7 @@ import {
 import { publish, unpublish, type Action } from './actions.ts';
 import { useAttempt } from './hooks.ts';
 import { keysOf } from './keys.ts';
+import { useRestart } from './restart.tsx';
 import { Schedules } from './Schedules.tsx';
 import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
 import { count, dayAndTime } from './words.ts';
@@ -207,6 +208,7 @@ export function ThreadMenu({
   const working = thread.startedAt !== null;
 
   const { children, busy, stop, stopAll } = useStop(entry);
+  const restart = useRestart(entry);
   const direct = children.filter(
     (e) => findEntry(all, e.thread.parent!, e.client)?.key === entry.key
   ).length;
@@ -278,6 +280,7 @@ export function ThreadMenu({
       disabled: working,
       run: () => call('POST', `${path}/messages`, { text: '/clear' }),
     },
+    restart.action,
     'line',
     {
       id: 'delete',
@@ -365,6 +368,7 @@ export function ThreadMenu({
         <Schedules entry={entry} onClose={() => setDialog(null)} />
       )}
       {question}
+      {restart.question}
       {dialog === 'delete' && (
         <Dialog
           title="Delete this thread?"

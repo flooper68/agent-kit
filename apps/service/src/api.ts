@@ -305,6 +305,8 @@ export function createApi(deps: ApiDeps) {
       /** A message that waits is sent now. */
       case 'POST threads/:id/queue/:part':
         return { delivery: await threads.sendNow(id!, part!) };
+      case 'POST threads/:id/restart':
+        return threads.restartAgent(id!);
       case 'POST threads/:id/stop': {
         const { children, withParent, background } = readStop(
           await readJson<StopThread>(req)

@@ -297,6 +297,7 @@ export function App() {
     settle: ofThread('settle'),
     compact: ofThread('compact'),
     clear: ofThread('clear'),
+    restart: ofThread('restart'),
     delete: ofThread('delete'),
     parent: () => {
       toPanel(null);
