@@ -1185,6 +1185,13 @@ input:focus-visible,
   .line[aria-expanded='true'] {
     @apply text-foreground;
   }
+  /* Opened steps: indented, with a thin line at the left. */
+  .steps {
+    @apply relative flex flex-col pl-[22px];
+  }
+  .steps::before {
+    @apply absolute bottom-1 left-[6px] top-1 w-px bg-border content-[''];
+  }
   .details {
     @apply mb-2 ml-[22px] mt-0.5 overflow-hidden rounded-[10px] border bg-code;
   }

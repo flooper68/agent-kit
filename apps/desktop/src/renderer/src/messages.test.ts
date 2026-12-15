@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Item, ItemContent, Outcome, Task } from '@agent-kit/protocol';
-import { besides, currentPlan, toRows } from './messages.ts';
+import { besides, currentPlan, toLines, toRows } from './messages.ts';
+import { readable, stepKinds } from './tools.ts';
 
 let count = 0;
 const item = (content: ItemContent, state: Item['state'] = 'done'): Item => ({
@@ -338,5 +339,80 @@ describe('a plan that changes step by step', () => {
       rows.map((r) => (r.kind === 'tool' ? r.item.content.name : r.kind))
     ).toEqual(['turn', 'TaskCreate', 'Bash', 'TaskList', 'Bash', 'TaskUpdate']);
     expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
+  });
+});
+
+describe('toLines', () => {
+  const think = (words: string) => item({ kind: 'reasoning', text: words });
+  const lines = (items: Item[]) =>
+    toLines(toRows(items)).map((r) =>
+      r.kind === 'steps' ? `steps:${r.rows.length}` : r.kind
+    );
+
+  it('folds neighbouring steps into one line, and leaves one alone', () => {
+    expect(
+      lines([
+        user('go'),
+        turn(),
+        think('hm'),
+        tool('a'),
+        tool('b', 'Read'),
+        text('So.'),
+        tool('c'),
+        text('Done.'),
+      ])
+    ).toEqual(['user', 'turn', 'steps:3', 'text', 'tool', 'text', 'end']);
+  });
+
+  it('keeps the key of its first step while it grows', () => {
+    const start = [user('go'), turn(null, null)];
+    const first = tool('a', 'Bash');
+    const second = tool('b');
+    const before = toLines(toRows([...start, first, second]));
+    const after = toLines(
+      toRows([...start, first, second, tool('c', 'Bash', 'open')])
+    );
+    const key = (rows: typeof before) =>
+      rows.find((r) => r.kind === 'steps')!.key;
+    expect(key(after)).toBe(key(before));
+    expect(key(after)).toBe(first.id);
+    // Live while its turn runs and nothing stands after it.
+    expect(after.at(-1)).toMatchObject({ kind: 'steps', live: true });
+  });
+
+  it('ends a line at a message, also a steered one', () => {
+    expect(
+      lines([
+        user('go'),
+        turn(null, null),
+        tool('a'),
+        tool('b'),
+        user('also this', undefined, true),
+        tool('c'),
+        tool('d'),
+      ])
+    ).toEqual(['user', 'turn', 'steps:2', 'user', 'steps:2']);
+  });
+});
+
+describe('stepKinds', () => {
+  it('names at most three kinds, most first, thoughts last', () => {
+    expect(
+      stepKinds(['Bash', 'Bash', 'Read', 'Edit', 'Grep', 'WebFetch'], 2)
+    ).toEqual(['2 commands', '1 edit', '1 file read']);
+    expect(stepKinds(['Write', 'mcp__jira__get_issue'], 1)).toEqual([
+      '1 edit',
+      '1 call',
+      '1 thought',
+    ]);
+  });
+});
+
+describe('readable', () => {
+  it('gives whole JSON lines and indents, and leaves the rest', () => {
+    expect(readable('{"a":[1,2]}')).toBe('{\n  "a": [\n    1,\n    2\n  ]\n}');
+    expect(readable('{"a":')).toBe('{"a":');
+    expect(readable('{"a":1}', true)).toBe('{"a":1}');
+    expect(readable('plain')).toBe('plain');
   });
 });

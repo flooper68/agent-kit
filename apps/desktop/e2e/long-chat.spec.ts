@@ -56,7 +56,7 @@ test.beforeEach(async () => {
       text: `Question ${i} about item${i}x`,
       attachments: [],
     });
-    add('reasoning', { text: 'Let me look.' });
+    add('text', { text: 'Let me look.' });
     add('tool', {
       callId: `c${i}`,
       name: 'Bash',

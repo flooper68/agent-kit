@@ -37,7 +37,43 @@ export type Row = { key: string } & (
   | { kind: 'error'; item: Of<'error'> }
   /** Under the last thing said in a turn that has ended. */
   | { kind: 'end'; text: string; at: number }
+  /**
+   * Steps that follow each other, as one line. `live` while the turn that
+   * makes them runs and nothing stands after them.
+   */
+  | { kind: 'steps'; rows: Folded[]; live: boolean }
 );
+/** What is folded into a line of steps. */
+export type Folded = Extract<Row, { kind: 'tool' | 'thinking' | 'approval' }>;
+const isStep = (row: Row): row is Folded =>
+  row.kind === 'tool' || row.kind === 'thinking' || row.kind === 'approval';
+
+/**
+ * Neighbouring steps become one line, with the key of the first, so that it
+ * stays the same while it grows. One step alone stays its own line.
+ */
+export function toLines(rows: Row[]): Row[] {
+  const lines: Row[] = [];
+  let open = false;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.kind === 'turn') open = row.item.state === 'open';
+    let end = i;
+    while (end < rows.length && isStep(rows[end]!)) end++;
+    if (end - i < 2) {
+      lines.push(row);
+      continue;
+    }
+    lines.push({
+      key: row.key,
+      kind: 'steps',
+      rows: rows.slice(i, end) as Folded[],
+      live: open && end === rows.length,
+    });
+    i = end - 1;
+  }
+  return lines;
+}
 
 const parentOf = ({ content }: Item) =>
   'parentCall' in content ? content.parentCall : undefined;
