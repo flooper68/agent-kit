@@ -1,0 +1,52 @@
+# The two checks every pull request runs. No tests run here: they run on the
+# developer's machine (see docs/processes/develop.md). No secrets are used.
+name: checks
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 'The title is type(scope): outcome, at most 72 characters'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|docs|refactor|test|chore|ci)(\((desktop|service|claude|codex|antigravity|protocol|ui|cli|site|docs|ci|deps|release)\))?!?: [a-z0-9].*$'
+          if ! printf '%s' "$TITLE" | grep -Eq "$pattern"; then
+            echo "::error::The title must look like 'feat(desktop): the outcome in lower case'. See docs/processes/git.md."
+            exit 1
+          fi
+          if [ "${#TITLE}" -gt 72 ]; then
+            echo "::error::The title has ${#TITLE} characters; at most 72."
+            exit 1
+          fi
+
+  authorship:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: The owner is the only author
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          found=0
+          if git log --format=%B "$BASE..$HEAD" | grep -Eiq '^co-authored-by:|generated with'; then
+            echo "::error::A commit has a Co-Authored-By trailer or a 'Generated with' line."
+            found=1
+          fi
+          if printf '%s' "$BODY" | grep -Eiq '^co-authored-by:|generated with'; then
+            echo "::error::The description has a Co-Authored-By trailer or a 'Generated with' line."
+            found=1
+          fi
+          exit $found

@@ -1,0 +1,66 @@
+# Changelog
+
+What each version of Agent Kit brought, for the people who use it. The form
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
+`0.x` for now. How a version is closed: [docs/processes/release.md](docs/processes/release.md).
+
+## [Unreleased]
+
+### Added
+
+- Topics: an agent works on one topic at a time, and the next message waits in
+  its queue until the topic ends or waits.
+- A message to an agent whose program is signed out waits until it is signed in
+  again.
+- The activity panel says what a thread runs with and what it used: setup,
+  helpers, sources, tools and instruction files. Each part folds.
+- Copy a thread's session id from its menu.
+
+## [0.2.1] - 2026-12-15
+
+### Added
+
+- Projects and their agents are kept in the service. A thread of an agent
+  starts with its project, role and summary.
+- Title models of every machine can be chosen.
+
+### Fixed
+
+- A Claude helper stays one entry while it waits for its own command.
+- An older service is named, and asked to update, instead of letting a message
+  through.
+- A restart names what it ended in the background, also without a turn.
+- A mentioned thread keeps the `@` in its title.
+
+## [0.2.0] - 2026-12-15
+
+### Added
+
+- Change the agent in the middle of a thread, restart its session, and Fast
+  mode.
+- Attach files and folders; turn very long pastes into a file; preview images
+  and videos; open files mentioned in the chat.
+- Command palette, full keyboard control and custom shortcuts.
+- Find in a thread; very long chats stay fast; less activity shown, with large
+  tool results folded.
+- Live command output, math formulas and visual replies.
+- Edit, remove or send queued messages now.
+- Agents organize threads and change settings of the app; a child never has
+  more access than its parent.
+- Rename a machine; see and remove connected devices; logs and diagnostics.
+- A separate model for thread titles.
+- The service, the app and the `agent-kit` command carry one version.
+
+## [0.1] - 2026-12-14
+
+### Added
+
+- A desktop app and a service on each machine for Claude Code threads.
+- Agents work together: tools for agents, child threads, and word to the parent
+  when a child ends.
+- Codex and Antigravity beside Claude Code, starting and messaging each other.
+- Scheduled messages, usage limits and going on after a limit, control from
+  outside the app, and search.
+
+[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/flooper68/agent-kit/releases/tag/v0.2.1
