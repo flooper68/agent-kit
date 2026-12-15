@@ -75,6 +75,19 @@ it('lets one topic work, and starts the next one when its turn ends', async () =
   ).toBeLessThanOrEqual((await turns(b.id))[0]!);
 });
 
+it('does not say that another topic of the agent works beside a waiting one', async () => {
+  await put();
+  const a = await topic('wait 1500\na done');
+  const b = await topic('b done');
+  await expect
+    .poll(async () => (await said(b.id)).length, { timeout: 5_000 })
+    .toBe(1);
+  expect(lines(await items(b.id)).join('\n')).not.toContain(
+    'also working in this folder'
+  );
+  expect(await said(a.id)).toHaveLength(1);
+});
+
 it('starts waiting messages in the order they were written, over all topics', async () => {
   await put();
   const a = await topic('wait 200\nfirst');
