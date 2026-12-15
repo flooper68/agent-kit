@@ -62,4 +62,4 @@ bun run --cwd apps/desktop test:e2e        # drives the app in a window
 ```
 
 Installing it, adding machines and packaging are in
-[Running, testing and packaging](docs/README.md).
+[Running, testing and packaging](docs/running.md).
