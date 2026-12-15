@@ -126,6 +126,15 @@ const update = z.object({
     .describe('Only for your own thread, at the top of the list'),
 });
 
+const visual = z.object({
+  title: z.string().describe('Up to 80 characters, shown above it'),
+  html: z
+    .string()
+    .describe(
+      'One still page of HTML with inline SVG and CSS, up to 200,000 characters'
+    ),
+});
+
 const shortcut = z.object({
   command: z
     .string()
@@ -632,6 +641,26 @@ export function createTools({
       },
     },
 
+    show_visual: {
+      about: () =>
+        'Shows the person a picture in the chat: a chart, a diagram or a sketch of a screen. Give one still page of HTML with inline SVG and CSS. No scripts run and nothing loads from the web, so put pictures in as data: addresses. Use the colours of the app, so that it works in light and dark: var(--foreground), var(--background), var(--muted), var(--muted-foreground), var(--border), var(--card), var(--info) for blue, var(--destructive) for red. It is about 720 px wide. Do not repeat its content in your reply.',
+      schema: visual,
+      run: async (me: Caller, input: z.infer<typeof visual>) => {
+        if (me.outside)
+          throw new UserError('Only a thread can show something.', 403);
+        const title = input.title.trim();
+        if (!title) throw new UserError('Give it a title.');
+        if (title.length > 80)
+          throw new UserError('The title has more than 80 characters.');
+        if (!input.html.trim()) throw new UserError('The HTML is empty.');
+        if (input.html.length > 200_000)
+          throw new UserError(
+            `The HTML has ${input.html.length} characters, more than 200,000. Make it simpler.`
+          );
+        return { text: 'Shown to the person.' };
+      },
+    },
+
     app_shortcut: {
       about: () =>
         'Gives a command of the Agent Kit app other keys, on every machine of the person. Only when the person asks for it. Without input it lists the commands that you may change, with their keys.',
@@ -901,7 +930,11 @@ export function createTools({
         return reply({
           result: {
             tools: Object.entries(tools)
-              .filter(([name]) => !outside || name !== 'app_shortcut')
+              .filter(
+                ([name]) =>
+                  !outside ||
+                  (name !== 'app_shortcut' && name !== 'show_visual')
+              )
               .map(([name, tool]) => ({
                 name,
                 description: tool.about(outside),

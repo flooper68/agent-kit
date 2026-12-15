@@ -138,6 +138,12 @@ input:focus-visible,
     box-shadow: 0 0 0 3px hsl(var(--ring) / 0.18);
   }
   /* The key of a command in Settings, Shortcuts: a click waits for new ones. */
+  .visual {
+    @apply overflow-hidden rounded-xl border bg-card text-[13px];
+  }
+  .visual-large {
+    @apply flex flex-col;
+  }
   .keys-button {
     @apply flex h-7 w-[112px] shrink-0 items-center justify-end rounded-md border border-transparent px-2.5 text-[13px] tabular-nums hover:border-border;
   }
