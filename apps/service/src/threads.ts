@@ -88,6 +88,8 @@ export const RESTARTED = 'The service restarted during this turn.';
 export interface Deps {
   /** A topic of an agent of a project gets the agent's choices. */
   forStart?: (input: StartThread) => StartThread & { of?: Found };
+  /** What a thread of this agent starts again with, while the agent is here. */
+  freshText?: (member: string) => string | null;
   db: Db;
   home: string;
   files: Files;
@@ -572,11 +574,38 @@ export function createThreads(deps: Deps) {
   /** Those for the next turns. The others wait for a person first. */
   const waiting = (t: Live) => queue(t).filter((item) => !item.content.held);
 
+  /**
+   * `/clear` in a thread of an agent: a new conversation that starts with the
+   * text of this moment, so with the summary as it is now. No turn runs for it.
+   */
+  const startFresh = (t: Live, item: Message, text: string) => {
+    closeSession(t);
+    t.secret.sessionId = null;
+    if (t.secret.sessions) delete t.secret.sessions[t.thread.agent];
+    t.secret.handover = null;
+    t.thread.instructions = text;
+    item.turn = t.turn;
+    item.order = ++t.order;
+    item.state = 'done';
+    t.thread.queued--;
+    saveItem(item);
+    addItem(t, { kind: 'notice', text, start: true }, 'done');
+    save(t);
+  };
+
   /** Rule 2: the next queued message starts the next turn. */
   const startNext = (t: Live) => {
     if (t.busy || t.thread.archived || !t.thread.queued) return false;
     const [item] = waiting(t);
     if (!item) return false;
+    const fresh =
+      t.thread.member &&
+      item.content.text.trim() === '/clear' &&
+      deps.freshText?.(t.thread.member);
+    if (fresh) {
+      startFresh(t, item, fresh);
+      return startNext(t);
+    }
     if (providers.isOff(t.thread.agent)) {
       t.secret.held = true;
       return false;
@@ -1171,6 +1200,8 @@ export function createThreads(deps: Deps) {
     }
     db.saveItem(item);
     if (!held && startNext(t)) return 'started';
+    // A fresh start took it without a turn.
+    if (!queue(t).some((q) => q.id === item.id)) return 'started';
     // The tree is paused, or it waits for a person.
     saveItem(item);
     if (held) showStatus(t);
@@ -1356,6 +1387,12 @@ export function createThreads(deps: Deps) {
       }
     );
     save(t);
+    if (of && input.instructions)
+      addItem(
+        t,
+        { kind: 'notice', text: input.instructions, start: true },
+        'done'
+      );
     const others = workingIn(folder, [id, parent]).map((o) => `“${o.title}”`);
     if (others.length)
       addItem(

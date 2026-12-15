@@ -85,6 +85,67 @@ export const readProject = (input: unknown, at: string): Project => {
   };
 };
 
+/** The latest entries of the feed that a thread starts with, and their length. */
+export const ENTRIES = 6;
+export const ENTRY_LONGEST = 300;
+
+/** The part from the app, the same for every agent. The place to tune. */
+export const HOW_IT_WORKS =
+  'You are one agent of this project. This thread is one topic. When the topic is done, or when you learned something that your next thread must know, write your summary again with `summary_write`. It replaces the old one, so write all of it. Your next thread starts with it and with nothing else from this one.';
+
+const cut = (text: string, longest: number) =>
+  text.length > longest ? `${text.slice(0, longest - 1)}…` : text;
+const firstLine = (text: string) => text.trim().split('\n')[0]?.trim() ?? '';
+
+/**
+ * What a thread of an agent starts with: the description, the role, the other
+ * agents, the summary and the latest entries of its feed, then the app's part.
+ */
+export function startText({
+  project,
+  member,
+  summary,
+  entries = [],
+}: Found & { summary: string | null; entries?: string[] }) {
+  const others = project.members.filter((m) => m.id !== member.id);
+  const latest = entries.slice(-ENTRIES);
+  return [
+    `# The project: ${project.name}`,
+    project.description.trim() || 'The project has no description yet.',
+    `# Your role: you are ${member.name}`,
+    [
+      project.head === member.id &&
+        'You are the head of staff of this project.',
+      member.role.trim() || 'You have no role yet.',
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    '# The other agents of the project',
+    others.length
+      ? others
+          .map((m) => {
+            const line = firstLine(m.role);
+            return `- ${m.name}${project.head === m.id ? ', the head of staff' : ''}${line ? `: ${cut(line, ENTRY_LONGEST)}` : ''}`;
+          })
+          .join('\n')
+      : 'You are the only agent of this project.',
+    '# Your summary',
+    summary?.trim() || 'You have no summary yet.',
+    ...(latest.length
+      ? [
+          '# The latest entries of your feed',
+          latest
+            .map(
+              (e) => `- ${cut(e.replace(/\s+/g, ' ').trim(), ENTRY_LONGEST)}`
+            )
+            .join('\n'),
+        ]
+      : []),
+    '# How this works',
+    HOW_IT_WORKS,
+  ].join('\n\n');
+}
+
 export interface Found {
   project: Project;
   member: Member;
@@ -169,6 +230,9 @@ export function createProjects(deps: {
     return null;
   };
 
+  /** Built once, when a thread starts or starts fresh. */
+  const textFor = (found: Found) => startText({ ...found, summary: null });
+
   /** A topic of an agent starts with the agent's choices, whatever was sent. */
   const forStart = (input: StartThread): StartThread & { of?: Found } => {
     if (input.member === undefined) return input;
@@ -178,6 +242,7 @@ export function createProjects(deps: {
     const { agent, model, effort, permission, folder } = found.member;
     return {
       ...input,
+      instructions: textFor(found),
       agent,
       model,
       effort,
@@ -188,5 +253,11 @@ export function createProjects(deps: {
     };
   };
 
-  return { list, get, put, remove, history, member, forStart };
+  /** The text for a fresh start of a thread of this agent, while it is here. */
+  const freshText = (memberId: string) => {
+    const found = member(memberId);
+    return found && textFor(found);
+  };
+
+  return { list, get, put, remove, history, member, forStart, freshText };
 }

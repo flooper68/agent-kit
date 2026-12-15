@@ -341,6 +341,9 @@ export function createFakeAdapter(
           }
           case 'wait':
             return sleep(Number(text));
+          case 'role':
+            // What the session was told to keep, for tests.
+            return say(config.instructions ?? 'No instructions.', live);
           case 'speed':
             // What the session was told, for tests.
             return say(config.fast ? 'Fast.' : 'Normal speed.', live);
