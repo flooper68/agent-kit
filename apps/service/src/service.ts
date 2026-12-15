@@ -216,8 +216,9 @@ export async function startService(options: ServiceOptions) {
     ) as Shortcuts | null,
   });
   /** The person gives the machine another name. Nothing stops for it. */
-  const rename = (wanted: string) => {
+  const rename = async (wanted: string) => {
     const name = wanted.trim();
+    const before = machineName;
     if (name === machineName) return machine();
     if (!MACHINE_NAME.test(name))
       throw new UserError(
@@ -228,13 +229,22 @@ export async function startService(options: ServiceOptions) {
         `${name} is already the name of another machine.`,
         409
       );
-    const old = peers.tooOld();
-    if (old.length)
-      throw new UserError(
-        `Update Agent Kit on ${old.join(' and ')} first. Otherwise ${old.length > 1 ? 'their' : 'its'} threads lose the contact with this machine.`,
-        409
-      );
-    const before = machineName;
+    // Its own former name heals what an older service there did not follow.
+    if (!formerNames().includes(name)) {
+      const { old, silent } = await peers.beforeRename();
+      const them = (names: string[]) => (names.length > 1 ? 'their' : 'its');
+      if (silent.length)
+        throw new UserError(
+          `${silent.join(' and ')} ${silent.length > 1 ? 'do' : 'does'} not answer. Rename this machine when ${silent.length > 1 ? 'they are' : 'it is'} back, so that ${them(silent)} threads keep the contact with it.`,
+          409
+        );
+      if (old.length)
+        throw new UserError(
+          `Update Agent Kit on ${old.join(' and ')} first. Otherwise ${them(old)} threads lose the contact with this machine.`,
+          409
+        );
+      if (machineName !== before) return machine();
+    }
     keepNames(before, name);
     machineName = name;
     db.setMeta('machineName', name);

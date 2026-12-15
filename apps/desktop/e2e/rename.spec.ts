@@ -94,3 +94,38 @@ test('refuses while a linked machine would not follow', async () => {
   );
   await expect(dialog('Rename linux-box').getByLabel('Name')).toHaveCount(0);
 });
+
+test('allows an earlier name while a linked machine would not follow', async () => {
+  await button('Settings').click();
+  await addMachine(page, linux, true);
+  await page.getByRole('radio', { name: 'List' }).click();
+  await openRename('linux-box');
+  await dialog('Rename linux-box').getByLabel('Name').fill('build-box');
+  await dialog('Rename linux-box')
+    .getByRole('button', { name: 'Rename' })
+    .click();
+  await expect
+    .poll(async () => (await machineOf(mac)).peers)
+    .toEqual(['build-box']);
+  // Then studio-mac went back to a service from before renaming.
+  const db = new DatabaseSync(join(linux.folder, 'home', 'agent-kit.db'));
+  db.prepare("UPDATE meta SET value = '[]' WHERE key = 'peerRenames'").run();
+  db.close();
+  await button('Close').click();
+  await button('Settings').click();
+  await page.getByRole('radio', { name: 'List' }).click();
+  await openRename('build-box');
+  const ask = dialog('Rename build-box');
+  await expect(ask).toContainText(
+    'Until studio-mac has the update, this machine can only take back an earlier name: linux-box.'
+  );
+  const field = ask.getByLabel('Name');
+  await expect(field).toHaveValue('linux-box');
+  await field.fill('lab-box');
+  await expect(ask).toContainText('Update Agent Kit on studio-mac first.');
+  await expect(ask.getByRole('button', { name: 'Rename' })).toBeDisabled();
+  await field.fill('linux-box');
+  await ask.getByRole('button', { name: 'Rename' }).click();
+  await expect(ask).toBeHidden();
+  expect((await machineOf(linux)).name).toBe('linux-box');
+});
