@@ -210,12 +210,12 @@ export function createFakeAdapter(
       if (setup.env.FAKE_SETUP)
         emit({ type: 'setup', setup: JSON.parse(setup.env.FAKE_SETUP) });
 
-      const say = async (text: string, live: () => boolean) => {
+      const say = async (text: string, live: () => boolean, ms = stepMs) => {
         const textId = id('text');
         for (const word of text.split(/(?<= )/)) {
           if (!live()) return;
           emit({ type: 'text_delta', id: textId, text: word });
-          await sleep(stepMs);
+          await sleep(ms);
         }
         if (live()) emit({ type: 'text_ended', id: textId, kind: 'text' });
       };
@@ -344,9 +344,13 @@ export function createFakeAdapter(
           }
           case 'wait':
             return sleep(Number(text));
-          case 'block':
-            // `block "a\nb"` says text of several lines in one reply.
-            return say(JSON.parse(text) as string, live);
+          case 'block': {
+            // `block "a\nb"` says text of several lines in one reply;
+            // `block 150 "a\nb"` says it one word every 150 ms.
+            const [, ms, json] = /^(?:(\d+) )?(".*")$/s.exec(text) ?? [];
+            if (!json) throw new Error(`block wants a JSON string: ${text}`);
+            return say(JSON.parse(json) as string, live, Number(ms ?? stepMs));
+          }
           case 'role':
             // What the session was told to keep, for tests.
             return say(config.instructions ?? 'No instructions.', live);

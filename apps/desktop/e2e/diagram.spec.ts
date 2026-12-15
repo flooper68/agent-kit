@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { Harness } from './harness.ts';
 
-// A diagram in a reply is drawn.
+// A diagram in a reply is drawn, also when it arrives slowly: each half-written
+// part fails to draw, and the whole one must still be drawn.
 
 let h: Harness;
 let page: Page;
@@ -35,7 +36,7 @@ test('draws a diagram in a reply', async () => {
     title: 'Draw the path',
     folder: h.folder,
     permission: 'full',
-    message: { text: `block ${JSON.stringify(reply.join('\n'))}` },
+    message: { text: `block 120 ${JSON.stringify(reply.join('\n'))}` },
   });
   await page
     .getByRole('navigation')
@@ -44,7 +45,7 @@ test('draws a diagram in a reply', async () => {
     .click();
   const log = page.getByRole('log');
   const diagram = log.locator('svg[id^="mermaid"]');
-  await expect(diagram).toHaveCount(1);
+  await expect(diagram).toHaveCount(1, { timeout: 15_000 });
   await expect(diagram).toContainText('Queue');
   await expect(log.locator('.md .katex')).toHaveCount(1);
   if (SHOTS)
