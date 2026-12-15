@@ -35,6 +35,12 @@ const FIRST: Place = {
   permission: 'ask',
 };
 
+/** What the last new thread was started with. */
+export const lastPlace = (): Place => ({
+  ...FIRST,
+  ...readStored<Place>('last-choices', FIRST),
+});
+
 /** The next new thread is on this machine. */
 export function choosePlace(machine: string) {
   const last = readStored<Place>('last-choices', FIRST);
@@ -43,9 +49,16 @@ export function choosePlace(machine: string) {
   localStorage.setItem('last-choices', JSON.stringify(next));
 }
 
-/** The last choices are the next ones, as far as the machine has them. */
-export function usePlace(clients: Client[]) {
-  const [stored, setPlace] = useStored<Place>('last-choices', FIRST);
+/**
+ * The last choices are the next ones, as far as the machine has them. A dialog
+ * gives its own state instead.
+ */
+export function usePlace(
+  clients: Client[],
+  own?: readonly [Partial<Place>, (place: Place) => void]
+) {
+  const remembered = useStored<Place>('last-choices', FIRST);
+  const [stored, setPlace] = own ?? remembered;
   const last = { ...FIRST, ...stored };
   const client =
     clients.find((c) => c.connection.id === last.machine) ?? clients[0];

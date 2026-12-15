@@ -189,8 +189,14 @@ export function createProjects(deps: {
     db.setMeta(k, JSON.stringify(next));
   };
 
+  /** Remembered, so that no other machine brings them back. */
+  const removed = () =>
+    JSON.parse(db.getMeta('removed-projects') ?? '[]') as string[];
+
   /** A newer record replaces the one here. An older one changes nothing. */
   const put = (project: Project, by = 'owner') => {
+    if (removed().includes(project.id))
+      throw new UserError('This project was removed.', 410);
     const now = get(project.id);
     if (now && now.updated >= project.updated) return now;
     db.transaction(() => {
@@ -208,8 +214,14 @@ export function createProjects(deps: {
     if (!now) return;
     if (now.members.length)
       throw new UserError('Remove the agents of the project first.', 409);
-    db.deleteMeta(key(id));
-    db.deleteMeta(descriptionKey(id));
+    db.transaction(() => {
+      db.deleteMeta(key(id));
+      db.deleteMeta(descriptionKey(id));
+      db.setMeta(
+        'removed-projects',
+        JSON.stringify([...removed(), id].slice(-500))
+      );
+    });
     deps.onChange();
   };
 
@@ -347,5 +359,6 @@ export function createProjects(deps: {
     summary,
     writeSummary,
     summaries,
+    removed,
   };
 }

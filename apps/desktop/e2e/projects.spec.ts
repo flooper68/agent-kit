@@ -1,0 +1,231 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import type { Machine, Project, ProjectHistory } from '@agent-kit/protocol';
+import { addMachine, Harness } from './harness.ts';
+
+// Projects in the app: Home, a project with its agents, and the same project
+// on every machine.
+
+let h: Harness;
+let page: Page;
+
+test.beforeEach(async () => {
+  h = new Harness();
+  await h.startService();
+  ({ page } = await h.openApp());
+});
+test.afterEach(() => h.close());
+
+const shot = async (name: string) => {
+  if (!process.env.SHOTS) return;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForTimeout(400);
+    await page.screenshot({
+      path: `${process.env.SHOTS}/${name}-${theme}.png`,
+    });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+};
+const projectsOf = async (on = h) =>
+  (await on.call<Machine>('GET', 'machine')).projects ?? [];
+
+test('makes a project, adds its agents, and writes to the head of staff', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  const side = page.getByRole('navigation');
+  await side.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(page.getByText('No project yet')).toBeVisible();
+  await shot('home-empty');
+
+  await page.getByRole('button', { name: 'New project' }).first().click();
+  const created = page.getByRole('dialog', { name: 'New project' });
+  await created.getByLabel('Name').fill('Parser 3');
+  await created
+    .getByLabel('Description')
+    .fill(
+      'The next version of a small parser.\n\nSmall changes, each with a test.'
+    );
+  await shot('new-project');
+  await created.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('heading', { name: 'Parser 3' })).toBeVisible();
+  await expect(
+    side.getByRole('button', { name: 'Parser 3', exact: true })
+  ).toBeVisible();
+
+  // The first agent is the head of staff.
+  await page
+    .getByRole('button', { name: 'Add an agent', exact: true })
+    .last()
+    .click();
+  const add = page.getByRole('dialog', { name: 'Add an agent to Parser 3' });
+  await add.getByLabel('Name').fill('Lead');
+  await add.getByLabel('Role').fill('Keeps the plan and gives out the work.');
+  await add.getByRole('button', { name: 'Folder', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Choose another folder…' }).click();
+  const folders = page.getByRole('dialog', { name: /^Choose a folder on / });
+  await folders.getByRole('combobox').fill(`${work}/`);
+  await folders.getByRole('button', { name: /^Choose/ }).click();
+  await expect(add.getByRole('button', { name: 'Folder' })).toHaveText(/work/);
+  const head = add.getByRole('checkbox', { name: /Head of staff/ });
+  await expect(head).toBeChecked();
+  await expect(head).toBeDisabled();
+  await shot('add-first');
+  await add.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(add).toBeHidden();
+  const agents = page.getByRole('region', { name: 'Agents' });
+  await expect(agents).toContainText('LeadHead of staff');
+  await expect(side.getByRole('button', { name: /^Lead/ })).toBeVisible();
+  const [first] = await projectsOf();
+  expect(first).toMatchObject({
+    name: 'Parser 3',
+    members: [
+      { name: 'Lead', folder: work, agent: 'fake', machine: 'test-mac' },
+    ],
+  });
+  expect(first!.head).toBe(first!.members[0]!.id);
+  await shot('project-first');
+
+  // The second starts where the first works, and is no head of staff.
+  await agents.getByRole('button', { name: 'Add an agent' }).click();
+  await add.getByLabel('Name').fill('Builder');
+  await expect(add.getByRole('button', { name: 'Folder' })).toHaveText(/work/);
+  await expect(head).not.toBeChecked();
+  await add.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(agents.getByRole('listitem')).toHaveCount(2);
+
+  await agents.getByRole('button', { name: 'Actions for Builder' }).click();
+  await shot('agent-menu');
+  await page.getByRole('menuitem', { name: /^Make head of staff/ }).click();
+  await expect
+    .poll(async () => {
+      const [p] = await projectsOf();
+      return p!.members.find((m) => m.id === p!.head)?.name;
+    })
+    .toBe('Builder');
+
+  // A new description, and back to the one before.
+  await page.getByRole('button', { name: 'Edit the description' }).click();
+  await page.getByRole('textbox', { name: 'Description' }).fill('Only tests.');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('region', { name: 'Description' })).toContainText(
+    'Only tests.'
+  );
+  await page.getByRole('button', { name: 'Earlier versions' }).click();
+  const versions = page.getByRole('region', { name: 'Versions' });
+  await versions
+    .getByRole('button', { name: /by you$/ })
+    .last()
+    .click();
+  await shot('description-versions');
+  await versions.getByRole('button', { name: 'Use this version' }).click();
+  await expect(page.getByRole('region', { name: 'Description' })).toContainText(
+    'Small changes, each with a test.'
+  );
+  const { description } = await h.call<ProjectHistory>(
+    'GET',
+    `projects/${first!.id}/history`
+  );
+  expect(description).toHaveLength(3);
+
+  // What is written to the project goes to the head of staff, in a thread of
+  // its own that is not among the threads.
+  const message = page.getByRole('textbox', { name: 'Message' });
+  await expect(message).toHaveAttribute('placeholder', 'Write to Parser 3');
+  await message.fill('look at unit eight please');
+  await message.press('Enter');
+  await expect(
+    page.getByRole('heading', { name: /^look at unit eight/ })
+  ).toBeVisible();
+  const threads = (
+    await h.call<{ threads: { member?: string }[] }>('GET', 'threads')
+  ).threads;
+  const builder = (await projectsOf())[0]!.members[1]!;
+  expect(threads.map((t) => t.member)).toEqual([builder.id]);
+  await expect(side.getByText('No threads yet')).toBeVisible();
+  await side.getByRole('button', { name: 'Parser 3', exact: true }).click();
+
+  // Removing an agent leaves its threads; a project goes once it has none.
+  await agents.getByRole('button', { name: 'Actions for Lead' }).click();
+  await page
+    .getByRole('menuitem', { name: 'Remove from the project…' })
+    .click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(agents.getByRole('listitem')).toHaveCount(1);
+  await page
+    .getByRole('button', { name: 'Actions for Parser 3' })
+    .last()
+    .click();
+  await expect(
+    page.getByRole('menuitem', { name: /^Remove the project…/ })
+  ).toContainText('Remove its agent first');
+  await page.keyboard.press('Escape');
+
+  await side.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(
+    page.getByRole('main').getByRole('button', { name: /^Parser 3/ })
+  ).toContainText('No summary yet. Builder writes it.');
+  await shot('home');
+});
+
+test('is one project on two machines: the newer wins, and a change waits for a machine that is away', async () => {
+  await h.close();
+  const linux = new Harness('linux-box');
+  h = new Harness('studio-mac');
+  try {
+    await Promise.all([h.startService(), linux.startService()]);
+    const record = (change: Partial<Project>): Project => ({
+      id: 'p_parser',
+      name: 'Parser',
+      description: 'A parser.',
+      head: null,
+      members: [],
+      updated: 1_000,
+      ...change,
+    });
+    await linux.call('PUT', 'projects/p_parser', record({ name: 'Old' }));
+    await h.call('PUT', 'projects/p_parser', record({ updated: 2_000 }));
+    ({ page } = await h.openApp());
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await addMachine(page, linux, true);
+    await page.keyboard.press('Escape');
+    const side = page.getByRole('navigation');
+    await expect(
+      side.getByRole('button', { name: 'Parser', exact: true })
+    ).toBeVisible();
+    await expect(side.getByRole('button', { name: 'Old' })).toHaveCount(0);
+    await expect
+      .poll(async () => (await projectsOf(linux))[0]?.name)
+      .toBe('Parser');
+
+    // Changed while one machine is away, it gets the change when it is back.
+    await linux.stopService();
+    await side.getByRole('button', { name: 'Parser', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit the description' }).click();
+    await page.getByRole('textbox', { name: 'Description' }).fill('Changed.');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect
+      .poll(async () => (await projectsOf())[0]?.description)
+      .toBe('Changed.');
+    await linux.startService();
+    await expect
+      .poll(async () => (await projectsOf(linux))[0]?.description, {
+        timeout: 20_000,
+      })
+      .toBe('Changed.');
+
+    // Removed in the app, it goes from both, and stays gone.
+    await page
+      .getByRole('button', { name: 'Actions for Parser' })
+      .last()
+      .click();
+    await page.getByRole('menuitem', { name: 'Remove the project…' }).click();
+    await page.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect.poll(async () => (await projectsOf(linux)).length).toBe(0);
+    expect(await projectsOf()).toEqual([]);
+    await expect(page.getByText('No project yet')).toBeVisible();
+  } finally {
+    await linux.close();
+  }
+});
