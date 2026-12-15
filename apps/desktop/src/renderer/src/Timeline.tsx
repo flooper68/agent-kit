@@ -672,7 +672,14 @@ function UserMessage({
           Steered
         </span>
       )}
-      {text && <div className="bubble">{withMentions(text)}</div>}
+      {text && (
+        <div className="bubble">
+          {withMentions(
+            text,
+            (ref) => findEntry(all, ref, client)?.thread.title
+          )}
+        </div>
+      )}
       <div className="meta absolute right-0 top-full h-[22px] opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
         <span
           data-tip={new Date(item.createdAt).toLocaleString(

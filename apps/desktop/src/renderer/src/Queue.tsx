@@ -15,7 +15,8 @@ import {
 import { isOlder, type Client } from './client.ts';
 import type { Written } from './drafts.ts';
 import { useAttempt } from './hooks.ts';
-import { fromSent } from './mentions.tsx';
+import { fromSent, type TitleOf } from './mentions.tsx';
+import { findEntry, useWorld } from './world.ts';
 import { heldBy, type Message } from './messages.ts';
 import { IconButton } from './ui.tsx';
 import { firstLine } from './words.ts';
@@ -37,8 +38,12 @@ function writer(item: Message): [LucideIcon, string?] {
 }
 
 /** A message as a draft. */
-export const writtenOf = ({ content }: Message, client: Client): Written => ({
-  ...fromSent(content.text),
+export const writtenOf = (
+  { content }: Message,
+  client: Client,
+  titleOf?: TitleOf
+): Written => ({
+  ...fromSent(content.text, titleOf),
   attachments: content.attachments,
   from: client.connection.id,
 });
@@ -71,6 +76,7 @@ export function Queue({
   onLeave: () => void;
 }) {
   const attempt = useAttempt();
+  const { all } = useWorld();
   const online = client.state === 'online';
   const older = isOlder(client.machine);
   const list = useRef<HTMLUListElement>(null);
@@ -116,7 +122,13 @@ export function Queue({
     if (unsure) onUnsure(item);
     if (!answer) return;
     followed.current = null;
-    onEdit(writtenOf(answer, client));
+    onEdit(
+      writtenOf(
+        answer,
+        client,
+        (ref) => findEntry(all, ref, client)?.thread.title
+      )
+    );
   };
 
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
