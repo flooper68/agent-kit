@@ -25,14 +25,14 @@ const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 export const newId = (prefix: string, length = 8) =>
   `${prefix}_${Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')}`;
 
-export const titleFrom = (text: string) => {
+export const titleFrom = (text: string, most = 60) => {
   const line = text
     .split('\n')
     .map((l) => l.trim())
     .find(Boolean);
   if (!line) return 'New thread';
-  if (line.length <= 60) return line;
-  return `${line.slice(0, 60).replace(/\s+\S*$/, '')}…`;
+  if (line.length <= most) return line;
+  return `${line.slice(0, most).replace(/\s+\S*$/, '')}…`;
 };
 
 /** Beyond this the texts of a tool are sent only when they are opened. */
