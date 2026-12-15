@@ -46,11 +46,12 @@ import {
 } from './project-changes.ts';
 import { SUMMARY_LONGEST, type Projects } from './projects.ts';
 import type { Threads } from './threads.ts';
+import type { Updates } from './updates.ts';
 
 // What agents can do with other threads, offered as an MCP server.
 
 /** Tools that a program outside Agent Kit does not get. */
-const THREADS_ONLY = ['app_shortcut', 'show_visual'];
+const THREADS_ONLY = ['app_shortcut', 'show_visual', 'service_update'];
 /**
  * Only for a person, in a terminal: removing asks the person first, and agents
  * writing to agents come with step 4 of version 0.3.
@@ -162,6 +163,19 @@ const context = z.object({
     .describe(
       'Claude only: the window, in tokens, at which the conversation is compacted, from the next start of the session. "auto": the provider setting'
     ),
+});
+
+const serviceUpdate = z.object({
+  folder: z
+    .string()
+    .optional()
+    .describe(
+      'A checkout of Agent Kit on its branch main, with what is merged. Default: your folder'
+    ),
+  skip_offline: z
+    .boolean()
+    .optional()
+    .describe('Update the others when a machine does not answer'),
 });
 
 const visual = z.object({
@@ -346,6 +360,8 @@ export interface ToolDeps {
     Projects,
     'writeSummary' | 'list' | 'put' | 'remove' | 'summary' | 'feed'
   >;
+  /** Not there: no update can be asked for. */
+  updates?: Pick<Updates, 'ask'>;
 }
 
 export type Tools = ReturnType<typeof createTools>;
@@ -359,6 +375,7 @@ export function createTools({
   event,
   shortcuts,
   projects,
+  updates,
 }: ToolDeps) {
   const callerOf = (t: Thread): Caller => ({
     ref: refOf(t.id),
@@ -1206,6 +1223,21 @@ export function createTools({
           .filter(Boolean)
           .join(' ');
         return { text: text || 'It was so already.' };
+      },
+    },
+    service_update: {
+      about: () =>
+        'Updates Agent Kit on all machines from a checkout of it: the services, and on a Mac also the app. It starts when your turn has ended and waits until no thread works on any machine, so that no turn is cut off. After the restart you get a message with how it went. Needs full access.',
+      schema: serviceUpdate,
+      run: async (me: Caller, input: z.infer<typeof serviceUpdate>) => {
+        if (me.outside || !updates)
+          throw new UserError(
+            'Only a thread can ask for it. In a terminal: bun run update, or bun run update:mac on a Mac.'
+          );
+        const folder = resolve(me.folder!, fromHome(input.folder ?? '.'));
+        return {
+          text: updates.ask(idOf(me.ref), folder, !!input.skip_offline),
+        };
       },
     },
     thread_context: {

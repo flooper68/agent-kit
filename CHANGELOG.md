@@ -30,6 +30,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   its session.
 - Agents and the `agent-kit` command read and set a thread's context with
   `thread_context` and `agent-kit thread context`.
+- An update of Agent Kit waits while a thread works on any machine, then
+  updates all together, so no turn is cut off. `bun run update` updates the
+  services from a checkout on any system.
+- An agent with full access can ask for the update with `service_update` or
+  `agent-kit update --all`. It runs after the agent's turn, and the agent gets a
+  message with how it went after the restart.
 
 ### Fixed
 

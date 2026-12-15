@@ -108,7 +108,8 @@ and its next message brings it back.
 Programs that speak MCP get the same six as tools, `thread_start` to
 `thread_settle`, from `agent-kit mcp`, and `thread_update`, which renames a
 thread they started, and `thread_context`, which says how full a thread's
-context is and sets where Claude compacts it. For Claude Code:
+context is and sets where Claude compacts it. Threads also get `service_update`,
+which updates Agent Kit after their turn (see Packaging). For Claude Code:
 
 ```sh
 claude mcp add --scope user agent-kit -- ~/.local/bin/agent-kit mcp
@@ -189,9 +190,11 @@ and `agent-kit peers add <machine> <code>` on the other.
 **Update.** `agent-kit update --all` gives this version to every machine that was
 installed from here, and to this one when you run it from a new build
 (`node apps/service/dist/agent-kit.js update --all`). It asks all machines first.
-When something runs on one of them, it names the threads and updates none, so that
-all keep the same version. A machine that does not answer is named too:
-`--skip-offline` updates the others. `--force` interrupts what runs.
+While something runs on one of them, it names the threads and waits, then
+updates all together, so that all keep the same version and no turn is cut off.
+`--no-wait` stops there instead. A machine that does not answer is named, and
+nothing is updated: `--skip-offline` updates the others. `--force` interrupts
+what runs.
 
 **The app on another Mac.** Copy `Agent Kit.app` there with `scp -r` or `ditto`.
 
@@ -228,22 +231,35 @@ keyboard, so do not type while they run.
 
 ## Packaging
 
-In a terminal on the Mac, with nothing running on any machine (a thread of Agent
-Kit cannot do it, because it would itself be running):
+In a terminal on the Mac:
 
 ```sh
 bun run update:mac
 ```
 
 It takes what is merged, checks and builds it, updates the services of all
-machines, and then closes, replaces and opens the app. It stops before it changes
-anything when a thread runs something or a machine is offline. The options of
-`agent-kit update --all` work here too. By hand, only the app:
+machines, and then closes, replaces and opens the app. While a thread works on a
+machine it waits; it stops before it changes anything when a machine is offline.
+The options of `agent-kit update --all` work here too. `bun run update` does the
+same without the app, on any system. One update runs at a time from a machine;
+start them from one machine only. By hand, only the app:
 
 ```sh
 bun run --cwd apps/desktop package
 ditto "apps/desktop/dist/mac-arm64/Agent Kit.app" "/Applications/Agent Kit.app"
 ```
+
+**From a thread.** An agent with full access asks with the tool `service_update`,
+or runs `agent-kit update --all` or one of the two scripts. The service runs the
+script of that checkout when the agent's turn has ended, outside itself (on
+Linux as a `systemd-run` unit), and writes its output to `update.log` in its
+folder. After the restart the agent gets a message from "Agent Kit update" with
+the version and what each machine did. A service with `AGENT_KIT_HOME` set, for
+development, refuses, and the scripts refuse to run with it set. On a Mac it is
+always `update:mac`, so the app follows. It runs with the service's
+environment: `git pull` and SSH to the other machines need keys that work
+without a terminal. When it ends without a word (the computer restarted), the
+agent is told that too.
 
 **A new version.** When a version of Agent Kit closes, `bun run set-version 0.3.0`
 gives it to the service, the app and the command, which read it from their

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { home, start, thread, until } from './harness.ts';
@@ -100,21 +101,27 @@ it('finds nothing to end in idle threads', async () => {
 
 /** Runs the update of invented machines. Says which were updated, and the words. */
 const update = async (
-  machines: Record<string, Error | null>,
-  options: { force?: boolean; skipOffline?: boolean } = {}
+  machines: Record<string, Error | null | (Error | null)[]>,
+  options: { force?: boolean; skipOffline?: boolean; wait?: boolean } = {}
 ) => {
   const updated: string[] = [];
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const targets = Object.entries(machines).map(
     ([name, problem]): Target => ({
       name,
+      // A list: what it answers each time it is asked, the last one then on.
       check: async () => {
-        if (problem) throw problem;
+        const now = Array.isArray(problem)
+          ? problem.length > 1
+            ? problem.shift()
+            : problem[0]
+          : problem;
+        if (now) throw now;
       },
       update: async () => void updated.push(name),
     })
   );
-  await updateAll({ force: false, skipOffline: false, ...options }, targets);
+  await updateAll({ force: false, skipOffline: false, ...options }, targets, 1);
   const words = log.mock.calls.join('\n');
   log.mockRestore();
   return { updated, words };
@@ -126,11 +133,27 @@ afterEach(() => {
 it('updates all machines or, while one is busy, none', async () => {
   expect((await update({ a: null, b: null })).updated).toEqual(['a', 'b']);
   const busy = { a: null, b: new Busy('“Boss” works') };
-  const { updated, words } = await update(busy, { skipOffline: true });
+  const { updated, words } = await update(busy, {
+    skipOffline: true,
+    wait: false,
+  });
   expect(updated).toEqual([]);
   expect(process.exitCode).toBe(1);
   expect(words).toContain('b: “Boss” works\nNo machine was updated');
   expect((await update(busy, { force: true })).updated).toEqual(['a', 'b']);
+});
+
+it('waits until no thread works on any machine, then updates all', async () => {
+  const works = new Busy('“Boss” works');
+  const { updated, words } = await update({
+    a: null,
+    b: [works, works, new Busy('“Helper” works'), null],
+  });
+  expect(updated).toEqual(['a', 'b']);
+  expect(process.exitCode).toBeUndefined();
+  // Said once for each change of what it waits for.
+  expect(words.match(/Waiting until no thread works/g)).toHaveLength(2);
+  expect(words).toContain('b: “Helper” works');
 });
 
 it('leaves out a machine that is offline only when told to', async () => {
@@ -143,5 +166,36 @@ it('leaves out a machine that is offline only when told to', async () => {
   }
   const rest = await update(away, { skipOffline: true });
   expect(rest.updated).toEqual(['a']);
-  expect(rest.words).toContain('b: It does not answer.');
+  expect(rest.words).toContain('b: not updated. It does not answer.');
+  // Gone while it waited: said too.
+  const works = new Busy('“Boss” works');
+  const later = await update(
+    { a: [works, null], b: [null, new Error('It does not answer.')] },
+    { skipOffline: true }
+  );
+  expect(later.updated).toEqual(['a']);
+  expect(later.words).toContain('b: not updated. It does not answer.');
+});
+
+it('waits for a turn that started after it asked, and runs once at a time', async () => {
+  let refused = 0;
+  const updated: string[] = [];
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const target: Target = {
+    name: 'a',
+    check: async () => {},
+    update: async () => {
+      if (refused++ < 2) throw new Busy('“Boss” works');
+      updated.push('a');
+    },
+  };
+  await updateAll({ force: false, skipOffline: false }, [target], 1, home);
+  expect(updated).toEqual(['a']);
+  writeFileSync(join(home, 'update.lock'), String(process.ppid));
+  await updateAll({ force: false, skipOffline: false }, [target], 1, home);
+  expect(log.mock.calls.join('\n')).toContain(
+    'An update from here runs already'
+  );
+  expect(updated).toEqual(['a']);
+  log.mockRestore();
 });

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Brings what is merged to the app on this Mac and to the services of all
 # machines: `bun run update:mac`. Takes the options of `agent-kit update --all`.
+# It waits while a thread works on one of them.
 set -eu
 cd "$(dirname "$0")/.."
 stop() {
@@ -8,6 +9,10 @@ stop() {
   exit 1
 }
 [ "$(uname)" = Darwin ] || stop "This builds the Mac app. Run it on a Mac."
+# Inside a thread it would wait for its own turn: the service runs this again
+# when that turn has ended, and tells the thread how it went.
+[ -z "${AGENT_KIT_THREAD:-}" ] || exec agent-kit update --all "$@"
+[ -z "${AGENT_KIT_HOME:-}" ] || stop "AGENT_KIT_HOME is set: this updates the installed services only. Unset it first."
 [ -z "$(git status --porcelain)" ] || stop "There are changes here that are not committed."
 [ "$(git branch --show-current)" = main ] || stop "This is not the branch main."
 git pull --ff-only
@@ -17,7 +22,7 @@ bun install --frozen-lockfile
 bun run check
 bun run --cwd apps/desktop package
 
-# Refuses while something runs on one of the machines. Then the app stays too.
+# Waits while a thread works on one of the machines. The app follows.
 node apps/service/dist/agent-kit.js update --all "$@"
 
 new="apps/desktop/dist/mac-arm64/Agent Kit.app"
