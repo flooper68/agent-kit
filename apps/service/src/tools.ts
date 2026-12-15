@@ -392,7 +392,7 @@ export interface ToolDeps {
   shortcuts: { get(): Shortcuts | null; set(next: Shortcuts): void };
   projects: Pick<
     Projects,
-    'writeSummary' | 'list' | 'put' | 'remove' | 'summary' | 'feed'
+    'writeSummary' | 'list' | 'put' | 'remove' | 'summary' | 'feed' | 'lately'
   >;
   /** Not there: no update can be asked for. */
   updates?: Pick<Updates, 'ask'>;
@@ -1119,6 +1119,38 @@ export function createTools({
         const by = current.by === 'owner' ? 'the person' : member.name;
         return {
           text: `${current.text}\n\n(by ${by}, ${new Date(current.at).toISOString()}; ${earlier.length} earlier)`,
+        };
+      },
+    },
+
+    project_lately: {
+      about: () =>
+        'Reads what happened in a project lately, on this machine: who wrote to whom in the topics of its agents, and what agents changed in it. The newest first.',
+      schema: z.object({
+        project: projectRef,
+        before: z
+          .number()
+          .optional()
+          .describe('Only what happened before this time, in ms since 1970'),
+      }),
+      run: async (_: Caller, input: { project: string; before?: number }) => {
+        const project = findProject(projects.list(), input.project);
+        const { entries, more } = projects.lately(project.id, input.before);
+        if (!entries.length)
+          return { text: `Nothing happened in ${project.name} here yet.` };
+        const who = (name: string | null) => name ?? 'The person';
+        const text = entries
+          .map(
+            (e) =>
+              `- ${new Date(e.at).toISOString()} ${
+                e.kind === 'message'
+                  ? `${who(e.from)} to ${e.to ?? 'the person'} (${refOf(e.thread)}): ${e.text}`
+                  : `${e.by} changed ${e.what === 'role' ? `the role of ${e.member}` : 'the description'}`
+              }`
+          )
+          .join('\n');
+        return {
+          text: more ? `${text}\n\nOlder: before ${entries.at(-1)!.at}.` : text,
         };
       },
     },

@@ -372,6 +372,13 @@ export async function startService(options: ServiceOptions) {
     names: () => [machineName, ...formerNames()],
     onChange: () => changed(),
     onGoOn: (members) => threads.goOn(members),
+    threadTitle: (ref) => {
+      try {
+        return threads.get(ref.slice(ref.lastIndexOf('/') + 1)).title;
+      } catch {
+        return undefined;
+      }
+    },
     life: () => life,
   });
 

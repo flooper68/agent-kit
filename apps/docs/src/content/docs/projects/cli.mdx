@@ -49,6 +49,14 @@ agent-kit project resume "Night Routes"
 
 A paused agent finishes the turn it is in and starts nothing more. Messages to it wait in its queue, and it starts the oldest when it is resumed. Pausing a project pauses all its agents; an agent that was paused on its own stays paused when the project goes on.
 
+## See what happened lately
+
+```sh
+agent-kit project lately "Night Routes"
+```
+
+It lists who wrote to whom in the topics of the project on this machine, and what agents changed in it, the newest first. The page of the project in the app shows the same from all machines.
+
 ## Keep agents on different machines
 
 Choose the destination machine when adding an agent in the app. For the CLI, run `agent add` on the service that should own the agent once the app has synchronized the project there. Each machine needs its own [provider configuration](/docs/providers/).

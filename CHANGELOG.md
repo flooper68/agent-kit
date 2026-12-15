@@ -47,6 +47,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 pause` / `project pause`, or with `paused` in `agent_update` and
   `project_update`. It finishes its turn and starts nothing; messages wait
   until it is resumed.
+- The page of a project shows Lately: who wrote to whom in its topics, and
+  what its agents changed, from all machines. Also `agent-kit project lately`
+  and the tool `project_lately`.
 - The Inbox lists what waits for you from all projects and threads, the
   longest wait first: questions of agents with their answers as buttons,
   requests, and failed threads. A failed topic of an agent can start again from

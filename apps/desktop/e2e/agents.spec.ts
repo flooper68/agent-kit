@@ -161,3 +161,57 @@ test('pauses an agent and the project, and lets them go on', async () => {
   await expect.poll(async () => (await threads())[0]!.queued).toBe(0);
   await expect(side.getByRole('img', { name: 'Paused' })).toHaveCount(0);
 });
+
+test('the project page tells lately who wrote to whom', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_lead',
+    members: [
+      agent('m_lead', 'Lead', 'Plans the parser and hands out work.', work),
+      agent('m_rev', 'Reviewer', 'Reads every change.', work),
+    ],
+    updated: 1_000,
+  });
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Parser', exact: true }).click();
+  const lately = page.getByRole('region', { name: 'Lately' });
+  await expect(lately).toContainText('Nothing yet.');
+
+  // What is written to the project goes to the head, which hands it on.
+  const message = page.getByRole('textbox', { name: 'Message' });
+  await message.fill(
+    'use agent_send {"agent":"Reviewer","message":"Read the new lexer and say what is missing."}\nAsked Reviewer.'
+  );
+  await message.press('Enter');
+  const threads = async () =>
+    (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+  await expect
+    .poll(async () => {
+      const all = await threads();
+      return all.length === 2 && all.every((t) => t.status === 'idle');
+    })
+    .toBe(true);
+  await side.getByRole('button', { name: 'Parser', exact: true }).click();
+  const rows = lately.getByRole('listitem');
+  await expect(rows.locator('b')).toHaveText(
+    ['Reviewer to Lead', 'Lead to Reviewer', 'You to Lead'],
+    { timeout: 10_000 }
+  );
+  await expect(rows.nth(1)).toContainText(
+    'Read the new lexer and say what is missing.'
+  );
+  await shot('project-lately');
+
+  // A row opens its topic.
+  await rows.nth(1).getByRole('button').click();
+  await expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: 'Read the new lexer and say what is missing.',
+    })
+  ).toBeVisible();
+});

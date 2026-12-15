@@ -1,5 +1,7 @@
 import type {
   AgentKind,
+  Lately,
+  LatelyEntry,
   Member,
   Project,
   ProjectHistory,
@@ -94,6 +96,9 @@ export const readProject = (input: unknown, at: string): Project => {
 export const isPaused = (project: Project, member: Member) =>
   Boolean(project.paused || member.paused);
 
+/** Rows of Lately for each call. */
+export const LATELY = 30;
+
 /** The longest summary, in characters. */
 export const SUMMARY_LONGEST = 6_000;
 
@@ -171,6 +176,8 @@ export function createProjects(deps: {
   /** The names of this machine, now and before. */
   names: () => string[];
   onChange: () => void;
+  /** The title of a thread that changed something, by its reference. */
+  threadTitle?: (ref: string) => string | undefined;
   /** Agents that were paused and may start again. */
   onGoOn?: (members: string[]) => void;
   /** The threads of the agents, told as a feed. Asked only after the start. */
@@ -348,6 +355,40 @@ export function createProjects(deps: {
         deps.life?.().latest(found.member.id, found.member.name, ENTRIES) ?? [],
     });
 
+  /**
+   * Who wrote to whom in the topics of the project here, and what its agents
+   * changed, the newest first. Older than `before` when given.
+   */
+  const lately = (id: string, before?: number): Lately => {
+    const project = get(id);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    const names = deps.names();
+    const here = project.members.filter((m) => names.includes(m.machine));
+    const nameOf = (by: string) =>
+      project.members.find((m) => m.id === by)?.name ??
+      (by.includes('/') ? deps.threadTitle?.(by) : undefined);
+    const changes = (
+      k: string,
+      what: 'role' | 'description',
+      member?: string
+    ) =>
+      versions(k).flatMap((v, i, all): LatelyEntry[] => {
+        const by = v.by === 'owner' ? undefined : nameOf(v.by);
+        // The first text is how it began, no change.
+        return by && i < all.length - 1
+          ? [{ kind: 'change', by, what, ...(member && { member }), at: v.at }]
+          : [];
+      });
+    const all = [
+      ...(deps.life?.().messages(here) ?? []),
+      ...changes(descriptionKey(id), 'description'),
+      ...project.members.flatMap((m) => changes(roleKey(m.id), 'role', m.name)),
+    ]
+      .filter((e) => before === undefined || e.at < before)
+      .sort((a, b) => b.at - a.at);
+    return { entries: all.slice(0, LATELY), more: all.length > LATELY };
+  };
+
   /** The topics of an agent here, the newest first. */
   const feed = (memberId: string, before?: number) => {
     known(memberId);
@@ -395,5 +436,6 @@ export function createProjects(deps: {
     removed,
     feed,
     paused,
+    lately,
   };
 }

@@ -1,5 +1,6 @@
 import type {
   Feed,
+  Lately,
   Item,
   Member,
   PermissionLevel,
@@ -338,4 +339,49 @@ it('pauses all agents of a project', async () => {
   expect(firstMessage(await items(waiting.id))).toMatchObject({
     state: 'done',
   });
+});
+
+it('tells who wrote to whom lately, and what agents changed', async () => {
+  await put([member('m_lead', 'Lead'), member('m_rev', 'Reviewer')]);
+  const asking = await topic(
+    'm_lead',
+    `${send({ agent: 'Reviewer', message: 'Check the lexer.' })}\nuse agent_update {"agent":"Reviewer","role":"Reads every change."}`
+  );
+  await until(asking.id, 'idle');
+  const [opened] = await threadsOf('m_rev');
+  await until(opened!.id, 'idle');
+  await answered(asking.id);
+  // The answer has come back and Lead has read it.
+  for (let i = 0; i < 200; i++) {
+    const back = (await items(asking.id)).some(
+      (i) =>
+        i.content.kind === 'user' &&
+        i.content.from.kind === 'report' &&
+        i.state === 'done'
+    );
+    if (back && (await thread(asking.id)).status === 'idle') break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  const lately = await call<Lately>('GET', 'projects/p_parser/lately');
+  const rows = lately.entries.map((e) =>
+    e.kind === 'message'
+      ? `${e.from ?? 'You'} to ${e.to ?? 'You'}: ${e.text.split('\n')[0]}`
+      : `${e.by} changed the ${e.what} of ${e.member}`
+  );
+  expect(rows).toEqual([
+    'Reviewer to Lead: Check the lexer.',
+    'Lead changed the role of Reviewer',
+    'Lead to Reviewer: Check the lexer.',
+    expect.stringMatching(/^You to Lead: use agent_send/),
+  ]);
+  expect(lately.more).toBe(false);
+  // Newest first, and older ones with `before`.
+  const at = lately.entries.map((e) => e.at);
+  expect([...at].sort((a, b) => b - a)).toEqual(at);
+  const older = await call<Lately>(
+    'GET',
+    `projects/p_parser/lately?before=${at[1]}`
+  );
+  expect(older.entries).toEqual(lately.entries.filter((e) => e.at < at[1]!));
 });

@@ -2,6 +2,7 @@ import type {
   Feed,
   FeedEntry,
   Item,
+  LatelyEntry,
   Sender,
   Thread,
   Waiting,
@@ -244,5 +245,38 @@ export function createFeed(deps: {
     return lines.slice(-count);
   };
 
-  return { feed, latest };
+  /** Who wrote to whom in the topics of these agents. */
+  const messages = (members: { id: string; name: string }[]) =>
+    members.flatMap(({ id, name }) => {
+      const first = firstSummary(id);
+      return of(id).flatMap((thread) =>
+        told(thread, first).flatMap((e): LatelyEntry[] =>
+          e.kind === 'in' && !e.queued
+            ? [
+                {
+                  kind: 'message',
+                  thread: thread.id,
+                  from: e.from,
+                  to: name,
+                  text: e.text,
+                  at: e.at,
+                },
+              ]
+            : e.kind === 'ask'
+              ? [
+                  {
+                    kind: 'message',
+                    thread: thread.id,
+                    from: name,
+                    to: null,
+                    text: e.text,
+                    at: e.at,
+                  },
+                ]
+              : []
+        )
+      );
+    });
+
+  return { feed, latest, messages };
 }
