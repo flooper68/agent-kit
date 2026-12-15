@@ -288,7 +288,8 @@ it('gives the agent the text, the same after a restart, and a new one after /cle
     (e) => entryLine(e, 'Builder') ?? []
   );
   expect(entries[0]).toBe('The person to you: role');
-  expect(entries.at(-1)).toBe('The person to you: /clear');
+  expect(entries.at(-1)).toBe(`You (Builder): ${entries.at(-1)!.slice(15)}`);
+  expect(entries.join('\n')).not.toContain('/clear');
   const now = startText({
     project: changed,
     member: changed.members[0]!,
@@ -544,4 +545,32 @@ it('lets an agent create a project and add and change its agents, never with mor
     'error: Only the person removes projects and agents, in the app or with `agent-kit`. Ask them.'
   );
   expect((await projects())[0]!.members).toHaveLength(2);
+});
+
+it('takes an effort alone, and "default" as the model of the program', async () => {
+  const mine = join(home, 'effort');
+  mkdirSync(mine);
+  const me = await start('hi', { permission: 'edits', folder: mine });
+  await until(me.id, 'idle');
+  await tool(me.id, 'project_create', { name: 'Lexer' });
+  expect(
+    await tool(me.id, 'agent_add', {
+      project: 'Lexer',
+      name: 'Tokens',
+      role: 'Splits the text.',
+      effort: 'low',
+    })
+  ).toMatch(/^Added Tokens/);
+  expect(
+    await tool(me.id, 'agent_add', {
+      project: 'Lexer',
+      name: 'Other',
+      role: 'Nothing.',
+      effort: 'medium',
+    })
+  ).toBe('error: Fake has no effort "medium". It has: low, high.');
+  await tool(me.id, 'agent_update', { agent: 'Tokens', model: 'small' });
+  await tool(me.id, 'agent_update', { agent: 'Tokens', model: 'default' });
+  const lexer = (await projects()).find((p) => p.name === 'Lexer')!;
+  expect(lexer.members[0]).toMatchObject({ model: null, effort: 'low' });
 });
