@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Machine, ProjectHistory } from '@agent-kit/protocol';
+import type { Machine, ProjectHistory, Thread } from '@agent-kit/protocol';
 import { expect, it } from 'vitest';
 import { call, home, items, lines, until } from './harness.ts';
 
@@ -141,3 +141,61 @@ it('does what the app does with projects, from a terminal', async () => {
     'There is no agent Nobody.\n'
   );
 }, 30_000);
+
+it('reads what a thread asks, finds threads, and the earlier roles', async () => {
+  const asking = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    permission: 'ask',
+    title: 'Clean up',
+    message: { text: 'run rm -rf build' },
+  });
+  await until(asking.id, 'needs_you');
+  expect(await run('thread', 'read', asking.id)).toContain(
+    'It asks a person, and waits: Run a command:\nrm -rf build\nA person answers it in the app.'
+  );
+
+  const question = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    title: 'Drinks',
+    message: { text: 'ask Tea or water?' },
+  });
+  await until(question.id, 'needs_you');
+  expect(await run('thread', 'read', question.id)).toContain(
+    'It asks a person, and waits:\nTea or water? (Tea / Water)\nA person answers it in the app.'
+  );
+
+  const animals = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    title: 'Animals',
+    message: { text: 'zebra stripes' },
+  });
+  await until(animals.id, 'idle');
+  expect(await run('thread', 'search', 'ZEBRA', 'stripes')).toBe(
+    `- "Animals" (test/${animals.id}), 2 messages, the latest: zebra stripes\n`
+  );
+  expect(await run('thread', 'search', 'clean')).toBe(
+    `- "Clean up" (test/${asking.id}): the title\n`
+  );
+  expect(await run('thread', 'search', 'nowhere')).toBe(
+    'No thread on test has "nowhere".\n'
+  );
+
+  await run('project', 'create', 'Atlas', '--description', 'Maps.');
+  await run(
+    'agent',
+    'add',
+    'Atlas',
+    'Drawer',
+    '--role',
+    'Draws.',
+    '--folder',
+    home
+  );
+  await run('agent', 'update', 'Atlas/Drawer', '--role', 'Draws maps.');
+  const history = await run('project', 'history', 'Atlas');
+  expect(history).toMatch(
+    /^The description of Atlas:\n- [\d-]+ [\d:]+, by A terminal: Maps\.\n\nThe role of Drawer:\n- [\d-]+ [\d:]+, by A terminal: Draws maps\.\n- [\d-]+ [\d:]+, by A terminal: Draws\.\n$/
+  );
+  await run('agent', 'remove', 'Atlas/Drawer');
+  await run('project', 'remove', 'Atlas');
+});

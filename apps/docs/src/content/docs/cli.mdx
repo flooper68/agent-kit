@@ -29,6 +29,7 @@ agent-kit thread send atlas/t_8f3k2a "Group them by route" --wait
 agent-kit thread stop atlas/t_8f3k2a
 agent-kit thread settle atlas/t_8f3k2a
 agent-kit thread context atlas/t_8f3k2a
+agent-kit thread search "timetable"
 ```
 
 Use `stop` only to interrupt active work. Use `settle` after the work is finished. A terminal can settle threads started from a terminal and their descendants, subject to the service’s checks.

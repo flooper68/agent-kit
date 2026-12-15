@@ -7,6 +7,7 @@ import {
   tokensText,
   COMMANDS,
   commandOf,
+  fold,
   keysOfAll,
   keysText,
   parseKeys,
@@ -19,7 +20,9 @@ import {
   type Sender,
   type Shortcuts,
   type StartThread,
+  type Search,
   type Thread,
+  type Version,
 } from '@agent-kit/protocol';
 import { less, LEVELS, message, UserError } from './common.ts';
 import type { Events } from './events.ts';
@@ -60,6 +63,11 @@ const THREADS_ONLY = [
 ];
 /** Only for a person, in a terminal: removing asks the person first. */
 const OUTSIDE_ONLY = ['project_remove', 'agent_remove'];
+/** Threads that thread_search names at most, of each kind. */
+const SEARCH_MOST = 10;
+/** Versions of a text that project_history shows, and how much of each. */
+const VERSIONS_MOST = 5;
+const VERSION_SIZE = 300;
 /** Lines that history_search gives at most. */
 const HISTORY_MOST = 10;
 /** Only for a thread of an agent of a project, or from outside. */
@@ -413,9 +421,12 @@ export interface ToolDeps {
     | 'feed'
     | 'lately'
     | 'search'
+    | 'history'
   >;
   /** Not there: no update can be asked for. */
   updates?: Pick<Updates, 'ask'>;
+  /** The threads here in whose messages the words stand, as ⌘K finds them. */
+  search?: (words: string) => Search;
 }
 
 export type Tools = ReturnType<typeof createTools>;
@@ -430,6 +441,7 @@ export function createTools({
   shortcuts,
   projects,
   updates,
+  search,
 }: ToolDeps) {
   const callerOf = (t: Thread): Caller => ({
     ref: refOf(t.id),
@@ -860,10 +872,23 @@ export function createTools({
                 : `The agent:\n${shorten(content.text)}`;
             case 'error':
               return `Error:\n${content.text}`;
-            case 'approval':
+            case 'approval': {
+              if (state !== 'open') return [];
+              const { command } = content.input;
+              const what =
+                typeof command === 'string'
+                  ? command
+                  : JSON.stringify(content.input);
+              return `It asks a person, and waits: ${content.title}${content.reason ? ` (${content.reason})` : ''}:\n${shorten(what)}\nA person answers it in the app.`;
+            }
             case 'question':
               return state === 'open'
-                ? 'It asked a person something and waits for the answer.'
+                ? `It asks a person, and waits:\n${content.questions
+                    .map(
+                      (q) =>
+                        `${q.question}${q.options.length ? ` (${q.options.map((o) => o.label).join(' / ')})` : ''}`
+                    )
+                    .join('\n')}\nA person answers it in the app.`
                 : [];
             default:
               return [];
@@ -1241,6 +1266,93 @@ export function createTools({
         const by = current.by === 'owner' ? 'the person' : member.name;
         return {
           text: `${current.text}\n\n(by ${by}, ${new Date(current.at).toISOString()}; ${earlier.length} earlier)`,
+        };
+      },
+    },
+
+    thread_search: {
+      about: () =>
+        'Finds the threads of a machine whose title or messages have the words, as the search of the app does: first those with the words in the title, then those with them in a message, each the latest first. Settled threads too. Read one with thread_read.',
+      schema: z.object({
+        words: z
+          .string()
+          .describe('Words that stand in the title or a message'),
+        machine: z
+          .string()
+          .optional()
+          .describe('The machine to search. Default: this one'),
+      }),
+      run: async (_: Caller, input: { words: string }) => {
+        const words = input.words.trim();
+        if (!words) throw new UserError('Give words to search.');
+        const wanted = fold(words);
+        const titled = threads
+          .list()
+          .filter((t) => fold(t.title).includes(wanted))
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+        const { found = [], more } = search?.(words) ?? {};
+        const inText = found.filter(
+          (f) => !titled.some((t) => t.id === f.threadId)
+        );
+        const cut =
+          more || titled.length > SEARCH_MOST || inText.length > SEARCH_MOST;
+        const lines = [
+          ...titled
+            .slice(0, SEARCH_MOST)
+            .map((t) => `- "${t.title}" (${refOf(t.id)}): the title`),
+          ...inText.slice(0, SEARCH_MOST).flatMap((f) => {
+            const t = threads.find(f.threadId);
+            return t
+              ? `- "${t.title}" (${refOf(t.id)}), ${f.count === 1 ? 'one message' : `${f.count} messages`}, the latest: ${f.text}`
+              : [];
+          }),
+        ];
+        if (!lines.length)
+          return { text: `No thread on ${machine().name} has "${words}".` };
+        return {
+          text: `${lines.join('\n')}${cut ? '\n\nThere are more: search with more words.' : ''}`,
+        };
+      },
+    },
+
+    project_history: {
+      about: () =>
+        `Reads the versions of the description of a project and of the roles of its agents, the newest ${VERSIONS_MOST} of each first, with who wrote each. Long texts are cut; the app shows them whole.`,
+      schema: z.object({ project: projectRef }),
+      run: async (_: Caller, input: { project: string }) => {
+        const project = findProject(projects.list(), input.project);
+        const { description, roles } = projects.history(project.id);
+        const nameOf = (id: string) =>
+          projects
+            .list()
+            .flatMap((p) => p.members)
+            .find((m) => m.id === id)?.name;
+        const clip = (text: string) =>
+          text.length > VERSION_SIZE ? `${text.slice(0, VERSION_SIZE)}…` : text;
+        const who = (by: string) =>
+          by === 'owner' ? 'the person' : (nameOf(by) ?? by);
+        const part = (title: string, versions: Version[]) =>
+          versions.length
+            ? [
+                title,
+                ...versions
+                  .slice(0, VERSIONS_MOST)
+                  .map(
+                    (v) =>
+                      `- ${new Date(v.at).toISOString().slice(0, 16).replace('T', ' ')}, by ${who(v.by)}: ${clip(v.text)}`
+                  ),
+                ...(versions.length > VERSIONS_MOST
+                  ? [`(${versions.length - VERSIONS_MOST} older)`]
+                  : []),
+              ].join('\n')
+            : `${title}\nNo version kept.`;
+        return {
+          text: [
+            part(`The description of ${project.name}:`, description),
+            ...project.members.map((m) =>
+              part(`The role of ${m.name}:`, roles[m.id] ?? [])
+            ),
+          ].join('\n\n'),
         };
       },
     },
