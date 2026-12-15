@@ -200,8 +200,9 @@ const commands: [
   [
     'thread search',
     1,
-    1,
-    ([words], _, o) => threadCommand('thread_search', { words }, o),
+    Infinity,
+    (words, _, o) =>
+      threadCommand('thread_search', { words: words.join(' ') }, o),
   ],
   [
     'thread start',

@@ -110,8 +110,9 @@ Programs that speak MCP get the same six as tools, `thread_start` to
 `thread_settle`, from `agent-kit mcp`, and `thread_update`, which renames a
 thread they started, and `thread_context`, which says how full a thread's
 context is and sets where Claude compacts it, and `thread_search`, which
-finds threads by words in their title or messages. Threads also get `service_update`,
-which updates Agent Kit after their turn (see Packaging). For Claude Code:
+finds threads by words in their title or messages. Threads also get
+`service_update`, which updates Agent Kit after their turn (see Packaging). For
+Claude Code:
 
 ```sh
 claude mcp add --scope user agent-kit -- ~/.local/bin/agent-kit mcp
@@ -151,7 +152,7 @@ threads of a project, helpers too (`project` in `thread_list`).
 
 Agents have the same as tools: `project_list`, `project_create`,
 `project_update`, `agent_add`, `agent_update`, `summary_read`, `agent_feed`, and
-`summary_write` for their own summary, and `ask_owner`, with which an agent
+`summary_write` for their own summary, `project_history`, and `ask_owner`, with which an agent
 asks or tells the person something and goes on with its next message (the
 answer comes into the thread that asked; up to four answers to click, or
 `wanted: false` when it only tells), and `agent_send`, with which a topic of

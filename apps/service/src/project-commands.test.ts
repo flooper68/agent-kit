@@ -154,13 +154,23 @@ it('reads what a thread asks, finds threads, and the earlier roles', async () =>
     'It asks a person, and waits: Run a command:\nrm -rf build\nA person answers it in the app.'
   );
 
+  const question = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    title: 'Drinks',
+    message: { text: 'ask Tea or water?' },
+  });
+  await until(question.id, 'needs_you');
+  expect(await run('thread', 'read', question.id)).toContain(
+    'It asks a person, and waits:\nTea or water? (Tea / Water)\nA person answers it in the app.'
+  );
+
   const animals = await call<Thread>('POST', 'threads', {
     agent: 'fake',
     title: 'Animals',
     message: { text: 'zebra stripes' },
   });
   await until(animals.id, 'idle');
-  expect(await run('thread', 'search', 'ZEBRA')).toBe(
+  expect(await run('thread', 'search', 'ZEBRA', 'stripes')).toBe(
     `- "Animals" (test/${animals.id}), 2 messages, the latest: zebra stripes\n`
   );
   expect(await run('thread', 'search', 'clean')).toBe(
@@ -184,7 +194,7 @@ it('reads what a thread asks, finds threads, and the earlier roles', async () =>
   await run('agent', 'update', 'Atlas/Drawer', '--role', 'Draws maps.');
   const history = await run('project', 'history', 'Atlas');
   expect(history).toMatch(
-    /^The description of Atlas:\n- \S+, by A terminal: Maps\.\n\nThe role of Drawer:\n- \S+, by A terminal: Draws maps\.\n- \S+, by A terminal: Draws\.\n$/
+    /^The description of Atlas:\n- [\d-]+ [\d:]+, by A terminal: Maps\.\n\nThe role of Drawer:\n- [\d-]+ [\d:]+, by A terminal: Draws maps\.\n- [\d-]+ [\d:]+, by A terminal: Draws\.\n$/
   );
   await run('agent', 'remove', 'Atlas/Drawer');
   await run('project', 'remove', 'Atlas');

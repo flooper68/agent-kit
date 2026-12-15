@@ -65,6 +65,9 @@ const THREADS_ONLY = [
 const OUTSIDE_ONLY = ['project_remove', 'agent_remove'];
 /** Threads that thread_search names at most, of each kind. */
 const SEARCH_MOST = 10;
+/** Versions of a text that project_history shows, and how much of each. */
+const VERSIONS_MOST = 5;
+const VERSION_SIZE = 300;
 /** Lines that history_search gives at most. */
 const HISTORY_MOST = 10;
 /** Only for a thread of an agent of a project, or from outside. */
@@ -883,7 +886,7 @@ export function createTools({
                 ? `It asks a person, and waits:\n${content.questions
                     .map(
                       (q) =>
-                        `${q.question} (${q.options.map((o) => o.label).join(' / ')})`
+                        `${q.question}${q.options.length ? ` (${q.options.map((o) => o.label).join(' / ')})` : ''}`
                     )
                     .join('\n')}\nA person answers it in the app.`
                 : [];
@@ -1269,7 +1272,7 @@ export function createTools({
 
     thread_search: {
       about: () =>
-        'Finds the threads of a machine whose title or messages have the words, the latest first, as the search of the app does. Read one with thread_read.',
+        'Finds the threads of a machine whose title or messages have the words, as the search of the app does: first those with the words in the title, then those with them in a message, each the latest first. Settled threads too. Read one with thread_read.',
       schema: z.object({
         words: z
           .string()
@@ -1286,48 +1289,61 @@ export function createTools({
         const titled = threads
           .list()
           .filter((t) => fold(t.title).includes(wanted))
-          .sort((a, b) => b.updatedAt - a.updatedAt)
-          .slice(0, SEARCH_MOST);
+          .sort((a, b) => b.updatedAt - a.updatedAt);
         const { found = [], more } = search?.(words) ?? {};
+        const inText = found.filter(
+          (f) => !titled.some((t) => t.id === f.threadId)
+        );
+        const cut =
+          more || titled.length > SEARCH_MOST || inText.length > SEARCH_MOST;
         const lines = [
-          ...titled.map((t) => `- "${t.title}" (${refOf(t.id)}): the title`),
-          ...found
-            .filter((f) => !titled.some((t) => t.id === f.threadId))
+          ...titled
             .slice(0, SEARCH_MOST)
-            .flatMap((f) => {
-              const t = threads.find(f.threadId);
-              return t
-                ? `- "${t.title}" (${refOf(t.id)}), ${f.count === 1 ? 'one message' : `${f.count} messages`}, the latest: ${f.text}`
-                : [];
-            }),
+            .map((t) => `- "${t.title}" (${refOf(t.id)}): the title`),
+          ...inText.slice(0, SEARCH_MOST).flatMap((f) => {
+            const t = threads.find(f.threadId);
+            return t
+              ? `- "${t.title}" (${refOf(t.id)}), ${f.count === 1 ? 'one message' : `${f.count} messages`}, the latest: ${f.text}`
+              : [];
+          }),
         ];
         if (!lines.length)
           return { text: `No thread on ${machine().name} has "${words}".` };
         return {
-          text: `${lines.join('\n')}${more || found.length > SEARCH_MOST ? '\n\nThere are more: search with more words.' : ''}`,
+          text: `${lines.join('\n')}${cut ? '\n\nThere are more: search with more words.' : ''}`,
         };
       },
     },
 
     project_history: {
       about: () =>
-        'Reads the versions of the description of a project and of the roles of its agents, the newest first, with who wrote each.',
+        `Reads the versions of the description of a project and of the roles of its agents, the newest ${VERSIONS_MOST} of each first, with who wrote each. Long texts are cut; the app shows them whole.`,
       schema: z.object({ project: projectRef }),
       run: async (_: Caller, input: { project: string }) => {
         const project = findProject(projects.list(), input.project);
         const { description, roles } = projects.history(project.id);
         const nameOf = (id: string) =>
-          project.members.find((m) => m.id === id)?.name;
+          projects
+            .list()
+            .flatMap((p) => p.members)
+            .find((m) => m.id === id)?.name;
+        const clip = (text: string) =>
+          text.length > VERSION_SIZE ? `${text.slice(0, VERSION_SIZE)}…` : text;
         const who = (by: string) =>
           by === 'owner' ? 'the person' : (nameOf(by) ?? by);
         const part = (title: string, versions: Version[]) =>
           versions.length
             ? [
                 title,
-                ...versions.map(
-                  (v) =>
-                    `- ${new Date(v.at).toISOString()}, by ${who(v.by)}: ${shorten(v.text)}`
-                ),
+                ...versions
+                  .slice(0, VERSIONS_MOST)
+                  .map(
+                    (v) =>
+                      `- ${new Date(v.at).toISOString().slice(0, 16).replace('T', ' ')}, by ${who(v.by)}: ${clip(v.text)}`
+                  ),
+                ...(versions.length > VERSIONS_MOST
+                  ? [`(${versions.length - VERSIONS_MOST} older)`]
+                  : []),
               ].join('\n')
             : `${title}\nNo version kept.`;
         return {

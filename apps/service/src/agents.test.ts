@@ -487,3 +487,26 @@ it('gives history_search only to a topic of an agent', async () => {
   );
   expect(output[0]).toMatch(/^error: /);
 });
+
+it('names the agent that changed a role in project_history', async () => {
+  await put([member('m_lead', 'Lead'), member('m_rev', 'Reviewer')]);
+  const asking = await topic(
+    'm_lead',
+    'use agent_update {"agent":"Reviewer","role":"Reads the tests first."}\nuse project_history {"project":"Parser"}'
+  );
+  let said = '';
+  for (let i = 0; i < 400 && !said; i++) {
+    said =
+      (await items(asking.id))
+        .flatMap(({ content: c }) =>
+          c.kind === 'tool' && c.name.endsWith('project_history')
+            ? [c.output ?? '']
+            : []
+        )
+        .join('') ?? '';
+    if (!said) await new Promise((r) => setTimeout(r, 10));
+  }
+  expect(said).toMatch(
+    /The role of Reviewer:\n- \d{4}-\d\d-\d\d \d\d:\d\d, by Lead: Reads the tests first\.\n/
+  );
+});
