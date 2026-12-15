@@ -60,6 +60,9 @@ pause` / `project pause`, or with `paused` in `agent_update` and
   what a thread asks a person.
 - `thread_unsend` and `agent-kit thread unsend` take back your last message
   while it still waits in a thread's queue.
+- `thread_schedule`, `thread_unschedule` and `agent-kit thread schedule` set
+  scheduled messages from a terminal, a program or the thread itself. The app
+  says who set them, and their turns count as turns without you.
 - Search the topics of an agent from a field above its feed, grouped by topic;
   a line opens its topic. The agent searches its own earlier topics with
   `history_search`, and `agent-kit agent search` does it from a terminal.

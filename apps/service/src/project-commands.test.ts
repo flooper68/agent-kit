@@ -228,3 +228,44 @@ it('takes back a message from the terminal that still waits', async () => {
   await call('POST', `threads/${busy.id}/stop`, {});
   await until(busy.id, 'idle');
 }, 30_000);
+
+it('schedules a message for a thread from the terminal', async () => {
+  const later = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    title: 'Later',
+    message: { text: 'hi' },
+  });
+  await until(later.id, 'idle');
+  const every = await run(
+    'thread',
+    'schedule',
+    later.id,
+    'How is it?',
+    '--every',
+    '30'
+  );
+  expect(every).toMatch(
+    /^Scheduled for "Later" \(s_\w+\): every 30 minutes, next at [\d-]+ [\d:]+\.\n$/
+  );
+  expect(
+    await run(
+      'thread',
+      'schedule',
+      later.id,
+      'Good morning.',
+      '--days',
+      'Mon,Friday',
+      '--time',
+      '08:30'
+    )
+  ).toContain('on mon, fri at 08:30');
+  const [, id] = every.match(/\((s_\w+)\)/)!;
+  expect(await run('thread', 'unschedule', later.id, id!)).toMatch(
+    /^Removed the schedule of "Later": every 30 minutes/
+  );
+  const { schedules } = await call<Thread>('GET', `threads/${later.id}`);
+  expect(schedules).toMatchObject([
+    { text: 'Good morning.', by: 'A terminal' },
+  ]);
+  await call('DELETE', `threads/${later.id}/schedules/${schedules[0]!.id}`);
+}, 30_000);

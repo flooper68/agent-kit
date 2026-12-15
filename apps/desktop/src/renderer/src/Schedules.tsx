@@ -30,7 +30,7 @@ const local = (time: number) =>
 const nextHour = () => new Date().setMinutes(60, 0, 0);
 
 const Line = ({
-  schedule: { text, when, next, resume },
+  schedule: { text, when, next, resume, by },
   onRemove,
 }: {
   schedule: Schedule;
@@ -46,6 +46,7 @@ const Line = ({
         {when.kind === 'once'
           ? capital(dayAndTime(next))
           : `${whenText(when)} · next ${dayAndTime(next)}`}
+        {by && ` · set by ${by}`}
       </span>
     </span>
     <IconButton

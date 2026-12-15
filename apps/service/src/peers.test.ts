@@ -976,3 +976,19 @@ it('takes back a message on another machine once although the answer was lost', 
   await call(b, 'POST', `threads/${other}/stop`, {});
   done();
 });
+
+it('lets no thread on another machine schedule for a thread here', async () => {
+  await link(a, b);
+  const me = await idle(a);
+  const other = await idle(b);
+  expect(
+    await tool(a, me, 'thread_schedule', {
+      thread: `linux/${other}`,
+      message: 'tick',
+      every: 5,
+    })
+  ).toContain('A thread schedules messages only for itself.');
+  expect((await call<Thread>(b, 'GET', `threads/${other}`)).schedules).toEqual(
+    []
+  );
+});

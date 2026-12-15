@@ -84,6 +84,9 @@ export function toPrompt(
     case 'person':
       return text;
     case 'schedule':
+      // A tool's schedule is no person's: it runs no command, as its message would not.
+      if (from.by !== undefined)
+        return `[Agent Kit] Scheduled message, set by "${from.by}" with thread_schedule.\n\n${text}`;
       // A command works only at the start of a message.
       return text.startsWith('/')
         ? text

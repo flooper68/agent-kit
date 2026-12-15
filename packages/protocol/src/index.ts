@@ -175,12 +175,18 @@ export interface Schedule {
   next: number;
   /** Continues after a limit. Removed when the thread works again before. */
   resume?: boolean;
+  /**
+   * Made through a tool, by this thread or program. Its messages count as
+   * turns without a person.
+   */
+  by?: string;
 }
 
 /** Who wrote a message. */
 export type Sender =
   | { kind: 'person' }
-  | { kind: 'schedule'; id: string }
+  /** `by`: the schedule was made through a tool, by this thread or program. */
+  | { kind: 'schedule'; id: string; by?: string }
   /**
    * The service restarted. `own`: that interrupted the thread itself.
    * `others`: so many that work for it. An older service does not say it.
