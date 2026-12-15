@@ -13,7 +13,7 @@ import type {
   PairingCode,
   Thread,
 } from '@agent-kit/protocol';
-import { Harness } from './harness.ts';
+import { Harness, COMPUTER } from './harness.ts';
 
 // The app with this computer's service and one that stands for another machine.
 
@@ -102,7 +102,7 @@ test('adds a machine, works on it, and removes it', async () => {
   await showList();
   await expect(machine('linux-box')).toContainText('Works with studio-mac');
   await expect(machine('studio-mac')).toContainText(
-    'This Mac · works with linux-box'
+    `This ${COMPUTER} · works with linux-box`
   );
 
   // It is still there after the app was closed.
@@ -230,7 +230,7 @@ test('says where the files and the folders are for a thread elsewhere', async ()
   await page.getByRole('menuitem', { name: 'linux-box' }).click();
   await button('Attach').click();
   await expect(page.getByRole('menuitem')).toHaveText([
-    'Files…from this Mac',
+    `Files…from this ${COMPUTER}`,
     'Folder…on linux-box',
   ]);
   await page.keyboard.press('Escape');
@@ -247,7 +247,7 @@ test('says where the files and the folders are for a thread elsewhere', async ()
       data: { items: [], files: [mac.folder], dragOperationsMask: 1 },
     });
   await expect(page.getByRole('alert')).toHaveText(
-    'This folder is on this Mac, and the thread runs on linux-box.'
+    `This folder is on this ${COMPUTER}, and the thread runs on linux-box.`
   );
   await expect(message).toHaveValue('');
 });
@@ -426,7 +426,7 @@ test('connects to another machine without a service on this Mac', async () => {
   await mac.noService();
   ({ page } = await mac.openApp());
   await expect(
-    page.getByRole('heading', { name: 'Set up this Mac' })
+    page.getByRole('heading', { name: `Set up this ${COMPUTER}` })
   ).toBeVisible();
   await button('Connect to another machine').click();
   const add = dialog('Connect to another machine');
@@ -445,7 +445,7 @@ test('connects to another machine without a service on this Mac', async () => {
   await page.keyboard.press('Enter');
   await expect(row('Over there')).toBeVisible();
   await settings();
-  await expect(panel().getByText('Set up this Mac')).toBeVisible();
+  await expect(panel().getByText(`Set up this ${COMPUTER}`)).toBeVisible();
 
   // It stays so after the next start, also while that machine is away.
   await mac.closeApp();

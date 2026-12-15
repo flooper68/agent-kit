@@ -6,6 +6,7 @@ import { useAttempt } from './hooks.ts';
 import { MachineIcon } from './places.tsx';
 import { Button, Dialog, IconButton, WithCode } from './ui.tsx';
 import { count, listOf } from './words.ts';
+import { computer } from './computer.ts';
 
 type Lists = Record<string, Device[] | undefined>;
 
@@ -108,7 +109,9 @@ export function Access({
               <MachineIcon client={client} size={14} />
               <span className="font-medium">{client.name}</span>
               {client.local && (
-                <span className="text-xs text-muted-foreground">This Mac</span>
+                <span className="text-xs text-muted-foreground">
+                  This {computer()}
+                </span>
               )}
             </h3>
             {!list ? (

@@ -5,6 +5,7 @@ import type { Client } from './client.ts';
 import { AddMachine } from './Machines.tsx';
 import { Output } from './Service.tsx';
 import { Button, Spin } from './ui.tsx';
+import { computer } from './computer.ts';
 
 const STEPS = [
   'Copy the service and start it at every login',
@@ -38,12 +39,12 @@ export function Setup({
   const [title, about] = failed
     ? [
         'The service did not start',
-        'The output below says why. Nothing else on this Mac was changed.',
+        `The output below says why. Nothing else on this ${computer()} was changed.`,
       ]
     : step !== null
-      ? ['Setting up this Mac', 'This takes a few seconds.']
+      ? [`Setting up this ${computer()}`, 'This takes a few seconds.']
       : [
-          'Set up this Mac',
+          `Set up this ${computer()}`,
           'Agents run in a background service, so they keep working when this window is closed. The service starts by itself when you log in.',
         ];
   return (

@@ -5,6 +5,9 @@ import { app, safeStorage } from 'electron';
 import { toAddress, type Pair, type Paired } from '@agent-kit/protocol';
 import type { AddResult, Connection, NewMachine } from '../shared.ts';
 
+/** "Mac" there, else "computer". */
+const COMPUTER = process.platform === 'darwin' ? 'Mac' : 'computer';
+
 // The other machines this app was let into. Their tokens are encrypted with a
 // key from the system's keychain.
 
@@ -72,12 +75,12 @@ export async function addMachine({
     return {
       problem: own
         ? 'This is not the name of a machine.'
-        : 'This Mac has no address in Tailscale. Write the whole name, such as linux-box.tail1234.ts.net.',
+        : `This ${COMPUTER} has no address in Tailscale. Write the whole name, such as linux-box.tail1234.ts.net.`,
       field: 'address',
     };
   if (!safeStorage.isEncryptionAvailable())
     return {
-      problem: 'The keychain of this Mac cannot be used.',
+      problem: `The keychain of this ${COMPUTER} cannot be used.`,
       field: 'address',
     };
   try {
@@ -90,7 +93,7 @@ export async function addMachine({
     if (machine === localName) {
       await leave(url, token);
       return {
-        problem: `This Mac is called ${machine} too. Give one of them another name: agent-kit service install <name>.`,
+        problem: `This ${COMPUTER} is called ${machine} too. Give one of them another name: agent-kit service install <name>.`,
         field: 'address',
       };
     }

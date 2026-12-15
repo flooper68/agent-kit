@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Thread } from '@agent-kit/protocol';
-import { Harness } from './harness.ts';
+import { Harness, COMPUTER } from './harness.ts';
 
 // Data that cannot be drawn takes only its own place in the window away.
 
@@ -85,7 +85,7 @@ test('a window that fails says so, and Reload brings it back', async () => {
   await failed.getByRole('button', { name: 'Copy report' }).click();
   await expect(failed.getByRole('button', { name: 'Copied' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-    'This Mac'
+    `This ${COMPUTER}`
   );
   await title('"Write the notes"');
   await failed.getByRole('button', { name: 'Reload' }).click();

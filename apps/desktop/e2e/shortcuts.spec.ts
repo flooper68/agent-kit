@@ -5,7 +5,7 @@ import {
   type Page,
 } from '@playwright/test';
 import type { Machine } from '@agent-kit/protocol';
-import { addMachine, Harness } from './harness.ts';
+import { addMachine, Harness, keys } from './harness.ts';
 
 // The person's own keys: changed in Settings, the same on every machine.
 
@@ -56,25 +56,25 @@ const open = async () => {
 
 test('changes a key, refuses what cannot be, and takes a key from another command', async () => {
   await open();
-  await expect(keysOf('Usage')).toHaveText('⌘U');
+  await expect(keysOf('Usage')).toHaveText(`${keys('⌘U')}`);
   await keysOf('Usage').click();
   await expect(keysOf('Usage')).toHaveText('Press the keys');
   await expect(row('Usage')).toContainText('esc leaves it as it was');
 
   await page.keyboard.press('Shift+U');
   await expect(row('Usage').getByRole('alert')).toHaveText(
-    'Add ⌘ or ⌃. Otherwise you could not type it any more.'
+    `Add ${process.platform === 'darwin' ? `⌘ or ⌃` : 'Ctrl'}. Otherwise you could not type it any more.`
   );
   await page.keyboard.press('Control+Q');
   await expect(row('Usage').getByRole('alert')).toHaveText(
-    '⌘Q is needed by the system.'
+    `${keys('⌘Q')} is needed by the system.`
   );
   await page.keyboard.press('Control+B');
   await expect(row('Usage').getByRole('alert')).toHaveText(
-    '⌘B is Show or hide the sidebar.'
+    `${keys('⌘B')} is Show or hide the sidebar.`
   );
   await row('Usage').getByRole('button', { name: 'Use it here' }).click();
-  await expect(keysOf('Usage')).toHaveText('⌘B');
+  await expect(keysOf('Usage')).toHaveText(`${keys('⌘B')}`);
   await expect(keysOf('Show or hide the sidebar')).toHaveText('None');
   expect(await saved(mac)).toEqual({
     usage: 'CmdOrCtrl+B',
@@ -86,33 +86,33 @@ test('changes a key, refuses what cannot be, and takes a key from another comman
   // A key for a command that has no place in the menu bar yet.
   await keysOf('Pin').click();
   await page.keyboard.press('Control+Shift+P');
-  await expect(keysOf('Pin')).toHaveText('⇧⌘P');
+  await expect(keysOf('Pin')).toHaveText(`${keys('⇧⌘P')}`);
   await expect.poll(() => menuKeys('Pin')).toBe('Shift+CmdOrCtrl+P');
 
   // Esc leaves it, ⌫ takes the key away.
   await keysOf('Search').click();
   await page.keyboard.press('Escape');
-  await expect(keysOf('Search')).toHaveText('⌘K');
+  await expect(keysOf('Search')).toHaveText(`${keys('⌘K')}`);
   await expect(panel()).toBeVisible();
   await keysOf('Search').click();
   await page.keyboard.press('Backspace');
   await expect(keysOf('Search')).toHaveText('None');
 
   await row('Usage').getByRole('button', { name: 'Reset' }).click();
-  await expect(keysOf('Usage')).toHaveText('⌘U');
+  await expect(keysOf('Usage')).toHaveText(`${keys('⌘U')}`);
   await panel().getByRole('button', { name: 'Reset all' }).click();
-  await expect(keysOf('Search')).toHaveText('⌘K');
-  await expect(keysOf('Show or hide the sidebar')).toHaveText('⌘B');
+  await expect(keysOf('Search')).toHaveText(`${keys('⌘K')}`);
+  await expect(keysOf('Show or hide the sidebar')).toHaveText(`${keys('⌘B')}`);
   expect(await saved(mac)).toEqual({});
 });
 
 test('takes over keys that an agent changed, without a restart', async () => {
   await open();
-  await expect(keysOf('Usage')).toHaveText('⌘U');
+  await expect(keysOf('Usage')).toHaveText(`${keys('⌘U')}`);
   await mac.call('PATCH', 'machine', {
     shortcuts: { at: Date.now() + 1, keys: { usage: 'CmdOrCtrl+9' } },
   });
-  await expect(keysOf('Usage')).toHaveText('⌘9');
+  await expect(keysOf('Usage')).toHaveText(`${keys('⌘9')}`);
   await expect.poll(() => menuKeys('Usage…')).toBe('CmdOrCtrl+9');
 });
 
@@ -120,9 +120,9 @@ test('finds commands by name', async () => {
   await open();
   await panel().getByLabel('Search commands').fill('find');
   await expect(panel().getByRole('button', { name: /^Keys of / })).toHaveText([
-    '⌘F',
-    '⌘G',
-    '⇧⌘G',
+    `${keys('⌘F')}`,
+    `${keys('⌘G')}`,
+    `${keys('⇧⌘G')}`,
   ]);
 });
 
@@ -138,6 +138,6 @@ test('gives the newest keys to every machine', async () => {
   await expect.poll(() => saved(mac)).toEqual({ usage: 'CmdOrCtrl+9' });
   await expect.poll(() => menuKeys('Usage…')).toBe('CmdOrCtrl+9');
   await panel().getByRole('button', { name: 'Shortcuts', exact: true }).click();
-  await expect(keysOf('Usage')).toHaveText('⌘9');
+  await expect(keysOf('Usage')).toHaveText(`${keys('⌘9')}`);
   await expect(panel()).toContainText('Saved at once, on every machine.');
 });

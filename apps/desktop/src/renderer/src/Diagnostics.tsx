@@ -10,6 +10,7 @@ import { RemoveMachine } from './Machines.tsx';
 import { MachineIcon } from './places.tsx';
 import { Button, CopyButton, Spin, useCopied, WithCode } from './ui.tsx';
 import { agentName, clock, dayAndTime } from './words.ts';
+import { computer } from './computer.ts';
 
 // What goes wrong on each machine, in words, and a report that can be passed
 // on because only fixed facts are in it.
@@ -154,7 +155,7 @@ function aboutOf(client: Client, facts: Facts | null | undefined) {
   const version = facts?.version ?? machine?.version;
   if (state === 'online')
     return [
-      local && 'This Mac',
+      local && `This ${computer()}`,
       version &&
         `${local ? 'version' : 'Version'} ${version}${facts ? `, running since ${sinceText(facts.startedAt)}` : ''}`,
     ]
@@ -341,7 +342,7 @@ function partOf(client: Client, number: number, facts: Facts | null) {
   const system = facts ? facts.system.split(' ') : [];
   const kind = SYSTEMS[system[0]!] ?? system[0];
   const head = client.local
-    ? 'This Mac'
+    ? `This ${computer()}`
     : `Machine ${number}${kind ? ` (${kind})` : ''}`;
   const state =
     client.state === 'offline'

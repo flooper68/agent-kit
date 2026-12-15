@@ -6,6 +6,7 @@ import { useAttempt } from './hooks.ts';
 import { linksOf, type Link } from './links.ts';
 import { Button, Dialog, Field, Input, Option, Spin } from './ui.tsx';
 import { foundAgents, listOf } from './words.ts';
+import { computer } from './computer.ts';
 
 // Letting this app into other machines, and other machines into each other.
 
@@ -156,7 +157,7 @@ function Choices({
             about={
               problem ??
               (client?.local
-                ? 'This Mac'
+                ? `This ${computer()}`
                 : client
                   ? undefined
                   : 'Not in this app')
@@ -463,7 +464,7 @@ function Added({
               ) : (
                 <>
                   Its service is older than this app. Run{' '}
-                  <code>agent-kit update --all</code> on this Mac.
+                  <code>agent-kit update --all</code> on this {computer()}.
                 </>
               )
             ) : (
