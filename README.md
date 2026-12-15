@@ -19,6 +19,15 @@ that it works elsewhere or stays as it is.
 - Messages at a set time, and threads that go on by themselves after a usage
   limit.
 - Usage and limits of all agents, and what the machines are busy with.
+- Files of any kind, long pastes and folders can be attached. Files that a
+  reply names open with a click, pictures and videos are shown in the app.
+- Long threads stay fast, steps are folded, and a thread can be searched.
+  Replies can hold math formulas and still pictures that an agent draws.
+- The agent of a thread can be changed or restarted. A child never has more
+  access than its parent.
+- A command palette, keys that can be changed, renaming machines, a list of
+  who has access, and a Diagnostics page with a report that holds no names.
+- Everything can be reached with the keyboard.
 - The app runs on macOS, the service on macOS and Linux, also in WSL.
 
 Each agent's own program does the work, with the sign-in that it has on that
