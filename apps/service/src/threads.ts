@@ -640,6 +640,7 @@ export function createThreads(deps: Deps) {
     if (t.busy || t.thread.archived || !t.thread.queued) return false;
     const [item] = waiting(t);
     if (!item) return false;
+    if (t.thread.member && deps.paused?.(t.thread.member)) return false;
     const fresh =
       t.thread.member &&
       item.content.text.trim() === '/clear' &&
@@ -649,7 +650,6 @@ export function createThreads(deps: Deps) {
       return startNext(t);
     }
     if (t.thread.member && busyMember(t.thread.member, t)) return false;
-    if (t.thread.member && deps.paused?.(t.thread.member)) return false;
     // The messages to an agent wait while its program is off or signed out.
     if (
       providers.isOff(t.thread.agent) ||
@@ -1344,6 +1344,11 @@ export function createThreads(deps: Deps) {
     if (!t.busy && t.thread.member && busyMember(t.thread.member, t))
       throw new UserError(
         'The agent works on another topic. This message starts when that ends.',
+        409
+      );
+    if (!t.busy && t.thread.member && deps.paused?.(t.thread.member))
+      throw new UserError(
+        'The agent is paused. Resume it, and this message starts first.',
         409
       );
     if (!t.busy) {

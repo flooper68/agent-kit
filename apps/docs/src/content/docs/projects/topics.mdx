@@ -35,7 +35,7 @@ When an agent needs you, it asks with `ask_owner` and goes on with its next mess
 
 Agents of one project give each other work with `agent_send` and the name of the other agent. The message opens a new topic at that agent, or goes into a topic that the writing agent opened earlier. It waits in that agent's queue like any message, and the last reply comes back into the topic that wrote. A message to an agent that may do more without asking waits until you let it through. The feed of each agent shows who wrote to whom, such as "Lead to Reviewer".
 
-To stop an agent for a while, choose **Pause the agent** in its menu, or **Pause the project** in the menu of the project for all of them. It finishes the turn it is in and starts nothing more; messages wait in its queue, and a pause mark stands at its name. **Resume** starts the oldest waiting message. Agents can pause each other too, with `agent_update`.
+To stop an agent for a while, choose **Pause the agent** in its menu, or **Pause the project** in the menu of the project for all of them. It finishes the turn it is in and starts nothing more; messages wait in its queue, and a pause mark stands at its name. **Resume** starts the oldest waiting message. Work that the agent started in the background before the pause can still end in a turn of its own. Agents can pause each other too, with `agent_update`, if they run on the same machine; a paused project can only be resumed by you.
 
 ## Your Inbox
 

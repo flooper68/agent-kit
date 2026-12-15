@@ -318,8 +318,8 @@ export function ProjectsSection({
                 >
                   <Boxes {...icon} className="shrink-0 text-muted-foreground" />
                   <span className="truncate font-medium">{project.name}</span>
-                  {project.paused && <PausedMark />}
                 </button>
+                {project.paused && <PausedMark />}
                 <span className="project-end">
                   <span className="when-time">
                     {ago(lastOf(all, project), now)}

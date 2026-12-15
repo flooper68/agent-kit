@@ -276,11 +276,38 @@ it('pauses an agent: its messages wait, and it starts them when it goes on', asy
   });
   expect((await thread(opened!.id)).status).not.toBe('working');
 
+  // Send now does not get past the pause, and says why.
+  const waiting = firstMessage(await items(opened!.id));
+  await expect(
+    call('POST', `threads/${opened!.id}/queue/${waiting.id}`)
+  ).rejects.toThrow(
+    'The agent is paused. Resume it, and this message starts first.'
+  );
+  // An agent on another machine is paused from there, or by the person.
+  await call('PUT', 'projects/p_parser', {
+    ...parser,
+    members: [...parser.members, member('m_far', 'Far')].map((m) =>
+      m.id === 'm_far' ? { ...m, machine: 'far-away' } : m
+    ),
+    updated: parser.updated + 1,
+  });
+  const far = await topic(
+    'm_lead',
+    'use agent_update {"agent":"Far","paused":true}'
+  );
+  await until(far.id, 'idle');
+  expect(
+    (await items(far.id)).find((i) => i.content.kind === 'tool')!.content
+  ).toMatchObject({
+    isError: true,
+    output: expect.stringContaining('Far works on far-away.'),
+  });
+
   // The person lets it go on: what waits starts.
   await call('PUT', 'projects/p_parser', {
     ...parser,
     members: parser.members.map(({ paused: _, ...m }) => m),
-    updated: parser.updated + 1,
+    updated: parser.updated + 2,
   });
   await until(opened!.id, 'idle');
   expect(firstMessage(await items(opened!.id))).toMatchObject({

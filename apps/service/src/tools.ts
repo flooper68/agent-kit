@@ -944,7 +944,7 @@ export function createTools({
 
     project_update: {
       about: () =>
-        'Renames a project, writes its description again, or pauses all its agents. The earlier description is kept, and the person sees that you changed it.',
+        'Renames a project, writes its description again, or pauses all its agents: then no agent of it can resume it, only a person. The earlier description is kept, and the person sees that you changed it.',
       schema: projectUpdate,
       run: async (me: Caller, input: z.infer<typeof projectUpdate>) => {
         const before = findProject(projects.list(), input.project);
@@ -954,7 +954,7 @@ export function createTools({
           `changed the project “${project.name}”: ${changed(input, ['name', 'description', 'paused'])}.`
         );
         return {
-          text: `Changed ${project.name}.${input.paused === undefined ? '' : project.paused ? ' Its agents finish their turns and start nothing until it goes on.' : ' Its agents go on.'}`,
+          text: `Changed ${project.name}.${input.paused === undefined ? '' : project.paused ? ' Its agents finish their turns and start nothing until it goes on.' : ' Its agents go on.'}${input.paused !== undefined && project.members.some((m) => !isHere(m.machine)) ? ' Agents on other machines hear of it when the app passes the record on.' : ''}`,
         };
       },
     },
@@ -1013,10 +1013,13 @@ export function createTools({
       run: async (me: Caller, input: z.infer<typeof agentUpdate>) => {
         const { project, member } = findMember(projects.list(), input.agent);
         const { agent: _, program, name, role, head, paused, ...rest } = input;
-        const where = Object.keys(rest).length > 0 || program !== undefined;
+        const where =
+          Object.keys(rest).length > 0 ||
+          program !== undefined ||
+          paused !== undefined;
         if (where && !isHere(member.machine))
           throw new UserError(
-            `${member.name} works on ${member.machine}. Change its folder, program, model or permission from a thread there, or ask the person.`,
+            `${member.name} works on ${member.machine}. Change its folder, program, model or permission, or pause it, from a thread there, or ask the person.`,
             403
           );
         const fields = where
