@@ -15,6 +15,7 @@ import { Failed, Safe } from './Safe.tsx';
 import { Search, type Possible } from './Search.tsx';
 import { openActions } from './actions.ts';
 import { ATTACH, attachButton, messageField } from './composing.ts';
+import { FIND, type FindAsk } from './FindBar.tsx';
 import type { CommandId } from '../../commands.ts';
 import { Settings, type Section, type Start } from './Settings.tsx';
 import { forgetFailure } from './Service.tsx';
@@ -220,6 +221,14 @@ export function App() {
   };
   const toComposer = (what: 'files' | 'folder') => () =>
     window.dispatchEvent(new CustomEvent(ATTACH, { detail: what }));
+  const toFind = (ask: FindAsk) => () => {
+    if (!current) return;
+    toPanel(null);
+    // After a panel has given way to the thread.
+    setTimeout(() =>
+      window.dispatchEvent(new CustomEvent(FIND, { detail: ask }))
+    );
+  };
   const commands: Record<MenuCommand, () => void> = {
     'new-thread': () => {
       toPanel(null);
@@ -271,6 +280,9 @@ export function App() {
     },
     'attach-files': toComposer('files'),
     'attach-folder': toComposer('folder'),
+    find: toFind('open'),
+    'find-next': toFind('next'),
+    'find-previous': toFind('previous'),
     stop: () => {
       if (current)
         current.client
@@ -299,6 +311,7 @@ export function App() {
       waitingForYou(all).length > 0 && 'next-waiting',
       'overview',
       Boolean(field) && 'message',
+      Boolean(current) && 'find',
       Boolean(field) && !attachButton()?.disabled && 'attach-files',
       Boolean(field) && !attachButton()?.disabled && 'attach-folder',
       all.length > 1 && 'next-thread',
