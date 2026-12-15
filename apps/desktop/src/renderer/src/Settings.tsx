@@ -8,6 +8,7 @@ import {
 } from 'react';
 import type {
   AgentKind,
+  Model,
   Settings as Values,
   TitleModel,
 } from '@agent-kit/protocol';
@@ -277,9 +278,22 @@ function Titles({ clients }: { clients: Client[] }) {
   const old = online.filter(
     (c) => !('titleModel' in (c.machine?.settings ?? {}))
   );
-  const agents = (online[0]?.machine?.agents ?? []).filter(
-    (a) => a.titles && !a.problem && a.models.length
-  );
+  // The choice goes to every machine, so it offers the models of each.
+  const agents: { kind: AgentKind; models: (Model & { on: string[] })[] }[] =
+    [];
+  for (const client of online)
+    for (const agent of client.machine?.agents ?? []) {
+      if (!agent.titles || agent.problem) continue;
+      let mine = agents.find((a) => a.kind === agent.kind);
+      if (!mine) agents.push((mine = { kind: agent.kind, models: [] }));
+      for (const model of agent.models) {
+        const known = mine.models.find((m) => m.id === model.id);
+        if (known) known.on.push(client.name);
+        else mine.models.push({ ...model, on: [client.name] });
+      }
+    }
+  const missing = (on: string[]) =>
+    online.map((c) => c.name).filter((name) => !on.includes(name));
   const nameOf = (value: TitleModel | null) => {
     if (!value) return 'First words';
     const agent = agents.find((a) => a.kind === value.agent);
@@ -338,6 +352,10 @@ function Titles({ clients }: { clients: Client[] }) {
                     key={model.id}
                     chosen={same(value)}
                     note={/haiku/i.test(model.name) ? 'Recommended' : undefined}
+                    about={
+                      missing(model.on).length > 0 &&
+                      `Not on ${listOf(missing(model.on))}: first words there.`
+                    }
                     onSelect={() => !same(value) && choose(value)}
                   >
                     <span className="flex items-center gap-2">
