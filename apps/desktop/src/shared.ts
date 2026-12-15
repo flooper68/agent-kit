@@ -1,3 +1,4 @@
+import type { CommandId } from './commands.ts';
 // What the window may ask of the main process. Everything else goes straight
 // from the window to the services.
 
@@ -34,18 +35,8 @@ export type Installed =
   /** `busy`: what runs and would be interrupted. Empty when that is not known. */
   | { ok: false; output: string; busy?: Running[] };
 
-export type MenuCommand =
-  | 'new-thread'
-  | 'search'
-  | 'settings'
-  | 'overview'
-  | 'usage'
-  | 'stop'
-  | 'next-thread'
-  | 'next-waiting'
-  | 'previous-thread'
-  | 'toggle-sidebar'
-  | 'toggle-activity';
+/** What the menu bar asks the window to do. */
+export type MenuCommand = CommandId;
 
 export interface WindowState {
   /** The three buttons of macOS lie over the window, at the top left. */
