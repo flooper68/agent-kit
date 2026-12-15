@@ -62,6 +62,9 @@ export interface Thread {
   /** The last activity. Renaming, pinning or reading a thread does not count. */
   updatedAt: number;
   seq: number;
+  /** A thread of an agent of a project: one topic of it. */
+  project?: string;
+  member?: string;
 }
 
 /** A command or a helper that its turn does not wait for. */
@@ -389,6 +392,57 @@ export interface Machine {
   renameBlockedBy?: string[];
   /** What it has too little of. Missing when its service is too old to say. */
   short?: ('memory' | 'disk')[];
+  /** The projects the app wrote here. Missing when its service is too old for them. */
+  projects?: Project[];
+}
+
+/**
+ * A name, a description and its agents. The app writes the same record to every
+ * machine, and the one with the newest `updated` wins.
+ */
+export interface Project {
+  id: string;
+  name: string;
+  /** It goes into every thread of the project. */
+  description: string;
+  /** The member that gets what is written to the project. */
+  head: string | null;
+  members: Member[];
+  /** When it was last changed, in milliseconds since 1970. */
+  updated: number;
+}
+
+/**
+ * An agent of a project. In the code it is a member, because `agent` names the
+ * program that runs it.
+ */
+export interface Member {
+  id: string;
+  name: string;
+  /** It goes into every thread of the agent, whole. */
+  role: string;
+  /** The name of the machine its threads run on. */
+  machine: string;
+  folder: string;
+  agent: AgentKind;
+  model: string | null;
+  effort: string | null;
+  permission: PermissionLevel;
+}
+
+/** One text of a description or a role, and who wrote it. */
+export interface Version {
+  text: string;
+  at: number;
+  /** `owner`, or the id of the member that changed it. */
+  by: string;
+}
+
+/** The texts a project had, the newest first. The first is the current one. */
+export interface ProjectHistory {
+  description: Version[];
+  /** By the id of the member. */
+  roles: Record<string, Version[]>;
 }
 
 /** A variable for the agent's process. A sensitive one never shows its value. */
@@ -537,6 +591,11 @@ export interface StartThread {
   instructions?: string | null;
   /** The same each time when it is sent again. Then it starts one thread. */
   id?: string;
+  /**
+   * A topic of this agent of a project. Its folder, program, model, effort and
+   * permission are then the agent's, whatever else is sent.
+   */
+  member?: string;
 }
 
 export interface SendMessage {

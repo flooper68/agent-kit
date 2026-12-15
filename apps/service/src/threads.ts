@@ -41,6 +41,7 @@ import {
 import type { Db, ThreadSecret } from './db.ts';
 import type { Events, Reasons } from './events.ts';
 import { isPicture, type Files } from './files.ts';
+import type { Found } from './projects.ts';
 import { noFolder } from './folders.ts';
 import { isInside } from './places.ts';
 import {
@@ -85,6 +86,8 @@ const RESUME_TEXT = 'The limit has been reset. Continue where you stopped.';
 export const RESTARTED = 'The service restarted during this turn.';
 
 export interface Deps {
+  /** A topic of an agent of a project gets the agent's choices. */
+  forStart?: (input: StartThread) => StartThread & { of?: Found };
   db: Db;
   home: string;
   files: Files;
@@ -1284,10 +1287,12 @@ export function createThreads(deps: Deps) {
   };
 
   const start = async (
-    input: StartThread,
+    asked: StartThread,
     from: Sender = { kind: 'person' },
     parent: string | null = null
   ): Promise<Thread> => {
+    const input: StartThread & { of?: Found } = deps.forStart?.(asked) ?? asked;
+    const of = input.of;
     const before =
       input.id && [...live.values()].find((t) => t.secret.call === input.id);
     if (before) return structuredClone(before.thread);
@@ -1339,6 +1344,7 @@ export function createThreads(deps: Deps) {
         createdAt: now,
         updatedAt: now,
         seq: 0,
+        ...(of && { project: of.project.id, member: of.member.id }),
       },
       {
         sessionId: null,

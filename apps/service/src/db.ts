@@ -182,6 +182,15 @@ export function openDb(path: string) {
         value
       ),
 
+    /** The entries whose keys begin with this, in the order of the keys. */
+    metaWith: (prefix: string) =>
+      all(
+        'SELECT key, value FROM meta WHERE substr(key, 1, ?) = ? ORDER BY key',
+        prefix.length,
+        prefix
+      ) as { key: string; value: string }[],
+    deleteMeta: (key: string) => run('DELETE FROM meta WHERE key = ?', key),
+
     /** True once for each id, so that nothing is delivered twice. */
     isNew: (id: string) =>
       run('INSERT OR IGNORE INTO delivered VALUES (?, ?)', id, Date.now()) > 0,
