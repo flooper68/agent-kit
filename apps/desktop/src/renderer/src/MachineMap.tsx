@@ -24,6 +24,7 @@ import { APP, layOut, otherOf, type Link } from './links.ts';
 import {
   obstacle,
   RemoveMachine,
+  RenameMachine,
   StateWord,
   workingOn,
   type Links,
@@ -702,6 +703,7 @@ function MachineDetails({
 }) {
   const { open } = useWorld();
   const [removing, setRemoving] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const { name, state, machine, local, lastSeen, older } = client;
   const online = state === 'online';
   const outdated = state === 'mismatch' && older !== 'app';
@@ -761,6 +763,14 @@ function MachineDetails({
           <h3 className="truncate text-sm font-medium">{name}</h3>
           <StateWord client={client} />
           <span className="flex-1" />
+          <Button
+            small
+            kind="quiet"
+            disabled={state !== 'online'}
+            onClick={() => setRenaming(true)}
+          >
+            Rename…
+          </Button>
           {!local && (
             <Button small kind="quiet" onClick={() => setRemoving(true)}>
               Remove…
@@ -907,6 +917,13 @@ function MachineDetails({
           client={client}
           onRemoved={onChanged}
           onClose={() => setRemoving(false)}
+        />
+      )}
+      {renaming && (
+        <RenameMachine
+          client={client}
+          clients={clients}
+          onClose={() => setRenaming(false)}
         />
       )}
     </Details>

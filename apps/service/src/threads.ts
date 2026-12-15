@@ -1885,6 +1885,30 @@ export function createThreads(deps: Deps) {
     organize,
     remove,
     awaits,
+    /** A machine has another name: the threads here find their own and others' by it. */
+    renameRefs(before: string, after: string) {
+      const move = (ref: string | null | undefined) =>
+        ref?.toLowerCase().startsWith(`${before.toLowerCase()}/`)
+          ? `${after}/${ref.slice(before.length + 1)}`
+          : ref;
+      for (const t of live.values()) {
+        const parent = t.thread.parent?.includes('/')
+          ? move(t.thread.parent)!
+          : t.thread.parent;
+        const asker = move(t.secret.asker);
+        const awaited = t.secret.awaits?.map((r) => move(r)!);
+        if (
+          parent === t.thread.parent &&
+          asker === t.secret.asker &&
+          JSON.stringify(awaited) === JSON.stringify(t.secret.awaits)
+        )
+          continue;
+        t.thread.parent = parent;
+        t.secret.asker = asker;
+        t.secret.awaits = awaited;
+        db.saveThread(t.thread, t.secret);
+      }
+    },
     workingIn,
     schedule: (id: string, input: NewSchedule) => {
       const t = get(id);

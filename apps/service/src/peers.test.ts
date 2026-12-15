@@ -2,9 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import {
+  PROTOCOL_VERSION,
   toAddress,
   type Device,
   type Item,
@@ -534,4 +535,128 @@ it('says once that another machine is away, and that it is back', async () => {
   await a.service.peers.refresh();
   expect(told()).toEqual(['machine away: no answer', 'machine back']);
   expect(JSON.stringify(a.service.events())).not.toContain('127.0.0.1');
+});
+
+describe('renaming a machine', () => {
+  const rename = (box: Box, name: string) =>
+    call<Machine>(box, 'PATCH', 'machine', { name });
+  const peersOf = async (box: Box) =>
+    (await call<Machine>(box, 'GET', 'machine')).peers;
+
+  it('keeps every link: old addresses, a report on its way, and calls both ways', async () => {
+    await link(a, b);
+    const me = await idle(a);
+    const other = await idle(b);
+    await tool(a, me, 'thread_start', {
+      machine: 'linux',
+      message: 'wait 150',
+    });
+    const [child] = (await threads(b)).filter((t) => t.id !== other);
+    const renamed = await rename(b, 'studio');
+    expect([renamed.name, renamed.formerNames]).toEqual(['studio', ['linux']]);
+    await eventually(
+      () => peersOf(a),
+      (p) => p[0] === 'studio'
+    );
+    // The child reports to its parent with the new name.
+    expect(
+      await eventually(
+        () => heard(a, me),
+        (h) => h.length === 1
+      )
+    ).toEqual([expect.stringMatching(`^report studio/${child!.id}: `)]);
+
+    // An agent remembers the old address, and it still leads there.
+    await tool(a, me, 'thread_send', {
+      thread: `linux/${other}`,
+      message: 'old address',
+    });
+    await eventually(
+      () => heard(b, other),
+      (h) => h.length === 1
+    );
+    expect(
+      await tool(a, me, 'thread_start', { machine: 'studio', message: 'x' })
+    ).toMatch(/^Started studio\//);
+    // And the renamed machine speaks for its threads.
+    await tool(b, other, 'thread_send', { thread: `mac/${me}`, message: 'hi' });
+    await eventually(
+      () => heard(a, me),
+      (h) => h.length === 2
+    );
+    const { devices } = await call<{ devices: Device[] }>(a, 'GET', 'devices');
+    expect(devices.map((d) => d.name)).toEqual(['studio']);
+
+    // Twice, and its own old name may come back.
+    await rename(b, 'lab');
+    await eventually(
+      () => peersOf(a),
+      (p) => p[0] === 'lab'
+    );
+    expect(
+      await tool(a, me, 'thread_send', {
+        thread: `linux/${other}`,
+        message: '2',
+      })
+    ).not.toMatch(/^error/);
+    await eventually(
+      () => heard(b, other),
+      (h) => h.length === 2
+    );
+    expect((await rename(b, 'linux')).formerNames).toEqual(['studio', 'lab']);
+    await eventually(
+      () => peersOf(a),
+      (p) => p[0] === 'linux'
+    );
+  });
+
+  it('passes on what waited for it after a renaming by the command', async () => {
+    await link(a, b);
+    const me = await idle(a);
+    const other = await idle(b);
+    await stop(b);
+    await tool(a, me, 'thread_send', {
+      thread: `linux/${other}`,
+      message: 'w',
+    });
+    b = await boot('studio', b.home, b.port);
+    expect((await call<Machine>(b, 'GET', 'machine')).formerNames).toEqual([
+      'linux',
+    ]);
+    await eventually(
+      () => heard(b, other),
+      (h) => h.length === 1
+    );
+    expect(await peersOf(a)).toEqual(['studio']);
+    expect(a.service.db.all('SELECT * FROM outbox')).toEqual([]);
+  });
+
+  it('refuses a name that is taken, a wrong one, and one that a linked machine would not follow', async () => {
+    await link(a, b);
+    await expect(rename(b, 'mac')).rejects.toThrow(
+      'mac is already the name of another machine.'
+    );
+    await expect(rename(b, 'My Studio')).rejects.toThrow('small letters');
+    // A linked machine cannot take a name that is another's.
+    const pc = await add('pc');
+    await link(a, pc);
+    const { token } = b.service.db.one('SELECT token FROM peers')!;
+    await fetch(`http://127.0.0.1:${a.port}/api/v1/peer`, {
+      headers: {
+        authorization: `Bearer ${token as string}`,
+        'x-agent-kit-protocol': String(PROTOCOL_VERSION),
+        'x-agent-kit-machine': 'pc',
+      },
+    });
+    expect(await peersOf(a)).toEqual(['linux', 'pc']);
+    // A service from before this one would lose the renamed machine.
+    b.service.db.setMeta('peerRenames', '[]');
+    expect((await call<Machine>(b, 'GET', 'machine')).renameBlockedBy).toEqual([
+      'mac',
+    ]);
+    await expect(rename(b, 'studio')).rejects.toThrow(
+      'Update Agent Kit on mac first.'
+    );
+    rmSync(pc.home, { recursive: true, force: true });
+  });
 });

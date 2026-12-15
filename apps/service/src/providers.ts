@@ -86,7 +86,7 @@ export type Providers = ReturnType<typeof createProviders>;
 
 /** The owner's settings for the agents of this machine. */
 export function createProviders(deps: Deps) {
-  const { db, machine } = deps;
+  const { db } = deps;
   const file = secretsFile(deps.home);
 
   /** A broken file must not stop the service: it begins without settings. */
@@ -123,7 +123,7 @@ export function createProviders(deps: Deps) {
   const get = (kind: string) => {
     const settings = all.get(kind as AgentKind);
     if (!settings)
-      throw new UserError(`${kind} is not available on ${machine}.`, 404);
+      throw new UserError(`${kind} is not available on ${deps.machine}.`, 404);
     return settings;
   };
 
@@ -220,7 +220,7 @@ export function createProviders(deps: Deps) {
         accessSync(path, constants.X_OK);
       } catch {
         throw new UserError(
-          `There is no program at ${path} on ${machine}. Write the whole path.`
+          `There is no program at ${path} on ${deps.machine}. Write the whole path.`
         );
       }
       return path;
@@ -232,7 +232,7 @@ export function createProviders(deps: Deps) {
         !statSync(path, { throwIfNoEntry: false })?.isDirectory()
       )
         throw new UserError(
-          `There is no folder ${path} on ${machine}. Write the whole path.`
+          `There is no folder ${path} on ${deps.machine}. Write the whole path.`
         );
       return path;
     }),
@@ -327,7 +327,7 @@ export function createProviders(deps: Deps) {
   return {
     isOff: (kind: AgentKind) => all.get(kind)?.enabled === false,
     offText: (name: string) =>
-      `${name} is turned off on ${machine}. Turn it on in Settings, Providers.`,
+      `${name} is turned off on ${deps.machine}. Turn it on in Settings, Providers.`,
     compactsOnReturn: (kind: AgentKind) =>
       all.get(kind)?.compactIdle === 'return',
 
