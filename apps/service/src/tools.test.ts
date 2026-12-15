@@ -1,7 +1,12 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import type { Thread, ThreadList, ItemList } from '@agent-kit/protocol';
+import type {
+  Machine,
+  Thread,
+  ThreadList,
+  ItemList,
+} from '@agent-kit/protocol';
 import {
   boot,
   call,
@@ -73,6 +78,7 @@ it('describes the tools', async () => {
     'thread_list',
     'thread_stop',
     'thread_settle',
+    'app_shortcut',
     'thread_update',
   ]);
 });
@@ -800,4 +806,72 @@ it('lets an agent rename and pin its own thread, and rename those it started', a
     'error: A person named this thread. Ask them to rename it.'
   );
   expect(await update({})).toBe('error: Give a title, pinned, or both.');
+});
+
+it('lets an agent change a shortcut, only when the person asks for it', async () => {
+  const me = await idle();
+  const set = (command: string, keys: string | null, by = me.id) =>
+    tool(by, 'app_shortcut', { command, keys });
+  const keys = async () =>
+    (await call<Machine>('GET', 'machine')).settings.shortcuts?.keys;
+  const notices = async () =>
+    (await items(me.id)).flatMap((i) =>
+      i.content.kind === 'notice' ? [i.content.text] : []
+    );
+  // No turn that a person began.
+  expect(await set('usage', 'CmdOrCtrl+9')).toBe(
+    'error: Only when the person asks you directly.'
+  );
+
+  await say(me.id, 'wait 60000');
+  await until(me.id, 'working');
+  const listed = await tool(me.id, 'app_shortcut');
+  expect(listed).toContain('usage (Usage): CmdOrCtrl+U');
+  expect(listed).not.toMatch(/^(stop|delete|clear) /m);
+  expect(await set('usage', 'Cmd+9')).toBe(
+    'Usage: ⌘U → ⌘9. The person can undo it in Settings, Shortcuts.'
+  );
+  expect(await keys()).toEqual({ usage: 'CmdOrCtrl+9' });
+  expect(await notices()).toEqual(['Fake changed a shortcut. Usage: ⌘U → ⌘9.']);
+
+  expect(await set('stop', 'CmdOrCtrl+9')).toBe(
+    'error: Only the person can give keys to Stop, in Settings, Shortcuts.'
+  );
+  expect(await set('approve', 'CmdOrCtrl+9')).toBe(
+    'error: There is no command approve.'
+  );
+  expect(await set('overview', 'CmdOrCtrl+B')).toBe(
+    'error: ⌘B is Show or hide the sidebar. Ask the person which one they want, or choose another.'
+  );
+  expect(await set('overview', 'CmdOrCtrl+Q')).toBe(
+    'error: ⌘Q is needed by the system.'
+  );
+  // Also when the person gave Stop other keys.
+  await call('PATCH', 'machine', {
+    shortcuts: {
+      at: Date.now() + 1,
+      keys: { usage: 'CmdOrCtrl+9', stop: 'Shift+CmdOrCtrl+S' },
+    },
+  });
+  expect(await set('overview', 'CmdOrCtrl+.')).toBe(
+    'error: ⌘. stops a thread. Choose another.'
+  );
+  expect(await set('usage', null)).toContain('Usage: ⌘9 → none.');
+  expect(await keys()).toEqual({ usage: null, stop: 'Shift+CmdOrCtrl+S' });
+  await call('POST', `threads/${me.id}/stop`);
+  await until(me.id, 'idle');
+
+  // A turn that another thread began.
+  const other = await idle();
+  await tool(other.id, 'thread_send', { thread: me.id, message: 'wait 60000' });
+  await until(me.id, 'working');
+  expect(await set('usage', 'CmdOrCtrl+8')).toBe(
+    'error: Only when the person asks you directly.'
+  );
+  // A person who writes into it does not make it theirs.
+  await say(me.id, 'and this', 'steer');
+  expect(await set('usage', 'CmdOrCtrl+8')).toBe(
+    'error: Only when the person asks you directly.'
+  );
+  await call('POST', `threads/${me.id}/stop`);
 });

@@ -1867,7 +1867,39 @@ export function createThreads(deps: Deps) {
     return first?.content.kind === 'user' ? first.content.from : null;
   };
 
+  /** Whether every message of the running turn came from a person. */
+  const askedByPerson = (id: string) => {
+    const t = get(id);
+    if (!t.busy) return false;
+    const messages = db
+      .items(id, 0)
+      .filter(
+        (item) =>
+          item.content.kind === 'user' &&
+          item.turn === t.turn &&
+          item.state === 'done'
+      );
+    return (
+      messages.length > 0 &&
+      messages.every(
+        (item) =>
+          item.content.kind === 'user' && item.content.from.kind === 'person'
+      )
+    );
+  };
+  /** A line in the thread that the app writes about what its agent did. */
+  const note = (id: string, did: string) => {
+    const t = get(id);
+    addItem(
+      t,
+      { kind: 'notice', text: `${nameOf(t.thread.agent)} ${did}` },
+      'done'
+    );
+  };
+
   return {
+    askedByPerson,
+    note,
     /** Call once, before anyone can connect. */
     recover,
     start,
