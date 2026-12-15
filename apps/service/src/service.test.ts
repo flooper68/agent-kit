@@ -546,14 +546,42 @@ it('refuses what it does not know, with a reason', async () => {
   expect((await call<ThreadList>('GET', 'threads')).threads).toHaveLength(1);
 });
 
-it('goes on when only its background work was interrupted', async () => {
+it('says what a restart ended when only background work ran, without a turn', async () => {
   const t = await start('background');
   await until(t.id, 'idle');
+  await expect.poll(async () => (await thread(t.id)).tasks).toHaveLength(1);
   await service.close();
   await boot();
-  await settle();
+  await settle(100);
+  expect(await thread(t.id)).toMatchObject({
+    status: 'idle',
+    statusReason: null,
+    background: false,
+  });
+  // No turn for it, and nothing failed.
+  expect(fake.opened).toHaveLength(0);
+  const list = await items(t.id);
+  expect(lines(list).slice(-1)).toEqual([
+    'notice:The restart ended the background command “sleep forever”.',
+  ]);
+  expect(list.filter((i) => i.content.kind === 'error')).toEqual([]);
+  expect(list.find((i) => i.content.kind === 'turn')!.content).toMatchObject({
+    outcome: 'completed',
+  });
+  // The agent hears it with the next message, once.
+  await say(t.id, 'hello');
   await until(t.id, 'idle');
-  expect(fake.opened).toHaveLength(1);
+  await say(t.id, 'again');
+  await expect
+    .poll(async () => lines(await items(t.id)).at(-1))
+    .toBe('text:again');
+  // The fake agent says back each line it gets.
+  const said = lines(await items(t.id));
+  const told =
+    'text:While no turn ran, the service restarted. That ended what you had left running in the background: “sleep forever”. It does not run any more.';
+  expect(said.filter((l) => l === told)).toHaveLength(1);
+  expect(said.indexOf(told)).toBeGreaterThan(said.indexOf('user:hello'));
+  expect(said.slice(-2)).toEqual(['user:again', 'text:again']);
 });
 
 it('keeps count of the turns without a person over a restart', async () => {
