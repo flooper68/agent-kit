@@ -283,7 +283,12 @@ export function ThreadView({
     working,
     onChange: (change: Partial<Choices>) => void choose(change),
   };
-  const place = { client, folder: thread.folder, onHelper: setHelper };
+  const place = {
+    client,
+    folder: thread.folder,
+    agent: thread.agent,
+    onHelper: setHelper,
+  };
   const where = [moreThanOne && client.name, agentName(thread.agent)]
     .filter(Boolean)
     .join(' · ');

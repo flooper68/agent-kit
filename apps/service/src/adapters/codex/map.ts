@@ -221,7 +221,11 @@ export function createCodexMapper() {
         ];
       }
       case 'item/commandExecution/outputDelta': {
-        const output = `${outputs.get(itemId) ?? ''}${params.delta as string}`;
+        // The window shows the end while it runs; the whole comes at the end.
+        const output =
+          `${outputs.get(itemId) ?? ''}${params.delta as string}`.slice(
+            -100_000
+          );
         outputs.set(itemId, output);
         return [{ type: 'tool_updated', callId: itemId, output }];
       }
