@@ -10,6 +10,7 @@ import { keysOf } from './keys.ts';
 import { NewThread } from './NewThread.tsx';
 import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
+import { Previews } from './Preview.tsx';
 import { Failed, Safe } from './Safe.tsx';
 import { Search } from './Search.tsx';
 import { Settings, type Section, type Start } from './Settings.tsx';
@@ -308,92 +309,94 @@ export function App() {
     );
   return (
     <WorldContext.Provider value={world}>
-      <div className="flex h-full select-none bg-background text-foreground">
-        {!hidden && (
-          <Sidebar
-            clients={clients}
-            selected={selected}
-            pane={current ? null : pane}
-            width={width}
-            onResize={setWidth}
-            onHide={() => setHidden(true)}
-            onPane={show}
-            onSettings={() => setSettings(lastSection.current)}
-            onOverview={openOverview}
-            onUsage={() => setUsage('open')}
-          />
-        )}
-        <main className="flex min-w-0 flex-1 flex-col">
-          {current ? (
-            <Safe
-              key={current.key}
-              instead={
-                <>
-                  <Header before={before} />
-                  <Failed
-                    title="This thread could not be shown"
-                    about="It goes on by itself. Reload tries to show it again."
-                  />
-                </>
-              }
-            >
-              <ThreadView
-                entry={current}
-                before={before}
-                goTo={goTo}
-                toRequest={toRequest}
-                activity={activity}
-                moreThanOne={clients.length > 1}
-              />
-            </Safe>
-          ) : (
-            <>
-              <Header before={before} />
-              {pane === 'search' ? (
-                <Search clients={clients} query={query} onQuery={setQuery} />
-              ) : (
-                <NewThread
-                  key={composing}
-                  clients={clients}
-                  onAddMachine={() => setSettings('add')}
-                />
-              )}
-            </>
+      <Previews>
+        <div className="flex h-full select-none bg-background text-foreground">
+          {!hidden && (
+            <Sidebar
+              clients={clients}
+              selected={selected}
+              pane={current ? null : pane}
+              width={width}
+              onResize={setWidth}
+              onHide={() => setHidden(true)}
+              onPane={show}
+              onSettings={() => setSettings(lastSection.current)}
+              onOverview={openOverview}
+              onUsage={() => setUsage('open')}
+            />
           )}
-        </main>
-        {settings && (
-          <Settings
-            clients={clients}
-            start={settings}
-            onSection={onSection}
-            onChanged={refresh}
-            onClose={() => setSettings(null)}
-          />
-        )}
-        {overview && (
-          <Overview
-            clients={clients}
-            onNeeds={goWaiting}
-            onNew={(client) => {
-              choosePlace(client.connection.id);
-              show('new');
-            }}
-            onMachines={() => setSettings('machines')}
-            onClose={() => setOverview(false)}
-          />
-        )}
-        {usage && (
-          <Usage
-            clients={clients}
-            start={usage === 'limits' ? 'limits' : undefined}
-            onSettings={(section) => {
-              setUsage(null);
-              setSettings(section);
-            }}
-            onClose={() => setUsage(null)}
-          />
-        )}
-      </div>
+          <main className="flex min-w-0 flex-1 flex-col">
+            {current ? (
+              <Safe
+                key={current.key}
+                instead={
+                  <>
+                    <Header before={before} />
+                    <Failed
+                      title="This thread could not be shown"
+                      about="It goes on by itself. Reload tries to show it again."
+                    />
+                  </>
+                }
+              >
+                <ThreadView
+                  entry={current}
+                  before={before}
+                  goTo={goTo}
+                  toRequest={toRequest}
+                  activity={activity}
+                  moreThanOne={clients.length > 1}
+                />
+              </Safe>
+            ) : (
+              <>
+                <Header before={before} />
+                {pane === 'search' ? (
+                  <Search clients={clients} query={query} onQuery={setQuery} />
+                ) : (
+                  <NewThread
+                    key={composing}
+                    clients={clients}
+                    onAddMachine={() => setSettings('add')}
+                  />
+                )}
+              </>
+            )}
+          </main>
+          {settings && (
+            <Settings
+              clients={clients}
+              start={settings}
+              onSection={onSection}
+              onChanged={refresh}
+              onClose={() => setSettings(null)}
+            />
+          )}
+          {overview && (
+            <Overview
+              clients={clients}
+              onNeeds={goWaiting}
+              onNew={(client) => {
+                choosePlace(client.connection.id);
+                show('new');
+              }}
+              onMachines={() => setSettings('machines')}
+              onClose={() => setOverview(false)}
+            />
+          )}
+          {usage && (
+            <Usage
+              clients={clients}
+              start={usage === 'limits' ? 'limits' : undefined}
+              onSettings={(section) => {
+                setUsage(null);
+                setSettings(section);
+              }}
+              onClose={() => setUsage(null)}
+            />
+          )}
+        </div>
+      </Previews>
     </WorldContext.Provider>
   );
 }

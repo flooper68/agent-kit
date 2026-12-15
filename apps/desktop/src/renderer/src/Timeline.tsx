@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { Client, Timeline as Items } from './client.ts';
 import { isPicture } from './attached.ts';
-import { FileChip, StoredImage } from './FileChip.tsx';
+import { FileChip, ShotButton } from './FileChip.tsx';
 import { useNow, useSignal } from './hooks.ts';
 import { Log } from './Log.tsx';
 import { withMentions } from './mentions.tsx';
@@ -511,16 +511,20 @@ function UserMessage({
       </div>
     );
   return (
-    <div className="group relative mt-3 flex flex-col items-end gap-1">
+    <div
+      className="group relative mt-3 flex flex-col items-end gap-1"
+      data-pictures=""
+    >
       {pictures.length > 0 && (
         <div className="flex flex-wrap justify-end gap-2">
           {pictures.map(({ id, name }) => (
-            <StoredImage
+            <ShotButton
               key={id}
               client={client}
               id={id}
               name={name}
-              className="max-h-60 max-w-xs rounded-xl border"
+              className="small-shot"
+              image="max-h-60 max-w-xs"
             />
           ))}
         </div>
@@ -626,6 +630,7 @@ function RowBody(props: { row: Row } & Place) {
           className="md"
           content={row.item.content.text}
           parts={FILES}
+          data-pictures=""
           data-live={row.item.state === 'open' || undefined}
         />
       );

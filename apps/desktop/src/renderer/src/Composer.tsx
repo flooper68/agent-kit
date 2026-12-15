@@ -28,7 +28,7 @@ import {
   type Draft,
 } from './drafts.ts';
 import { FolderDialog } from './FolderDialog.tsx';
-import { FileChip, SmallPicture, StoredImage } from './FileChip.tsx';
+import { FileChip, ShotButton, SmallPicture } from './FileChip.tsx';
 import { keysOf } from './keys.ts';
 import { endOf, inDraft, mentionTitle, moved, toSent } from './mentions.tsx';
 import {
@@ -420,7 +420,7 @@ export function Composer({
         </div>
       )}
       {(attachments.length > 0 || pending.length > 0) && (
-        <div className="attached" data-tips-above>
+        <div className="attached" data-pictures data-tips-above>
           {(pictures.length > 0 || pending.some((p) => p.picture)) && (
             <div className="flex flex-wrap gap-3.5">
               {pictures.map(({ id, name }) => (
@@ -432,11 +432,12 @@ export function Composer({
                   {away ? (
                     <Spin size={18} />
                   ) : (
-                    <StoredImage
+                    <ShotButton
                       client={client}
                       id={id}
                       name={name}
-                      className="h-full w-full rounded-[9px] object-cover"
+                      className="h-full w-full cursor-zoom-in rounded-[9px] outline-none"
+                      image="h-full w-full rounded-[9px] object-cover"
                     />
                   )}
                 </SmallPicture>

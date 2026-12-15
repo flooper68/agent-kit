@@ -3,7 +3,9 @@ import type { Attachment } from '@agent-kit/protocol';
 import { CirclePlay, File, TextCursorInput, X } from 'lucide-react';
 import { cutName, isVideo, sizeText } from './attached.ts';
 import type { Client } from './client.ts';
+import { mediaOf } from './media.ts';
 import { PlaceContext, useOpening } from './opening.tsx';
+import { useSmall } from './Preview.tsx';
 import { Spin } from './ui.tsx';
 import { count } from './words.ts';
 
@@ -28,6 +30,29 @@ export function StoredImage({
     return () => void (wanted = false);
   }, [client, id]);
   return url ? <img src={url} alt={name} className={className} /> : null;
+}
+
+/** A stored picture that a click shows large. */
+export function ShotButton({
+  client,
+  id,
+  name,
+  className,
+  image,
+}: {
+  client: Client;
+  id: string;
+  name: string;
+  className: string;
+  /** The classes of the picture in it. */
+  image: string;
+}) {
+  const small = useSmall({ name, client, at: { file: id } });
+  return (
+    <button type="button" className={className} aria-label={name} {...small}>
+      <StoredImage client={client} id={id} name={name} className={image} />
+    </button>
+  );
 }
 
 /** A file that is no picture, in the composer and in a sent message. */
@@ -58,6 +83,10 @@ export function FileChip({
   const { late, open } = useOpening(
     opens?.onProblem ?? place?.onProblem ?? (() => {})
   );
+  const shows = opens && !busy && mediaOf(name);
+  const small = useSmall(
+    shows ? { name, client: opens.client, at: { file: opens.id } } : null
+  );
   return (
     <span className="file-chip">
       <button
@@ -66,15 +95,17 @@ export function FileChip({
         aria-label={name}
         data-tip={short === name ? undefined : name}
         disabled={!opens || busy}
-        onClick={() =>
-          opens &&
-          void open({
-            connection: opens.client.connection.id,
-            machine: opens.client.name,
-            file: opens.id,
-            name,
-          })
-        }
+        {...small}
+        onClick={(e) => {
+          if (shows) small.onClick(e);
+          else if (opens)
+            void open({
+              connection: opens.client.connection.id,
+              machine: opens.client.name,
+              file: opens.id,
+              name,
+            });
+        }}
       >
         {busy || late ? (
           <Spin size={15} />
