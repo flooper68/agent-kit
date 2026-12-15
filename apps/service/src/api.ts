@@ -107,7 +107,16 @@ const ON_SOCKET = new Set([
 
 /** `/api/v1/threads/t_1/items` is `['threads', 't_1', 'items']`. */
 const partsOf = (url: URL) =>
-  url.pathname.slice('/api/v1/'.length).split('/').map(decodeURIComponent);
+  url.pathname
+    .slice('/api/v1/'.length)
+    .split('/')
+    .map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        throw new UserError('The address has a broken % sign.', 400);
+      }
+    });
 /** The same as `GET threads/:id/items`. */
 const keyOf = (method: string, [resource, id, action, part]: string[]) =>
   `${method} ${[resource, id && ':id', action, part && ':part'].filter(Boolean).join('/')}`;

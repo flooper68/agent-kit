@@ -16,9 +16,15 @@ const listen = (channel: string, handle: (value: never) => void) => {
 const api: DesktopApi = {
   platform: process.platform,
   locale: process.argv.find((a) => a.startsWith('--locale='))?.slice(9) || 'en',
-  computer: decodeURIComponent(
-    process.argv.find((a) => a.startsWith('--computer='))?.slice(11) ?? ''
-  ),
+  computer: (() => {
+    const given =
+      process.argv.find((a) => a.startsWith('--computer='))?.slice(11) ?? '';
+    try {
+      return decodeURIComponent(given);
+    } catch {
+      return given;
+    }
+  })(),
   connections: () => ipcRenderer.invoke('connections'),
   installService: () => ipcRenderer.invoke('install-service'),
   addMachine: (machine) => ipcRenderer.invoke('add-machine', machine),
