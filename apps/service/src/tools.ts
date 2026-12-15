@@ -1201,8 +1201,15 @@ export function createTools({
             'Only a topic of an agent of a project writes to the agents of its project. Use thread_start or thread_send.',
             403
           );
+        // "Project/Name" names an agent of this project too.
+        const [, inProject, bare] =
+          /^(.+?)\s*\/\s*(.+)$/.exec(input.agent.trim()) ?? [];
+        const wanted =
+          inProject && bare && same(inProject, project.name)
+            ? bare
+            : input.agent;
         const member = project.members.find(
-          (m) => m.id === input.agent.trim() || same(m.name, input.agent)
+          (m) => m.id === wanted.trim() || same(m.name, wanted)
         );
         if (!member)
           throw new UserError(
@@ -1215,7 +1222,7 @@ export function createTools({
           throw new UserError(
             `${member.name} works on ${member.machine}. Writing to an agent on another machine is not possible yet.`
           );
-        const held = less(me.permission, member.permission);
+        let held = less(me.permission, member.permission);
         let ref: string;
         if (input.topic) {
           const to = find(input.topic);
@@ -1235,6 +1242,8 @@ export function createTools({
               `Your agent did not open ${refOf(to.id)}. Write to ${member.name} without topic, and a new topic starts.`,
               403
             );
+          // The topic may do more than its agent: the person can raise it.
+          held ||= less(me.permission, to.permission);
           await threads.send(
             to.id,
             { text: input.message, id },

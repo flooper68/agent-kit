@@ -51,8 +51,10 @@ const outputs = async (id: string) =>
 /** A topic may wait in the queue of its agent before it runs. */
 const answered = async (id: string, count = 1) => {
   for (let i = 0; i < 400; i++) {
+    // The status first: outputs read before it may miss the last result.
+    const done = (await thread(id)).status !== 'working';
     const said = await outputs(id);
-    if (said.length >= count && (await thread(id)).status !== 'working')
+    if (done && said.length >= count && said.every((o) => o !== ''))
       return said;
     await new Promise((r) => setTimeout(r, 10));
   }
@@ -114,7 +116,7 @@ it('opens a topic at another agent, and its answer comes back', async () => {
   expect(lead.topics[0]!.entries).toContainEqual(
     expect.objectContaining({
       kind: 'send',
-      to: 'reviewer',
+      to: 'Reviewer',
       text: 'Check the lexer.',
     })
   );
@@ -135,9 +137,10 @@ it('writes into a topic it opened, and to no other', async () => {
     member('m_rev', 'Reviewer'),
     member('m_writer', 'Writer'),
   ]);
+  // "Project/Name" names an agent of the same project too.
   const asking = await topic(
     'm_lead',
-    send({ agent: 'Reviewer', message: 'First look.' })
+    send({ agent: 'Parser/Reviewer', message: 'First look.' })
   );
   await until(asking.id, 'idle');
   const [opened] = await threadsOf('m_rev');
@@ -201,6 +204,38 @@ it('says who can be written to, and holds a message to an agent that may do more
   expect(held).toMatchObject({ state: 'queued', content: { held: true } });
   // It waits for a person, and nothing runs there.
   expect((await thread(opened!.id)).status).toBe('needs_you');
+});
+
+it('holds a message to a topic the person let do more than its agent', async () => {
+  await put([
+    member('m_lead', 'Lead', 'ask'),
+    member('m_rev', 'Reviewer', 'ask'),
+  ]);
+  const asking = await topic(
+    'm_lead',
+    send({ agent: 'Reviewer', message: 'First look.' })
+  );
+  expect(await answered(asking.id)).toEqual([
+    expect.stringMatching(/^Reviewer got it/),
+  ]);
+  const [opened] = await threadsOf('m_rev');
+  await until(opened!.id, 'idle');
+  await call('PATCH', `threads/${opened!.id}`, { permission: 'full' });
+
+  const later = await topic(
+    'm_lead',
+    send({ agent: 'Reviewer', topic: opened!.id, message: 'Delete it.' })
+  );
+  expect(await answered(later.id)).toEqual([
+    expect.stringMatching(/^Reviewer may do more without asking than you/),
+  ]);
+  const last = (await items(opened!.id)).filter(
+    (i) => i.content.kind === 'user'
+  );
+  expect(last.at(-1)).toMatchObject({
+    state: 'queued',
+    content: { text: 'Delete it.', held: true },
+  });
 });
 
 it('is not there for a thread that is no topic of an agent', async () => {

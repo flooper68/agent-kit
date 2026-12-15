@@ -104,9 +104,13 @@ export function outline(items: Item[]): FeedEntry[] {
           agent?: string;
           message?: string;
         };
+        // The answer names the agent as it is called, whatever was written.
+        const named = /^(.+?) (got it \(|may do more without asking)/.exec(
+          tool.content.output ?? ''
+        )?.[1];
         entries.push({
           kind: 'send',
-          to: String(input.agent ?? ''),
+          to: named ?? String(input.agent ?? ''),
           text: cut(String(input.message ?? '')),
           at: tool.createdAt,
         });
