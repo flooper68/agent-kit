@@ -348,6 +348,18 @@ const calls = async (id: string) =>
       : []
   );
 
+it('counts background work from its real start, also when it is listed a turn later', async () => {
+  const t = await start('late');
+  await until(t.id, 'idle');
+  await new Promise((r) => setTimeout(r, 50));
+  await say(t.id, 'one');
+  await until(t.id, 'idle');
+  const [task] = (await thread(t.id)).tasks!;
+  const bash = (await items(t.id)).find((i) => i.content.kind === 'tool')!;
+  expect(task).toMatchObject({ kind: 'command', title: 'sleep 60' });
+  expect(task!.startedAt).toBe(bash.createdAt);
+});
+
 it('keeps a helper in the background over later turns, with its real end', async () => {
   const t = await start('behind 400 Look around');
   await until(t.id, 'idle');
