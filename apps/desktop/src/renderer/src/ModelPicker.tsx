@@ -113,10 +113,15 @@ export function ModelPicker({
   side = 'top',
   working,
   conversation,
+  own,
+  locked,
 }: PickerProps & {
+  /** In a thread: the agent that works there now. */
+  own?: AgentKind;
+  /** Why another agent cannot take over now. */
+  locked?: ((kind: AgentKind) => string) | null;
   /** The thread has one already, which Claude reads again at the other speed. */
   conversation?: boolean;
-  /** A thread keeps its agent, so there it is the only one. */
   agents: AgentInfo[];
   onAgent?: (kind: AgentKind, model: string | null) => void;
   /** Time to ask the agents what they have now. */
@@ -144,16 +149,18 @@ export function ModelPicker({
       agent,
       held.find((a) => a.kind === agent.kind && !a.problem)
     );
-  const all = agents.flatMap(nowOf);
+  const shut = (kind: AgentKind) => Boolean(own && locked && kind !== own);
+  const all = agents.filter((a) => !shut(a.kind)).flatMap(nowOf);
   const shownTab = tab ?? agent?.kind;
   const shownAgent = agents.find((a) => a.kind === shownTab);
+  const other = own && !words && shownAgent && shownAgent.kind !== own;
   const lines = words
     ? all.filter((l) =>
         fold(`${agentName(l.agent.kind)} ${l.name}`).includes(words)
       )
     : shownTab === 'stars'
       ? all.filter((l) => stars.includes(keyOf(l)))
-      : shownAgent
+      : shownAgent && !shut(shownAgent.kind)
         ? nowOf(shownAgent)
         : [];
   const shorter = !words && !more && shownAgent && lines.length > FIRST + 1;
@@ -168,7 +175,9 @@ export function ModelPicker({
     ? 'No model has this name.'
     : shownTab === 'stars'
       ? 'Press the star beside a model to keep it here.'
-      : (shownAgent?.problem ?? '');
+      : shownAgent && shut(shownAgent.kind)
+        ? locked!(shownAgent.kind)
+        : (shownAgent?.problem ?? '');
 
   const usage = mostUsed(shownAgent?.windows);
   const { openLimits } = useWorld();
@@ -264,7 +273,9 @@ export function ModelPicker({
                   <button
                     key={each.kind}
                     {...tabProps(each.kind)}
-                    data-off={each.problem ? true : undefined}
+                    data-off={
+                      each.problem || shut(each.kind) ? true : undefined
+                    }
                     aria-label={agentName(each.kind)}
                     data-tip={agentName(each.kind)}
                   >
@@ -354,7 +365,13 @@ export function ModelPicker({
                   </p>
                 )}
               </div>
-              {working && (
+              {other && lines.length > 0 && (
+                <p className="shrink-0 border-t px-3.5 py-2 text-xs text-muted-foreground">
+                  {agentName(shownAgent.kind)} gets the messages of this thread,
+                  not {agentName(own)}’s thoughts and commands.
+                </p>
+              )}
+              {working && !other && (
                 <p className="shrink-0 border-t px-3.5 py-2 text-xs text-muted-foreground">
                   Counts from the next turn at the latest.
                 </p>

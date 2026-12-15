@@ -261,7 +261,14 @@ export function createApi(deps: ApiDeps) {
       case 'PATCH threads/:id': {
         const input = readChange(await readJson<ThreadChange>(req));
         const thread = threads.get(id!);
-        checkChoices(deps.agent(thread.agent), input, thread);
+        // Another agent starts with its own model, at the same permission.
+        if (input.agent && input.agent !== thread.agent)
+          checkChoices(deps.agent(input.agent), {
+            ...input,
+            model: input.model ?? null,
+            permission: input.permission ?? thread.permission,
+          });
+        else checkChoices(deps.agent(thread.agent), input, thread);
         return input.withParent
           ? threads.lower(id!, input.permission)
           : threads.change(id!, input);
