@@ -225,6 +225,7 @@ export function createFakeAdapter(
           emit({ type: 'request', requestId, content });
         });
 
+      let unseen = false;
       const showTasks = () =>
         emit({ type: 'background', tasks: [...background.values()] });
       const endTask = (task: string, outcome: Outcome) => {
@@ -258,6 +259,18 @@ export function createFakeAdapter(
               if (!closed && turn === mine)
                 emit({ type: 'turn_ended', outcome: 'completed' });
             });
+            return;
+          }
+          case 'late': {
+            // A command in the background that the list names only in the
+            // next turn, as Claude may do.
+            const callId = id('call');
+            const input = { command: 'sleep 60', run_in_background: true };
+            emit({ type: 'tool_started', callId, name: 'Bash', input });
+            emit({ type: 'tool_ended', callId, isError: false, output: '' });
+            const task = { id: id('task'), kind: 'command' as const };
+            background.set(task.id, { ...task, title: 'sleep 60', callId });
+            unseen = true;
             return;
           }
           case 'behind': {
@@ -576,6 +589,10 @@ export function createFakeAdapter(
           const mine = ++turn;
           const live = () => !closed && turn === mine;
           adapter.sent.push(input.text);
+          if (unseen) {
+            unseen = false;
+            showTasks();
+          }
           // What another agent said here comes first, as a record.
           const record = input.text.match(
             /^\[Agent Kit\][^]*<earlier-conversation>\n([^]*)\n<\/earlier-conversation>\n\nThe new message:\n\n/
