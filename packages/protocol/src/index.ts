@@ -197,6 +197,8 @@ export type ItemContent =
   | {
       kind: 'turn';
       model: string | null;
+      /** Missing in turns from before an agent could change in a thread. */
+      agent?: AgentKind;
       endedAt?: number;
       outcome?: Outcome;
     }
@@ -552,6 +554,7 @@ export type ThreadChange = Partial<
     | 'effort'
     | 'fast'
     | 'permission'
+    | 'agent'
   >
 > & {
   /**

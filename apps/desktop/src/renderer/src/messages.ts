@@ -286,7 +286,12 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
     const { content } = item;
     if (isKind(item, 'turn')) {
       endTurn();
-      if (turn && turn.content.model !== item.content.model)
+      // Another agent says so in its own line. Older turns do not name it.
+      const other =
+        turn?.content.agent &&
+        item.content.agent &&
+        turn.content.agent !== item.content.agent;
+      if (turn && !other && turn.content.model !== item.content.model)
         // Above the message that started the turn.
         rows.splice(rows.at(-1)?.kind === 'user' ? -1 : rows.length, 0, {
           key: `${key}-model`,
@@ -344,13 +349,16 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
     } else if (isKind(item, 'question')) {
       if (item.state !== 'open') rows.push({ key, kind: 'question', item });
     } else if (isKind(item, 'error')) rows.push({ key, kind: 'error', item });
-    else if (content.kind === 'notice')
+    else if (content.kind === 'notice') {
+      // One that belongs to the next turn, such as another agent taking over.
+      if (turn && item.turn !== turn.turn) endTurn();
       rows.push({
         key,
         kind: 'notice',
         text: content.text,
         at: item.createdAt,
       });
+    }
   });
   endTurn();
   return rows;

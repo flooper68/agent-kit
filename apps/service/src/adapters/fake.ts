@@ -134,6 +134,8 @@ export function createFakeAdapter(
 
   const adapter: AgentAdapter & {
     opened: typeof opened;
+    /** The texts of the turns, as they were sent. */
+    sent: string[];
     /** What open sessions were given. */
     changes: SessionChange[];
     /** It does not react to a stop. */
@@ -145,6 +147,7 @@ export function createFakeAdapter(
   } = {
     kind,
     opened,
+    sent: [],
     changes: [],
     signIn,
     signOut: async () => {
@@ -558,20 +561,31 @@ export function createFakeAdapter(
           }
           const mine = ++turn;
           const live = () => !closed && turn === mine;
+          adapter.sent.push(input.text);
+          // What another agent said here comes first, as a record.
+          const record = input.text.match(
+            /^\[Agent Kit\][^]*<earlier-conversation>\n([^]*)\n<\/earlier-conversation>\n\nThe new message:\n\n/
+          );
+          const text = record ? input.text.slice(record[0].length) : input.text;
           void (async () => {
             try {
+              if (record)
+                await say(
+                  `Read ${record[1]!.split('\n\n---\n\n').length} earlier.`,
+                  live
+                );
               if (input.compactFirst)
                 emit({ type: 'notice', text: 'Conversation compacted' });
               if (input.images.length)
                 await say(`I see ${input.images.length} image(s).`, live);
-              for (const line of input.text.split('\n')) {
+              for (const line of text.split('\n')) {
                 if (!live()) return;
                 await step(line, live);
                 for (const text of steered.splice(0))
                   await say(`Steered: ${text}`, live);
               }
               if (!live()) return;
-              if (!/^full /m.test(input.text))
+              if (!/^full /m.test(text))
                 emit({
                   type: 'usage',
                   usage: { used: 40_000, total: 100_000 },

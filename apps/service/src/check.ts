@@ -79,6 +79,7 @@ export const readStart = (input: StartThread): StartThread => {
 export const readChange = (input: ThreadChange): ThreadChange =>
   only(input, {
     ...CHOICES,
+    agent: TEXT,
     pinned: YES_OR_NO,
     archived: YES_OR_NO,
     unread: YES_OR_NO,

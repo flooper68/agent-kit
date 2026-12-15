@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import {
   fold,
+  type AgentKind,
   type Item,
   type ItemContent,
   type Search,
@@ -35,6 +36,16 @@ export interface ThreadSecret {
   settled?: boolean;
   /** The number of the call that started it. */
   call?: string;
+  /**
+   * The agents that worked here before: their own conversation, and the order
+   * of the last item they knew. `sessionId` is the one of `thread.agent`.
+   */
+  sessions?: Partial<Record<AgentKind, { sessionId: string; order: number }>>;
+  /**
+   * The agent changed, and its next turn first gets what was said. `after`:
+   * from that item on, or null for all. `shown`: the line in the chat is there.
+   */
+  handover?: { from: AgentKind; after: number | null; shown?: boolean } | null;
 }
 
 const MIGRATIONS = [
