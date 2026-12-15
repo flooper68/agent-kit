@@ -398,6 +398,8 @@ export interface Machine {
   short?: ('memory' | 'disk')[];
   /** The projects the app wrote here. Missing when its service is too old for them. */
   projects?: Project[];
+  /** The current summaries of the agents whose threads run here, by member id. */
+  summaries?: Record<string, Summary>;
 }
 
 /**
@@ -447,6 +449,21 @@ export interface ProjectHistory {
   description: Version[];
   /** By the id of the member. */
   roles: Record<string, Version[]>;
+}
+
+/** What an agent keeps for its next thread, in its own words. */
+export interface Summary {
+  text: string;
+  at: number;
+  by: 'agent' | 'owner';
+  /** The thread that wrote it, when the agent did. */
+  thread?: string;
+}
+
+/** A summary and the ones it replaced, the newest first. */
+export interface SummaryVersions {
+  current: Summary | null;
+  earlier: Summary[];
 }
 
 /** A variable for the agent's process. A sensitive one never shows its value. */

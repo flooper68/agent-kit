@@ -4,6 +4,8 @@ import type {
   Project,
   ProjectHistory,
   StartThread,
+  Summary,
+  SummaryVersions,
   Version,
 } from '@agent-kit/protocol';
 import { LEVELS, UserError } from './common.ts';
@@ -84,6 +86,9 @@ export const readProject = (input: unknown, at: string): Project => {
     updated: p.updated,
   };
 };
+
+/** The longest summary, in characters. */
+export const SUMMARY_LONGEST = 6_000;
 
 /** The latest entries of the feed that a thread starts with, and their length. */
 export const ENTRIES = 6;
@@ -230,8 +235,79 @@ export function createProjects(deps: {
     return null;
   };
 
+  const summaryKey = (member: string) => `summary/${member}`;
+  const earlierKey = (member: string) => `summary-old/${member}`;
+  const current = (memberId: string) => {
+    const value = db.getMeta(summaryKey(memberId));
+    return value ? (JSON.parse(value) as Summary) : null;
+  };
+  const known = (memberId: string) => {
+    const found = member(memberId);
+    if (!found)
+      throw new UserError('This machine does not know the agent.', 404);
+    return found;
+  };
+
+  /** The summary of an agent here, and the ones it replaced. */
+  const summary = (memberId: string): SummaryVersions => {
+    known(memberId);
+    return {
+      current: current(memberId),
+      earlier: JSON.parse(
+        db.getMeta(earlierKey(memberId)) ?? '[]'
+      ) as Summary[],
+    };
+  };
+
+  /** Replaces the whole summary. The one before is kept with the earlier ones. */
+  const writeSummary = (
+    memberId: string,
+    text: string,
+    by: Summary['by'],
+    thread?: string
+  ) => {
+    known(memberId);
+    if (text.length > SUMMARY_LONGEST)
+      throw new UserError(
+        `A summary can have ${SUMMARY_LONGEST.toLocaleString('en')} characters. This one has ${text.length.toLocaleString('en')}. Shorten it and write it again.`
+      );
+    const now = current(memberId);
+    const next: Summary = {
+      text,
+      at: Math.max(Date.now(), (now?.at ?? 0) + 1),
+      by,
+      ...(thread && { thread }),
+    };
+    db.transaction(() => {
+      if (now) {
+        const { earlier } = summary(memberId);
+        db.setMeta(
+          earlierKey(memberId),
+          JSON.stringify([now, ...earlier].slice(0, KEPT_VERSIONS))
+        );
+      }
+      db.setMeta(summaryKey(memberId), JSON.stringify(next));
+    });
+    deps.onChange();
+    return next;
+  };
+
+  /** The current summaries of the agents of this machine. */
+  const summaries = () => {
+    const all: Record<string, Summary> = {};
+    for (const { value, key: k } of db.metaWith('summary/')) {
+      const id = k.slice('summary/'.length);
+      if (member(id)) all[id] = JSON.parse(value) as Summary;
+    }
+    return all;
+  };
+
   /** Built once, when a thread starts or starts fresh. */
-  const textFor = (found: Found) => startText({ ...found, summary: null });
+  const textFor = (found: Found) =>
+    startText({
+      ...found,
+      summary: current(found.member.id)?.text ?? null,
+    });
 
   /** A topic of an agent starts with the agent's choices, whatever was sent. */
   const forStart = (input: StartThread): StartThread & { of?: Found } => {
@@ -259,5 +335,17 @@ export function createProjects(deps: {
     return found && textFor(found);
   };
 
-  return { list, get, put, remove, history, member, forStart, freshText };
+  return {
+    list,
+    get,
+    put,
+    remove,
+    history,
+    member,
+    forStart,
+    freshText,
+    summary,
+    writeSummary,
+    summaries,
+  };
 }
