@@ -156,8 +156,12 @@ export const newProject = (name: string, description: string): Project => ({
 
 export const changeProject = (
   project: Project,
-  change: Partial<Pick<Project, 'name' | 'description' | 'head'>>
+  change: Partial<Pick<Project, 'name' | 'description' | 'head' | 'paused'>>
 ): Project => ({ ...project, ...change, updated: later(project) });
+
+/** A paused agent, or one of a paused project, finishes its turn and starts nothing. */
+export const pausedOf = (project: Project, member: Member) =>
+  Boolean(project.paused || member.paused);
 
 /** The first agent of a project is its head of staff. */
 export function addMember(

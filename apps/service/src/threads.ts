@@ -128,6 +128,8 @@ export interface Deps {
   setup: (agent: AgentKind, threadId: string) => Setup;
   /** Whether the program is signed in, as far as it is known. */
   signedIn?: (agent: AgentKind) => boolean;
+  /** A paused agent starts nothing: its messages wait. */
+  paused?: (member: string) => boolean;
   cacheMs?: number;
   /** Gives a session its access to the agent tools, and takes it away again. */
   grantTools?: (threadId: string) => SessionConfig['tools'];
@@ -647,6 +649,7 @@ export function createThreads(deps: Deps) {
       return startNext(t);
     }
     if (t.thread.member && busyMember(t.thread.member, t)) return false;
+    if (t.thread.member && deps.paused?.(t.thread.member)) return false;
     // The messages to an agent wait while its program is off or signed out.
     if (
       providers.isOff(t.thread.agent) ||
@@ -2267,6 +2270,10 @@ export function createThreads(deps: Deps) {
         if (t.thread.member) save(t, false);
         else if (!startNext(t)) save(t, false);
       }
+      for (const member of members) startMember(member);
+    },
+    /** Paused agents go on: the oldest waiting message of each starts. */
+    goOn: (members: string[]) => {
       for (const member of members) startMember(member);
     },
     /** A person lets a paused tree go on. */

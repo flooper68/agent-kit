@@ -58,6 +58,7 @@ const readMember = (input: unknown): Member => {
     model: textOrNull(m.model, '"model"'),
     effort: textOrNull(m.effort, '"effort"'),
     permission,
+    ...(m.paused === true && { paused: true }),
   };
 };
 
@@ -85,8 +86,13 @@ export const readProject = (input: unknown, at: string): Project => {
     head: head as string | null,
     members,
     updated: p.updated,
+    ...(p.paused === true && { paused: true }),
   };
 };
+
+/** A paused agent, or an agent of a paused project, starts nothing. */
+export const isPaused = (project: Project, member: Member) =>
+  Boolean(project.paused || member.paused);
 
 /** The longest summary, in characters. */
 export const SUMMARY_LONGEST = 6_000;
@@ -165,6 +171,8 @@ export function createProjects(deps: {
   /** The names of this machine, now and before. */
   names: () => string[];
   onChange: () => void;
+  /** Agents that were paused and may start again. */
+  onGoOn?: (members: string[]) => void;
   /** The threads of the agents, told as a feed. Asked only after the start. */
   life?: () => Life;
 }) {
@@ -210,6 +218,13 @@ export function createProjects(deps: {
       db.setMeta(key(project.id), JSON.stringify(project));
     });
     deps.onChange();
+    if (now) {
+      const goOn = project.members.filter((m) => {
+        const was = now.members.find((w) => w.id === m.id);
+        return was && isPaused(now, was) && !isPaused(project, m);
+      });
+      if (goOn.length) deps.onGoOn?.(goOn.map((m) => m.id));
+    }
     return project;
   };
 
@@ -249,6 +264,12 @@ export function createProjects(deps: {
         return { project, member: found };
     }
     return null;
+  };
+
+  /** Whether an agent here is paused, by itself or with its project. */
+  const paused = (memberId: string) => {
+    const found = member(memberId);
+    return found ? isPaused(found.project, found.member) : false;
   };
 
   const summaryKey = (member: string) => `summary/${member}`;
@@ -373,5 +394,6 @@ export function createProjects(deps: {
     summaries,
     removed,
     feed,
+    paused,
   };
 }

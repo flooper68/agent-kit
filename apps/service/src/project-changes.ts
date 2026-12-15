@@ -28,7 +28,12 @@ export const newProject = (
 
 export const changeProject = (
   project: Project,
-  change: { name?: string; description?: string; head?: string },
+  change: {
+    name?: string;
+    description?: string;
+    head?: string;
+    paused?: boolean;
+  },
   now = Date.now()
 ) =>
   checked({
@@ -38,6 +43,7 @@ export const changeProject = (
       description: change.description,
     }),
     ...(change.head !== undefined && { head: change.head }),
+    ...(change.paused !== undefined && { paused: change.paused }),
     updated: later(project, now),
   });
 
@@ -145,10 +151,10 @@ export const describe = (projects: Project[]) =>
     ? projects
         .map((p) =>
           [
-            `${p.name} (${p.id})${p.description.trim() ? `: ${p.description.trim().split('\n')[0]}` : ''}`,
+            `${p.name} (${p.id})${p.paused ? ', paused' : ''}${p.description.trim() ? `: ${p.description.trim().split('\n')[0]}` : ''}`,
             ...p.members.map(
               (m) =>
-                `  - ${m.name} (${m.id})${p.head === m.id ? ', head of staff' : ''}: ${m.agent}${m.model ? ` ${m.model}` : ''}, ${m.permission}, on ${m.machine} in ${m.folder}`
+                `  - ${m.name} (${m.id})${p.head === m.id ? ', head of staff' : ''}${m.paused ? ', paused' : ''}: ${m.agent}${m.model ? ` ${m.model}` : ''}, ${m.permission}, on ${m.machine} in ${m.folder}`
             ),
           ].join('\n')
         )

@@ -86,3 +86,73 @@ test('shows in the feeds who gave work to whom, and the answer', async () => {
     .toBe(true);
   await shot('agent-send-lead');
 });
+
+test('pauses an agent and the project, and lets them go on', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_lead',
+    members: [
+      agent('m_lead', 'Lead', 'Plans the parser and hands out work.', work),
+      agent('m_rev', 'Reviewer', 'Reads every change.', work),
+    ],
+    updated: 1_000,
+  });
+  const project = async () =>
+    (
+      await h.call<{
+        projects: {
+          paused?: boolean;
+          members: { name: string; paused?: boolean }[];
+        }[];
+      }>('GET', 'machine')
+    ).projects[0]!;
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Parser', exact: true }).click();
+  const agents = page.getByRole('region', { name: 'Agents' });
+  await agents.getByRole('button', { name: 'Actions for Reviewer' }).click();
+  await page.getByRole('menuitem', { name: /^Pause the agent/ }).click();
+  await expect
+    .poll(async () => (await project()).members[1]!.paused)
+    .toBe(true);
+  await expect(agents.getByText('Paused', { exact: true })).toBeVisible();
+  await expect(side.getByRole('img', { name: 'Paused' })).toHaveCount(1);
+
+  // A message to it waits, and the agent page says why.
+  await side.getByRole('button', { name: 'Reviewer' }).click();
+  const message = page.getByRole('textbox', { name: 'Message' });
+  await message.fill('Read the new lexer.');
+  await message.press('Enter');
+  await expect(page.getByRole('region', { name: 'Now' })).toContainText(
+    'Idle · Paused'
+  );
+  await expect(page.getByText('Next when Reviewer is resumed.')).toBeVisible();
+  await page.waitForTimeout(300);
+  const threads = async () =>
+    (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+  expect((await threads())[0]!.queued).toBe(1);
+  await shot('agent-paused');
+
+  await page
+    .getByRole('button', { name: 'Actions for Parser' })
+    .first()
+    .click();
+  await page.getByRole('menuitem', { name: /^Pause the project/ }).click();
+  await expect.poll(async () => (await project()).paused).toBe(true);
+  await expect(side.getByRole('img', { name: 'Paused' })).toHaveCount(3);
+
+  // Resumed, the agent starts what waited, once the project goes on too.
+  await page
+    .getByRole('button', { name: 'Actions for Parser' })
+    .first()
+    .click();
+  await page.getByRole('menuitem', { name: /^Resume the project/ }).click();
+  await side.getByRole('button', { name: 'Parser Paused' }).click();
+  await agents.getByRole('button', { name: 'Actions for Reviewer' }).click();
+  await page.getByRole('menuitem', { name: /^Resume the agent/ }).click();
+  await expect.poll(async () => (await threads())[0]!.queued).toBe(0);
+  await expect(side.getByRole('img', { name: 'Paused' })).toHaveCount(0);
+});

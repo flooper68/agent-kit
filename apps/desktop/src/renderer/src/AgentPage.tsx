@@ -28,6 +28,7 @@ import { Composer } from './Composer.tsx';
 import { Asked, historyOf, Versions, type Ask } from './Projects.tsx';
 import {
   clientOf,
+  pausedOf,
   saveProject,
   summaryOf,
   threadsOf,
@@ -444,13 +445,18 @@ export function AgentPage({
   // Its messages wait while the program is signed out (0.3 step 2).
   const signedOut = Boolean(info?.installed && !info.signedIn && !info.off);
   const set = client && setsOf(client).find((s) => s.kind === member.agent);
+  const paused = pausedOf(project, member);
   const why = busy
     ? 'Next when this topic ends or waits.'
-    : info?.off
-      ? `Next when ${program} is on.`
-      : signedOut
-        ? `Next when ${program} is signed in.`
-        : 'Next when its topic goes on.';
+    : paused
+      ? project.paused
+        ? `Next when ${project.name} is resumed.`
+        : `Next when ${member.name} is resumed.`
+      : info?.off
+        ? `Next when ${program} is on.`
+        : signedOut
+          ? `Next when ${program} is signed in.`
+          : 'Next when its topic goes on.';
   // The choice of where a message goes: a new topic, the one that works, or
   // one of the five latest others.
   // A topic that waits for your answer comes first.
@@ -640,7 +646,10 @@ export function AgentPage({
             <div className="page-label">Now</div>
             <p className="flex items-center gap-1.5">
               <AgentIcon kind={member.agent} size={13} />
-              {working ? 'Works' : 'Idle'} · {member.machine}
+              {working ? 'Works' : 'Idle'}
+              {paused &&
+                (working ? ', paused after this turn' : ' · Paused')} ·{' '}
+              {member.machine}
             </p>
             <p className="text-muted-foreground">
               {count(
