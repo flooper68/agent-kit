@@ -23,6 +23,8 @@ export interface Thread {
   agent: AgentKind;
   model: string | null;
   effort: string | null;
+  /** Faster, at a cost. Only a person turns it on, for this thread alone. */
+  fast?: boolean;
   permission: PermissionLevel;
   /** The permission it gets when its turn ends, which cannot take less now. */
   permissionNext?: PermissionLevel;
@@ -224,6 +226,8 @@ export interface Model {
   name: string;
   description?: string;
   efforts: string[];
+  /** It can work faster, at a cost that these words say. */
+  fast?: string;
 }
 
 export interface Command {
@@ -501,6 +505,7 @@ export interface StartThread {
   message?: SendMessage;
   model?: string | null;
   effort?: string | null;
+  fast?: boolean;
   permission?: PermissionLevel;
   folder?: string | null;
   title?: string;
@@ -545,6 +550,7 @@ export type ThreadChange = Partial<
     | 'unread'
     | 'model'
     | 'effort'
+    | 'fast'
     | 'permission'
   >
 > & {
