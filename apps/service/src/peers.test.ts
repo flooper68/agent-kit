@@ -287,8 +287,17 @@ it('settles threads of its tree on other machines', async () => {
     'not yours to settle'
   );
   expect(await settled(stranger, back.id)).toContain('not yours to settle');
+  // Renamed there, by the same rule.
+  const renamed = (by: string, thread: string) =>
+    tool(a, by, 'thread_update', { thread, title: 'Far away' });
+  expect(await renamed(stranger, `linux/${far!.id}`)).toContain(
+    'not yours to change'
+  );
+  expect(await renamed(me, `linux/${far!.id}`)).toBe(
+    'Renamed "Far" to "Far away".'
+  );
   expect(await settled(me, back.id)).toBe('Settled "Back".');
-  expect(await settled(me, `linux/${far!.id}`)).toBe('Settled "Far".');
+  expect(await settled(me, `linux/${far!.id}`)).toBe('Settled "Far away".');
   expect((await threads(b))[0]).toMatchObject({ archived: true });
   // Without the machine in between nobody knows.
   await stop(b);

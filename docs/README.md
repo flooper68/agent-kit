@@ -102,7 +102,8 @@ stops. `read` shows the last 10 messages, or as many as `--messages` says.
 and its next message brings it back.
 
 Programs that speak MCP get the same six as tools, `thread_start` to
-`thread_settle`, from `agent-kit mcp`. For Claude Code:
+`thread_settle`, from `agent-kit mcp`, and `thread_update`, which renames a
+thread they started. For Claude Code:
 
 ```sh
 claude mcp add --scope user agent-kit -- ~/.local/bin/agent-kit mcp

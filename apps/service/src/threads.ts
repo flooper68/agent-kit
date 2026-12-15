@@ -1303,7 +1303,14 @@ export function createThreads(deps: Deps) {
         updatedAt: now,
         seq: 0,
       },
-      { sessionId: null, commands: null, call: input.id }
+      {
+        sessionId: null,
+        commands: null,
+        call: input.id,
+        ...(input.title && {
+          titledBy: from.kind === 'person' ? 'person' : 'agent',
+        }),
+      }
     );
     save(t);
     const others = workingIn(folder, [id, parent]).map((o) => `“${o.title}”`);
@@ -1472,7 +1479,10 @@ export function createThreads(deps: Deps) {
     }
     Object.assign(thread, chosen);
     if (chosen.permission) delete thread.permissionNext;
-    if (input.title?.trim()) thread.title = input.title.trim();
+    if (input.title?.trim()) {
+      thread.title = input.title.trim();
+      t.secret.titledBy = 'person';
+    }
     for (const key of ['pinned', 'archived', 'unread'] as const)
       if (typeof input[key] === 'boolean') thread[key] = input[key];
     if (thread.archived && !wasArchived) {
@@ -1539,6 +1549,52 @@ export function createThreads(deps: Deps) {
     });
     thread.schedules = thread.schedules.filter((s) => !s.resume);
     t.stale = false;
+  };
+
+  /**
+   * An agent renames or pins a thread. `by`: the title of another thread or
+   * program, null for its own agent. A title that a person gave stays.
+   */
+  const organize = (
+    id: string,
+    input: { title?: string; pinned?: boolean },
+    by: string | null
+  ) => {
+    const t = get(id);
+    const { thread, secret } = t;
+    const who = by === null ? nameOf(thread.agent) : `“${by}”`;
+    if (input.title !== undefined && !input.title.trim())
+      throw new UserError('The title is empty.');
+    const title = input.title && titleFrom(input.title, 80);
+    if (title && title !== thread.title) {
+      if (secret.titledBy === 'person')
+        throw new UserError(
+          'A person named this thread. Ask them to rename it.',
+          409
+        );
+      const before = thread.title;
+      thread.title = title;
+      secret.titledBy = 'agent';
+      addItem(
+        t,
+        { kind: 'notice', text: `Renamed by ${who}. It was “${before}”.` },
+        'done'
+      );
+    }
+    if (input.pinned !== undefined && input.pinned !== thread.pinned) {
+      thread.pinned = input.pinned;
+      addItem(
+        t,
+        {
+          kind: 'notice',
+          text: `${input.pinned ? 'Pinned' : 'Unpinned'} by ${who}`,
+        },
+        'done'
+      );
+    }
+    // No activity: the list keeps its order, and nobody is told.
+    save(t, false);
+    return structuredClone(thread);
   };
 
   /** For an agent, which must not end work by this. */
@@ -1764,6 +1820,7 @@ export function createThreads(deps: Deps) {
     change,
     lower,
     settle,
+    organize,
     remove,
     awaits,
     workingIn,
