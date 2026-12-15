@@ -79,9 +79,17 @@ export const readStart = (input: StartThread): StartThread => {
   return start;
 };
 
+/** Claude takes no window under this. */
+export const LEAST_COMPACT = 100_000;
+const WINDOW: Check = [
+  `null, or a whole number of tokens from ${LEAST_COMPACT}`,
+  (v) => v === null || (Number.isInteger(v) && (v as number) >= LEAST_COMPACT),
+];
+
 export const readChange = (input: ThreadChange): ThreadChange =>
   only(input, {
     ...CHOICES,
+    compactAt: WINDOW,
     agent: TEXT,
     pinned: YES_OR_NO,
     archived: YES_OR_NO,

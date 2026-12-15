@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type {
   AgentInfo,
   ContextUse,
@@ -7,7 +6,9 @@ import type {
 import { DropdownMenu } from '@agent-kit/ui';
 import { FilePenLine, Hand, Route, ShieldOff } from 'lucide-react';
 import type { Choices } from './choices.ts';
-import { Button, MenuItem, Pick } from './ui.tsx';
+import { ContextCard } from './ContextCard.tsx';
+import { MenuItem, Pick } from './ui.tsx';
+import type { Entry } from './world.ts';
 import { PERMISSIONS } from './words.ts';
 
 export interface PickerProps {
@@ -84,30 +85,21 @@ export function PermissionPicker({
   );
 }
 
-const thousands = (tokens: number) =>
-  tokens < 1000 ? `${tokens}` : `${Math.round(tokens / 1000)}k`;
-
-/** How full the context is, and what to do about it. */
+/** How full the context is. A click shows what it holds. */
 export function ContextRing({
+  entry,
   usage,
-  disabled,
-  onSay,
 }: {
+  entry: Entry;
   usage: ContextUse;
-  disabled: boolean;
-  onSay: (command: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const percent = Math.min(100, Math.round((usage.used / usage.total) * 100));
   const colour =
     percent >= 80 ? 'hsl(var(--warning))' : 'hsl(var(--muted-foreground))';
-  const say = (command: string) => {
-    setOpen(false);
-    onSay(command);
-  };
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenu.Trigger asChild>
+    <ContextCard
+      entry={entry}
+      trigger={
         <button
           type="button"
           className="icon-button"
@@ -132,42 +124,7 @@ export function ContextRing({
             ))}
           </svg>
         </button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content side="top" align="end" className="w-[264px] p-3">
-        <div className="flex justify-between">
-          <span className="font-medium">Context</span>
-          <span className="text-muted-foreground">
-            {thousands(usage.used)} of {thousands(usage.total)} · {percent}%
-          </span>
-        </div>
-        <div className="mb-3 mt-2.5 h-1.5 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full"
-            style={{ width: `${percent}%`, background: colour }}
-          />
-        </div>
-        <p className="mb-2.5 text-xs text-muted-foreground">
-          When it is full, the agent cannot read more of the conversation.
-        </p>
-        <div className="flex gap-2">
-          <Button
-            kind="second"
-            small
-            disabled={disabled}
-            onClick={() => say('/compact')}
-          >
-            Compact
-          </Button>
-          <Button
-            kind="quiet"
-            small
-            disabled={disabled}
-            onClick={() => say('/clear')}
-          >
-            Clear
-          </Button>
-        </div>
-      </DropdownMenu.Content>
-    </DropdownMenu>
+      }
+    />
   );
 }

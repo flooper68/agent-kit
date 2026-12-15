@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  contextOf,
   createClaudeMapper,
   instructionFiles,
   toSetup,
@@ -347,4 +348,100 @@ it('names the instruction files Claude Code loads for a folder, as far as they e
     '/home/someone/parser/CLAUDE.local.md',
     '/home/someone/.claude/projects/parser/memory/MEMORY.md',
   ]);
+});
+
+describe('what the context is made of', () => {
+  const use = {
+    totalTokens: 39_500,
+    maxTokens: 200_000,
+    rawMaxTokens: 200_000,
+    percentage: 20,
+    isAutoCompactEnabled: true,
+    autoCompactThreshold: 167_000,
+    categories: [
+      { id: 'system_prompt', name: 'System prompt', kind: 'used', tokens: 140 },
+      { id: 'mcp_tools', name: 'MCP tools', kind: 'used', tokens: 9_400 },
+      { id: 'memory_files', name: 'Memory files', kind: 'used', tokens: 0 },
+      {
+        id: 'mcp_tools_deferred',
+        name: 'MCP tools (deferred)',
+        kind: 'deferred',
+        tokens: 275_000,
+      },
+      { id: 'free_space', name: 'Free space', kind: 'free', tokens: 127_500 },
+      { name: 'Something new', kind: 'used', tokens: 10 },
+    ],
+    mcpTools: [
+      { name: 'mcp__issues__find', serverName: 'issues', tokens: 300 },
+      { name: 'mcp__issues__add', serverName: 'issues', tokens: 200 },
+      {
+        name: 'mcp__calendar__day',
+        serverName: 'calendar',
+        tokens: 900,
+        isLoaded: false,
+      },
+    ],
+    memoryFiles: [
+      { path: '/home/sam/parser/CLAUDE.md', type: 'Project', tokens: 700 },
+    ],
+    agents: [],
+    skills: {
+      totalSkills: 1,
+      includedSkills: 1,
+      tokens: 90,
+      skillFrontmatter: [
+        { name: 'grammar', source: 'userSettings', tokens: 90 },
+      ],
+    },
+  } as unknown as Parameters<typeof contextOf>[0];
+
+  it('names the parts, leaves out the empty ones, and counts tools by server', () => {
+    expect(contextOf(use)).toEqual({
+      used: 39_500,
+      total: 200_000,
+      compactsAt: 167_000,
+      parts: [
+        {
+          id: 'system_prompt',
+          name: 'System prompt',
+          kind: 'used',
+          tokens: 140,
+        },
+        { id: 'mcp_tools', name: 'MCP tools', kind: 'used', tokens: 9_400 },
+        {
+          id: 'mcp_tools_deferred',
+          name: 'MCP tools, not loaded',
+          kind: 'deferred',
+          tokens: 275_000,
+        },
+        { id: 'free_space', name: 'Free space', kind: 'free', tokens: 127_500 },
+        {
+          id: 'Something new',
+          name: 'Something new',
+          kind: 'used',
+          tokens: 10,
+        },
+      ],
+      lists: [
+        { kind: 'mcp', items: [{ name: 'issues', count: 2, tokens: 500 }] },
+        {
+          kind: 'memory',
+          items: [
+            {
+              name: 'CLAUDE.md',
+              path: '/home/sam/parser/CLAUDE.md',
+              tokens: 700,
+            },
+          ],
+        },
+        { kind: 'skills', items: [{ name: 'grammar', tokens: 90 }] },
+      ],
+    });
+  });
+
+  it('says no point when it does not compact', () => {
+    expect(
+      contextOf({ ...use, isAutoCompactEnabled: false }).compactsAt
+    ).toBeUndefined();
+  });
 });

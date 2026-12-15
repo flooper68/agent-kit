@@ -3,11 +3,18 @@ import {
   findIn,
   fold,
   PROTOCOL_VERSION,
+  tokensText,
   type Item,
   type ItemContent,
 } from './index.ts';
 
 it('has a version number', () => expect(PROTOCOL_VERSION).toBe(4));
+
+it('writes token counts short', () => {
+  expect([950, 116_500, 999_950, 1_000_000, 1_250_000].map(tokensText)).toEqual(
+    ['950', '116.5K', '1M', '1M', '1.3M']
+  );
+});
 
 it('folds capitals and accents for searching, and keeps the length', () => {
   const text = 'Žluťoučký KŮŇ';

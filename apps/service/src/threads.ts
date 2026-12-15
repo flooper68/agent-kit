@@ -1,6 +1,7 @@
 import { mkdirSync, rmdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type {
+  ContextDetail,
   AgentKind,
   Attachment,
   Command,
@@ -20,6 +21,7 @@ import type {
   ThreadChange,
   TitleModel,
 } from '@agent-kit/protocol';
+import { tokensText } from '@agent-kit/protocol';
 import type {
   AgentAdapter,
   AgentEvent,
@@ -427,6 +429,7 @@ export function createThreads(deps: Deps) {
         model,
         effort,
         fast: Boolean(t.thread.fast),
+        compactAt: t.thread.compactAt ?? null,
         permission,
         instructions,
         sessionId: t.secret.sessionId,
@@ -1650,7 +1653,8 @@ export function createThreads(deps: Deps) {
     const before = thread.permission;
     const wasArchived = thread.archived;
     if (input.agent && input.agent !== thread.agent) changeAgent(t, input);
-    const chosen = pick(input);
+    const { compactAt: compactWindow, ...chosen } = pick(input);
+    if (compactWindow && !compacts(thread)) refuseWindow(thread);
     const changed = (Object.keys(chosen) as (keyof typeof chosen)[]).filter(
       (key) => chosen[key] !== thread[key]
     );
@@ -1669,6 +1673,7 @@ export function createThreads(deps: Deps) {
       // It may be gone by now.
       get(id);
     }
+    if (compactWindow !== undefined) compactAt(id, compactWindow, null);
     Object.assign(thread, chosen);
     if (chosen.permission) delete thread.permissionNext;
     if (input.title?.trim()) {
@@ -1742,6 +1747,60 @@ export function createThreads(deps: Deps) {
     });
     thread.schedules = thread.schedules.filter((s) => !s.resume);
     t.stale = false;
+  };
+
+  /** What the context is made of now, where the agent says it; else used and limit. */
+  const context = async (id: string): Promise<ContextDetail> => {
+    const t = get(id);
+    const usage = t.thread.usage ?? { used: 0, total: 0 };
+    const detail = await t.session?.context?.().catch(() => null);
+    if (!detail) return { ...usage };
+    // What the conversation measures counts for the thread too.
+    const { used, total } = detail;
+    if (used !== usage.used || total !== usage.total) {
+      t.thread.usage = { used, total };
+      save(t, false);
+    }
+    return detail;
+  };
+
+  const compacts = (thread: Thread) =>
+    thread.agent === 'claude' || thread.agent === 'fake';
+  const refuseWindow = (thread: Thread): never => {
+    throw new UserError(
+      `${nameOf(thread.agent)} does not take a window to compact at.`,
+      409
+    );
+  };
+
+  /**
+   * Where Claude compacts this thread, from the next start of its session.
+   * An agent's change is a line in the thread, with who made it.
+   */
+  const compactAt = (
+    id: string,
+    value: number | null,
+    /** A person: null. The thread's own agent: true. */
+    by: string | true | null
+  ) => {
+    const t = get(id);
+    const { thread } = t;
+    if ((thread.compactAt ?? null) === value) return structuredClone(thread);
+    if (!compacts(thread)) refuseWindow(thread);
+    if (value === null) delete thread.compactAt;
+    else thread.compactAt = value;
+    if (t.session) t.stale = true;
+    if (by !== null)
+      addItem(
+        t,
+        {
+          kind: 'notice',
+          text: `Auto-compact at ${value === null ? 'the provider’s setting' : `${tokensText(value)} tokens`}, from the next start of the session. Changed by ${by === true ? nameOf(thread.agent) : `“${by}”`}.`,
+        },
+        'done'
+      );
+    save(t, false);
+    return structuredClone(thread);
   };
 
   /**
@@ -2078,6 +2137,8 @@ export function createThreads(deps: Deps) {
     lower,
     settle,
     organize,
+    context,
+    compactAt,
     remove,
     awaits,
     /** A machine has another name: the threads here find their own and others' by it. */
@@ -2219,5 +2280,6 @@ const pick = (input: ThreadChange) => {
   if (input.permission !== undefined) out.permission = input.permission;
   if (input.instructions !== undefined)
     out.instructions = input.instructions || null;
+  if (input.compactAt !== undefined) out.compactAt = input.compactAt;
   return out;
 };

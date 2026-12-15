@@ -69,6 +69,7 @@ import { findEntry, startedBy, useWorld, type Entry } from './world.ts';
 import { lineageNote, lineageOf, statusOf, type Line } from './lineage.ts';
 import { memberOf, useProjects } from './projects.ts';
 import { computer } from './computer.ts';
+import { ContextCard } from './ContextCard.tsx';
 
 /** Beside the sidebar. From here on the panel is a column, below it a card. */
 const ROOM = 900;
@@ -307,7 +308,8 @@ const icon = {
 } as const;
 
 /** Where it runs and with what: read only, changing stays in the composer. */
-function Setup({ entry: { client, thread } }: { entry: Entry }) {
+function Setup({ entry }: { entry: Entry }) {
+  const { client, thread } = entry;
   const { state, lastSeen, name, local, machine } = client;
   const online = state === 'online';
   const agent = machine?.agents.find((a) => a.kind === thread.agent);
@@ -408,24 +410,42 @@ function Setup({ entry: { client, thread } }: { entry: Entry }) {
         />,
         ...(usage && percent !== null
           ? [
-              <Row
-                key="context"
-                icon={<Gauge {...icon} />}
-                title="Context"
-                end={
-                  <span className={cn(percent >= 80 && 'text-warning-text')}>
-                    {percent}%
-                  </span>
-                }
-                about={
-                  <span
-                    className="context-bar"
-                    data-full={percent >= 80 || undefined}
-                  >
-                    <i style={{ width: `${percent}%` }} />
-                  </span>
-                }
-              />,
+              <li key="context" className="group flex items-start">
+                <ContextCard
+                  entry={entry}
+                  side="left"
+                  trigger={
+                    <button
+                      type="button"
+                      data-row
+                      aria-label={`Context ${percent}%`}
+                    >
+                      <span className="mt-px flex shrink-0">
+                        <Gauge {...icon} />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate">Context</span>
+                        <span className="about">
+                          <span
+                            className="context-bar"
+                            data-full={percent >= 80 || undefined}
+                          >
+                            <i style={{ width: `${percent}%` }} />
+                          </span>
+                        </span>
+                      </span>
+                      <span
+                        className={cn(
+                          'when leading-[18px]',
+                          percent >= 80 && 'text-warning-text'
+                        )}
+                      >
+                        {percent}%
+                      </span>
+                    </button>
+                  }
+                />
+              </li>,
             ]
           : []),
       ]}

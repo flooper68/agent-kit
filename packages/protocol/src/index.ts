@@ -27,6 +27,11 @@ export interface Thread {
   effort: string | null;
   /** Faster, at a cost. Only a person turns it on, for this thread alone. */
   fast?: boolean;
+  /**
+   * Claude: where it compacts the conversation, as a window in tokens, from
+   * the next start of its session. Missing or null: the provider's setting.
+   */
+  compactAt?: number | null;
   permission: PermissionLevel;
   /** The permission it gets when its turn ends, which cannot take less now. */
   permissionNext?: PermissionLevel;
@@ -97,6 +102,37 @@ export interface Task {
 export interface ContextUse {
   used: number;
   total: number;
+}
+
+/** What the context of a thread is made of, asked when it is looked at. */
+export interface ContextDetail extends ContextUse {
+  /** Only Claude says it. Parts without tokens are left out. */
+  parts?: ContextPart[];
+  /** Folded lists, with names and counts. Only Claude says them. */
+  lists?: ContextList[];
+  /** Claude: at how many tokens it compacts now. Missing: it does not. */
+  compactsAt?: number;
+}
+
+export interface ContextPart {
+  /** Claude's own id of the part, or its name. */
+  id: string;
+  name: string;
+  /** In the window, kept for compacting, free, or not loaded and outside it. */
+  kind: 'used' | 'buffer' | 'free' | 'deferred';
+  tokens: number;
+}
+
+export interface ContextList {
+  kind: 'mcp' | 'memory' | 'skills' | 'agents';
+  items: {
+    name: string;
+    tokens: number;
+    /** Tools of a server. */
+    count?: number;
+    /** Of a memory file. */
+    path?: string;
+  }[];
 }
 
 export interface Limit {
@@ -724,6 +760,7 @@ export type ThreadChange = Partial<
     | 'model'
     | 'effort'
     | 'fast'
+    | 'compactAt'
     | 'permission'
     | 'agent'
   >
@@ -816,6 +853,13 @@ export function toAddress(typed: string, own: string | null): string | null {
   const network = own && /^https:\/\/[^.:/]+(\.[^:/]+)/.exec(own)?.[1];
   const name = host.includes('.') ? host : network && `${host}${network}`;
   return name ? `https://${name}:${port ?? DEFAULT_PORT}` : null;
+}
+
+/** 116500 as "116.5K", a million and more as "1M", under 1000 as is. */
+export function tokensText(count: number): string {
+  if (count < 1000) return String(count);
+  const k = Math.round(count / 100) / 10;
+  return k >= 1000 ? `${+(k / 1000).toFixed(1)}M` : `${k}K`;
 }
 
 /** Without capitals and accents, for searching. Keeps the length of composed text. */

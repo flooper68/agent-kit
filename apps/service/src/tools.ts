@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 import {
   agentProblem,
+  tokensText,
   COMMANDS,
   commandOf,
   keysOfAll,
@@ -31,7 +32,7 @@ import {
   type Peers,
 } from './peers.ts';
 import { isInside, isWorktreeOf } from './places.ts';
-import { checkChoices } from './check.ts';
+import { checkChoices, LEAST_COMPACT } from './check.ts';
 import { INSTRUCTIONS, INSTRUCTIONS_OUTSIDE, shorten } from './prompts.ts';
 import {
   addMember,
@@ -58,6 +59,8 @@ const OUTSIDE_ONLY = ['project_remove', 'agent_remove', 'agent_send'];
 
 /** In seconds. Many MCP clients give up on a call after a minute. */
 const MAX_WAIT = 50;
+
+const k = tokensText;
 
 const WAKES_YOU =
   'You will get a message with its last reply when it stops. End your turn if you have nothing else to do.';
@@ -148,6 +151,17 @@ const update = z.object({
     .boolean()
     .optional()
     .describe('Only for your own thread, at the top of the list'),
+});
+const context = z.object({
+  thread: thread
+    .optional()
+    .describe('A reference such as "my-mac/t_8f3k2a". Default: your own'),
+  compact_at: z
+    .union([z.literal('auto'), z.number().int().min(LEAST_COMPACT)])
+    .optional()
+    .describe(
+      'Claude only: the window, in tokens, at which the conversation is compacted, from the next start of the session. "auto": the provider setting'
+    ),
 });
 
 const visual = z.object({
@@ -1192,6 +1206,50 @@ export function createTools({
           .filter(Boolean)
           .join(' ');
         return { text: text || 'It was so already.' };
+      },
+    },
+    thread_context: {
+      about: () =>
+        'Says how full the context of a thread is and, for Claude, what it is made of. With compact_at it changes where Claude compacts that thread, from the next start of its session. Your own thread, or one that you started or that one of those started.',
+      schema: context,
+      run: async (me: Caller, input: z.infer<typeof context>) => {
+        if (!input.thread && me.outside)
+          throw new UserError('Say which thread, with "thread".');
+        const t = find(input.thread ?? me.ref);
+        const own = refOf(t.id) === me.ref;
+        const said: string[] = [];
+        if (input.compact_at !== undefined) {
+          if (!own && !(await isBelow(t, me)))
+            throw new UserError(
+              `"${t.title}" was not started by you or by a thread that you started, so it is not yours.`,
+              403
+            );
+          const value = input.compact_at === 'auto' ? null : input.compact_at;
+          threads.compactAt(t.id, value, own || me.title);
+          said.push(
+            `"${t.title}" compacts at ${value === null ? 'the provider setting' : `${k(value)} tokens`} from the next start of its session.`
+          );
+        }
+        const detail = await threads.context(t.id);
+        if (!detail.total) {
+          said.push('How full its context is, is not known yet.');
+          return { text: said.join('\n') };
+        }
+        const share = detail.total
+          ? Math.round((detail.used / detail.total) * 100)
+          : 0;
+        said.push(
+          `Context: ${k(detail.used)} of ${k(detail.total)} tokens (${share}%).`
+        );
+        if (detail.compactsAt)
+          said.push(`It compacts at ${k(detail.compactsAt)}.`);
+        for (const part of detail.parts ?? [])
+          said.push(
+            `- ${part.name}: ${k(part.tokens)}${part.kind === 'deferred' ? ' (not loaded, outside the context)' : ''}`
+          );
+        if (!detail.parts)
+          said.push('This agent does not say what the context is made of.');
+        return { text: said.join('\n') };
       },
     },
   };

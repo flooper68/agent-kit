@@ -1,15 +1,19 @@
 import type {
   SDKBackgroundTasksChangedMessage,
+  SDKControlGetContextUsageResponse,
   SDKMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   Command,
+  ContextDetail,
+  ContextList,
+  ContextPart,
   Outcome,
   SessionSetup,
   UsageWindow,
 } from '@agent-kit/protocol';
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { AgentEvent } from './types.ts';
 
 /** Sent by Claude Code 2.1.346 and missing from the SDK's types. */
@@ -194,6 +198,88 @@ const thousands = (tokens: number) => `${Math.round(tokens / 1000)}k`;
  * Turns the SDK's messages into Agent Kit events. It keeps what it needs from
  * earlier messages and touches nothing else, so recordings can be replayed.
  */
+/** Our names of Claude's parts. Claude's own words would change with it. */
+const PARTS: Record<string, string> = {
+  messages: 'Messages',
+  mcp_tools: 'MCP tools',
+  system_tools: 'System tools',
+  system_prompt: 'System prompt',
+  skills: 'Skills',
+  mcp_instructions: 'MCP server instructions',
+  memory_files: 'Memory files',
+  custom_agents: 'Custom agents',
+  autocompact_buffer: 'Autocompact buffer',
+  compact_buffer: 'Compact buffer',
+  free_space: 'Free space',
+  mcp_tools_deferred: 'MCP tools, not loaded',
+  system_tools_deferred: 'System tools, not loaded',
+};
+
+/**
+ * What the context is made of: names, counts and tokens, nothing of what the
+ * tools or files say. A server's tools are counted, never listed.
+ */
+export const contextOf = (
+  use: SDKControlGetContextUsageResponse
+): ContextDetail => {
+  const parts: ContextPart[] = use.categories
+    .filter((c) => c.tokens > 0)
+    .map((c) => ({
+      id: c.id ?? c.name,
+      name: (c.id && PARTS[c.id]) || c.name,
+      kind: c.kind,
+      tokens: c.tokens,
+    }));
+  const servers = new Map<string, { count: number; tokens: number }>();
+  for (const tool of use.mcpTools) {
+    if (tool.isLoaded === false) continue;
+    const server = servers.get(tool.serverName) ?? { count: 0, tokens: 0 };
+    server.count += 1;
+    server.tokens += tool.tokens;
+    servers.set(tool.serverName, server);
+  }
+  const lists: ContextList[] = [
+    {
+      kind: 'mcp' as const,
+      items: [...servers].map(([name, { count, tokens }]) => ({
+        name,
+        count,
+        tokens,
+      })),
+    },
+    {
+      kind: 'memory' as const,
+      items: use.memoryFiles.map(({ path, tokens }) => ({
+        name: basename(path),
+        path,
+        tokens,
+      })),
+    },
+    {
+      kind: 'skills' as const,
+      items: (use.skills?.skillFrontmatter ?? []).map(({ name, tokens }) => ({
+        name,
+        tokens,
+      })),
+    },
+    {
+      kind: 'agents' as const,
+      items: use.agents.map(({ agentType, tokens }) => ({
+        name: agentType,
+        tokens,
+      })),
+    },
+  ].filter((list) => list.items.length > 0);
+  return {
+    used: use.totalTokens,
+    total: use.maxTokens,
+    parts,
+    lists,
+    ...(use.isAutoCompactEnabled &&
+      use.autoCompactThreshold && { compactsAt: use.autoCompactThreshold }),
+  };
+};
+
 export function createClaudeMapper() {
   let inTurn = false;
   let sessionId: string | null = null;
