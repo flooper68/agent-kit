@@ -8,17 +8,50 @@ export interface Mention {
   at: number;
 }
 
-const WRITTEN = /@([^@\n]{1,80}?) \(([\w.-]+\/t_\w+)\)/g;
+/** The end of a mention as it is sent: the address of its thread. */
+const REF = / \(([\w.-]+\/t_\w+)\)/g;
+const LONGEST = 80;
 
-/** A title as it can stand in a message: `WRITTEN` finds it again. */
+/** A title as it can stand in a message, on one line. */
 export const mentionTitle = (title: string) =>
-  title
-    // An "@" in it would begin another mention: this one looks the same.
-    .replace(/@/g, '\uff20')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 80)
-    .trim() || 'thread';
+  title.replace(/\s+/g, ' ').trim().slice(0, LONGEST).trim() || 'thread';
+
+/** The title of a thread by its address, when this app knows it. */
+export type TitleOf = (ref: string) => string | undefined;
+
+type Part = { text: string } | { title: string; ref: string };
+
+/**
+ * A sent text in its words and its mentions. A mention is `@title (address)`.
+ * A title may hold an "@" itself: the thread's own title says where it begins.
+ * Without it, the last "@" before the address does.
+ */
+export function splitSent(sent: string, titleOf?: TitleOf): Part[] {
+  const parts: Part[] = [];
+  let done = 0;
+  for (const match of sent.matchAll(REF)) {
+    const ref = match[1]!;
+    const before = sent.slice(done, match.index);
+    const known = titleOf?.(ref);
+    const title =
+      known && before.endsWith(`@${mentionTitle(known)}`)
+        ? mentionTitle(known)
+        : before.slice(before.lastIndexOf('@') + 1);
+    const at = before.length - title.length - 1;
+    if (
+      before[at] !== '@' ||
+      !title ||
+      title.length > LONGEST ||
+      title.includes('\n')
+    )
+      continue;
+    if (at > 0) parts.push({ text: before.slice(0, at) });
+    parts.push({ title, ref });
+    done = match.index + match[0].length;
+  }
+  if (done < sent.length) parts.push({ text: sent.slice(done) });
+  return parts;
+}
 
 export const endOf = ({ at, title }: Mention) => at + title.length + 1;
 
@@ -74,14 +107,14 @@ export const toSent = (text: string, mentions: Mention[]) =>
     .join('');
 
 /** The opposite, to write a sent text again. */
-export function fromSent(sent: string) {
+export function fromSent(sent: string, titleOf?: TitleOf) {
   const mentions: Mention[] = [];
   let text = '';
-  sent.split(WRITTEN).forEach((part, i) => {
-    if (i % 3 === 1) mentions.push({ title: part, ref: '', at: text.length });
-    if (i % 3 === 2) mentions.at(-1)!.ref = part;
-    else text += i % 3 ? `@${part}` : part;
-  });
+  for (const part of splitSent(sent, titleOf)) {
+    if ('ref' in part)
+      mentions.push({ title: part.title, ref: part.ref, at: text.length });
+    text += 'ref' in part ? `@${part.title}` : part.text;
+  }
   return { text, mentions };
 }
 
@@ -103,13 +136,12 @@ function Chip({ title, reference }: { title: string; reference: string }) {
 }
 
 /** A sent message, with its mentions as links to the threads. */
-export function withMentions(text: string) {
-  const parts = text.split(WRITTEN);
-  return parts.map((part, i) =>
-    i % 3 === 0 ? (
-      part
-    ) : i % 3 === 1 ? (
-      <Chip key={i} title={part} reference={parts[i + 1]!} />
-    ) : null
+export function withMentions(text: string, titleOf?: TitleOf) {
+  return splitSent(text, titleOf).map((part, i) =>
+    'ref' in part ? (
+      <Chip key={i} title={part.title} reference={part.ref} />
+    ) : (
+      part.text
+    )
   );
 }
