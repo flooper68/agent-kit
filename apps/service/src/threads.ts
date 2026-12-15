@@ -1392,7 +1392,9 @@ export function createThreads(deps: Deps) {
   const start = async (
     asked: StartThread,
     from: Sender = { kind: 'person' },
-    parent: string | null = null
+    parent: string | null = null,
+    /** Its first message waits until a person lets it through. */
+    held = false
   ): Promise<Thread> => {
     const input: StartThread & { of?: Found } = deps.forStart?.(asked) ?? asked;
     const of = input.of;
@@ -1479,7 +1481,7 @@ export function createThreads(deps: Deps) {
         },
         'done'
       );
-    if (input.message) await send(id, input.message, from);
+    if (input.message) await send(id, input.message, from, held);
     // A person or a program says little in the first line; agents name it.
     if (
       input.message &&

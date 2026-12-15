@@ -39,6 +39,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 - An agent of a project can ask or tell you something with `ask_owner` and goes
   on with its next message meanwhile; the answer comes into the thread that
   asked. The question shows in the agent's feed.
+- Agents of a project give each other work with `agent_send`: the message
+  opens a topic at the other agent, or goes into one the writer opened, and
+  the last reply comes back. The head of staff is told that it can hand out
+  work, and the feed shows who wrote to whom.
 - The Inbox lists what waits for you from all projects and threads, the
   longest wait first: questions of agents with their answers as buttons,
   requests, and failed threads. A failed topic of an agent can start again from

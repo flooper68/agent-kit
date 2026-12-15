@@ -12,6 +12,7 @@ import { ENTRY_LONGEST } from './projects.ts';
 
 /** The tool of Agent Kit, whatever the program calls it. */
 export const ASK_OWNER = /agent[-_]kit(\W|_)+ask_owner$/;
+export const AGENT_SEND = /agent[-_]kit(\W|_)+agent_send$/;
 
 /** Topics for each call of the feed. */
 export const TOPICS = 20;
@@ -32,6 +33,9 @@ const senderOf = (from: Sender): string | null | undefined => {
       return 'A schedule';
     case 'restart':
       return undefined;
+    case 'thread':
+    case 'report':
+      return from.agent ?? from.title;
     default:
       return 'title' in from ? from.title : undefined;
   }
@@ -90,6 +94,27 @@ export function outline(items: Item[]): FeedEntry[] {
           at: tool.createdAt,
         });
       }
+    for (const tool of tools)
+      if (
+        tool.content.kind === 'tool' &&
+        AGENT_SEND.test(tool.content.name) &&
+        !tool.content.isError
+      ) {
+        const input = tool.content.input as {
+          agent?: string;
+          message?: string;
+        };
+        // The answer names the agent as it is called, whatever was written.
+        const named = /^(.+?) (got it \(|may do more without asking)/.exec(
+          tool.content.output ?? ''
+        )?.[1];
+        entries.push({
+          kind: 'send',
+          to: named ?? String(input.agent ?? ''),
+          text: cut(String(input.message ?? '')),
+          at: tool.createdAt,
+        });
+      }
     if (last?.content.kind === 'text' && last.content.text.trim())
       entries.push({
         kind: 'out',
@@ -127,6 +152,8 @@ export const entryLine = (entry: FeedEntry, name: string) => {
       return `You (${name}): ${entry.text}`;
     case 'ask':
       return `You (${name}) to the person: ${entry.text}`;
+    case 'send':
+      return `You (${name}) to ${entry.to}: ${entry.text}`;
     case 'summary':
       return entry.first
         ? 'You wrote your summary.'

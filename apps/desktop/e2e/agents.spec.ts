@@ -1,0 +1,88 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import type { Thread } from '@agent-kit/protocol';
+import { Harness } from './harness.ts';
+
+// Agents of a project write to each other (0.3 step 4).
+
+let h: Harness;
+let page: Page;
+
+test.beforeEach(async () => {
+  h = new Harness();
+  await h.startService();
+  ({ page } = await h.openApp());
+});
+test.afterEach(() => h.close());
+
+const shot = async (name: string) => {
+  if (!process.env.SHOTS) return;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForTimeout(400);
+    await page.screenshot({
+      path: `${process.env.SHOTS}/${name}-${theme}.png`,
+    });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+};
+
+const agent = (id: string, name: string, role: string, folder: string) => ({
+  id,
+  name,
+  role,
+  machine: 'test-mac',
+  folder,
+  agent: 'fake',
+  model: null,
+  effort: null,
+  permission: 'full',
+});
+
+test('shows in the feeds who gave work to whom, and the answer', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_lead',
+    members: [
+      agent('m_lead', 'Lead', 'Plans the parser and hands out work.', work),
+      agent('m_rev', 'Reviewer', 'Reads every change.', work),
+    ],
+    updated: 1_000,
+  });
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Lead' }).click();
+  const message = page.getByRole('textbox', { name: 'Message' });
+  await message.fill(
+    'use agent_send {"agent":"Reviewer","message":"Read the new lexer and say what is missing."}\nAsked Reviewer.'
+  );
+  await message.press('Enter');
+  const threads = async () =>
+    (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+  await expect
+    .poll(async () => (await threads()).filter((t) => t.member).length)
+    .toBe(2);
+  await side.getByRole('button', { name: 'Reviewer' }).click();
+  const reviewer = page.locator('section.topic').first();
+  await expect(reviewer).toContainText('from Lead');
+  await expect(
+    reviewer.locator('.feed-entry b', { hasText: /^Reviewer$/ })
+  ).toBeVisible();
+  await shot('agent-send-reviewer');
+
+  // Lead hears the answer back, in the topic that asked.
+  await side.getByRole('button', { name: 'Lead' }).click();
+  const lead = page.locator('section.topic').first();
+  await expect(lead).toContainText('Lead to Reviewer');
+  await expect(
+    lead.locator('.feed-entry b', { hasText: /^Reviewer$/ })
+  ).toBeVisible({ timeout: 10_000 });
+  await expect
+    .poll(async () => (await threads()).every((t) => t.status === 'idle'))
+    .toBe(true);
+  await shot('agent-send-lead');
+});

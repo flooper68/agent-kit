@@ -115,6 +115,23 @@ function EntryLine({ entry, member }: { entry: FeedEntry; member: Member }) {
           </div>
         </li>
       );
+    case 'send':
+      return (
+        <li className="feed-entry">
+          <Tile>{member.name.slice(0, 1)}</Tile>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-2">
+              <b className="font-medium">
+                {member.name} to {entry.to}
+              </b>
+              <span className="ml-auto text-xs text-muted-foreground">
+                {clock(entry.at)}
+              </span>
+            </div>
+            <p className="feed-text">{entry.text}</p>
+          </div>
+        </li>
+      );
     case 'summary':
       return (
         <li className="feed-line">
