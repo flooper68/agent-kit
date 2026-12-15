@@ -155,7 +155,8 @@ answer comes into the thread that asked; up to four answers to click, or
 `wanted: false` when it only tells), and `agent_send`, with which a topic of
 an agent writes to another agent of its project by name (a new topic there, or
 `topic` for one it opened; the last reply comes back; a message to an agent
-with more permission waits for the person). They never give an agent more permission
+with more permission waits for the person; an agent on another linked machine
+is reached on its machine, as `thread_start` does). They never give an agent more permission
 than they have, every change they make is kept with who made it and noted in
 their thread, and they cannot remove a project or an agent. Inside a thread the
 commands act as that thread, with the same limits.

@@ -211,6 +211,7 @@ export function createFeed(deps: {
             sender: content.from.kind,
             text: cut(content.text.split('\n')[0] ?? ''),
             at: item.createdAt,
+            ...(content.held && { held: true as const }),
           };
         })
       )

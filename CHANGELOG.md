@@ -54,6 +54,10 @@ pause` / `project pause`, or with `paused` in `agent_update` and
   project with its agent, topic or helper, who started it and its state.
   Threads that a topic starts belong to its project. `thread_list` and
   `agent-kit thread list` take `project`.
+- `agent_send` reaches agents of the project on other linked machines. It
+  says when the machines are not linked, the other one is away, or its Agent
+  Kit is older. A message from an agent with less access waits in the queue on
+  the receiving agent's page, with Send now and Remove.
 - The Inbox lists what waits for you from all projects and threads, the
   longest wait first: questions of agents with their answers as buttons,
   requests, and failed threads. A failed topic of an agent can start again from

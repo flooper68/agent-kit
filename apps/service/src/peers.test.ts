@@ -8,10 +8,13 @@ import {
   PROTOCOL_VERSION,
   toAddress,
   type Device,
+  type Feed,
   type Item,
+  type Member,
   type Machine,
   type PairingCode,
   type Paired,
+  type PermissionLevel,
   type Thread,
 } from '@agent-kit/protocol';
 import { createFakeAdapter } from './adapters/fake.ts';
@@ -765,5 +768,184 @@ describe('renaming a machine', () => {
     } finally {
       undo();
     }
+  });
+});
+
+describe('agents of one project on two machines', () => {
+  const member = (
+    id: string,
+    name: string,
+    box: Box,
+    permission: PermissionLevel = 'full'
+  ): Member => ({
+    id,
+    name,
+    role: `${name} of the parser.`,
+    machine: box.name,
+    folder: box.home,
+    agent: 'fake',
+    model: null,
+    effort: null,
+    permission,
+  });
+  /** The app writes the same record to every machine. */
+  const project = async (lead: PermissionLevel = 'full') => {
+    const record = {
+      id: 'p_parser',
+      name: 'Parser',
+      description: 'A parser for invented files.',
+      head: 'm_lead',
+      members: [
+        member('m_lead', 'Lead', a, lead),
+        member('m_rev', 'Reviewer', b),
+        member('m_doc', 'Writer', a),
+      ],
+      updated: 1_000,
+    };
+    for (const box of [a, b])
+      await call(box, 'PUT', 'projects/p_parser', record);
+  };
+  /** A topic of Lead, or another agent, on mac that has run a turn. */
+  const lead = async (of = 'm_lead') => {
+    const { id } = await call<Thread>(a, 'POST', 'threads', {
+      agent: 'fake',
+      member: of,
+      message: { text: 'hi' },
+    });
+    await eventually(
+      () => call<Thread>(a, 'GET', `threads/${id}`),
+      (t) => t.status === 'idle'
+    );
+    return id;
+  };
+  const topicsOf = async (box: Box) =>
+    (await threads(box)).filter((t) => t.member === 'm_rev');
+
+  it('opens a topic there, the answer comes back, and a follow-up goes into it', async () => {
+    await link(a, b);
+    await project();
+    const me = await lead();
+    const text = await tool(a, me, 'agent_send', {
+      agent: 'Reviewer',
+      message: 'Check the lexer.',
+    });
+    const [opened] = await eventually(
+      () => topicsOf(b),
+      (t) => t.length === 1
+    );
+    expect(text).toBe(
+      `Reviewer got it (linux/${opened!.id}). Its answer comes into this thread. End your turn when you have nothing else to do here.`
+    );
+    expect(opened).toMatchObject({ project: 'p_parser', parent: null });
+    expect(
+      await eventually(
+        () => heard(a, me),
+        (h) => h.length === 1
+      )
+    ).toEqual([`report linux/${opened!.id}: Check the lexer.`]);
+
+    expect(
+      await tool(a, me, 'agent_send', {
+        agent: 'Reviewer',
+        message: 'And the parser.',
+        topic: `linux/${opened!.id}`,
+      })
+    ).toContain(`Reviewer got it (linux/${opened!.id})`);
+    await eventually(
+      () => heard(a, me),
+      (h) => h.length === 2
+    );
+    // Another topic of the same agent may write into it too.
+    await eventually(
+      () => call<Thread>(a, 'GET', `threads/${me}`),
+      (t) => t.status === 'idle' && t.queued === 0
+    );
+    const other = await lead();
+    expect(
+      await tool(a, other, 'agent_send', {
+        agent: 'Reviewer',
+        message: 'x',
+        topic: `linux/${opened!.id}`,
+      })
+    ).toContain(`Reviewer got it (linux/${opened!.id})`);
+    // Another agent did not open it.
+    const writer = await lead('m_doc');
+    expect(
+      await tool(a, writer, 'agent_send', {
+        agent: 'Reviewer',
+        message: 'x',
+        topic: `linux/${opened!.id}`,
+      })
+    ).toContain('error: Your agent did not open');
+  });
+
+  it('opens one topic although the answer was lost', async () => {
+    await link(a, b);
+    await project();
+    const me = await lead();
+    const done = await losing(1);
+    const send = () =>
+      tool(a, me, 'agent_send', { agent: 'Reviewer', message: 'Check it.' });
+    expect(await send()).toMatch(
+      /^error: linux does not answer.* It is not known whether agent_send arrived there. Call it again/
+    );
+    expect(await send()).toContain('Reviewer got it');
+    expect(await topicsOf(b)).toHaveLength(1);
+    done();
+  });
+
+  it('says when the machines are not linked, or the other one is away', async () => {
+    await project();
+    const me = await lead();
+    expect(
+      await tool(a, me, 'agent_send', { agent: 'Reviewer', message: 'x' })
+    ).toBe(
+      'error: Reviewer works on linux. mac and linux are not linked. The person links them in Settings, Machines.'
+    );
+    await link(a, b);
+    await tool(a, me, 'agent_send', { agent: 'Reviewer', message: 'first' });
+    const [opened] = await eventually(
+      () => topicsOf(b),
+      (t) => t.length === 1
+    );
+    await stop(b);
+    expect(
+      await tool(a, me, 'agent_send', { agent: 'Reviewer', message: 'new' })
+    ).toMatch(/^error: linux does not answer/);
+    expect(
+      await tool(a, me, 'agent_send', {
+        agent: 'Reviewer',
+        message: 'later',
+        topic: `linux/${opened!.id}`,
+      })
+    ).toContain('Your message waits here and is delivered when linux is back.');
+    b = await restart(b);
+    await eventually(
+      async () =>
+        (
+          await call<{ items: Item[] }>(b, 'GET', `threads/${opened!.id}/items`)
+        ).items.filter((i) => i.content.kind === 'user'),
+      (list) => list.length === 2
+    );
+  });
+
+  it('holds a message from an agent with less access, in the queue of the agent', async () => {
+    await link(a, b);
+    await project('ask');
+    const me = await lead();
+    expect(
+      await tool(a, me, 'agent_send', { agent: 'Reviewer', message: 'Go.' })
+    ).toContain('Reviewer may do more without asking than you');
+    const feed = async () => call<Feed>(b, 'GET', 'members/m_rev/feed');
+    const [waiting] = (await eventually(feed, (f) => f.queue?.length === 1))
+      .queue!;
+    expect(waiting).toMatchObject({ from: 'Lead', held: true, text: 'Go.' });
+    await call(b, 'POST', `threads/${waiting!.thread}/queue/${waiting!.id}`);
+    expect(
+      await eventually(
+        () => heard(a, me),
+        (h) => h.length === 1
+      )
+    ).toEqual([`report linux/${waiting!.thread}: Go.`]);
   });
 });

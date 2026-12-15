@@ -198,6 +198,8 @@ export type Sender =
       title: string;
       child?: boolean;
       agent?: string;
+      /** The id of that agent: its name may change. */
+      member?: string;
     }
   /** The service tells a parent that a thread it started has stopped. */
   | {
@@ -631,6 +633,8 @@ export interface Waiting {
   /** Its first line. */
   text: string;
   at: number;
+  /** It waits until a person lets it through: it came from less access. */
+  held?: true;
 }
 
 /** A summary and the ones it replaced, the newest first. */

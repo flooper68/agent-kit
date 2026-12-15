@@ -10,6 +10,7 @@ import type {
 } from '@agent-kit/protocol';
 import { DropdownMenu } from '@agent-kit/ui';
 import {
+  ArrowUp,
   ChevronDown,
   CircleAlert,
   History,
@@ -446,17 +447,21 @@ export function AgentPage({
   const signedOut = Boolean(info?.installed && !info.signedIn && !info.off);
   const set = client && setsOf(client).find((s) => s.kind === member.agent);
   const paused = pausedOf(project, member);
-  const why = busy
-    ? 'Next when this topic ends or waits.'
-    : paused
-      ? project.paused
-        ? `Next when ${project.name} is resumed.`
-        : `Next when ${member.name} is resumed.`
-      : info?.off
-        ? `Next when ${program} is on.`
-        : signedOut
-          ? `Next when ${program} is signed in.`
-          : 'Next when its topic goes on.';
+  // Held messages wait for a person whatever else happens.
+  const why =
+    queue.length > 0 && queue.every((w) => w.held)
+      ? 'An agent with less access wrote. Send it now, or remove it.'
+      : busy
+        ? 'Next when this topic ends or waits.'
+        : paused
+          ? project.paused
+            ? `Next when ${project.name} is resumed.`
+            : `Next when ${member.name} is resumed.`
+          : info?.off
+            ? `Next when ${program} is on.`
+            : signedOut
+              ? `Next when ${program} is signed in.`
+              : 'Next when its topic goes on.';
   // The choice of where a message goes: a new topic, the one that works, or
   // one of the five latest others.
   // A topic that waits for your answer comes first.
@@ -710,6 +715,7 @@ function QueuePart({
             <span className="flex items-baseline gap-1.5 text-xs text-muted-foreground">
               <span className="truncate">
                 {w.from ?? 'You'} · {clock(w.at)}
+                {w.held && ' · waits for you'}
               </span>
               <span className="ml-auto flex shrink-0">
                 {w.sender === 'person' && (
@@ -725,7 +731,24 @@ function QueuePart({
                     }
                   />
                 )}
-                {(w.sender === 'person' || w.sender === 'schedule') && (
+                {w.held && (
+                  <IconButton
+                    icon={ArrowUp}
+                    size={13}
+                    label={`Send now: ${w.text}`}
+                    tip="Send now"
+                    className="h-5 w-5"
+                    disabled={!online}
+                    onClick={() =>
+                      void attempt(
+                        client.call('POST', `threads/${w.thread}/queue/${w.id}`)
+                      )
+                    }
+                  />
+                )}
+                {(w.sender === 'person' ||
+                  w.sender === 'schedule' ||
+                  w.held) && (
                   <IconButton
                     icon={X}
                     size={13}
