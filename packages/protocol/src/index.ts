@@ -573,6 +573,34 @@ export type FeedEntry =
   /** `first`: the agent had no summary before. */
   | { kind: 'summary'; at: number; first?: boolean };
 
+/**
+ * A row of what happened in a project lately (0.3 step 4). `from` and `to` are
+ * names of agents, null for the person.
+ */
+export type LatelyEntry =
+  | {
+      kind: 'message';
+      thread: string;
+      from: string | null;
+      to: string | null;
+      text: string;
+      at: number;
+    }
+  /** An agent changed the description, or the role of an agent. */
+  | {
+      kind: 'change';
+      by: string;
+      what: 'role' | 'description';
+      member?: string;
+      at: number;
+    };
+
+/** What a machine knows of a project lately, the newest first. */
+export interface Lately {
+  entries: LatelyEntry[];
+  more: boolean;
+}
+
 /** A thread of an agent, with what happened in it. */
 export interface Topic {
   thread: Thread;

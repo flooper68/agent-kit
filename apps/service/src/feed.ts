@@ -2,6 +2,7 @@ import type {
   Feed,
   FeedEntry,
   Item,
+  LatelyEntry,
   Sender,
   Thread,
   Waiting,
@@ -244,5 +245,61 @@ export function createFeed(deps: {
     return lines.slice(-count);
   };
 
-  return { feed, latest };
+  /**
+   * Who wrote to whom in the topics of these agents, before `before`. Topics
+   * are read from the latest active, until `count` rows are surely the newest.
+   */
+  const messages = (
+    members: { id: string; name: string }[],
+    before = Infinity,
+    count = Infinity
+  ) => {
+    const names = new Map(members.map((m) => [m.id, m.name]));
+    const topics = deps
+      .threads()
+      .filter((t) => t.member && names.has(t.member))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const rows: LatelyEntry[] = [];
+    for (const thread of topics) {
+      // Nothing in a topic is newer than its last change.
+      const enough =
+        rows.length >= count
+          ? rows.map((r) => r.at).sort((a, b) => b - a)[count - 1]!
+          : -Infinity;
+      if (Math.min(thread.updatedAt, before) < enough) break;
+      const name = names.get(thread.member!)!;
+      rows.push(
+        ...told(thread, undefined)
+          .flatMap((e): LatelyEntry[] =>
+            e.kind === 'in' && !e.queued
+              ? [
+                  {
+                    kind: 'message',
+                    thread: thread.id,
+                    from: e.from,
+                    to: name,
+                    text: e.text,
+                    at: e.at,
+                  },
+                ]
+              : e.kind === 'ask'
+                ? [
+                    {
+                      kind: 'message',
+                      thread: thread.id,
+                      from: name,
+                      to: null,
+                      text: e.text,
+                      at: e.at,
+                    },
+                  ]
+                : []
+          )
+          .filter((e) => e.at < before)
+      );
+    }
+    return rows;
+  };
+
+  return { feed, latest, messages };
 }

@@ -60,6 +60,7 @@ import {
   Option,
   TextArea,
 } from './ui.tsx';
+import { LatelyPart } from './Lately.tsx';
 import { When } from './When.tsx';
 import {
   agentName,
@@ -909,6 +910,7 @@ export function ProjectPage({
                 </p>
               </section>
             )}
+            <LatelyPart project={project} now={now} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <Agents project={project} now={now} onAsk={onAsk} />

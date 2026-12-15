@@ -113,6 +113,10 @@ it('does what the app does with projects, from a terminal', async () => {
   );
   expect((await projects())[0]!.paused).toBeUndefined();
 
+  expect(await run('project', 'lately', 'Parser')).toMatch(
+    new RegExp(`^- \\S+ A terminal to Builder \\(test/${id}\\): role\\n`)
+  );
+
   expect(await run('project', 'remove', 'Parser')).toBe(
     'Remove the agents of the project first.\n'
   );

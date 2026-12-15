@@ -1,5 +1,7 @@
 import type {
   AgentKind,
+  Lately,
+  LatelyEntry,
   Member,
   Project,
   ProjectHistory,
@@ -93,6 +95,9 @@ export const readProject = (input: unknown, at: string): Project => {
 /** A paused agent, or an agent of a paused project, starts nothing. */
 export const isPaused = (project: Project, member: Member) =>
   Boolean(project.paused || member.paused);
+
+/** Rows of Lately for each call. */
+export const LATELY = 30;
 
 /** The longest summary, in characters. */
 export const SUMMARY_LONGEST = 6_000;
@@ -348,6 +353,45 @@ export function createProjects(deps: {
         deps.life?.().latest(found.member.id, found.member.name, ENTRIES) ?? [],
     });
 
+  /**
+   * Who wrote to whom in the topics of the project here, and what its agents
+   * changed, the newest first. Older than `before` when given.
+   */
+  const lately = (id: string, before?: number): Lately => {
+    const project = get(id);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    const names = deps.names();
+    const here = project.members.filter((m) => names.includes(m.machine));
+    // Only what an agent of the project changed; the person's own changes and
+    // those of other programs are not news to the person.
+    const nameOf = (by: string) =>
+      project.members.find((m) => m.id === by)?.name;
+    const changes = (
+      k: string,
+      what: 'role' | 'description',
+      member?: string
+    ) =>
+      versions(k).flatMap((v, i, all): LatelyEntry[] => {
+        const by = v.by === 'owner' ? undefined : nameOf(v.by);
+        // The first text is how it began, no change, unless older ones were cut.
+        return by && (i < all.length - 1 || all.length > KEPT_VERSIONS)
+          ? [{ kind: 'change', by, what, ...(member && { member }), at: v.at }]
+          : [];
+      });
+    const all = [
+      ...(deps.life?.().messages(here, before, LATELY + 1) ?? []),
+      ...changes(descriptionKey(id), 'description'),
+      ...project.members.flatMap((m) => changes(roleKey(m.id), 'role', m.name)),
+    ]
+      .filter((e) => before === undefined || e.at < before)
+      .sort((a, b) => b.at - a.at);
+    // Rows of the same time as the last one all come, or `before` loses some.
+    let end = Math.min(all.length, LATELY);
+    while (end > 0 && end < all.length && all[end]!.at === all[end - 1]!.at)
+      end++;
+    return { entries: all.slice(0, end), more: all.length > end };
+  };
+
   /** The topics of an agent here, the newest first. */
   const feed = (memberId: string, before?: number) => {
     known(memberId);
@@ -395,5 +439,6 @@ export function createProjects(deps: {
     removed,
     feed,
     paused,
+    lately,
   };
 }

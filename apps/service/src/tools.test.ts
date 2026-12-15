@@ -85,6 +85,7 @@ it('describes the tools', async () => {
     'agent_add',
     'agent_update',
     'summary_read',
+    'project_lately',
     'agent_feed',
     'app_shortcut',
     'thread_update',

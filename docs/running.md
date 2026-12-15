@@ -142,7 +142,9 @@ is its id, its name, or `Project/Name`. `project remove` removes a project
 without agents, `agent remove` an agent, whose threads stay. `agent pause
 <agent>` and `project pause <project>` let the agents finish their turns and
 start nothing, their messages wait; `agent resume` and `project resume` let them
-go on (`paused` in `agent_update` and `project_update`).
+go on (`paused` in `agent_update` and `project_update`). `project lately
+<project>` tells who wrote to whom in the topics of the project here, and what
+agents changed (`project_lately`).
 
 Agents have the same as tools: `project_list`, `project_create`,
 `project_update`, `agent_add`, `agent_update`, `summary_read`, `agent_feed`, and
