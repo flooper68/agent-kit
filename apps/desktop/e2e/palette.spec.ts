@@ -188,3 +188,24 @@ test('says which machine searched only titles', async () => {
     await linux.close();
   }
 });
+
+test('says when a machine found more threads than it gave', async () => {
+  await start(mac, 'Look at the parser', 'Look at the parser now.');
+  await expect(side().getByText('Look at the parser')).toBeVisible();
+  // As a service answers when more than 50 threads have the words.
+  await page.route(/\/search\?/, async (route) => {
+    const response = await route.fetch();
+    const json = (await response.json()) as object;
+    await route.fulfill({ response, json: { ...json, more: true } });
+  });
+  await mac.menu('Search…');
+  await field().fill('parser');
+  await expect(
+    page.getByText(
+      'More threads on studio-mac have these words than are shown. More words find them.'
+    )
+  ).toBeVisible();
+  await page.unroute(/\/search\?/);
+  await field().fill('parse');
+  await expect(page.getByText(/More threads on/)).toHaveCount(0);
+});
