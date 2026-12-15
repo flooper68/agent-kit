@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { ItemList, Thread } from '@agent-kit/protocol';
+import type { ItemList, ServerEvent, Thread } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
 // What a person does with messages that wait for the next turn.
@@ -282,4 +282,25 @@ test('asks before a thread that may do less gets its message through', async () 
   await expect(log().getByText('You removed it there.')).toHaveCount(2);
   await expect(log().getByText('Waits there until')).toHaveCount(0);
   expect(reviewer.permission).toBe('ask');
+});
+
+test('says once that an older service cannot change waiting messages', async () => {
+  // A service from before 0.2 does not say its former names.
+  await page.routeWebSocket(/\/events/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((data) => {
+      const event = JSON.parse(String(data)) as ServerEvent;
+      if (event.type === 'machine') delete event.machine.formerNames;
+      socket.send(JSON.stringify(event));
+    });
+  });
+  await page.reload();
+  await start('wait 60000');
+  await say('message 1');
+  await expect(lines()).toHaveCount(1);
+  await expect(queue().locator('..')).toContainText(
+    'Update Agent Kit on test-mac to change waiting messages.'
+  );
+  await expect(line('message 1').getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
