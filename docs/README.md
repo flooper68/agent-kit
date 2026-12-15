@@ -125,8 +125,9 @@ agent-kit project list
 `agent add` puts the agent on this machine, in the folder you are in unless
 `--folder` says another. A second agent starts with the program and permission
 of the first. `agent update <agent>` changes `--name`, `--role`, `--folder`,
-`--agent`, `--model`, `--effort` or `--permission`; `project update` the name
-and `--description`; `summary write <agent> <text>` replaces a summary. An agent
+`--agent`, `--model`, `--effort` or `--permission`, and `--head` makes it the
+head of staff, which gets what is written to the project (also with `agent
+add`); `project update` the name and `--description`; `summary write <agent> <text>` replaces a summary. An agent
 is its id, its name, or `Project/Name`. `project remove` removes a project
 without agents, `agent remove` an agent, whose threads stay.
 
@@ -137,7 +138,14 @@ than they have, every change they make is kept with who made it and noted in
 their thread, and they cannot remove a project or an agent. Inside a thread the
 commands act as that thread, with the same limits.
 
-A change is made on this machine. The app brings it to the other machines.
+A change is made on this machine. The app brings it to the other machines:
+it writes each change to all of them, keeps it for a machine that is away, and
+of two records keeps the newer. A removed project stays removed everywhere.
+
+In the app, Home lists the projects, and the sidebar has them above the threads
+with their agents. A project's page has its description with earlier versions,
+the summary of the head of staff, its agents, and a message box that starts a
+thread of the head of staff. Threads of an agent are not under Threads.
 
 ## More machines
 

@@ -14,6 +14,7 @@ export interface ProjectOptions {
   model?: string;
   effort?: string;
   permission?: string;
+  head?: boolean;
 }
 
 const tool = (name: string, input: object) =>
@@ -50,6 +51,7 @@ export const agentAdd = ([project, name]: string[], o: ProjectOptions) =>
     model: o.model,
     effort: o.effort,
     permission: o.permission,
+    head: o.head || undefined,
   });
 
 export const agentUpdate = ([agent]: string[], o: ProjectOptions) =>
@@ -62,6 +64,7 @@ export const agentUpdate = ([agent]: string[], o: ProjectOptions) =>
     model: o.model,
     effort: o.effort,
     permission: o.permission,
+    head: o.head || undefined,
   });
 
 export const agentRemove = ([agent]: string[]) =>

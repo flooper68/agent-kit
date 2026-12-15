@@ -5,7 +5,7 @@ import type { AgentKind } from '@agent-kit/protocol';
 import type { MenuCommand, ThreadSummary } from '../../shared.ts';
 import { useActivity } from './Activity.tsx';
 import type { Client } from './client.ts';
-import { useStored } from './hooks.ts';
+import { useNow, useSignal, useStored } from './hooks.ts';
 import { keysOf } from './keys.ts';
 import { useShortcuts } from './Shortcuts.tsx';
 import { NewThread } from './NewThread.tsx';
@@ -13,6 +13,14 @@ import { known as windowClients } from './Diagnostics.tsx';
 import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
 import { Previews } from './Preview.tsx';
+import { Home, ProjectPage } from './Projects.tsx';
+import {
+  outbox,
+  ProjectContext,
+  projectsOf,
+  syncProjects,
+  type Page,
+} from './projects.ts';
 import { Failed, Safe } from './Safe.tsx';
 import { Search, type Possible } from './Search.tsx';
 import { openActions } from './actions.ts';
@@ -108,6 +116,12 @@ export function App() {
   useShortcuts(clients);
   windowClients.clients = clients;
   const [selected, setSelected] = useStored<string | null>('selected', null);
+  /** Shown when no thread is open: Home or a project. */
+  const [page, setPage] = useStored<Page | null>('page', null);
+  useSignal(outbox.changed);
+  const projects = projectsOf(clients);
+  useEffect(() => syncProjects(clients));
+  const now = useNow(true, 20_000);
   const [searching, setSearching] = useState(false);
   const [width, setWidth] = useStored('sidebar-width', WIDTH.usual);
   const [hidden, setHidden] = useStored(
@@ -161,20 +175,35 @@ export function App() {
   const open = useCallback(
     (key: string, itemId?: string) => {
       setSelected(key);
+      setPage(null);
       setGoTo(itemId);
       setToRequest(0);
       closeCard();
     },
-    [setSelected, closeCard]
+    [setSelected, setPage, closeCard]
   );
   const show = useCallback(
-    (_next: 'new') => {
+    (next: 'new' | 'home') => {
       setSelected(null);
       closeCard();
+      if (next === 'home') return setPage({ kind: 'home' });
+      setPage(null);
       setComposing((n) => n + 1);
     },
-    [setSelected, closeCard]
+    [setSelected, setPage, closeCard]
   );
+  const showPage = useCallback(
+    (next: Page) => {
+      setSelected(null);
+      closeCard();
+      setPage(next);
+    },
+    [setSelected, setPage, closeCard]
+  );
+  const shownProject =
+    page?.kind === 'project'
+      ? projects.find((p) => p.id === page.id)
+      : undefined;
   // Drawn again with every change of a machine, so always current.
   const world = { all, open, openLimits, openOverview, openSignIn };
   useReading(current);
@@ -435,105 +464,124 @@ export function App() {
     );
   return (
     <WorldContext.Provider value={world}>
-      <Previews>
-        <div className="flex h-full select-none bg-background text-foreground">
-          {!hidden && (
-            <Sidebar
-              clients={clients}
-              selected={selected}
-              pane={current ? null : 'new'}
-              width={width}
-              onResize={setWidth}
-              onHide={() => setHidden(true)}
-              onPane={show}
-              onSearch={() => setSearching(true)}
-              onSettings={() => setSettings(lastSection.current)}
-              onOverview={openOverview}
-              onUsage={() => setUsage('open')}
-            />
-          )}
-          <main className="flex min-w-0 flex-1 flex-col">
-            {current ? (
-              <Safe
-                key={current.key}
-                instead={
-                  <>
-                    <Header before={before} />
-                    <Failed
-                      title="This thread could not be shown"
-                      about="It goes on by itself. Reload tries to show it again."
-                    />
-                  </>
+      <ProjectContext.Provider value={{ clients, projects, page, showPage }}>
+        <Previews>
+          <div className="flex h-full select-none bg-background text-foreground">
+            {!hidden && (
+              <Sidebar
+                clients={clients}
+                selected={selected}
+                pane={
+                  current
+                    ? null
+                    : page
+                      ? page.kind === 'home'
+                        ? 'home'
+                        : null
+                      : 'new'
                 }
-              >
-                <ThreadView
-                  entry={current}
-                  before={before}
-                  goTo={goTo}
-                  toRequest={toRequest}
-                  activity={activity}
-                  moreThanOne={clients.length > 1}
-                />
-              </Safe>
-            ) : (
-              <>
-                <Header before={before} />
-                <NewThread
-                  key={composing}
-                  clients={clients}
-                  onAddMachine={() => setSettings('add')}
-                />
-              </>
+                width={width}
+                onResize={setWidth}
+                onHide={() => setHidden(true)}
+                onPane={show}
+                onSearch={() => setSearching(true)}
+                onSettings={() => setSettings(lastSection.current)}
+                onOverview={openOverview}
+                onUsage={() => setUsage('open')}
+              />
             )}
-          </main>
-          {settings && (
-            <Settings
-              clients={clients}
-              start={settings}
-              onSection={onSection}
-              onChanged={refresh}
-              onOverview={() => {
-                toPanel('overview');
-                setOverview(true);
-              }}
-              onClose={() => setSettings(null)}
-            />
-          )}
-          {overview && (
-            <Overview
-              clients={clients}
-              onNeeds={goWaiting}
-              onNew={(client) => {
-                choosePlace(client.connection.id);
-                show('new');
-              }}
-              onMachines={() => setSettings('machines')}
-              onClose={() => setOverview(false)}
-            />
-          )}
-          {usage && (
-            <Usage
-              clients={clients}
-              start={usage === 'limits' ? 'limits' : undefined}
-              onSettings={(section) => {
-                setUsage(null);
-                setSettings(section);
-              }}
-              onClose={() => setUsage(null)}
-            />
-          )}
-          {searching && (
-            <Search
-              clients={clients}
-              selected={current ? selected : null}
-              query={query}
-              possible={possible()}
-              onQuery={setQuery}
-              onClose={() => setSearching(false)}
-            />
-          )}
-        </div>
-      </Previews>
+            <main className="flex min-w-0 flex-1 flex-col">
+              {current ? (
+                <Safe
+                  key={current.key}
+                  instead={
+                    <>
+                      <Header before={before} />
+                      <Failed
+                        title="This thread could not be shown"
+                        about="It goes on by itself. Reload tries to show it again."
+                      />
+                    </>
+                  }
+                >
+                  <ThreadView
+                    entry={current}
+                    before={before}
+                    goTo={goTo}
+                    toRequest={toRequest}
+                    activity={activity}
+                    moreThanOne={clients.length > 1}
+                  />
+                </Safe>
+              ) : shownProject ? (
+                <ProjectPage
+                  key={shownProject.id}
+                  project={shownProject}
+                  before={before}
+                  now={now}
+                />
+              ) : page ? (
+                <Home before={before} now={now} />
+              ) : (
+                <>
+                  <Header before={before} />
+                  <NewThread
+                    key={composing}
+                    clients={clients}
+                    onAddMachine={() => setSettings('add')}
+                  />
+                </>
+              )}
+            </main>
+            {settings && (
+              <Settings
+                clients={clients}
+                start={settings}
+                onSection={onSection}
+                onChanged={refresh}
+                onOverview={() => {
+                  toPanel('overview');
+                  setOverview(true);
+                }}
+                onClose={() => setSettings(null)}
+              />
+            )}
+            {overview && (
+              <Overview
+                clients={clients}
+                onNeeds={goWaiting}
+                onNew={(client) => {
+                  choosePlace(client.connection.id);
+                  show('new');
+                }}
+                onMachines={() => setSettings('machines')}
+                onClose={() => setOverview(false)}
+              />
+            )}
+            {usage && (
+              <Usage
+                clients={clients}
+                start={usage === 'limits' ? 'limits' : undefined}
+                onSettings={(section) => {
+                  setUsage(null);
+                  setSettings(section);
+                }}
+                onClose={() => setUsage(null)}
+              />
+            )}
+            {searching && (
+              <Search
+                clients={clients}
+                selected={current ? selected : null}
+                query={query}
+                possible={possible()}
+                onQuery={setQuery}
+                onClose={() => setSearching(false)}
+              />
+            )}
+          </div>
+        </Previews>
+      </ProjectContext.Provider>
     </WorldContext.Provider>
   );
 }

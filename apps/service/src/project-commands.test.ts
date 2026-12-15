@@ -50,7 +50,7 @@ it('does what the app does with projects, from a terminal', async () => {
     )
   ).toMatch(/^Added Builder \(m_\w+\): fake, permission "full", on test in /);
   // The second agent starts with the program and permission of the first.
-  await run('agent', 'add', 'Parser', 'Reviewer', '--folder', 'work');
+  await run('agent', 'add', 'Parser', 'Reviewer', '--folder', 'work', '--head');
   const [parser] = await projects();
   const [builder, reviewer] = parser!.members;
   expect(builder).toMatchObject({
@@ -60,7 +60,9 @@ it('does what the app does with projects, from a terminal', async () => {
     machine: 'test',
   });
   expect(reviewer).toMatchObject({ agent: 'fake', permission: 'full' });
-  expect(parser!.head).toBe(builder!.id);
+  expect(parser!.head).toBe(reviewer!.id);
+  await run('agent', 'update', 'Builder', '--head');
+  expect((await projects())[0]!.head).toBe(builder!.id);
 
   expect(
     await run('agent', 'update', 'Parser/Builder', '--role', 'Builds more.')

@@ -271,7 +271,8 @@ test('goes through the rows and their buttons with the arrow keys', async () => 
   await expect(top()).toHaveText('Boss');
   // One stop for Tab, at the open row.
   expect(await side().locator('.row [tabindex="0"]').count()).toBe(1);
-  await side().getByRole('button', { name: 'New thread' }).focus();
+  // After New thread, Home and the button of Projects.
+  await side().getByRole('button', { name: 'New project' }).focus();
   await page.keyboard.press('Tab');
   expect(await focused()).toBe('Boss');
   const fold = row('Boss').getByRole('button', { name: '1 child thread' });
