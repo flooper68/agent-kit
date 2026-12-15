@@ -41,6 +41,11 @@ const results = {
 };
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method } = JSON.parse(line);
+  // One that hangs, and does not even end when asked.
+  if (process.env.VALUE === 'hang' && method === 'thread/loaded/list') {
+    process.on('SIGTERM', () => {});
+    return;
+  }
   if (id) send({ id, result: results[method] ?? {} });
   if (method !== 'turn/start') return;
   const tell = (method, params) => send({ method, params: { threadId: 'x', ...params } });
@@ -104,3 +109,34 @@ test('a new setup starts a new process, and an older check does not end it', asy
   });
   await session.close();
 });
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test('a restart ends the one Codex for all threads only when it does not answer', async () => {
+  const answers = await open('fine');
+  const beside = await open('fine');
+  await answers.session.restart!();
+  expect(types(beside.events)).not.toContain('closed');
+  await beside.session.close();
+
+  const hangs = await open('hang');
+  const other = await open('hang');
+  const pid = hangs.session.pid!()!;
+  await hangs.session.restart!();
+  expect(other.events).toContainEqual({
+    type: 'closed',
+    error: 'Codex was restarted, because it did not answer.',
+  });
+  // Also when it does not listen to TERM.
+  await expect.poll(() => alive(pid), { timeout: 8_000 }).toBe(false);
+  const next = await open('hang');
+  expect(next.session.pid!()).not.toBe(pid);
+  await next.session.close();
+}, 20_000);

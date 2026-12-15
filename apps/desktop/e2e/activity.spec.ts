@@ -338,8 +338,11 @@ test('keeps in sight what runs in the background, and stops it', async () => {
   const behind = page.getByText('things still run in the background.');
   await expect(behind).toBeHidden();
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(behind).toHaveText('2 things still run in the background.');
-  await page.getByRole('button', { name: 'Stop all' }).click();
+  await expect(behind).toHaveText(
+    '2 things still run in the background. Restarting the agent ends them.'
+  );
+  // It asks nothing more.
+  await page.getByRole('button', { name: 'Restart agent' }).click();
   await expect(behind).toBeHidden();
   await expect(rows).toHaveText([/Look aroundStopped/]);
   expect((await h.call<Thread>('GET', `threads/${id}`)).tasks).toBeUndefined();
