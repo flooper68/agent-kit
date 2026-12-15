@@ -1249,6 +1249,25 @@ input:focus-visible,
     }
   }
 
+  /* ⌘F: over the conversation, at its top right. */
+  .find-bar {
+    @apply z-10 col-start-1 row-start-2 mr-4 mt-1 flex w-[340px] max-w-[calc(100%-32px)] flex-col self-start justify-self-end rounded-xl border bg-card pl-2 pr-1 text-[13px] shadow-card;
+  }
+  /* The place where you are: a frame, and its words marked. */
+  .found-here {
+    border-radius: 8px;
+    background: hsl(var(--info) / 0.1);
+    box-shadow: 0 0 0 6px hsl(var(--info) / 0.1);
+  }
+  ::highlight(find) {
+    background-color: hsl(var(--info) / 0.3);
+    color: inherit;
+  }
+  /* The bar never covers the place: free space above at the very top. */
+  .finding .log > :first-child {
+    padding-top: 44px;
+  }
+
   /* --- above the composer */
   .banner {
     @apply flex min-h-10 items-center gap-2.5 rounded-xl border bg-card py-1.5 pl-3 pr-1.5;
