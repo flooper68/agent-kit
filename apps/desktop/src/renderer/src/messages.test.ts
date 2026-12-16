@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Item, ItemContent, Outcome, Task } from '@agent-kit/protocol';
-import { besides, currentPlan, newFrom, toLines, toRows } from './messages.ts';
+import {
+  besides,
+  currentPlan,
+  newFrom,
+  newIndex,
+  toLines,
+  toRows,
+} from './messages.ts';
 import { readable, stepKinds } from './tools.ts';
 
 let count = 0;
@@ -479,5 +486,24 @@ describe('newFrom', () => {
     const { rows, second } = thread();
     expect(newFrom(rows, null)).toBe(second.id);
     expect(newFrom(toRows([text('only the agent')]), null)).toBeNull();
+  });
+});
+
+describe('newIndex', () => {
+  const entries = [
+    { kind: 'in' as const, from: null, text: 'first', at: 1_000 },
+    { kind: 'out' as const, text: 'one', at: 2_000 },
+    { kind: 'work' as const, ms: 10, steps: 1 },
+    { kind: 'in' as const, from: null, text: 'second', at: 3_000 },
+    { kind: 'out' as const, text: 'two', at: 4_000 },
+  ];
+  it("stands before what came after, not before the person's own message", () => {
+    expect(newIndex(entries, 1_500)).toBe(1);
+    expect(newIndex(entries, 2_500)).toBe(4);
+    expect(newIndex(entries, 5_000)).toBe(-1);
+  });
+  it("without a time, after the person's last message", () => {
+    expect(newIndex(entries, null)).toBe(4);
+    expect(newIndex(entries.slice(1, 3), null)).toBe(-1);
   });
 });

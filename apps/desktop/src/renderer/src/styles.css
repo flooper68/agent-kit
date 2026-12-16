@@ -1681,7 +1681,6 @@ input:focus-visible,
     background: hsl(var(--destructive) / 0.06);
   }
 
-  /* The message that a search led to. */
   /* Above what came since the person last read: a blue line, "New" at its end. */
   .new-line {
     @apply flex items-center gap-2 text-xs font-medium text-info-text;
@@ -1693,6 +1692,7 @@ input:focus-visible,
   .topic .new-line {
     @apply py-1 pl-9;
   }
+  /* The message that a search led to. */
   .found {
     border-radius: 8px;
     animation: found 2.4s ease-out;

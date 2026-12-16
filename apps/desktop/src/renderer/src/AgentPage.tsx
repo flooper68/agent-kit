@@ -31,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { addToDraft } from './drafts.ts';
-import type { Message } from './messages.ts';
+import { newIndex, type Message } from './messages.ts';
 import { writtenOf } from './Queue.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
 import { SearchField, SearchHits } from './AgentSearch.tsx';
@@ -68,20 +68,6 @@ const LAST = 3;
 /** How long an open card is on screen, with the window in front, to be read. */
 const READ_MS = 1000;
 
-/**
- * Where the "New" line of a card stands: before the first entry after
- * `since` that the person did not write. -1: nowhere.
- */
-export function newIndex(entries: FeedEntry[], since: number | null) {
-  const mine = (e: FeedEntry) => e.kind === 'in' && e.from === null;
-  const atOf = (e: FeedEntry) => ('at' in e ? e.at : undefined);
-  const from =
-    since ??
-    atOf(entries.findLast(mine) ?? { kind: 'work', ms: 0, steps: 0 }) ??
-    Number.POSITIVE_INFINITY;
-  return entries.findIndex((e) => (atOf(e) ?? 0) > from && !mine(e));
-}
-
 /** Read means: an open card on screen for a moment, the window in front. */
 function useReadOnScreen(
   card: RefObject<HTMLElement | null>,
@@ -103,7 +89,8 @@ function useReadOnScreen(
                 Math.min(80, e.boundingClientRect.height)
           )
         ),
-      { threshold: [0, 0.25, 0.5, 1] }
+      // Fine steps, so that a card many screens tall reports as it comes in.
+      { threshold: Array.from({ length: 101 }, (_, i) => i / 100) }
     );
     watch.observe(box);
     return () => watch.disconnect();

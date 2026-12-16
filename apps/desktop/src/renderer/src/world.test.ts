@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '@agent-kit/protocol';
 import type { Client } from './client.ts';
-import { dotOf, marksOf } from './When.tsx';
+import { dotOf, marksOf, strongestOf } from './When.tsx';
 import {
   inbox,
   nextWaiting,
@@ -126,6 +126,23 @@ describe('the dot of a thread', () => {
     expect(
       dot({ ask: { text: 'Done.', wanted: false, at: 1 }, unread: true })
     ).toEqual({ kind: 'unread', text: 'Not read' });
+  });
+
+  it('of many threads: needs you, then failed, then not read; settled ones aside', () => {
+    const of = (...threads: Partial<Thread>[]) =>
+      strongestOf(threads.map((t, i) => entry(`t${i}`, t).thread));
+    expect(
+      of({ unread: true }, { status: 'failed' }, { status: 'needs_you' })
+    ).toEqual({ kind: 'needs', text: '1 needs you' });
+    expect(
+      of({ unread: true }, { status: 'failed' }, { status: 'failed' })
+    ).toEqual({ kind: 'failed', text: '2 failed' });
+    // Not read counts also while it works again.
+    expect(of({ unread: true }, { unread: true, status: 'working' })).toEqual({
+      kind: 'unread',
+      text: '2 not read',
+    });
+    expect(of({ unread: true, archived: true }, {})).toBeNull();
   });
 
   it('cuts a long reason', () => {

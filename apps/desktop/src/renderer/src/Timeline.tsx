@@ -1239,8 +1239,15 @@ export function Timeline({
           (row.kind === 'steps' && row.rows.some((r) => r.key === found.item))
       )
     : undefined;
-  const fresh = since === undefined ? null : newFrom(rows, since);
-  const target = found ? line?.key : (goTo ?? fresh ?? undefined);
+  // The "New" line is placed once, when the timeline has come, and stays.
+  const [fresh, setFresh] = useState<string | null | undefined>(undefined);
+  if (fresh === undefined && since !== undefined && rows.length > 0)
+    setFresh(newFrom(rows, since));
+  // It is where the thread opens, once; later only Find and search move it.
+  const shownNew = useRef(false);
+  const target = found
+    ? line?.key
+    : (goTo ?? (shownNew.current ? undefined : (fresh ?? undefined)));
   const shown = useMemo(
     () => ({
       keys: new Set(
@@ -1294,6 +1301,9 @@ export function Timeline({
   );
   const drawn = rows.slice(start, stop);
   useMarks(found, version);
+  useEffect(() => {
+    if (fresh && drawn.some((row) => row.key === fresh)) shownNew.current = true;
+  });
 
   return (
     <Log

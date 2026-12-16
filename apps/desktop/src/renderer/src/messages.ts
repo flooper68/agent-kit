@@ -1,4 +1,4 @@
-import type { Item, ItemContent, Task } from '@agent-kit/protocol';
+import type { FeedEntry, Item, ItemContent, Task } from '@agent-kit/protocol';
 import { aboutPlan, changesPlan, toolName } from './tools.ts';
 
 /** The tool with which an agent of a project writes to the person. */
@@ -471,4 +471,18 @@ export function newFrom(rows: Row[], since: number | null): string | null {
     );
   });
   return row?.key ?? null;
+}
+
+/**
+ * Where the "New" line of a card stands: before the first entry after
+ * `since` that the person did not write. -1: nowhere.
+ */
+export function newIndex(entries: FeedEntry[], since: number | null) {
+  const mine = (e: FeedEntry) => e.kind === 'in' && e.from === null;
+  const atOf = (e: FeedEntry) => ('at' in e ? e.at : undefined);
+  const from =
+    since ??
+    atOf(entries.findLast(mine) ?? { kind: 'work', ms: 0, steps: 0 }) ??
+    Number.POSITIVE_INFINITY;
+  return entries.findIndex((e) => (atOf(e) ?? 0) > from && !mine(e));
 }

@@ -251,7 +251,7 @@ function Row({
         {away && <span className="sr-only">{away}</span>}
         {elsewhere && <span className="row-elsewhere">{elsewhere}</span>}
         <span className={cn('row-end', renaming && 'invisible')}>
-          <When thread={thread} now={now} />
+          <When thread={thread} now={now} unread={isUnread(thread)} />
           {!renaming && (
             <span className="row-buttons">
               {dot && dot.kind !== 'unread' && <Dot {...dot} again />}
