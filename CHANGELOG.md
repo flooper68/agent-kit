@@ -51,6 +51,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   the agent once instead of a second time into the topic it started, also when
   that topic is picked in "Where it goes", and it stays where it went when
   another topic of the agent starts before it is sent again.
+- A message whose answer was lost, sent again with the same text more than 15
+  minutes later, arrives as a new message instead of being dropped without a
+  word.
 
 ## [0.3.0] - 2026-12-16
 

@@ -52,6 +52,8 @@ export type Reported = Pick<
 type Seen = { at: number; checkedAt?: number | null; agents: Reported[] };
 /** A large file takes a while. */
 const FILE_MS = 10 * 60_000;
+/** How long a message without an answer is sent again as the same one. */
+export const AGAIN = 15 * 60_000;
 const seenKey = (id: string) => `seen/${id}`;
 /** What it said last about the history of its programs. */
 export const usageKey = (id: string) => `usage/${id}`;
@@ -244,16 +246,26 @@ export class Client {
    * arrived, so the same thing has the same number when it is sent again.
    * Whether a message steers or waits (`how`, also in a new thread's message)
    * is not part of what it is: it follows whether a turn runs, and a turn may
-   * start or end before it is sent again.
+   * start or end before it is sent again. After {@link AGAIN} the same text is
+   * a new message: the service keeps the numbers it has seen for long, and
+   * would drop it without a word (QA-63).
    */
   async once<T>(path: string, body: object): Promise<T> {
     const key = `unanswered/${this.connection.id}/${path}`;
     const what = JSON.stringify(body, (k, v: unknown) =>
       k === 'how' ? undefined : v
     );
-    const before = readStored<{ what: string; id: string } | null>(key, null);
-    const id = before?.what === what ? before.id : crypto.randomUUID();
-    localStorage.setItem(key, JSON.stringify({ what, id }));
+    const stored = readStored<{ what: string; id: string; at?: number } | null>(
+      key,
+      null
+    );
+    const before =
+      stored?.at && Date.now() - stored.at < AGAIN && stored.what === what
+        ? stored
+        : null;
+    const id = before ? before.id : crypto.randomUUID();
+    const at = before ? before.at : Date.now();
+    localStorage.setItem(key, JSON.stringify({ what, id, at }));
     const answer = await this.call<T>('POST', path, { ...body, id });
     localStorage.removeItem(key);
     return answer;
