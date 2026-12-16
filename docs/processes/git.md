@@ -58,7 +58,8 @@ Step: 0.3/lineage-card
 ```
 
 The value is the version and the slug of the feature's Brain page. A fix found
-in QA names its finding: `Step: qa/QA-27`. Work outside any plan deletes the
+in QA names its finding: `Step: qa/QA-27`, and the owner's ticket its number:
+`Step: ticket/T-5`. Work outside any plan deletes the
 line. No Brain links in this repository: the slug is enough to find the page.
 
 ## Branches
