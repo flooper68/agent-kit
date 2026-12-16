@@ -30,7 +30,7 @@ import {
 } from './Activity.tsx';
 import { ThreadCard } from './ThreadCard.tsx';
 import { isOlder, type Client } from './client.ts';
-import { Composer } from './Composer.tsx';
+import { Composer, QUEUE } from './Composer.tsx';
 import { useAttempt, useSignal } from './hooks.ts';
 import { addToDraft, type Written } from './drafts.ts';
 import { inOrder, isKind, type Message } from './messages.ts';
@@ -724,7 +724,7 @@ export function ThreadView({
                     : closed
                       ? `${agentName(thread.agent)} is off`
                       : working
-                        ? 'Write a message for the next turn'
+                        ? `Steer this turn, or ${QUEUE} for the next one`
                         : thread.status === 'failed' || top.thread.paused
                           ? 'Write a message to continue'
                           : 'Write a message'

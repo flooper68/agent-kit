@@ -242,10 +242,15 @@ export class Client {
   /**
    * Sends something that must not happen twice. Without an answer it may have
    * arrived, so the same thing has the same number when it is sent again.
+   * Whether a message steers or waits (`how`, also in a new thread's message)
+   * is not part of what it is: it follows whether a turn runs, and a turn may
+   * start or end before it is sent again.
    */
   async once<T>(path: string, body: object): Promise<T> {
     const key = `unanswered/${this.connection.id}/${path}`;
-    const what = JSON.stringify(body);
+    const what = JSON.stringify(body, (k, v: unknown) =>
+      k === 'how' ? undefined : v
+    );
     const before = readStored<{ what: string; id: string } | null>(key, null);
     const id = before?.what === what ? before.id : crypto.randomUUID();
     localStorage.setItem(key, JSON.stringify({ what, id }));
