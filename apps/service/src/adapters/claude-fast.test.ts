@@ -2,7 +2,8 @@ import { expect, test } from 'vitest';
 import type { Setup } from './types.ts';
 import { launch, slowBecause } from './claude.ts';
 
-// Fast costs money, so no turn is run: these read what Claude Code would get.
+// How Claude Code is launched, without a turn (fast costs money): these read
+// what Claude Code would get.
 
 const setup = (compactAfter: number | null): Setup => ({
   path: null,
