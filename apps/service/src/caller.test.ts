@@ -262,6 +262,5 @@ it('finds the holders of the other end in what `lsof` prints on a Mac', () => {
 
 it('gives `lsof` its fields in one argument', () => {
   // Apart, `lsof` took the fields for a file and listed nothing on a Mac.
-  expect(LSOF_ARGS).toContain('-F0pfdn');
-  expect(LSOF_ARGS).not.toContain('pfdn');
+  expect(LSOF_ARGS).toEqual(['-nP', '-U', '-F0pfdn']);
 });

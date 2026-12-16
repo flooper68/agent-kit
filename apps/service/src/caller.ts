@@ -19,7 +19,9 @@ const run = (command: string, args: string[]) =>
       throw new Error(
         error.code === 'ENOENT'
           ? `the command \`${command}\` is missing on this computer`
-          : `the command \`${command}\` did not answer`
+          : typeof error.code === 'number'
+            ? `the command \`${command}\` failed (exit code ${error.code})`
+            : `the command \`${command}\` did not answer`
       );
     }
   );
