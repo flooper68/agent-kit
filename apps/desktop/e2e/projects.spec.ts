@@ -654,8 +654,9 @@ for (const first of [
   'into a topic',
   'as the first message',
   'into a topic, much later',
+  'into the same topic, much later',
 ] as const)
-  test(`sends a message again where it went, ${first}, when another topic came and nothing was picked`, async () => {
+  test(`sends a message again where it went, ${first}, ${first === 'into the same topic, much later' ? 'as a new message' : 'when another topic came and nothing was picked'}`, async () => {
     const work = join(h.folder, 'work');
     mkdirSync(work);
     await h.call('PUT', 'projects/p_parser', {
@@ -718,21 +719,26 @@ for (const first of [
     await message.fill('sent once');
     await message.press('Enter');
     await expect(page.getByRole('alert')).toContainText('does not answer');
-    if (first === 'into a topic, much later')
-      // The same text much later is a new message, for the newest topic.
+    if (first.endsWith('much later'))
+      // The same text much later is a new message: for the newest topic, and
+      // with a new id, or the service drops it as one it has seen (QA-63).
       await page.evaluate(() => {
-        const key = 'unanswered/member/m_builder';
-        const way = JSON.parse(localStorage.getItem(key)!) as { at: number };
-        way.at -= 20 * 60_000;
-        localStorage.setItem(key, JSON.stringify(way));
+        for (const key of Object.keys(localStorage)) {
+          if (!key.startsWith('unanswered/')) continue;
+          const way = JSON.parse(localStorage.getItem(key)!) as { at?: number };
+          if (way.at) way.at -= 20 * 60_000;
+          localStorage.setItem(key, JSON.stringify(way));
+        }
       });
-    // Meanwhile another topic comes from elsewhere, now the newest (QA-61).
-    await h.call('POST', 'threads', {
-      agent: 'fake',
-      member: 'm_builder',
-      message: { text: 'from elsewhere' },
-    });
-    await expect(topics).toHaveCount(2);
+    if (first !== 'into the same topic, much later') {
+      // Meanwhile another topic comes from elsewhere, now the newest (QA-61).
+      await h.call('POST', 'threads', {
+        agent: 'fake',
+        member: 'm_builder',
+        message: { text: 'from elsewhere' },
+      });
+      await expect(topics).toHaveCount(2);
+    }
     await message.press('Enter');
     await expect(message).toHaveValue('');
     await expect.poll(said).toEqual(
@@ -748,6 +754,9 @@ for (const first of [
         'into a topic, much later': {
           hello: ['hello', 'sent once'],
           'from elsewhere': ['from elsewhere', 'sent once'],
+        },
+        'into the same topic, much later': {
+          hello: ['hello', 'sent once', 'sent once'],
         },
       }[first]
     );
