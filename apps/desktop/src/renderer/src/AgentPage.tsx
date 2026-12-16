@@ -1155,7 +1155,6 @@ export function AgentPage({
                 moreThanOne={moreThanOne}
                 panel={{
                   narrow: !room,
-                  now,
                   onClose: () => show(undefined),
                   onPage: () => {
                     show(undefined);

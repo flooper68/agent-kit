@@ -34,7 +34,7 @@ import {
 import { ThreadCard } from './ThreadCard.tsx';
 import { isOlder, type Client } from './client.ts';
 import { Composer, ENTER, QUEUE } from './Composer.tsx';
-import { useAttempt, useSignal } from './hooks.ts';
+import { useAttempt, useNow, useSignal } from './hooks.ts';
 import { addToDraft, type Written } from './drafts.ts';
 import { inOrder, isKind, type Message } from './messages.ts';
 import { ModelPicker } from './ModelPicker.tsx';
@@ -105,7 +105,6 @@ export function useReading(current: Entry | undefined) {
 export type InPanel = {
   /** The window is too narrow for both: the topic covers the feed. */
   narrow: boolean;
-  now: number;
   onClose: () => void;
   /** Opens the thread's own page, and closes the panel. */
   onPage: () => void;
@@ -120,9 +119,21 @@ export function stateOf(thread: Thread, now: number) {
   return 'Ended';
 }
 
-function StateDot({ thread }: { thread: Thread }) {
+/** Its state at the head of the panel, by the second while it works. */
+function PanelState({ thread }: { thread: Thread }) {
+  const working = thread.status === 'working';
+  const now = useNow(working);
   const dot = dotOf(thread);
-  return dot && dot.kind !== 'unread' ? <Dot kind={dot.kind} /> : null;
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      {working ? (
+        <Spin size={13} />
+      ) : (
+        dot && dot.kind !== 'unread' && <Dot kind={dot.kind} />
+      )}
+      {stateOf(thread, now)}
+    </span>
+  );
 }
 
 /** The head of the panel: no window strip, the way out instead. */
@@ -542,10 +553,7 @@ export function ThreadView({
               >
                 {thread.title}
               </h2>
-              <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                {working ? <Spin size={13} /> : <StateDot thread={thread} />}
-                {stateOf(thread, panel.now)}
-              </span>
+              <PanelState thread={thread} />
               <span className="ml-auto" />
               <IconButton
                 icon={Maximize2}
