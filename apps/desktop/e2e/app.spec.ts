@@ -773,6 +773,43 @@ test('sends a message once, and keeps what is written meanwhile', async () => {
   await expect(row('one thread')).toHaveCount(1);
 });
 
+test('sends the same text again much later as a new message', async () => {
+  await start('hello');
+  // The service gets it, but its answer is lost.
+  await page.route(
+    /\/messages$/,
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 }
+  );
+  await message().fill('salt');
+  await message().press('Enter');
+  await expect(page.getByRole('alert')).toContainText('does not answer');
+  // Much later the person sends it again: the service has the first one, and
+  // would drop the second without a word if it had the same id (QA-63).
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith('unanswered/')) continue;
+      const way = JSON.parse(localStorage.getItem(key)!) as { at?: number };
+      if (way.at) way.at -= 20 * 60_000;
+      localStorage.setItem(key, JSON.stringify(way));
+    }
+  });
+  await message().press('Enter');
+  await expect(message()).toHaveValue('');
+  const [{ id }] = (await threads()) as [Thread];
+  await expect
+    .poll(async () => {
+      const { items } = await h.call<ItemList>('GET', `threads/${id}/items`);
+      return items.flatMap(({ content }) =>
+        content.kind === 'user' ? content.text : []
+      );
+    })
+    .toEqual(['hello', 'salt', 'salt']);
+});
+
 test('sends a message once also when a turn starts or ends before it is sent again', async () => {
   await start('hello');
   const lose = () =>

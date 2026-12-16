@@ -36,7 +36,7 @@ import { newIndex, type Message } from './messages.ts';
 import { writtenOf } from './Queue.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
 import { SearchField, SearchHits } from './AgentSearch.tsx';
-import type { Client } from './client.ts';
+import { AGAIN, type Client } from './client.ts';
 import { Composer, ENTER, NEW, QUEUE } from './Composer.tsx';
 import { Asked, historyOf, Versions, type Ask } from './Projects.tsx';
 import {
@@ -648,9 +648,6 @@ function RolePart({
     </section>
   );
 }
-
-/** How long a message without an answer is sent again the way it went. */
-const AGAIN = 15 * 60_000;
 
 export function AgentPage({
   project,
