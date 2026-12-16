@@ -1232,6 +1232,7 @@ function AgentDialog({
                 agents={agents}
                 onAgent={chooseAgent}
                 onOpen={() => client?.refresh()}
+                done
               />
             </div>
           </div>

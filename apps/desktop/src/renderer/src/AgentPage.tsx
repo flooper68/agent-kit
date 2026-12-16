@@ -404,7 +404,7 @@ export function AgentPage({
   const [problem, setProblem] = useState<string | null>(null);
   /** What is searched for in its topics; empty: the feed. */
   const [words, setWords] = useState('');
-  const end = useRef<HTMLDivElement>(null);
+  const feedBox = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const mine = threadsOf(all, member);
   // Loaded again when a topic starts, or one of them changes its state.
@@ -430,8 +430,9 @@ export function AgentPage({
   }, [member.id, changes, online]);
   const searching = Boolean(words.trim());
   useEffect(() => {
-    // Not returned: here it gives a promise, which React would call.
-    if (!searching) void end.current?.scrollIntoView({ block: 'end' });
+    // Only the feed's own box: scrollIntoView would move the app's frame too.
+    const box = feedBox.current;
+    if (!searching && box) box.scrollTop = box.scrollHeight;
   }, [topics, searching]);
   const older = async () => {
     const oldest = topics.at(-1)?.thread.createdAt;
@@ -553,7 +554,7 @@ export function AgentPage({
         </nav>
       </Header>
       <div className="agent-page">
-        <div className="flex min-w-0 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-col">
           {client && (
             <div className="px-6">
               <SearchField
@@ -564,7 +565,10 @@ export function AgentPage({
               />
             </div>
           )}
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
+          <div
+            ref={feedBox}
+            className="min-h-0 flex-1 overflow-y-auto px-6 pb-4"
+          >
             {client && searching ? (
               <div className="mx-auto max-w-[680px]">
                 <SearchHits
@@ -617,7 +621,6 @@ export function AgentPage({
                         now={now}
                       />
                     ))}
-                <div ref={end} />
               </div>
             )}
           </div>

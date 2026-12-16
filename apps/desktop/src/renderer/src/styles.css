@@ -995,6 +995,12 @@ input:focus-visible,
     @apply opacity-100;
     background: var(--row-back);
   }
+  /* The button covers the time: none of it shows beside it. */
+  .project-row:is(:hover, :has(:focus-visible), :has([data-state='open']))
+    .project-end
+    .when-time {
+    @apply invisible;
+  }
   .project-fold {
     @apply inline-flex w-4 shrink-0 justify-center text-muted-foreground hover:text-foreground;
   }
@@ -1038,6 +1044,8 @@ input:focus-visible,
   .agent-page {
     @apply grid min-h-0 flex-1;
     grid-template-columns: minmax(0, 1fr) 320px;
+    /* One row as high as the page: the feed scrolls in itself, not the app. */
+    grid-template-rows: minmax(0, 1fr);
   }
   .agent-rail {
     @apply flex min-h-0 flex-col gap-5 overflow-y-auto border-l px-4 pb-6 pt-1;

@@ -549,7 +549,9 @@ export function createThreads(deps: Deps) {
     if (!held) return;
     const { from } = held.content;
     t.thread.status = 'needs_you';
-    t.thread.statusReason = `${'title' in from ? from.title : 'Another thread'} may do less than this thread, so its message waits for you.`;
+    const agent = from.kind === 'thread' ? from.agent : undefined;
+    const name = agent ?? ('title' in from ? from.title : 'Another thread');
+    t.thread.statusReason = `${name} may do less than ${agent ? 'this agent' : 'this thread'}, so its message waits for you.`;
   };
   const updateStatus = (t: Live) => {
     showStatus(t);
@@ -1520,8 +1522,11 @@ export function createThreads(deps: Deps) {
         'done'
       );
     // Another topic of the same agent does not work beside it: this one waits.
+    // The agents of a project share its folder on purpose: no news either.
+    const project = t.thread.project;
     const others = workingIn(folder, [id, parent])
       .filter((o) => !t.thread.member || o.member !== t.thread.member)
+      .filter((o) => !project || o.project !== project)
       .map((o) => `“${o.title}”`);
     if (others.length)
       addItem(

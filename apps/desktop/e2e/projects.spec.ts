@@ -53,6 +53,14 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   await expect(
     side.getByRole('button', { name: 'Parser 3', exact: true })
   ).toBeVisible();
+  // A project without agents is not offline: it has none yet.
+  await expect(page.getByRole('region', { name: 'Lately' })).toContainText(
+    'No agent yet.'
+  );
+  // On hover the row's button takes the place of its time, all of it.
+  const row = page.locator('.project-row').first();
+  await row.hover();
+  await expect(row.locator('.when-time')).toBeHidden();
 
   // The first agent is the head of staff.
   await page
@@ -68,6 +76,27 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   await folders.getByRole('combobox').fill(`${work}/`);
   await folders.getByRole('button', { name: /^Choose/ }).click();
   await expect(add.getByRole('button', { name: 'Folder' })).toHaveText(/work/);
+  // Escape closes only the model picker, and the dialog still takes clicks.
+  const picker = page.getByRole('dialog', { name: 'Model and effort' });
+  await add.getByRole('button', { name: 'Model', exact: true }).click();
+  await expect(picker).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+  await expect(add).toBeVisible();
+  await expect(add.getByLabel('Name')).toHaveValue('Lead');
+  expect(
+    await page.evaluate(() => getComputedStyle(document.body).pointerEvents)
+  ).not.toBe('none');
+  // In the dialog the picker closes once the effort is chosen.
+  await add.getByRole('button', { name: 'Model', exact: true }).click();
+  await picker
+    .getByRole('radiogroup', { name: 'Effort' })
+    .getByRole('radio', { name: 'High' })
+    .click();
+  await expect(picker).toBeHidden();
+  await expect(add.getByRole('button', { name: 'Model' })).toContainText(
+    'High'
+  );
   const head = add.getByRole('checkbox', { name: /Head of staff/ });
   await expect(head).toBeChecked();
   await expect(head).toBeDisabled();

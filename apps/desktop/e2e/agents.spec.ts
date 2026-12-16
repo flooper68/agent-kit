@@ -122,6 +122,10 @@ test('a message from an agent with less access waits in the queue for you', asyn
   await expect(queue).toContainText('Lead');
   await expect(queue).toContainText('waits for you');
   await expect(queue).toContainText('An agent with less access wrote.');
+  // The agent by its name, not the first words of its topic.
+  expect(
+    (await threads()).find((t) => t.member === 'm_rev')?.statusReason
+  ).toBe('Lead may do less than this agent, so its message waits for you.');
   await expect(
     queue.getByRole('button', { name: 'Remove: Read the new lexer.' })
   ).toBeVisible();
@@ -362,6 +366,8 @@ test('all threads of a project, helpers too', async () => {
   // The topic heard from its helper last, so it is on top.
   await expect(rows.nth(0)).toContainText('Plan the lexer');
   await expect(rows.nth(0)).toContainText('Topic');
+  await expect(rows.nth(0)).not.toContainText('—');
+  await expect(page.locator('.all-threads th').nth(3)).toHaveText('Helps');
   const helper = rows.nth(1);
   await expect(helper).toContainText('Count the lines of the grammar.');
   await expect(helper).toContainText('Helper');
@@ -377,4 +383,47 @@ test('all threads of a project, helpers too', async () => {
       name: 'Count the lines of the grammar.',
     })
   ).toBeVisible();
+});
+
+test('a long feed scrolls in itself, not the window', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_lead',
+    members: [agent('m_lead', 'Lead', 'Plans the parser.', work)],
+    updated: 1_000,
+  });
+  const threads = async () =>
+    (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+  for (let i = 1; i <= 10; i++) {
+    await h.call('POST', 'threads', {
+      agent: 'fake',
+      member: 'm_lead',
+      message: {
+        text: `Task ${i}: read the lexer.\nsay Read part ${i} of the lexer.\nsay It has no tabs.`,
+      },
+    });
+    await expect
+      .poll(async () => (await threads()).every((t) => t.status === 'idle'))
+      .toBe(true);
+  }
+  await page.setViewportSize({ width: 1000, height: 600 });
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Lead' }).click();
+  await expect(page.locator('section.topic')).toHaveCount(10);
+  await page.waitForTimeout(300);
+  // What scrolled: only the feed, to its end.
+  const scrolled = await page.evaluate(() =>
+    [...document.querySelectorAll('*')]
+      .filter((e) => e.scrollTop > 0)
+      .map((e) => e.className)
+  );
+  expect(scrolled).toEqual([expect.stringContaining('overflow-y-auto')]);
+  await expect(side).toBeInViewport();
+  const message = page.getByRole('textbox', { name: 'Message' });
+  await expect(message).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('section.topic').last()).toBeInViewport();
 });

@@ -71,7 +71,7 @@ export function AllThreads({
           <th>Thread</th>
           <th>Agent</th>
           <th>Kind</th>
-          <th>Started by</th>
+          <th>Helps</th>
           <th>Activity</th>
         </tr>
       </thead>
@@ -92,7 +92,7 @@ export function AllThreads({
             </td>
             <td>{agent ?? '—'}</td>
             <td>{kind}</td>
-            <td className="truncate">{by ?? '—'}</td>
+            <td className="truncate">{by}</td>
             <td>
               <When thread={entry.thread} now={now} />
             </td>

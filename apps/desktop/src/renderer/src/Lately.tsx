@@ -104,7 +104,9 @@ export function LatelyPart({
       <div className="page-label">Lately</div>
       {!hosts.length && (
         <p className="text-[13px] text-muted-foreground">
-          None of the machines of its agents is online.
+          {project.members.length
+            ? 'None of the machines of its agents is online.'
+            : 'No agent yet. What its agents write to you and to each other shows here.'}
         </p>
       )}
       {problem && <p className="text-[13px] text-destructive">{problem}</p>}
