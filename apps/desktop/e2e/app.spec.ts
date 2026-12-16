@@ -168,6 +168,43 @@ test('a press meant for the request before leaves the focus on the card', async 
   await page.keyboard.press('Enter');
   await page.waitForTimeout(200);
   await expect(card).toContainText('make clean');
+  await card.getByRole('button', { name: 'Approve' }).click();
+  await expect(card).toBeHidden();
+});
+
+test('a press that began on a new card answers nothing when it ends', async () => {
+  await start('run make build\nrun make clean');
+  const card = page.getByRole('region', { name: 'Run a command?' });
+  await expect(card).toContainText('make build');
+  const box = (await card
+    .getByRole('button', { name: 'Approve' })
+    .boundingBox())!;
+  await page.waitForTimeout(600);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.evaluate(async () => {
+    const next = () =>
+      [...document.querySelectorAll('.request')].find((r) =>
+        r.textContent?.includes('make clean')
+      );
+    while (!next()) await new Promise(requestAnimationFrame);
+  });
+  // A slow double click: pressed while the card is new, let go after.
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  await expect(card).toContainText('make clean');
+});
+
+test('a click into a new question goes into its field', async () => {
+  await start('ask What to drink?');
+  const own = page.getByLabel('Your own answer');
+  // Right away, while the card still takes no answer.
+  await own.click({ force: true });
+  await expect(own).toBeFocused();
+  await page.waitForTimeout(600);
+  await page.keyboard.type('Tea');
+  await expect(own).toHaveValue('Tea');
 });
 
 test('goes from one thread that needs you to the next', async () => {

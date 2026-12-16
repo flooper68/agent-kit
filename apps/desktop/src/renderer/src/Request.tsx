@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useRef,
   useState,
   type KeyboardEvent,
   type MouseEvent,
@@ -31,7 +32,7 @@ export const nothingFocused = () => document.activeElement === document.body;
 interface Card {
   ref: RefCallback<HTMLElement>;
   tabIndex: number;
-  onClickCapture: (e: SyntheticEvent) => void;
+  onClickCapture: (e: MouseEvent) => void;
   onMouseDownCapture: (e: MouseEvent<HTMLElement>) => void;
   onKeyDownCapture: (e: KeyboardEvent) => void;
   onKeyUpCapture: (e: KeyboardEvent) => void;
@@ -44,6 +45,8 @@ function useCard(focus: boolean) {
     const timer = setTimeout(() => setEarly(false), EARLY_MS);
     return () => clearTimeout(timer);
   }, []);
+  /** The press of the mouse began while the card was new. */
+  const pressed = useRef(false);
   const drop = (e: SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -55,13 +58,21 @@ function useCard(focus: boolean) {
   const card: Card = {
     ref,
     tabIndex: -1,
-    onClickCapture: (e) => early && drop(e),
+    onClickCapture: (e) => {
+      // A click of the mouse belongs to the press it ends. A click from a key
+      // has no press.
+      const pressedEarly = e.detail > 0 && pressed.current;
+      pressed.current = false;
+      if (early || pressedEarly) drop(e);
+    },
     // A press moves the focus before its click is dropped, and an Enter later
-    // would press the button it landed on. The card keeps it instead.
+    // would press the button it landed on. The card keeps it, except in a
+    // field to write in, where a key answers nothing.
     onMouseDownCapture: (e) => {
-      if (!early) return;
+      pressed.current = early;
+      if (!early || (e.target as Element).closest('input, textarea')) return;
       drop(e);
-      e.currentTarget.focus();
+      e.currentTarget.focus({ preventScroll: true });
     },
     onKeyDownCapture: (e) => {
       // Enter that is held would press one button after the other.
