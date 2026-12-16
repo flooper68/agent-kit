@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Item, ItemContent, Outcome, Task } from '@agent-kit/protocol';
-import { besides, currentPlan, toLines, toRows } from './messages.ts';
+import { besides, currentPlan, newFrom, toLines, toRows } from './messages.ts';
 import { readable, stepKinds } from './tools.ts';
 
 let count = 0;
@@ -445,5 +445,39 @@ describe('readable', () => {
     expect(readable('{"a":')).toBe('{"a":');
     expect(readable('{"a":1}', true)).toBe('{"a":1}');
     expect(readable('plain')).toBe('plain');
+  });
+});
+
+describe('newFrom', () => {
+  const thread = () => {
+    const one = user('one');
+    const first = text('first answer');
+    const two = user('two');
+    const started = turn();
+    const second = text('second answer');
+    return {
+      rows: toLines(toRows([one, turn(), first, two, started, second])),
+      one,
+      first,
+      two,
+      second,
+    };
+  };
+
+  it('stands above what came after the person read, not their own message', () => {
+    const { rows, first, two, second } = thread();
+    expect(newFrom(rows, first.createdAt)).toBe(second.id);
+    expect(newFrom(rows, two.createdAt - 1)).toBe(second.id);
+  });
+
+  it('is nowhere when nothing came since', () => {
+    const { rows, second } = thread();
+    expect(newFrom(rows, second.createdAt + 1)).toBeNull();
+  });
+
+  it("without a time, stands after the person's last message", () => {
+    const { rows, second } = thread();
+    expect(newFrom(rows, null)).toBe(second.id);
+    expect(newFrom(toRows([text('only the agent')]), null)).toBeNull();
   });
 });

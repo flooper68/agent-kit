@@ -436,3 +436,39 @@ export function usedOf(all: Iterable<Item>): Used {
     helpers: tools.filter((t) => !parentOf(t) && isHelper(t, parents)).length,
   };
 }
+
+/** When a row came, if it says. */
+const rowAt = (row: Row): number | undefined =>
+  'item' in row
+    ? row.item.createdAt
+    : 'at' in row
+      ? row.at
+      : row.kind === 'steps'
+        ? row.rows[0]?.item.createdAt
+        : undefined;
+
+const byPerson = (row: Row): row is Extract<Row, { kind: 'user' }> =>
+  row.kind === 'user' && row.item.content.from.kind === 'person';
+
+/**
+ * The row above which the "New" line stands: the first one after `since`
+ * that the person did not write. Without `since`, a thread read before it
+ * was kept: what came after the person's last message. Null when nothing is.
+ */
+export function newFrom(rows: Row[], since: number | null): string | null {
+  const from =
+    since ??
+    rows.findLast(byPerson)?.item.createdAt ??
+    Number.POSITIVE_INFINITY;
+  const row = rows.find((r) => {
+    const at = rowAt(r);
+    return (
+      at !== undefined &&
+      at > from &&
+      !byPerson(r) &&
+      r.kind !== 'turn' &&
+      r.kind !== 'model'
+    );
+  });
+  return row?.key ?? null;
+}

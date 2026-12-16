@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   CircleCheck,
+  CheckCheck,
   CircleDot,
   CircleStop,
   Clock,
@@ -229,16 +230,27 @@ export function ThreadMenu({
       run: onRename,
     },
     ...(thread.archived ? [] : [{ id: 'pin' as const, ...pin }]),
-    ...(selected || thread.unread || thread.archived
+    ...(thread.archived
       ? []
-      : [
-          {
-            id: 'unread' as const,
-            icon: CircleDot,
-            label: 'Mark as unread',
-            run: () => call('PATCH', path, { unread: true }),
-          },
-        ]),
+      : thread.unread
+        ? [
+            {
+              id: 'read' as const,
+              icon: CheckCheck,
+              label: 'Mark as read',
+              run: () => call('PATCH', path, { unread: false }),
+            },
+          ]
+        : selected
+          ? []
+          : [
+              {
+                id: 'unread' as const,
+                icon: CircleDot,
+                label: 'Mark as unread',
+                run: () => call('PATCH', path, { unread: true }),
+              },
+            ]),
     {
       id: 'schedule',
       icon: Clock,

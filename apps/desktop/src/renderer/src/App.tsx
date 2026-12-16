@@ -386,6 +386,7 @@ export function App() {
     'stop-all': ofThread('stop-all'),
     rename: ofThread('rename'),
     pin: ofThread('pin'),
+    read: ofThread('read'),
     unread: ofThread('unread'),
     schedule: ofThread('schedule'),
     settle: ofThread('settle'),

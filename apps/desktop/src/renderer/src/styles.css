@@ -1012,6 +1012,14 @@ input:focus-visible,
     .when-time {
     @apply invisible;
   }
+  .project-row:is(:hover, :has(:focus-visible), :has([data-state='open']))
+    .project-end
+    .dot {
+    @apply invisible;
+  }
+  .project-end .dot {
+    @apply ml-1.5;
+  }
   .project-fold {
     @apply inline-flex w-4 shrink-0 justify-center text-muted-foreground hover:text-foreground;
   }
@@ -1232,6 +1240,11 @@ input:focus-visible,
   }
   .row[data-hot] .row-open {
     @apply font-medium;
+  }
+  /* Not read: the name stands out, beside the blue dot. */
+  .row[data-unread] .row-open,
+  .project-row[data-unread] .project-open > span {
+    @apply font-semibold text-foreground;
   }
   .row-elsewhere {
     @apply shrink-0 text-[13px] leading-[18px] text-muted-foreground;
@@ -1669,6 +1682,17 @@ input:focus-visible,
   }
 
   /* The message that a search led to. */
+  /* Above what came since the person last read: a blue line, "New" at its end. */
+  .new-line {
+    @apply flex items-center gap-2 text-xs font-medium text-info-text;
+  }
+  .new-line::before {
+    content: '';
+    @apply h-px flex-1 bg-info;
+  }
+  .topic .new-line {
+    @apply py-1 pl-9;
+  }
   .found {
     border-radius: 8px;
     animation: found 2.4s ease-out;

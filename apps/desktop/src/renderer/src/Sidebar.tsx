@@ -43,7 +43,7 @@ import { useRows } from './rows.ts';
 import { shortOf } from './Short.tsx';
 import { onName, ThreadMenu, TitleField, usePlace } from './ThreadMenu.tsx';
 import { IconButton } from './ui.tsx';
-import { childrenText, Dot, dotOf, marksOf, When } from './When.tsx';
+import { childrenText, Dot, dotOf, isUnread, marksOf, When } from './When.tsx';
 import { agentWithModel, dayAndTime, threadFolder } from './words.ts';
 import {
   descendants,
@@ -199,6 +199,7 @@ function Row({
       data-selected={selected || undefined}
       data-line={line || undefined}
       data-hot={dot ? true : undefined}
+      data-unread={isUnread(thread) || undefined}
       data-menu={menu || undefined}
       data-away={away ? true : undefined}
       aria-current={selected ? 'page' : undefined}

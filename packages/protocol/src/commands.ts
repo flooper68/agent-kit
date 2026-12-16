@@ -107,6 +107,7 @@ export const COMMANDS = [
   },
   { id: 'rename', label: 'Rename…', thread: true, agent: true },
   { id: 'pin', label: 'Pin', thread: true, agent: true },
+  { id: 'read', label: 'Mark as read', thread: true, agent: true },
   { id: 'unread', label: 'Mark as unread', thread: true, agent: true },
   { id: 'schedule', label: 'Schedule a message…', thread: true },
   { id: 'settle', label: 'Settle', ends: true, thread: true },
