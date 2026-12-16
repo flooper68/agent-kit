@@ -34,6 +34,31 @@ export function dotOf(thread: Thread) {
     : null;
 }
 
+/** Not read, and not settled: what the person has not seen yet. */
+export const isUnread = (thread: Thread) => thread.unread && !thread.archived;
+
+/**
+ * The strongest mark of many threads, as one dot with words: needs you, then
+ * failed, then not read. Settled ones do not count.
+ */
+export function strongestOf(threads: Thread[]) {
+  const live = threads.filter((t) => !t.archived);
+  const having = (kind: 'needs' | 'failed') =>
+    live.filter((t) => dotOf(t)?.kind === kind).length;
+  const needs = having('needs');
+  if (needs)
+    return {
+      kind: 'needs',
+      text: `${needs} ${needs === 1 ? 'needs' : 'need'} you`,
+    } as const;
+  const failed = having('failed');
+  if (failed) return { kind: 'failed', text: `${failed} failed` } as const;
+  const unread = live.filter(isUnread).length;
+  return unread
+    ? ({ kind: 'unread', text: `${unread} not read` } as const)
+    : null;
+}
+
 /** How long one ring takes, in `styles.css` too. */
 const RING_MS = 2400;
 
@@ -65,10 +90,21 @@ export function Dot({
 }
 
 /** The time, and one mark with it. */
-export function When({ thread, now }: { thread: Thread; now: number }) {
+export function When({
+  thread,
+  now,
+  unread = false,
+}: {
+  thread: Thread;
+  now: number;
+  /** Something else is not read: without a stronger mark, its dot shows. */
+  unread?: boolean;
+}) {
   const { status, startedAt, updatedAt, background } = thread;
   const resume = resumeOf(thread);
-  const dot = dotOf(thread);
+  const dot =
+    dotOf(thread) ??
+    (unread ? ({ kind: 'unread', text: 'Not read' } as const) : null);
   const [text, mark, time]: [string | undefined, ReactNode, string] = resume
     ? [
         `Continues ${dayAndTime(resume.next).replace(/^today /, '')}`,

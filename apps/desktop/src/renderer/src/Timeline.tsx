@@ -1,5 +1,6 @@
 import {
   createContext,
+  Fragment,
   useCallback,
   memo,
   useContext,
@@ -38,7 +39,7 @@ import { FileChip, ShotButton } from './FileChip.tsx';
 import { useNow, useSignal } from './hooks.ts';
 import { Log } from './Log.tsx';
 import { withMentions } from './mentions.tsx';
-import { isKind, toLines, toRows, type Row } from './messages.ts';
+import { isKind, newFrom, toLines, toRows, type Row } from './messages.ts';
 import { Safe } from './Safe.tsx';
 import { Visual } from './Visual.tsx';
 import { FILES, FileLink } from './opening.tsx';
@@ -1161,6 +1162,15 @@ function reveal(range: Range) {
 
 const NO_ASKING: Asking = {};
 
+/** Above what came since the person last read the thread. */
+export function NewLine() {
+  return (
+    <div role="separator" aria-label="New" className="new-line">
+      New
+    </div>
+  );
+}
+
 /** How many rows are added at once, and how many are drawn at most. */
 const STEP = 100;
 const MOST = 400;
@@ -1173,9 +1183,15 @@ export function Timeline({
   goTo,
   found,
   asking,
+  since,
   ...place
 }: {
   items: Items;
+  /**
+   * The thread was not read when it opened: a "New" line stands above what
+   * came after this time, and it opens there. Null: read before it was kept.
+   */
+  since?: number | null;
   /** The question to you that waits, in a thread of an agent. */
   asking?: Asking;
   /** Only what the helper behind this tool call did. */
@@ -1223,7 +1239,15 @@ export function Timeline({
           (row.kind === 'steps' && row.rows.some((r) => r.key === found.item))
       )
     : undefined;
-  const target = found ? line?.key : goTo;
+  // The "New" line is placed once, when the timeline has come, and stays.
+  const [fresh, setFresh] = useState<string | null | undefined>(undefined);
+  if (fresh === undefined && since !== undefined && rows.length > 0)
+    setFresh(newFrom(rows, since));
+  // It is where the thread opens, once; later only Find and search move it.
+  const shownNew = useRef(false);
+  const target = found
+    ? line?.key
+    : (goTo ?? (shownNew.current ? undefined : (fresh ?? undefined)));
   const shown = useMemo(
     () => ({
       keys: new Set(
@@ -1277,6 +1301,10 @@ export function Timeline({
   );
   const drawn = rows.slice(start, stop);
   useMarks(found, version);
+  useEffect(() => {
+    if (fresh && drawn.some((row) => row.key === fresh))
+      shownNew.current = true;
+  });
 
   return (
     <Log
@@ -1300,18 +1328,20 @@ export function Timeline({
                 </div>
               )}
             {drawn.map((row, i) => (
-              <RowView
-                key={row.key}
-                row={row}
-                className={cn(
-                  spacing(row, rows[start + i - 1]),
-                  row.key === goTo && 'found',
-                  row.key === found?.item &&
-                    row.kind !== 'steps' &&
-                    'found-here'
-                )}
-                {...place}
-              />
+              <Fragment key={row.key}>
+                {row.key === fresh && <NewLine />}
+                <RowView
+                  row={row}
+                  className={cn(
+                    spacing(row, rows[start + i - 1]),
+                    row.key === goTo && 'found',
+                    row.key === found?.item &&
+                      row.kind !== 'steps' &&
+                      'found-here'
+                  )}
+                  {...place}
+                />
+              </Fragment>
             ))}
           </Shown.Provider>
         </AskingContext.Provider>

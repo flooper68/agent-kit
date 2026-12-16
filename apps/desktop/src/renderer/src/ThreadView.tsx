@@ -142,6 +142,14 @@ export function ThreadView({
   const items = client.timeline(thread.id);
   useSignal(items.changed);
   const [follow, setFollow] = useState(0);
+  // Opened unread, it keeps its "New" line until it is left.
+  const sinceOf = () =>
+    thread.unread && !thread.archived ? (thread.readAt ?? null) : undefined;
+  const [opened, setOpened] = useState(() => ({
+    key: entry.key,
+    since: sinceOf(),
+  }));
+  if (opened.key !== entry.key) setOpened({ key: entry.key, since: sinceOf() });
   const [commands, setCommands] = useState<Command[]>([]);
   const [helper, setHelper] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -544,6 +552,7 @@ export function ThreadView({
               items={items}
               follow={follow}
               goTo={goTo}
+              since={opened.since}
               found={finding || undefined}
               asking={asking}
               {...place}

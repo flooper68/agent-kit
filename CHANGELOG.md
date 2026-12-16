@@ -14,6 +14,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   Settings, Providers.
 - Pinned threads stand in a section of their own, "Pinned", above the projects.
   Drag a thread into it to pin it at that place, or out of it to unpin it.
+- What you have not read stands out: a bold name and a blue dot on the thread,
+  on its agent, and on a folded project. An unread thread opens at a blue "New"
+  line above what came since you last read it, and a topic card on an agent's
+  page is read once it has been on screen for a moment. "Mark as read" is in
+  the menu of a thread, an agent and a project.
 
 ### Changed
 

@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type {
   Feed,
   FeedEntry,
   Member,
   Project,
   SummaryVersions,
+  Thread,
   Topic,
   Waiting,
 } from '@agent-kit/protocol';
@@ -23,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { addToDraft } from './drafts.ts';
-import type { Message } from './messages.ts';
+import { newIndex, type Message } from './messages.ts';
 import { writtenOf } from './Queue.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
 import { SearchField, SearchHits } from './AgentSearch.tsx';
@@ -42,7 +50,8 @@ import { ConnectionBanner } from './Service.tsx';
 import { Header } from './ThreadView.tsx';
 import { useAttempt } from './hooks.ts';
 import { Banner, Button, IconButton, MenuItem, TextArea } from './ui.tsx';
-import { When } from './When.tsx';
+import { isUnread, When } from './When.tsx';
+import { NewLine } from './Timeline.tsx';
 import { agentName, brief, clock, count, dayAndTime } from './words.ts';
 import { canSignIn, setsOf } from './standing.ts';
 import { keyOf, useWorld, type Entry } from './world.ts';
@@ -55,6 +64,58 @@ type Fold = 'folded' | 'last' | 'all';
 
 /** An open card shows this many of its latest messages. */
 const LAST = 3;
+
+/** How long an open card is on screen, with the window in front, to be read. */
+const READ_MS = 1000;
+
+/** Read means: an open card on screen for a moment, the window in front. */
+function useReadOnScreen(
+  card: RefObject<HTMLElement | null>,
+  client: Client,
+  thread: Thread,
+  open: boolean
+) {
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const box = card.current;
+    if (!box) return;
+    const watch = new IntersectionObserver(
+      ([e]) =>
+        // A tall card counts once a good part of it shows.
+        setSeen(
+          Boolean(
+            e?.isIntersecting &&
+              e.intersectionRect.height >=
+                Math.min(80, e.boundingClientRect.height)
+          )
+        ),
+      // Fine steps, so that a card many screens tall reports as it comes in.
+      { threshold: Array.from({ length: 101 }, (_, i) => i / 100) }
+    );
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [card]);
+  const reads = seen && open && isUnread(thread) && client.state === 'online';
+  useEffect(() => {
+    if (!reads) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (document.hasFocus())
+          client
+            .call('PATCH', `threads/${thread.id}`, { unread: false })
+            .catch(() => {});
+      }, READ_MS);
+    };
+    if (document.hasFocus()) look();
+    window.addEventListener('focus', look);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', look);
+    };
+  }, [reads, client, thread.id]);
+}
 
 const isMessage = (e: FeedEntry) =>
   e.kind === 'in' || e.kind === 'out' || e.kind === 'ask' || e.kind === 'send';
@@ -184,8 +245,18 @@ function TopicCard({
   const from = fold === 'last' && starts.length > LAST ? starts.at(-LAST)! : 0;
   const hidden = topic.entries.slice(0, from).filter(isMessage).length;
   const folded = fold === 'folded';
+  const card = useRef<HTMLElement>(null);
+  useReadOnScreen(card, client, thread, !folded);
+  // Unread when the page opened: its "New" line stays while the page does.
+  const [since] = useState(() =>
+    isUnread(thread) ? (thread.readAt ?? null) : undefined
+  );
+  const fresh = since === undefined ? -1 : newIndex(topic.entries, since);
+  // New ones above the shown: the line stands at the top of what shows.
+  const lineAt = fresh < 0 ? -1 : Math.max(fresh, from);
   return (
     <section
+      ref={card}
       className="card topic"
       data-folded={folded || undefined}
       aria-label={thread.title}
@@ -238,7 +309,14 @@ function TopicCard({
           )}
           <ul>
             {topic.entries.slice(from).map((entry, i) => (
-              <EntryLine key={from + i} entry={entry} member={member} />
+              <Fragment key={from + i}>
+                {from + i === lineAt && (
+                  <li>
+                    <NewLine />
+                  </li>
+                )}
+                <EntryLine entry={entry} member={member} />
+              </Fragment>
             ))}
           </ul>
         </>
