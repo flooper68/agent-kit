@@ -1077,6 +1077,31 @@ input:focus-visible,
   .topic {
     @apply px-3.5 pb-1;
   }
+  /* The topic open in the panel: a blue edge and a pale blue fill. */
+  .topic[data-shown] {
+    border-color: hsl(var(--info) / 0.6);
+    background: hsl(var(--info) / 0.06);
+  }
+  /* A topic beside the feed, in place of the details. */
+  .topic-panel {
+    @apply relative flex min-h-0 min-w-0 flex-col border-l bg-background;
+  }
+  .agent-page[data-panel='over'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Too narrow for both: the topic covers the feed until it closes. */
+  .agent-page[data-panel='over'] > .agent-feed {
+    @apply hidden;
+  }
+  .agent-page[data-panel='over'] > .topic-panel {
+    @apply border-l-0;
+  }
+  .topic-panel-head {
+    @apply flex h-12 min-w-0 shrink-0 items-center gap-1.5 pl-4 pr-2.5;
+  }
+  .panel-edge {
+    @apply absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize outline-none after:absolute after:inset-y-0 after:left-[2px] after:w-[3px] after:transition-colors hover:after:bg-ring/30 focus-visible:after:bg-ring active:after:bg-ring/70;
+  }
   .topic[data-folded] {
     @apply pb-0;
   }

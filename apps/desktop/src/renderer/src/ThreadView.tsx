@@ -17,10 +17,13 @@ import {
   ArrowLeft,
   CirclePause,
   Clock,
+  ChevronLeft,
   CornerLeftUp,
   Gauge,
+  Maximize2,
   Power,
   SquareTerminal,
+  X,
 } from 'lucide-react';
 import {
   Activity,
@@ -30,8 +33,8 @@ import {
 } from './Activity.tsx';
 import { ThreadCard } from './ThreadCard.tsx';
 import { isOlder, type Client } from './client.ts';
-import { Composer, QUEUE } from './Composer.tsx';
-import { useAttempt, useSignal } from './hooks.ts';
+import { Composer, ENTER, QUEUE } from './Composer.tsx';
+import { useAttempt, useNow, useSignal } from './hooks.ts';
 import { addToDraft, type Written } from './drafts.ts';
 import { inOrder, isKind, type Message } from './messages.ts';
 import { ModelPicker } from './ModelPicker.tsx';
@@ -45,8 +48,16 @@ import { PlaceContext } from './opening.tsx';
 import { Timeline } from './Timeline.tsx';
 import { FindBar, type FindPlace } from './FindBar.tsx';
 import { useRestart } from './restart.tsx';
-import { Banner, Button, IconButton } from './ui.tsx';
-import { agentName, capital, dayAndTime, less, threadFolder } from './words.ts';
+import { Banner, Button, IconButton, Spin } from './ui.tsx';
+import {
+  agentName,
+  brief,
+  capital,
+  dayAndTime,
+  less,
+  threadFolder,
+} from './words.ts';
+import { Dot, dotOf } from './When.tsx';
 import { memberOf, threadsOf, useProjects } from './projects.ts';
 import { findEntry, threadsBelow, useWorld, type Entry } from './world.ts';
 import type { Choices } from './choices.ts';
@@ -70,6 +81,74 @@ export const Header = ({
     {children}
   </header>
 );
+
+/** Reading a thread means having it open in the window in front. */
+export function useReading(current: Entry | undefined) {
+  const unread = current?.thread.unread ? current : null;
+  useEffect(() => {
+    if (!unread) return;
+    const { client, thread } = unread;
+    const read = () => {
+      if (document.hasFocus())
+        client
+          .call('PATCH', `threads/${thread.id}`, { unread: false })
+          .catch(() => {});
+    };
+    read();
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per thread and change
+  }, [unread?.key]);
+}
+
+/** A topic open beside the feed of its agent, instead of on its own page. */
+export type InPanel = {
+  /** The window is too narrow for both: the topic covers the feed. */
+  narrow: boolean;
+  onClose: () => void;
+  /** Opens the thread's own page, and closes the panel. */
+  onPage: () => void;
+};
+
+/** How the topic is doing, in words, at the head of the panel. */
+export function stateOf(thread: Thread, now: number) {
+  if (thread.status === 'working')
+    return `Works · ${brief(now - (thread.startedAt ?? thread.updatedAt))}`;
+  const dot = dotOf(thread);
+  if (dot && dot.kind !== 'unread') return dot.text.replace(/:.*$/, '');
+  return 'Ended';
+}
+
+/** Its state at the head of the panel, by the second while it works. */
+function PanelState({ thread }: { thread: Thread }) {
+  const working = thread.status === 'working';
+  const now = useNow(working);
+  const dot = dotOf(thread);
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      {working ? (
+        <Spin size={13} />
+      ) : (
+        dot && dot.kind !== 'unread' && <Dot kind={dot.kind} />
+      )}
+      {stateOf(thread, now)}
+    </span>
+  );
+}
+
+/** The head of the panel: no window strip, the way out instead. */
+const PanelHead = ({ children }: { children?: ReactNode }) => (
+  <header className="topic-panel-head col-start-1 row-start-1">
+    {children}
+  </header>
+);
+
+/** For a view that has no activity panel. */
+export const NO_ACTIVITY: ActivityState = {
+  shape: null,
+  toggle: () => {},
+  closeCard: () => {},
+};
 
 function ProviderOff({
   client,
@@ -115,8 +194,9 @@ export function ThreadView({
   before,
   goTo,
   toRequest,
-  activity,
+  activity: activityHere,
   moreThanOne,
+  panel,
 }: {
   entry: Entry;
   before: ReactNode;
@@ -127,8 +207,15 @@ export function ThreadView({
   activity: ActivityState;
   /** With several machines the header names this one. */
   moreThanOne: boolean;
+  /** Shown in the panel of the agent page: no activity, no find. */
+  panel?: InPanel;
 }) {
   const { client, thread } = entry;
+  // Beside the feed there is no room for the activity panel.
+  const activity = panel ? NO_ACTIVITY : activityHere;
+  const Head = panel ? PanelHead : Header;
+  // In the panel it is read as on its own page.
+  useReading(panel ? entry : undefined);
   const { projects, showPage } = useProjects();
   const of = memberOf(projects, thread.member);
   const { all, open } = useWorld();
@@ -375,7 +462,7 @@ export function ThreadView({
 
   const toggle = <ActivityButton activity={activity} button={button} />;
   // The find bar takes the place of the card until it closes.
-  const panel = shape && !(finding !== false && shape === 'card') && (
+  const activityPanel = shape && !(finding !== false && shape === 'card') && (
     <Activity
       entry={entry}
       shape={shape}
@@ -393,7 +480,7 @@ export function ThreadView({
       <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto]">
         {isKind(helperItem, 'tool') && (
           <div className="contents">
-            <Header before={before}>
+            <Head before={before}>
               <IconButton
                 icon={ArrowLeft}
                 label="Back to the thread"
@@ -421,8 +508,8 @@ export function ThreadView({
                     ? 'failed'
                     : 'finished'}
               </span>
-              {toggle}
-            </Header>
+              {!panel && toggle}
+            </Head>
             <PlaceContext.Provider value={inHelper}>
               <Timeline
                 key={helper}
@@ -446,103 +533,141 @@ export function ThreadView({
               : cn('contents', finding !== false && 'finding')
           }
         >
-          <Header before={before}>
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              {of ? (
-                // The way back to the agent and its project.
-                <>
+          {panel ? (
+            <PanelHead>
+              {panel.narrow && (
+                <Button
+                  small
+                  kind="quiet"
+                  className="-ml-2"
+                  onClick={panel.onClose}
+                >
+                  <ChevronLeft size={14} strokeWidth={1.75} />
+                  Topics
+                </Button>
+              )}
+              <h2
+                className="min-w-0 truncate font-medium"
+                data-tip={thread.title}
+                data-tip-cut
+              >
+                {thread.title}
+              </h2>
+              <PanelState thread={thread} />
+              <span className="ml-auto" />
+              <IconButton
+                icon={Maximize2}
+                label="Open as page"
+                className="shrink-0"
+                onClick={panel.onPage}
+              />
+              <IconButton
+                icon={X}
+                label="Close the topic"
+                tip="Close"
+                className="-mr-1.5 shrink-0"
+                onClick={panel.onClose}
+              />
+            </PanelHead>
+          ) : (
+            <Header before={before}>
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                {of ? (
+                  // The way back to the agent and its project.
+                  <>
+                    <button
+                      type="button"
+                      className="min-w-10 shrink-[999] truncate text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        showPage({ kind: 'project', id: of.project.id })
+                      }
+                    >
+                      {of.project.name}
+                    </button>
+                    <span className="text-muted-foreground">/</span>
+                    <button
+                      type="button"
+                      className="min-w-10 shrink-[99] truncate text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        showPage({ kind: 'member', id: of.member.id })
+                      }
+                    >
+                      {of.member.name}
+                    </button>
+                  </>
+                ) : (
+                  /* Too narrow: the folder gets shorter first, then the title. */
+                  <span
+                    className={cn(
+                      'truncate text-muted-foreground',
+                      // A short name needs no room beyond its own.
+                      threadFolder(thread).length > 5
+                        ? 'min-w-10 shrink-[999]'
+                        : 'shrink-0'
+                    )}
+                    data-tip={thread.folder}
+                  >
+                    {threadFolder(thread)}
+                  </span>
+                )}
+                <span className="text-muted-foreground">/</span>
+                {renaming ? (
+                  <TitleField
+                    entry={entry}
+                    className="h-6 max-w-[360px] font-medium"
+                    onDone={() => setRenaming(false)}
+                  />
+                ) : (
+                  <h1
+                    className="truncate font-medium"
+                    data-tip={thread.title}
+                    data-tip-cut
+                    onDoubleClick={(e) => {
+                      if (online && onName(e)) setRenaming(true);
+                    }}
+                  >
+                    {thread.title}
+                  </h1>
+                )}
+                {parent && !column && (
                   <button
                     type="button"
-                    className="min-w-10 shrink-[999] truncate text-muted-foreground hover:text-foreground"
-                    onClick={() =>
-                      showPage({ kind: 'project', id: of.project.id })
-                    }
+                    aria-label={`Back to ${parent.thread.title}`}
+                    className="pick ml-1 h-6 shrink text-xs"
+                    onClick={() => open(parent.key)}
                   >
-                    {of.project.name}
+                    <CornerLeftUp size={13} strokeWidth={1.75} />
+                    <span className="truncate">{parent.thread.title}</span>
                   </button>
-                  <span className="text-muted-foreground">/</span>
-                  <button
-                    type="button"
-                    className="min-w-10 shrink-[99] truncate text-muted-foreground hover:text-foreground"
-                    onClick={() =>
-                      showPage({ kind: 'member', id: of.member.id })
-                    }
-                  >
-                    {of.member.name}
-                  </button>
-                </>
-              ) : (
-                /* Too narrow: the folder gets shorter first, then the title. */
-                <span
-                  className={cn(
-                    'truncate text-muted-foreground',
-                    // A short name needs no room beyond its own.
-                    threadFolder(thread).length > 5
-                      ? 'min-w-10 shrink-[999]'
-                      : 'shrink-0'
-                  )}
-                  data-tip={thread.folder}
-                >
-                  {threadFolder(thread)}
-                </span>
-              )}
-              <span className="text-muted-foreground">/</span>
-              {renaming ? (
-                <TitleField
-                  entry={entry}
-                  className="h-6 max-w-[360px] font-medium"
-                  onDone={() => setRenaming(false)}
-                />
-              ) : (
-                <h1
-                  className="truncate font-medium"
-                  data-tip={thread.title}
-                  data-tip-cut
-                  onDoubleClick={(e) => {
-                    if (online && onName(e)) setRenaming(true);
-                  }}
-                >
-                  {thread.title}
-                </h1>
-              )}
-              {parent && !column && (
+                )}
+              </div>
+              {schedules[0] && !column && (
                 <button
                   type="button"
-                  aria-label={`Back to ${parent.thread.title}`}
-                  className="pick ml-1 h-6 shrink text-xs"
-                  onClick={() => open(parent.key)}
+                  data-tip="Scheduled messages"
+                  className="pick h-6 shrink-0 text-xs"
+                  onClick={() => setScheduling(true)}
                 >
-                  <CornerLeftUp size={13} strokeWidth={1.75} />
-                  <span className="truncate">{parent.thread.title}</span>
+                  <Clock size={13} strokeWidth={1.75} />
+                  <span className="max-[800px]:sr-only">
+                    {capital(dayAndTime(schedules[0].next))}
+                  </span>
                 </button>
               )}
-            </div>
-            {schedules[0] && !column && (
-              <button
-                type="button"
-                data-tip="Scheduled messages"
-                className="pick h-6 shrink-0 text-xs"
-                onClick={() => setScheduling(true)}
-              >
-                <Clock size={13} strokeWidth={1.75} />
-                <span className="max-[800px]:sr-only">
-                  {capital(dayAndTime(schedules[0].next))}
+              {!column && (
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {where}
                 </span>
-              </button>
-            )}
-            {!column && (
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {where}
-              </span>
-            )}
-            <ThreadMenu
-              entry={entry}
-              selected
-              onRename={() => setRenaming(true)}
-              published
-            />
-            {!helperItem && toggle}
-          </Header>
+              )}
+              <ThreadMenu
+                entry={entry}
+                selected
+                onRename={() => setRenaming(true)}
+                published
+              />
+              {!helperItem && toggle}
+            </Header>
+          )}
           {scheduling && (
             <Schedules entry={entry} onClose={() => setScheduling(false)} />
           )}
@@ -558,15 +683,23 @@ export function ThreadView({
               {...place}
             />
           </PlaceContext.Provider>
-          <FindBar
-            client={client}
-            threadId={thread.id}
-            onOpen={() => setHelper(null)}
-            onPlace={setFinding}
-          />
+          {!panel && (
+            <FindBar
+              client={client}
+              threadId={thread.id}
+              onOpen={() => setHelper(null)}
+              onPlace={setFinding}
+            />
+          )}
           {/* Never taller than the window below the head: a question that
               scrolls gives the room, the composer keeps its own. */}
-          <div className="column col-start-1 row-start-3 flex max-h-[calc(100vh-3rem)] flex-col gap-2 pb-4">
+          <div
+            className={cn(
+              'column col-start-1 row-start-3 flex flex-col gap-2 pb-4',
+              // In the panel the page's head stands above its own.
+              panel ? 'max-h-[calc(100vh-6rem)]' : 'max-h-[calc(100vh-3rem)]'
+            )}
+          >
             <ConnectionBanner client={client} />
             {closed && (
               <ProviderOff
@@ -680,7 +813,7 @@ export function ThreadView({
                 }
               />
             )}
-            {!shape && (
+            {!shape && !panel && (
               <ThreadCard
                 entry={entry}
                 items={items}
@@ -775,12 +908,17 @@ export function ThreadView({
                   </>
                 }
               />
+              {panel && online && !closed && working && (
+                <p className="keys-line" role="note" aria-label="Keys">
+                  {ENTER} steers · {QUEUE} queues
+                </p>
+              )}
             </div>
           </div>
         </div>
-        {!column && panel}
+        {!column && activityPanel}
       </div>
-      {column && panel}
+      {column && activityPanel}
     </div>
   );
 }
