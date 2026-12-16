@@ -2,6 +2,7 @@ import {
   useEffect,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type RefCallback,
   type SyntheticEvent,
 } from 'react';
@@ -31,6 +32,7 @@ interface Card {
   ref: RefCallback<HTMLElement>;
   tabIndex: number;
   onClickCapture: (e: SyntheticEvent) => void;
+  onMouseDownCapture: (e: MouseEvent<HTMLElement>) => void;
   onKeyDownCapture: (e: KeyboardEvent) => void;
   onKeyUpCapture: (e: KeyboardEvent) => void;
 }
@@ -54,6 +56,13 @@ function useCard(focus: boolean) {
     ref,
     tabIndex: -1,
     onClickCapture: (e) => early && drop(e),
+    // A press moves the focus before its click is dropped, and an Enter later
+    // would press the button it landed on. The card keeps it instead.
+    onMouseDownCapture: (e) => {
+      if (!early) return;
+      drop(e);
+      e.currentTarget.focus();
+    },
     onKeyDownCapture: (e) => {
       // Enter that is held would press one button after the other.
       const held = e.repeat && (e.key === 'Enter' || e.key === ' ');

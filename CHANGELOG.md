@@ -6,6 +6,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Fixed
+
+- The second press of a double click on Approve or Decline no longer leaves the
+  focus on the next request's button, where a later Enter would answer it.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

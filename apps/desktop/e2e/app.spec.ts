@@ -137,6 +137,39 @@ test('answers a request only with a click or key that was meant for it', async (
   await expect.poll(focused).toBe('Message');
 });
 
+test('a press meant for the request before leaves the focus on the card', async () => {
+  await start('run make build\nrun make clean');
+  const card = page.getByRole('region', { name: 'Run a command?' });
+  const focused = () =>
+    page.evaluate(() => {
+      const at = document.activeElement;
+      return at?.getAttribute('aria-label') ?? at?.textContent;
+    });
+  const approve = card.getByRole('button', { name: 'Approve' });
+  await expect(card).toContainText('make build');
+  const box = (await approve.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.waitForTimeout(600);
+  // A real mouse: the second press of a double click lands on the next card.
+  await page.mouse.click(x, y);
+  await page.evaluate(async () => {
+    const next = () =>
+      [...document.querySelectorAll('.request')].find((r) =>
+        r.textContent?.includes('make clean')
+      );
+    while (!next()) await new Promise(requestAnimationFrame);
+  });
+  await page.mouse.click(x, y);
+  await expect(card).toContainText('make clean');
+  expect(await focused()).toBe('Run a command?');
+  // So an Enter later, meant for anything else, answers nothing.
+  await page.waitForTimeout(700);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  await expect(card).toContainText('make clean');
+});
+
 test('goes from one thread that needs you to the next', async () => {
   await start('nothing to ask');
   const focused = () =>
