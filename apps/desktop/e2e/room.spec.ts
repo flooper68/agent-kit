@@ -55,13 +55,16 @@ const where = () =>
     };
   });
 
-// QA-48: flaky. Once in four full runs on a busy machine, "Long line 40 of
-// the answer." was not found within 10 s; 20 runs of this test alone all
-// passed (16 December 2026). Until it is found, a failure gets two retries,
-// and Playwright reports the test as flaky when a retry passes.
-test.describe.configure({ retries: 2 });
+/** The end of a turn. The scripted agent answers word by word, which takes
+ * longer than one wait on a busy machine (QA-48). */
+const turnsEnded = (count: number) =>
+  expect(log().getByText(/^Worked for/)).toHaveCount(count, {
+    timeout: 45_000,
+  });
 
 test('moves a sent message up, with room below for the answer', async () => {
+  // Three turns that may each take long on a busy machine.
+  test.setTimeout(150_000);
   const folder = join(h.folder, 'parser');
   mkdirSync(folder, { recursive: true });
   await h.call('POST', 'threads', {
@@ -75,20 +78,24 @@ test('moves a sent message up, with room below for the answer', async () => {
     .getByRole('button', { name: /^Fix the parser/ })
     .first()
     .click();
-  await expect(log().getByText('Earlier line 30 of the answer.')).toBeVisible();
+  await turnsEnded(1);
+  await expect(
+    log().getByText('Earlier line 30 of the answer.').nth(1)
+  ).toBeVisible();
 
   // A short answer: the message stands near the top, room below it.
   await say('Short answer');
+  await turnsEnded(2);
   await expect(log().getByText('Short answer').nth(1)).toBeVisible();
   await expect.poll(async () => (await where()).sentTop).toBeLessThan(40);
+  await expect.poll(async () => (await where()).atEnd).toBe(true);
   const short = await where();
-  expect(short.atEnd).toBe(true);
   expect(short.below).toBeGreaterThan(short.height / 3);
   await shot('room-short');
 
   // A long answer: the end follows, and a little room stays below it.
   await say(lines('Long', 40));
-  await expect(log().getByText(/^Worked for/)).toHaveCount(2);
+  await turnsEnded(3);
   await expect(
     log().getByText('Long line 40 of the answer.').nth(1)
   ).toBeVisible();
