@@ -78,6 +78,13 @@ pause` / `project pause`, or with `paused` in `agent_update` and
 
 ### Fixed
 
+- The page of an agent no longer scrolls the whole window away when it has a long history: only its feed scrolls.
+- Escape in the model picker of "Add an agent" and "Edit the agent" closes only the picker, and the window still takes clicks; in these dialogs the picker closes once the effort is chosen.
+- A message that waits because its agent may do less names that agent, not the first words of its topic.
+- All threads of a project: the column "Helps" names the thread that a helper works for, and is empty for topics.
+- A topic no longer says that the other agents of its project were working in the same folder: they share it on purpose.
+- Hovering a project in the sidebar hides its time behind the button, not all but one letter.
+- A new project without agents says so under Lately, instead of saying its machines are offline.
 - A command that an agent runs can no longer pass for you by leaving out or
   changing its thread's variable: Agent Kit asks the system which process
   calls. Such a command acts as its thread, and gets neither the app's token
