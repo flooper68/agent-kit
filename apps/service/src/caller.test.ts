@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { Thread } from '@agent-kit/protocol';
 import { expect, it } from 'vitest';
 import type { Socket } from 'node:net';
-import { callingOn, endsIn, peerIn, peerInSs } from './caller.ts';
+import { callingOn, endsIn, LSOF_ARGS, peerIn, peerInSs } from './caller.ts';
 import { call, home, items, service, thread, until } from './harness.ts';
 import { socketFile } from './system.ts';
 
@@ -258,4 +258,9 @@ it('finds the holders of the other end in what `lsof` prints on a Mac', () => {
   );
   expect(peerIn(endsIn(named), 51234, 22)).toEqual([51240]);
   expect(peerIn(endsIn(listing), 51234, 23)).toEqual([]);
+});
+
+it('gives `lsof` its fields in one argument', () => {
+  // Apart, `lsof` took the fields for a file and listed nothing on a Mac.
+  expect(LSOF_ARGS).toEqual(['-nP', '-U', '-F0pfdn']);
 });

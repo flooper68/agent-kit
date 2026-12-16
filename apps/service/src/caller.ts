@@ -19,7 +19,9 @@ const run = (command: string, args: string[]) =>
       throw new Error(
         error.code === 'ENOENT'
           ? `the command \`${command}\` is missing on this computer`
-          : `the command \`${command}\` did not answer`
+          : typeof error.code === 'number'
+            ? `the command \`${command}\` failed (exit code ${error.code})`
+            : `the command \`${command}\` did not answer`
       );
     }
   );
@@ -102,7 +104,7 @@ interface End extends Holder {
 }
 
 /**
- * The unix sockets in what `lsof -nP -U -F0 pfdn` prints: fields that end
+ * The unix sockets in what `lsof -nP -U -F0pfdn` prints: fields that end
  * with NUL, each starting with its letter. p: a process; f: a descriptor,
  * which starts an end; d: the address of the end on macOS; n: its name, for a
  * connected end "->" and the address of the other end. A name, which can be
@@ -137,11 +139,17 @@ export const peerIn = (ends: End[], pid: number, fd: number) => {
   return [...new Set(theirs.map((e) => e.pid))];
 };
 
+/**
+ * The fields are one argument with `-F`: as an argument of its own, `lsof`
+ * takes `pfdn` for a file, lists nothing, and nobody is let in.
+ */
+export const LSOF_ARGS = ['-nP', '-U', '-F0pfdn'];
+
 /** macOS: `lsof` shows our end's address, and the other end points to it. */
 const macPeer: PeerOf = async (socket) => {
   const fd = fdOf(socket);
   if (fd < 0) throw new Error('the connection has closed');
-  const { stdout } = await run('lsof', ['-nP', '-U', '-F0', 'pfdn']);
+  const { stdout } = await run('lsof', LSOF_ARGS);
   return peerIn(endsIn(stdout), process.pid, fd);
 };
 
