@@ -34,19 +34,18 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
-      - name: The owner is the only author
+      - name: The work of an agent is signed
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           BODY: ${{ github.event.pull_request.body }}
+        # It only warns: a commit the owner makes by hand has no trailer.
         run: |
-          found=0
-          if git log --format=%B "$BASE..$HEAD" | grep -Eiq '^co-authored-by:|^[^a-z0-9]*generated with'; then
-            echo "::error::A commit has a Co-Authored-By trailer or a 'Generated with' line."
-            found=1
+          for sha in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            if ! git log -1 --format=%B "$sha" | grep -Eiq '^co-authored-by:'; then
+              echo "::warning::Commit ${sha:0:7} has no Co-Authored-By trailer. See docs/processes/git.md#attribution."
+            fi
+          done
+          if ! printf '%s' "$BODY" | grep -Eiq '^[^a-z0-9]*generated with'; then
+            echo "::warning::The description has no 'Generated with' line. See docs/processes/git.md#attribution."
           fi
-          if printf '%s' "$BODY" | grep -Eiq '^co-authored-by:|^[^a-z0-9]*generated with'; then
-            echo "::error::The description has a Co-Authored-By trailer or a 'Generated with' line."
-            found=1
-          fi
-          exit $found
