@@ -5,7 +5,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { gzipSync } from 'node:zlib';
@@ -35,6 +35,7 @@ import {
   findIn,
 } from '@agent-kit/protocol';
 import type { Auth } from './auth.ts';
+import type { Calling } from './caller.ts';
 import type { Db } from './db.ts';
 import {
   checkChoices,
@@ -90,7 +91,20 @@ export interface ApiDeps {
   diagnostics: () => Diagnostics;
   logLines: (count: number) => string[];
   goneMs?: number;
+  /** Who is at the other end of a connection to the socket. */
+  calling: (socket: Socket) => Promise<Calling>;
 }
+
+/** On the socket, these ask who calls: a thread gets none of them but `POST outside`. */
+const ASKS_WHO = new Set([
+  'GET token',
+  'POST outside',
+  'POST pairing',
+  'GET devices',
+  'DELETE devices/:id',
+  'POST peers',
+  'DELETE peers/:id',
+]);
 
 /**
  * All that the socket answers: what the command `agent-kit` needs, and the
@@ -179,6 +193,8 @@ export const sendJson = (
 export function createApi(deps: ApiDeps) {
   const { files, threads, auth, db, peers } = deps;
   const clients = new Map<WebSocket, string>();
+  /** Who calls, for a request on the socket that asked it. */
+  const calls = new WeakMap<IncomingMessage, Calling>();
   /** The service stops, and its data with it. */
   let closing = false;
 
@@ -418,7 +434,12 @@ export function createApi(deps: ApiDeps) {
       case 'POST outside':
         return {
           answer: await deps.tools.handleOutside(
-            await readJson<OutsideCall>(req)
+            await readJson<OutsideCall>(req),
+            // Over the network the token says who calls.
+            calls.get(req) ??
+              (local
+                ? { kind: 'unknown', why: 'it was not asked' }
+                : { kind: 'person' })
           ),
         };
       case 'POST pairing':
@@ -570,8 +591,23 @@ export function createApi(deps: ApiDeps) {
     if (req.method === 'OPTIONS') return void res.writeHead(204).end();
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
-      if (local && !ON_SOCKET.has(keyOf(req.method ?? 'GET', partsOf(url))))
+      const key = keyOf(req.method ?? 'GET', partsOf(url));
+      if (local && !ON_SOCKET.has(key))
         throw new UserError('Only the app can do this.', 403);
+      if (local && ASKS_WHO.has(key)) {
+        const who = await deps.calling(req.socket);
+        if (who.kind === 'unknown')
+          throw new UserError(
+            `Agent Kit cannot tell who calls: ${who.why}. It answers only a person, or a thread as itself.`,
+            403
+          );
+        if (who.kind === 'thread' && key !== 'POST outside')
+          throw new UserError(
+            'A thread cannot do this: only a person can, in a terminal or in the app.',
+            403
+          );
+        calls.set(req, who);
+      }
       if (url.pathname === '/mcp') return await mcp(req, res);
       if (!url.pathname.startsWith('/api/v1/'))
         throw new UserError('There is nothing at this address.', 404);
