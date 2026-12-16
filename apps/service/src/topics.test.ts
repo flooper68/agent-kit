@@ -88,6 +88,46 @@ it('does not say that another topic of the agent works beside a waiting one', as
   expect(await said(a.id)).toHaveLength(1);
 });
 
+it('does not say that another agent of the project works in its folder', async () => {
+  await call<Project>('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_builder',
+    members: [builder(), builder({ id: 'm_checker', name: 'Checker' })],
+    updated: 1_000,
+  });
+  const a = await topic('wait 1500\na done');
+  const b = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    member: 'm_checker',
+    message: { text: 'b done' },
+  });
+  await until(b.id, 'idle');
+  expect((await thread(a.id)).status).toBe('working');
+  expect(lines(await items(b.id)).join('\n')).not.toContain(
+    'also working in this folder'
+  );
+  await until(a.id, 'idle');
+});
+
+it('still says that a thread of another project works in its folder', async () => {
+  await put();
+  const other = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    folder: home,
+    title: 'Elsewhere',
+    message: { text: 'wait 1500\nother done' },
+  });
+  await until(other.id, 'working');
+  const b = await topic('b done');
+  await until(b.id, 'idle');
+  expect(lines(await items(b.id)).join('\n')).toContain(
+    '“Elsewhere” was also working in this folder'
+  );
+  await until(other.id, 'idle');
+});
+
 it('starts waiting messages in the order they were written, over all topics', async () => {
   await put();
   const a = await topic('wait 200\nfirst');

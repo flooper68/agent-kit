@@ -100,7 +100,8 @@ function Row({
 
 /**
  * The agent, its model and the effort in one panel. It stays open, because
- * people often choose more than one of them.
+ * people often choose more than one of them; in a form (`done`) it closes
+ * when the effort is chosen, the last of them, so that it frees the fields below.
  */
 export function ModelPicker({
   agents,
@@ -115,7 +116,10 @@ export function ModelPicker({
   conversation,
   own,
   locked,
+  done,
 }: PickerProps & {
+  /** In a form: closes after the effort, or a model with one effort only. */
+  done?: boolean;
   /** In a thread: the agent that works there now. */
   own?: AgentKind;
   /** Why another agent cannot take over now. */
@@ -127,6 +131,7 @@ export function ModelPicker({
   /** Time to ask the agents what they have now. */
   onOpen: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<AgentKind | 'stars' | null>(null);
   const [more, setMore] = useState(false);
@@ -186,6 +191,7 @@ export function ModelPicker({
     if (kind !== agent?.kind) return onAgent?.(kind, id);
     const next = models.find((m) => sameModel(m.id, id)) ?? models[0];
     const keeps = !value.effort || next?.efforts.includes(value.effort);
+    if (done && !next?.efforts.length) setOpen(false);
     onChange({
       model: id,
       ...(!keeps && { effort: null }),
@@ -219,7 +225,9 @@ export function ModelPicker({
   return (
     <Popover.Root
       modal
+      open={open}
       onOpenChange={(open) => {
+        setOpen(open);
         if (open) onOpen();
         setHeld(open ? agents : []);
         setTab(null);
@@ -415,7 +423,10 @@ export function ModelPicker({
                     <Row
                       key={effort ?? 'default'}
                       on={effort === value.effort}
-                      onClick={() => onChange({ effort })}
+                      onClick={() => {
+                        onChange({ effort });
+                        if (done) setOpen(false);
+                      }}
                     >
                       <span className="flex-1">{effortName(effort)}</span>
                     </Row>
