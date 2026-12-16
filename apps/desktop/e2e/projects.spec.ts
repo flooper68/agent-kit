@@ -464,7 +464,91 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   });
 });
 
-test('sends the first message to an agent once, also when the topic it started shows before it is sent again', async () => {
+for (const how of ['as the newest', 'in the menu'] as const)
+  test(`sends the first message to an agent once, also when the topic it started shows before it is sent again, picked ${how}`, async () => {
+    const work = join(h.folder, 'work');
+    mkdirSync(work);
+    await h.call('PUT', 'projects/p_parser', {
+      id: 'p_parser',
+      name: 'Parser',
+      description: 'A parser for invented files.',
+      head: 'm_builder',
+      members: [
+        {
+          id: 'm_builder',
+          name: 'Builder',
+          role: 'Builds the parser, one small change at a time.',
+          machine: 'test-mac',
+          folder: work,
+          agent: 'fake',
+          model: null,
+          effort: null,
+          permission: 'edits',
+        },
+      ],
+      updated: 1_000,
+    });
+    const side = page.getByRole('navigation', { name: 'Threads' });
+    await side.getByRole('button', { name: 'Builder', exact: true }).click();
+    const message = page.getByPlaceholder('Write to Builder');
+    const topics = page.locator('section.topic');
+    // The service starts the topic, but its answer is lost.
+    let lost = false;
+    await page.route(/\/threads$/, async (route) => {
+      if (lost || route.request().method() !== 'POST') return route.continue();
+      lost = true;
+      await route.fetch();
+      await route.abort();
+    });
+    await message.fill('wait 3000\nstarted once');
+    await message.press('Enter');
+    await expect(page.getByRole('alert')).toContainText('does not answer');
+    // The page learns of the topic, which works: Enter would steer into it.
+    await expect(topics).toHaveCount(1);
+    await expect(page.getByRole('note', { name: 'Keys' })).toContainText(
+      'steers'
+    );
+    if (how === 'in the menu') {
+      // The same place, picked by hand (QA-58).
+      await page.getByRole('button', { name: 'Where it goes' }).click();
+      await page.getByRole('menuitem', { name: /^In wait 3000/ }).click();
+    }
+    await message.press('Enter');
+    await expect(message).toHaveValue('');
+    await expect(page.getByRole('alert')).toBeHidden();
+
+    const { threads } = await h.call<{ threads: { id: string }[] }>(
+      'GET',
+      'threads'
+    );
+    expect(threads).toHaveLength(1);
+    const { items } = await h.call<{
+      items: { content: { kind: string; text?: string } }[];
+    }>('GET', `threads/${threads[0]!.id}/items`);
+    expect(
+      items.flatMap(({ content }) =>
+        content.kind === 'user' ? content.text : []
+      )
+    ).toEqual(['wait 3000\nstarted once']);
+
+    // Sent again with another choice, it goes where the person chose now.
+    await page.route(
+      /\/messages$/,
+      async (route) => {
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 }
+    );
+    await message.fill('go on');
+    await message.press('Enter');
+    await expect(page.getByRole('alert')).toContainText('does not answer');
+    await message.press('Alt+Enter');
+    await expect(topics).toHaveCount(2);
+    await expect(message).toHaveValue('');
+  });
+
+test('sends a message again into the topic picked, when another topic came besides the one a lost first message started', async () => {
   const work = join(h.folder, 'work');
   mkdirSync(work);
   await h.call('PUT', 'projects/p_parser', {
@@ -491,7 +575,6 @@ test('sends the first message to an agent once, also when the topic it started s
   await side.getByRole('button', { name: 'Builder', exact: true }).click();
   const message = page.getByPlaceholder('Write to Builder');
   const topics = page.locator('section.topic');
-  // The service starts the topic, but its answer is lost.
   let lost = false;
   await page.route(/\/threads$/, async (route) => {
     if (lost || route.request().method() !== 'POST') return route.continue();
@@ -499,47 +582,42 @@ test('sends the first message to an agent once, also when the topic it started s
     await route.fetch();
     await route.abort();
   });
-  await message.fill('wait 3000\nstarted once');
+  await message.fill('started once');
   await message.press('Enter');
   await expect(page.getByRole('alert')).toContainText('does not answer');
-  // The page learns of the topic, which works: Enter would steer into it.
-  await expect(topics).toHaveCount(1);
-  await expect(page.getByRole('note', { name: 'Keys' })).toContainText(
-    'steers'
-  );
-  await message.press('Enter');
-  await expect(message).toHaveValue('');
-  await expect(page.getByRole('alert')).toBeHidden();
-
-  const { threads } = await h.call<{ threads: { id: string }[] }>(
-    'GET',
-    'threads'
-  );
-  expect(threads).toHaveLength(1);
-  const { items } = await h.call<{
-    items: { content: { kind: string; text?: string } }[];
-  }>('GET', `threads/${threads[0]!.id}/items`);
-  expect(
-    items.flatMap(({ content }) =>
-      content.kind === 'user' ? content.text : []
-    )
-  ).toEqual(['wait 3000\nstarted once']);
-
-  // Sent again with another choice, it goes where the person chose now.
-  await page.route(
-    /\/messages$/,
-    async (route) => {
-      await route.fetch();
-      await route.abort();
-    },
-    { times: 1 }
-  );
-  await message.fill('go on');
-  await message.press('Enter');
-  await expect(page.getByRole('alert')).toContainText('does not answer');
-  await message.press('Alt+Enter');
+  // Meanwhile another topic comes from elsewhere.
+  await h.call('POST', 'threads', {
+    agent: 'fake',
+    member: 'm_builder',
+    message: { text: 'from elsewhere' },
+  });
   await expect(topics).toHaveCount(2);
+  // The page cannot tell which one the lost message started: the topic
+  // picked gets it.
+  await page.getByRole('button', { name: 'Where it goes' }).click();
+  await page.getByRole('menuitem', { name: /^In from elsewhere/ }).click();
+  await message.press('Enter');
   await expect(message).toHaveValue('');
+
+  const said = async () => {
+    const { threads } = await h.call<{
+      threads: { id: string; title: string }[];
+    }>('GET', 'threads');
+    const all: Record<string, string[]> = {};
+    for (const t of threads) {
+      const { items } = await h.call<{
+        items: { content: { kind: string; text?: string } }[];
+      }>('GET', `threads/${t.id}/items`);
+      all[t.title] = items.flatMap(({ content }) =>
+        content.kind === 'user' ? (content.text ?? []) : []
+      );
+    }
+    return all;
+  };
+  await expect.poll(said).toEqual({
+    'started once': ['started once'],
+    'from elsewhere': ['from elsewhere', 'started once'],
+  });
 });
 
 test('folds older topics, goes on in the newest, and shows a long summary whole in a dialog', async () => {
