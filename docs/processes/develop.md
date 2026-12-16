@@ -86,8 +86,12 @@ A service you start for development has its own data folder and port, never
 those of an installed service:
 
 ```
-AGENT_KIT_HOME=<a temporary folder> AGENT_KIT_PORT=<a free port> node apps/service/src/cli.ts run
+bun run --cwd apps/service build
+AGENT_KIT_HOME=<a temporary folder> AGENT_KIT_PORT=<a free port> node "$PWD/apps/service/dist/agent-kit.js" run
 ```
+
+Give the absolute path, so that you can find the process again by its command
+line, and stop it by its process id.
 
 Stop only what you started, and delete its folder afterwards.
 
