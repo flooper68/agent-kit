@@ -55,6 +55,12 @@ const where = () =>
     };
   });
 
+// QA-48: flaky. Once in four full runs on a busy machine, "Long line 40 of
+// the answer." was not found within 10 s; 20 runs of this test alone all
+// passed (16 December 2026). Until it is found, a failure gets two retries,
+// and Playwright reports the test as flaky when a retry passes.
+test.describe.configure({ retries: 2 });
+
 test('moves a sent message up, with room below for the answer', async () => {
   const folder = join(h.folder, 'parser');
   mkdirSync(folder, { recursive: true });
