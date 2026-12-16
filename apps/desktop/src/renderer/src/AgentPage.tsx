@@ -8,10 +8,12 @@ import type {
   Topic,
   Waiting,
 } from '@agent-kit/protocol';
-import { DropdownMenu } from '@agent-kit/ui';
+import { Dialog, DropdownMenu } from '@agent-kit/ui';
 import {
   ArrowUp,
   ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
   CircleAlert,
   History,
   Layers,
@@ -26,7 +28,7 @@ import { writtenOf } from './Queue.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
 import { SearchField, SearchHits } from './AgentSearch.tsx';
 import type { Client } from './client.ts';
-import { Composer } from './Composer.tsx';
+import { Composer, ENTER, NEW, QUEUE } from './Composer.tsx';
 import { Asked, historyOf, Versions, type Ask } from './Projects.tsx';
 import {
   clientOf,
@@ -45,8 +47,17 @@ import { agentName, brief, clock, count, dayAndTime } from './words.ts';
 import { canSignIn, setsOf } from './standing.ts';
 import { keyOf, useWorld, type Entry } from './world.ts';
 
-// The life of an agent: its topics, oldest on top, the summary and the role
-// beside them, and a message box that opens a new topic.
+// The life of an agent: its topics, oldest on top, the role and the summary
+// beside them, and a message box that goes on in the newest topic.
+
+/** How a topic card shows: its head only, its last messages, or all. */
+type Fold = 'folded' | 'last' | 'all';
+
+/** An open card shows this many of its latest messages. */
+const LAST = 3;
+
+const isMessage = (e: FeedEntry) =>
+  e.kind === 'in' || e.kind === 'out' || e.kind === 'ask' || e.kind === 'send';
 
 const Tile = ({ children }: { children: ReactNode }) => (
   <span className="tile h-6 w-6 rounded-[7px] text-[11px]">{children}</span>
@@ -150,11 +161,15 @@ function TopicCard({
   member,
   client,
   now,
+  fold,
+  onFold,
 }: {
   topic: Topic;
   member: Member;
   client: Client;
   now: number;
+  fold: Fold;
+  onFold: (fold: Fold) => void;
 }) {
   const { open } = useWorld();
   // The thread as the app knows it now, else as the feed brought it.
@@ -164,41 +179,75 @@ function TopicCard({
   const waits =
     topic.entries.length > 0 &&
     topic.entries.every((e) => e.kind === 'in' && e.queued);
+  // Open, it shows from its third last message on, and says what is above.
+  const starts = topic.entries.flatMap((e, i) => (isMessage(e) ? [i] : []));
+  const from = fold === 'last' && starts.length > LAST ? starts.at(-LAST)! : 0;
+  const hidden = topic.entries.slice(0, from).filter(isMessage).length;
+  const folded = fold === 'folded';
   return (
-    <section className="card topic" aria-label={thread.title}>
-      <button
-        type="button"
-        className="topic-head"
-        onClick={() => open(keyOf(client, thread))}
-      >
-        <MessagesSquare
+    <section
+      className="card topic"
+      data-folded={folded || undefined}
+      aria-label={thread.title}
+    >
+      <div className="flex items-center gap-1">
+        <IconButton
+          icon={folded ? ChevronRight : ChevronDown}
           size={14}
-          strokeWidth={1.75}
-          className="shrink-0 text-muted-foreground"
+          label={folded ? 'Unfold' : 'Fold'}
+          aria-expanded={!folded}
+          className="-ml-1.5 h-[22px] w-[22px] shrink-0"
+          onClick={() => onFold(folded ? 'last' : 'folded')}
         />
-        <b className="truncate font-medium">{thread.title}</b>
-        <span className="shrink-0 text-muted-foreground">
-          {first?.kind === 'in' && `from ${first.from ?? 'you'} · `}
-          {clock(thread.createdAt)}
-        </span>
-        <span className="ml-auto" />
-        {waits ? (
-          <span className="shrink-0 text-xs text-muted-foreground">
-            Waits in the queue
+        <button
+          type="button"
+          className="topic-head"
+          onClick={() => open(keyOf(client, thread))}
+        >
+          <b className="truncate font-medium">{thread.title}</b>
+          <span className="shrink-0 text-muted-foreground">
+            {first?.kind === 'in' && `from ${first.from ?? 'you'} · `}
+            {clock(thread.createdAt)}
           </span>
-        ) : (
-          <When thread={thread} now={now} />
-        )}
-      </button>
-      <ul>
-        {topic.entries.map((entry, i) => (
-          <EntryLine key={i} entry={entry} member={member} />
-        ))}
-      </ul>
+          <span className="ml-auto" />
+          {waits ? (
+            <span className="shrink-0 text-xs text-muted-foreground">
+              Waits in the queue
+            </span>
+          ) : (
+            <When thread={thread} now={now} />
+          )}
+          <ChevronRight
+            size={14}
+            strokeWidth={1.75}
+            className="shrink-0 text-muted-foreground"
+          />
+        </button>
+      </div>
+      {!folded && (
+        <>
+          {hidden > 0 && (
+            <button
+              type="button"
+              className="feed-line hover:text-foreground"
+              onClick={() => onFold('all')}
+            >
+              <ChevronsUpDown size={13} strokeWidth={1.75} />
+              {count(hidden, 'earlier message')}
+            </button>
+          )}
+          <ul>
+            {topic.entries.slice(from).map((entry, i) => (
+              <EntryLine key={from + i} entry={entry} member={member} />
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
 
+/** About 12 lines of the summary show in the panel; the rest fades. */
 function SummaryPart({
   project,
   member,
@@ -210,23 +259,20 @@ function SummaryPart({
 }) {
   const { clients } = useProjects();
   const summary = summaryOf(clients, member);
-  const [editing, setEditing] = useState(false);
-  const [versions, setVersions] = useState(false);
-  const [text, setText] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
+  /** The dialog with the whole summary, and how it opens. */
+  const [shown, setShown] = useState<Shown | null>(null);
+  const [capped, setCapped] = useState(false);
+  const text = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const box = text.current;
+    if (!box) return;
+    const measure = () => setCapped(box.scrollHeight > box.clientHeight + 1);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [summary?.text]);
   const online = client?.state === 'online';
-  const write = async (next: string) => {
-    try {
-      await client!.call('PUT', `members/${member.id}/summary`, {
-        text: next,
-      });
-      setEditing(false);
-      setVersions(false);
-      setProblem(null);
-    } catch (e) {
-      setProblem((e as Error).message);
-    }
-  };
   return (
     <section aria-label="Summary">
       <div className="page-label">
@@ -243,7 +289,7 @@ function SummaryPart({
           label="Earlier summaries"
           className={summary ? 'h-6 w-6' : 'ml-auto h-6 w-6'}
           disabled={!online}
-          onClick={() => setVersions(!versions)}
+          onClick={() => setShown('versions')}
         />
         <IconButton
           icon={Pencil}
@@ -251,72 +297,184 @@ function SummaryPart({
           label="Edit the summary"
           className="h-6 w-6"
           disabled={!online}
-          onClick={() => {
-            setText(summary?.text ?? '');
-            setEditing(true);
-          }}
+          onClick={() => setShown('editing')}
         />
       </div>
-      {editing ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void write(text);
-          }}
-        >
-          <TextArea
-            autoFocus
-            aria-label="Summary"
-            rows={10}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <p className="mt-1 text-xs text-muted-foreground">
-            {member.name} gets your text with its next thread. It can change it
-            again.
+      {summary ? (
+        <>
+          <p
+            ref={text}
+            className="summary-cap"
+            data-capped={capped || undefined}
+          >
+            {summary.text}
           </p>
-          {problem && (
-            <p role="alert" className="mt-1 text-xs text-destructive-text">
-              {problem}
-            </p>
+          {capped && (
+            <button
+              type="button"
+              className="mt-1 text-[13px] text-info-text hover:underline"
+              onClick={() => setShown('text')}
+            >
+              Show all
+            </button>
           )}
-          <div className="mt-2 flex justify-end gap-2">
-            <Button kind="second" onClick={() => setEditing(false)}>
-              Cancel
-            </Button>
-            <Button type="submit">Save</Button>
-          </div>
-        </form>
-      ) : summary ? (
-        <p className="whitespace-pre-wrap text-[13px] leading-[19px]">
-          {summary.text}
-        </p>
+        </>
       ) : (
         <p className="text-[13px] text-muted-foreground">
           No summary yet. {member.name} writes it, in its own words.
         </p>
       )}
-      {versions && client && (
-        <Versions
+      {shown && client && (
+        <SummaryDialog
           project={project}
-          what="the summary"
-          load={async () => {
-            const { current, earlier } = await client.call<SummaryVersions>(
-              'GET',
-              `members/${member.id}/summary`
-            );
-            return [...(current ? [current] : []), ...earlier].map((s) => ({
-              text: s.text,
-              at: s.at,
-              by: s.by === 'owner' ? 'owner' : member.id,
-            }));
-          }}
-          after={`${member.name} gets it with its next thread.`}
-          onUse={(old) => void write(old)}
-          onClose={() => setVersions(false)}
+          member={member}
+          client={client}
+          from={shown}
+          onClose={() => setShown(null)}
         />
       )}
     </section>
+  );
+}
+
+/** What the summary dialog shows first. */
+type Shown = 'text' | 'editing' | 'versions';
+
+/** The whole summary, in the frame of Settings: where it is changed. */
+function SummaryDialog({
+  project,
+  member,
+  client,
+  from,
+  onClose,
+}: {
+  project: Project;
+  member: Member;
+  client: Client;
+  from: Shown;
+  onClose: () => void;
+}) {
+  const { clients } = useProjects();
+  const summary = summaryOf(clients, member);
+  const [editing, setEditing] = useState(from === 'editing');
+  const [versions, setVersions] = useState(from === 'versions');
+  const [text, setText] = useState(summary?.text ?? '');
+  const [problem, setProblem] = useState<string | null>(null);
+  const online = client.state === 'online';
+  const write = async (next: string) => {
+    try {
+      await client.call('PUT', `members/${member.id}/summary`, { text: next });
+      setEditing(false);
+      setVersions(false);
+      setProblem(null);
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Content
+        className="panel panel-alone h-[min(640px,100vh-96px)] w-[min(880px,100vw-64px)] max-w-none bg-background p-0 max-[759px]:h-[min(640px,100vh-64px)] max-[759px]:w-[calc(100vw-32px)]"
+        // Escape first leaves the edit, then the dialog.
+        onEscapeKeyDown={(e) => {
+          if (!editing) return;
+          e.preventDefault();
+          setEditing(false);
+        }}
+      >
+        <div className="panel-head">
+          <Dialog.Title className="shrink-0 font-medium">
+            Summary · {member.name}
+          </Dialog.Title>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {summary &&
+              `by ${summary.by === 'owner' ? 'you' : member.name} · ${dayAndTime(summary.at)}`}
+          </span>
+          <Button
+            small
+            kind="second"
+            disabled={!online}
+            aria-pressed={versions}
+            onClick={() => setVersions(!versions)}
+          >
+            <History size={14} strokeWidth={1.75} />
+            Earlier versions
+          </Button>
+          <Button
+            small
+            kind="second"
+            disabled={!online || editing}
+            onClick={() => {
+              setText(summary?.text ?? '');
+              setEditing(true);
+            }}
+          >
+            <Pencil size={14} strokeWidth={1.75} />
+            Edit
+          </Button>
+          <IconButton icon={X} label="Close" onClick={onClose} />
+        </div>
+        <div className="panel-body text-[13px] leading-[19px]">
+          {editing ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void write(text);
+              }}
+            >
+              <TextArea
+                autoFocus
+                aria-label="Summary"
+                rows={16}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                {member.name} gets your text with its next thread. It can change
+                it again.
+              </p>
+              {problem && (
+                <p role="alert" className="mt-1 text-xs text-destructive-text">
+                  {problem}
+                </p>
+              )}
+              <div className="mt-2 flex justify-end gap-2">
+                <Button kind="second" onClick={() => setEditing(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit">Save</Button>
+              </div>
+            </form>
+          ) : summary ? (
+            <p className="max-w-[640px] whitespace-pre-wrap">{summary.text}</p>
+          ) : (
+            <p className="text-muted-foreground">
+              No summary yet. {member.name} writes it, in its own words.
+            </p>
+          )}
+          {versions && (
+            <Versions
+              project={project}
+              what="the summary"
+              load={async () => {
+                const { current, earlier } = await client.call<SummaryVersions>(
+                  'GET',
+                  `members/${member.id}/summary`
+                );
+                return [...(current ? [current] : []), ...earlier].map((s) => ({
+                  text: s.text,
+                  at: s.at,
+                  by: s.by === 'owner' ? 'owner' : member.id,
+                }));
+              }}
+              after={`${member.name} gets it with its next thread.`}
+              onUse={(old) => void write(old)}
+              onClose={() => setVersions(false)}
+            />
+          )}
+        </div>
+      </Dialog.Content>
+    </Dialog>
   );
 }
 
@@ -399,8 +557,10 @@ export function AgentPage({
   const [topics, setTopics] = useState<Topic[]>([]);
   const [more, setMore] = useState(false);
   const [queue, setQueue] = useState<Waiting[]>([]);
-  /** The topic a message goes into; null: a new one. */
-  const [target, setTarget] = useState<string | null>(null);
+  /** The topic a message goes into; null: a new one; undefined: the newest. */
+  const [target, setTarget] = useState<string | null | undefined>(undefined);
+  /** How the person folded topic cards, while the page is open. */
+  const [folds, setFolds] = useState<Record<string, Fold>>({});
   const [problem, setProblem] = useState<string | null>(null);
   /** What is searched for in its topics; empty: the feed. */
   const [words, setWords] = useState('');
@@ -471,15 +631,54 @@ export function AgentPage({
             : signedOut
               ? `Next when ${program} is signed in.`
               : 'Next when its topic goes on.';
-  // The choice of where a message goes: a new topic, the one that works, or
-  // one of the five latest others.
-  // A topic that waits for your answer comes first.
+  // The choice of where a message goes: the newest topic, a new one, the one
+  // that works, or one of the five latest others.
+  // A topic that waits for your answer comes first among the others.
   const asked = (e: Entry) => Boolean(e.thread.ask?.wanted);
+  const latest = mine.reduce<Entry | undefined>(
+    (a, e) => (a && a.thread.createdAt >= e.thread.createdAt ? a : e),
+    undefined
+  );
   const others = mine
-    .filter((e) => e !== busy)
+    .filter((e) => e !== busy && e !== latest)
     .sort((a, b) => Number(asked(b)) - Number(asked(a)))
     .slice(0, 5);
-  const into = mine.find((e) => e.thread.id === target);
+  const into =
+    target === undefined ? latest : mine.find((e) => e.thread.id === target);
+  /** Where a message sent into a topic leads: the thread (T-9 may change it). */
+  const follow = (e: Entry) => open(e.key);
+  const about = (e: Entry) =>
+    e === busy
+      ? `The topic ${member.name} works on. It reads this after its current step.`
+      : asked(e)
+        ? 'Answers its question to you.'
+        : working
+          ? 'Waits in the queue.'
+          : undefined;
+  const topicItem = (e: Entry) => (
+    <MenuItem
+      key={e.thread.id}
+      chosen={into === e}
+      about={about(e)}
+      onSelect={() => setTarget(e.thread.id)}
+    >
+      In {e.thread.title}
+    </MenuItem>
+  );
+  /** The message goes into the topic that works: Enter steers it. */
+  const steers = Boolean(into) && into === busy;
+  const enter = into
+    ? steers
+      ? `${ENTER} steers`
+      : `${ENTER} sends`
+    : `${ENTER} starts a new topic`;
+  const keysLine = [
+    enter,
+    steers && `${QUEUE} queues`,
+    into && `${NEW} starts a new topic`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const choose = (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
@@ -498,6 +697,7 @@ export function AgentPage({
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content side="top" align="start" className="w-[340px]">
+        {latest && topicItem(latest)}
         <MenuItem
           icon={MessagesSquare}
           chosen={!into}
@@ -506,35 +706,13 @@ export function AgentPage({
               ? 'Waits in the queue and starts a fresh thread.'
               : 'Starts a fresh thread.'
           }
+          note={latest && NEW}
           onSelect={() => setTarget(null)}
         >
           New topic
         </MenuItem>
-        {busy && (
-          <MenuItem
-            chosen={into === busy}
-            about={`The topic ${member.name} works on. It reads this after its current step.`}
-            onSelect={() => setTarget(busy.thread.id)}
-          >
-            In {busy.thread.title}
-          </MenuItem>
-        )}
-        {others.map((e) => (
-          <MenuItem
-            key={e.thread.id}
-            chosen={into === e}
-            about={
-              asked(e)
-                ? 'Answers its question to you.'
-                : working
-                  ? 'Waits in the queue.'
-                  : undefined
-            }
-            onSelect={() => setTarget(e.thread.id)}
-          >
-            In {e.thread.title}
-          </MenuItem>
-        ))}
+        {busy && busy !== latest && topicItem(busy)}
+        {others.map(topicItem)}
       </DropdownMenu.Content>
     </DropdownMenu>
   );
@@ -613,17 +791,21 @@ export function AgentPage({
                   </p>
                 )}
                 {client &&
-                  [...topics]
-                    .reverse()
-                    .map((topic) => (
+                  [...topics].reverse().map((topic) => {
+                    const id = topic.thread.id;
+                    return (
                       <TopicCard
-                        key={topic.thread.id}
+                        key={id}
                         topic={topic}
                         member={member}
                         client={client}
                         now={now}
+                        // The newest is open, the older ones folded.
+                        fold={folds[id] ?? (id === newest ? 'last' : 'folded')}
+                        onFold={(fold) => setFolds({ ...folds, [id]: fold })}
                       />
-                    ))}
+                    );
+                  })}
               </div>
             )}
           </div>
@@ -661,13 +843,16 @@ export function AgentPage({
                 placeholder={`Write to ${member.name}`}
                 off={!online}
                 left={choose}
+                steers={steers}
                 onSend={async (message) => {
                   if (into) {
-                    // Into the topic that works it steers; elsewhere it waits.
+                    // Into the topic that works it steers, or with Ctrl/⌘
+                    // waits for its turn to end; elsewhere it waits.
                     await client.once(`threads/${into.thread.id}/messages`, {
                       ...message,
-                      how: into === busy ? 'steer' : 'queue',
+                      how: into === busy ? message.how : 'queue',
                     });
+                    follow(into);
                     return;
                   }
                   await client.start({
@@ -676,7 +861,21 @@ export function AgentPage({
                     message,
                   });
                 }}
+                onNew={async (message) => {
+                  await client.start({
+                    agent: member.agent,
+                    member: member.id,
+                    message,
+                  });
+                  // The next message goes on in the newest topic again.
+                  setTarget(undefined);
+                }}
               />
+              {online && (
+                <p className="keys-line" aria-label="Keys">
+                  {keysLine}
+                </p>
+              )}
             </div>
           )}
           {!client && (
@@ -686,7 +885,7 @@ export function AgentPage({
           )}
         </div>
         <aside className="agent-rail" aria-label="Details">
-          <SummaryPart project={project} member={member} client={client} />
+          <RolePart project={project} member={member} onAsk={setAsk} />
           <section aria-label="Now" className="text-[13px]">
             <div className="page-label">Now</div>
             <p className="flex items-center gap-1.5">
@@ -719,7 +918,7 @@ export function AgentPage({
               }}
             />
           )}
-          <RolePart project={project} member={member} onAsk={setAsk} />
+          <SummaryPart project={project} member={member} client={client} />
         </aside>
       </div>
       <Asked ask={ask} onClose={() => setAsk(null)} />

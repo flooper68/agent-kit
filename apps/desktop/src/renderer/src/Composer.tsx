@@ -54,7 +54,11 @@ import { refOf, useWorld, type Entry } from './world.ts';
 import { computer } from './computer.ts';
 
 /** The keys that queue a message while a turn runs; Enter steers it. */
-const QUEUE = window.desktop?.platform === 'darwin' ? '⌘↩' : 'Ctrl+Enter';
+const MAC = window.desktop?.platform === 'darwin';
+/** The keys that queue a message while a turn runs, start anew, and send. */
+export const QUEUE = MAC ? '⌘↩' : 'Ctrl+Enter';
+export const NEW = MAC ? '⌥↩' : 'Alt+Enter';
+export const ENTER = MAC ? '↩' : 'Enter';
 
 /** The rest is only counted. */
 const MOST_PROBLEMS = 3;
@@ -68,6 +72,7 @@ export function Composer({
   side = 'top',
   commands,
   working = false,
+  steers = working,
   off = false,
   closed = false,
   placeholder,
@@ -78,6 +83,7 @@ export function Composer({
   left,
   right,
   onSend,
+  onNew,
   onStop = () => {},
   who,
 }: {
@@ -94,6 +100,8 @@ export function Composer({
   side?: 'top' | 'bottom';
   commands: Command[];
   working?: boolean;
+  /** Enter steers, and Ctrl/⌘+Enter queues. Set while a turn runs. */
+  steers?: boolean;
   /** Writing still works, sending does not. */
   off?: boolean;
   /** Nothing can be written, but what works can be stopped. */
@@ -110,6 +118,8 @@ export function Composer({
   left?: ReactNode;
   right?: ReactNode;
   onSend: (message: SendMessage) => Promise<void>;
+  /** Alt+Enter (⌥↩) sends with it instead: a message that starts anew. */
+  onNew?: (message: SendMessage) => Promise<void>;
   onStop?: () => void;
   /** The name of the agent of a project that reads a steered message. */
   who?: string;
@@ -375,14 +385,15 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each place
   }, [away, here, pending.length]);
 
-  const send = async (how: 'queue' | 'steer') => {
+  const send = async (how: 'queue' | 'steer', fresh = false) => {
     if (empty || busy || off || closed || pending.length || away) return;
     setProblems([]);
     setCaret(0);
     input.current?.focus();
     try {
+      const to = fresh && onNew ? onNew : onSend;
       await sendDraft(draftKey, ({ text, attachments, mentions = [] }) =>
-        onSend({
+        to({
           text: toSent(text, mentions),
           attachments: attachments.map((a) => a.id),
           how,
@@ -583,8 +594,10 @@ export function Composer({
             e.preventDefault();
             // Held since it did something else.
             if (e.repeat) return;
+            // Alt/⌥ with it starts anew, where that can be done.
+            if (e.altKey && onNew) return void send('queue', true);
             // While a turn runs Enter steers it, and Ctrl/⌘ with it queues.
-            void send(working && !(e.metaKey || e.ctrlKey) ? 'steer' : 'queue');
+            void send(steers && !(e.metaKey || e.ctrlKey) ? 'steer' : 'queue');
           }}
         />
       </div>
@@ -678,7 +691,7 @@ export function Composer({
               pending.length > 0 ||
               Boolean(away)
             }
-            onClick={() => void send(working ? 'steer' : 'queue')}
+            onClick={() => void send(steers ? 'steer' : 'queue')}
           >
             <ArrowUp size={17} strokeWidth={2.25} />
           </button>

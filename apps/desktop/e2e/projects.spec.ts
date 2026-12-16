@@ -307,7 +307,7 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   await shot('agent-page');
 
   // A topic is a thread, which shows what it started with and the way back.
-  await topics.first().getByRole('button').first().click();
+  await topics.first().locator('.topic-head').click();
   const box = page.locator('details.start-box');
   await expect(box).toContainText('This thread started with');
   await expect(box).toContainText('Your summary · 1 line');
@@ -321,7 +321,7 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
 
   // The next topic starts with the summary and the latest of the feed.
   await message.fill('role');
-  await message.press('Enter');
+  await message.press('Alt+Enter');
   await expect(topics).toHaveCount(2);
   const { threads } = await h.call<{
     threads: { id: string; createdAt: number; instructions?: string }[];
@@ -332,11 +332,17 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
     '# The latest entries of your feed\n\n- The person to you: use summary_write'
   );
 
-  // The person can write the summary too.
+  // The person can write the summary too, in its dialog.
   await rail.getByRole('button', { name: 'Edit the summary' }).click();
-  await rail.getByRole('textbox', { name: 'Summary' }).fill('The parser next.');
+  const dialog = page.getByRole('dialog', { name: 'Summary · Builder' });
+  await dialog
+    .getByRole('textbox', { name: 'Summary' })
+    .fill('The parser next.');
   await shot('summary-edit');
-  await rail.getByRole('button', { name: 'Save' }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toContainText('by you');
+  await expect(dialog).toContainText('The parser next.');
+  await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(rail).toContainText('by you');
   const summary = await h.call<{ current: { text: string; by: string } }>(
     'GET',
@@ -381,7 +387,7 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   await message.press('Enter');
   await expect(rail).toContainText('Works');
   await message.fill('faster start of the tests');
-  await message.press('Enter');
+  await message.press('Alt+Enter');
   await expect(topics).toHaveCount(2);
   await expect(topics.last()).toContainText('Waits in the queue');
   const queue = rail.getByRole('region', { name: 'Queue' });
@@ -390,20 +396,32 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   await expect(queue).toContainText('faster start of the tests');
   await shot('agent-queue');
 
-  // Where the next message goes: a new topic, or one that exists.
+  // Where the next message goes: the newest topic, a new one, or another.
   const where = page.getByRole('button', { name: 'Where it goes' });
+  await expect(where).toHaveText(/In faster start of the tests/);
   await where.click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem')).toHaveText([
-    /^New topic\s*Waits in the queue and starts a fresh thread\./,
-    /^In wait 4000.*The topic Builder works on\. It reads this after its current step\./,
     /^In faster start of the tests\s*Waits in the queue\./,
+    /^New topic\s*Waits in the queue and starts a fresh thread\.\s*(Alt\+Enter|⌥↩)/,
+    /^In wait 4000.*The topic Builder works on\. It reads this after its current step\./,
   ]);
   await shot('agent-where');
   await menu.getByRole('menuitem', { name: /^In wait 4000/ }).click();
   await expect(where).toHaveText(/In wait 4000/);
+  await expect(page.getByLabel('Keys')).toHaveText(
+    /^(Enter|↩) steers · (Ctrl\+Enter|⌘↩) queues · (Alt\+Enter|⌥↩) starts a new topic$/
+  );
+  // Sent into a topic, it opens that thread.
   await message.fill('look left');
   await message.press('Enter');
+  await expect(
+    page.getByRole('main').getByRole('button', { name: 'Builder', exact: true })
+  ).toBeVisible();
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Builder', exact: true })
+    .click();
   await expect(rail.getByRole('region', { name: 'Queue' })).toContainText(
     'Queue · 1'
   );
@@ -437,4 +455,107 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   await expect(topics.last()).not.toContainText('Waits in the queue', {
     timeout: 15_000,
   });
+});
+
+test('folds older topics, goes on in the newest, and shows a long summary whole in a dialog', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_builder',
+    members: [
+      {
+        id: 'm_builder',
+        name: 'Builder',
+        role: 'Builds the parser, one small change at a time.',
+        machine: 'test-mac',
+        folder: work,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'edits',
+      },
+    ],
+    updated: 1_000,
+  });
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Builder' }).click();
+  const message = page.getByRole('textbox', { name: 'Message' });
+  const rail = page.getByRole('complementary', { name: 'Details' });
+  const topics = page.locator('section.topic');
+  const back = page
+    .getByRole('main')
+    .getByRole('button', { name: 'Builder', exact: true });
+  await expect(page.getByLabel('Keys')).toHaveText(
+    /^(Enter|↩) starts a new topic$/
+  );
+
+  // The panel: the role first, then what it does now, the summary last.
+  const lines = Array.from({ length: 20 }, (_, i) => `Line ${i + 1}.`);
+  await message.fill(
+    `use summary_write ${JSON.stringify({ text: lines.join('\n') })}\nwritten`
+  );
+  await message.press('Enter');
+  await expect(rail).toContainText('Line 1.');
+  expect(
+    await rail
+      .locator(':scope > section')
+      .evaluateAll((all) => all.map((s) => s.getAttribute('aria-label')))
+  ).toEqual(['Role', 'Now', 'Summary']);
+
+  // A long summary stops at about 12 lines; Show all opens all of it.
+  const summary = rail.getByRole('region', { name: 'Summary' });
+  await expect(summary.locator('.summary-cap')).toHaveAttribute(
+    'data-capped',
+    'true'
+  );
+  await shot('agent-rail');
+  await summary.getByRole('button', { name: 'Show all' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Summary · Builder' });
+  await expect(dialog).toContainText('Line 20.');
+  await expect(dialog).toContainText('by Builder');
+  await expect(
+    dialog.getByRole('button', { name: 'Earlier versions' })
+  ).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Edit' })).toBeVisible();
+  await shot('summary-dialog');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // The box goes on in the newest topic, and sending opens its thread.
+  await expect(page.getByLabel('Keys')).toHaveText(
+    /^(Enter|↩) sends · (Alt\+Enter|⌥↩) starts a new topic$/
+  );
+  await message.fill('first answer\nsecond answer');
+  await message.press('Enter');
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(topics).toHaveCount(1);
+
+  // Alt+Enter starts a new topic, and the older one folds to its head.
+  await message.fill('a new topic');
+  await message.press('Alt+Enter');
+  await expect(topics).toHaveCount(2);
+  await expect(topics.first()).toHaveAttribute('data-folded', 'true');
+  await expect(topics.first().locator('.feed-entry')).toHaveCount(0);
+  await expect(topics.last()).not.toHaveAttribute('data-folded');
+  await expect(page.getByRole('button', { name: 'Where it goes' })).toHaveText(
+    /In a new topic/
+  );
+  await shot('agent-folded');
+
+  // Unfolded, it shows its last 3 messages, and says how many are above.
+  await topics.first().getByRole('button', { name: 'Unfold' }).click();
+  await expect(topics.first().locator('.feed-entry')).toHaveCount(3);
+  const earlier = topics
+    .first()
+    .getByRole('button', { name: /^\d+ earlier messages?$/ });
+  await expect(earlier).toBeVisible();
+  await earlier.click();
+  await expect(earlier).toHaveCount(0);
+  await expect(topics.first()).toContainText('use summary_write');
+  await topics.first().getByRole('button', { name: 'Fold' }).click();
+  await expect(topics.first()).toHaveAttribute('data-folded', 'true');
 });
