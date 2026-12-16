@@ -11,6 +11,7 @@ import type {
   FeedEntry,
   Member,
   Project,
+  SendMessage,
   SummaryVersions,
   Thread,
   Topic,
@@ -48,7 +49,7 @@ import {
 } from './projects.ts';
 import { ConnectionBanner } from './Service.tsx';
 import { Header } from './ThreadView.tsx';
-import { useAttempt } from './hooks.ts';
+import { readStored, useAttempt } from './hooks.ts';
 import { Banner, Button, IconButton, MenuItem, TextArea } from './ui.tsx';
 import { isUnread, When } from './When.tsx';
 import { NewLine } from './Timeline.tsx';
@@ -764,6 +765,43 @@ export function AgentPage({
   ]
     .filter(Boolean)
     .join(' · ');
+  /**
+   * Sends into a topic, or starts one ('new'), as the person chose (`choice`:
+   * the newest topic, a topic, or a new one). A message without an answer may
+   * have arrived: sent again with the same choice, it goes the way it went
+   * first, whatever the page learned meanwhile, or a topic it started would
+   * get it a second time (QA-56). A changed choice, or a topic that is gone,
+   * sends it the new way.
+   */
+  const send = async (message: SendMessage, chosen: string, choice: string) => {
+    const key = `unanswered/member/${member.id}`;
+    const what = JSON.stringify(message, (k, v: unknown) =>
+      k === 'how' ? undefined : v
+    );
+    type Unanswered = { what: string; choice: string; to: string };
+    const before = readStored<Unanswered | null>(key, null);
+    const same =
+      before?.what === what &&
+      before.choice === choice &&
+      (before.to === 'new' || mine.some((e) => e.thread.id === before.to));
+    const to = same ? before.to : chosen;
+    localStorage.setItem(key, JSON.stringify({ what, choice, to }));
+    if (to === 'new') {
+      await client!.start({ agent: member.agent, member: member.id, message });
+      // The next message goes on in that topic, now the newest.
+      setTarget(undefined);
+    } else {
+      const e = mine.find((m) => m.thread.id === to);
+      // Into the topic that works it steers, or with Ctrl/⌘ waits for its
+      // turn to end; elsewhere it waits.
+      await client!.once(`threads/${to}/messages`, {
+        ...message,
+        how: e && e === busy ? message.how : 'queue',
+      });
+      if (e) follow(e);
+    }
+    localStorage.removeItem(key);
+  };
   const choose = (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
@@ -929,34 +967,14 @@ export function AgentPage({
                 off={!online}
                 left={choose}
                 steers={steers}
-                onSend={async (message) => {
-                  if (into) {
-                    // Into the topic that works it steers, or with Ctrl/⌘
-                    // waits for its turn to end; elsewhere it waits.
-                    await client.once(`threads/${into.thread.id}/messages`, {
-                      ...message,
-                      how: into === busy ? message.how : 'queue',
-                    });
-                    follow(into);
-                    return;
-                  }
-                  await client.start({
-                    agent: member.agent,
-                    member: member.id,
+                onSend={(message) =>
+                  send(
                     message,
-                  });
-                  // The next message goes on in that topic, now the newest.
-                  setTarget(undefined);
-                }}
-                onNew={async (message) => {
-                  await client.start({
-                    agent: member.agent,
-                    member: member.id,
-                    message,
-                  });
-                  // The next message goes on in the newest topic again.
-                  setTarget(undefined);
-                }}
+                    into ? into.thread.id : 'new',
+                    target === undefined ? 'newest' : String(target)
+                  )
+                }
+                onNew={(message) => send(message, 'new', 'new topic')}
               />
               {online && (
                 <p className="keys-line" role="note" aria-label="Keys">
