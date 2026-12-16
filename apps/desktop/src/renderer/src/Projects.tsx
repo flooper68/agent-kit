@@ -222,6 +222,7 @@ function MemberMenu({
   onOpen,
   inRow = false,
   onOpenChange,
+  onClosed,
 }: {
   project: Project;
   member: Member;
@@ -230,6 +231,8 @@ function MemberMenu({
   /** In a row of the sidebar, whose keys lead here. */
   inRow?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** It is gone, and the focus goes back to its row. */
+  onClosed?: () => void;
 }) {
   const { clients } = useProjects();
   const head = project.members.find((m) => m.id === project.head);
@@ -249,6 +252,13 @@ function MemberMenu({
       <DropdownMenu.Content
         align={inRow ? 'start' : 'end'}
         className="min-w-[232px]"
+        onCloseAutoFocus={
+          onClosed &&
+          ((e) => {
+            e.preventDefault();
+            onClosed();
+          })
+        }
       >
         <MenuItem icon={MessagesSquare} onSelect={onOpen}>
           Open its life
@@ -316,12 +326,17 @@ export function ProjectsSection({
   selected,
   onAsk,
   drag,
+  onMoves,
+  onMenuClosed,
 }: {
   now: number;
   selected: string | null;
   onAsk: (ask: Ask) => void;
   /** An agent can be dragged to another place in its project. */
   drag: Drag;
+  /** The row of `key` may move, and the focus has to follow it. */
+  onMoves: (key: string) => void;
+  onMenuClosed: () => void;
 }) {
   const { all } = useWorld();
   const { projects, page, showPage } = useProjects();
@@ -421,6 +436,8 @@ export function ProjectsSection({
                           newest={newest}
                           now={now}
                           drag={drag.source(zone, member.id, !head)}
+                          onMenuOpen={() => onMoves(`member/${member.id}`)}
+                          onMenuClosed={onMenuClosed}
                           onAsk={onAsk}
                           onOpen={() => openMember(member)}
                         />
@@ -444,6 +461,8 @@ function MemberRow({
   newest,
   now,
   drag,
+  onMenuOpen,
+  onMenuClosed,
   onAsk,
   onOpen,
 }: {
@@ -453,6 +472,8 @@ function MemberRow({
   newest: Entry | undefined;
   now: number;
   drag: object;
+  onMenuOpen: () => void;
+  onMenuClosed: () => void;
   onAsk: (ask: Ask) => void;
   onOpen: () => void;
 }) {
@@ -506,7 +527,11 @@ function MemberRow({
               onAsk={onAsk}
               onOpen={onOpen}
               inRow
-              onOpenChange={setMenu}
+              onOpenChange={(open) => {
+                if (open) onMenuOpen();
+                setMenu(open);
+              }}
+              onClosed={onMenuClosed}
             />
           </span>
         </span>

@@ -66,3 +66,29 @@ export function step(
   const rest = shown.filter((k) => k !== key);
   return { before: rest[to] ?? null };
 }
+
+/** Stored on this computer: the threads of Threads, and those of Pinned. */
+export const THREAD_ORDER = 'thread-order';
+export const PIN_ORDER = 'pin-order';
+
+/**
+ * The top level of the sidebar: the pinned threads in their order, the new
+ * ones last, and the others in theirs, the new ones first.
+ */
+export function topLevel<T>(
+  nodes: T[],
+  keyOf: (node: T) => string,
+  pinnedOf: (node: T) => boolean,
+  pinOrder: string[],
+  threadOrder: string[]
+) {
+  return {
+    pinned: arrange(nodes.filter(pinnedOf), keyOf, pinOrder, 'last'),
+    threads: arrange(
+      nodes.filter((node) => !pinnedOf(node)),
+      keyOf,
+      threadOrder,
+      'first'
+    ),
+  };
+}

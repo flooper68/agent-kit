@@ -226,7 +226,9 @@ test('is one project on two machines: the newer wins, and a change waits for a m
     await expect(
       side.getByRole('button', { name: 'Parser', exact: true })
     ).toBeVisible();
-    await expect(side.getByRole('button', { name: 'Old' })).toHaveCount(0);
+    await expect(
+      side.getByRole('button', { name: 'Old', exact: true })
+    ).toHaveCount(0);
     await expect
       .poll(async () => (await projectsOf(linux))[0]?.name)
       .toBe('Parser');
@@ -631,6 +633,21 @@ test('keeps the agents in the order given, by dragging or by the menu, the head 
   await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
+  // With the keys, the focus stays on the row that moved.
+  await row('Writer').locator('.row-open').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem', { name: 'Move down' }).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(agents).toEqual(['Planner', 'Tester', 'Writer']);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.activeElement?.closest<HTMLElement>('.row')?.dataset.key
+      )
+    )
+    .toBe('member/m_writer');
+
   // The page of the project shows the same order.
   await page
     .getByRole('navigation')
@@ -638,5 +655,5 @@ test('keeps the agents in the order given, by dragging or by the menu, the head 
     .click();
   await expect(
     page.getByRole('region', { name: 'Agents' }).locator('li b')
-  ).toHaveText(['Planner', 'Writer', 'Tester']);
+  ).toHaveText(['Planner', 'Tester', 'Writer']);
 });

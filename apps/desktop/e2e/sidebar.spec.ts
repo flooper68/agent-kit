@@ -612,4 +612,29 @@ test('keeps threads where they are put: new on top, Pinned by dragging, and Move
   // A new thread goes on top of Threads.
   await start('Four');
   await expect.poll(titles).toEqual(['Three', 'Four', 'Two', 'One']);
+
+  // Next Thread goes down the list as it is shown.
+  const heading = page.getByRole('main').getByRole('heading', { level: 1 });
+  await row('Three').click();
+  for (const next of ['Four', 'Two', 'One', 'Three']) {
+    await h.menu('Next Thread');
+    await expect(heading).toHaveText(next);
+  }
+
+  // Pinned with the button, a thread goes last in Pinned, also when it was
+  // pinned before; unpinned, it goes back to its place in Threads.
+  const pin = async (title: string) => {
+    await row(title).hover();
+    await buttons(title).nth(0).click();
+  };
+  await pin('One');
+  await expect.poll(titles).toEqual(['Three', 'One', 'Four', 'Two']);
+  await pin('Three');
+  await expect.poll(titles).toEqual(['One', 'Four', 'Two', 'Three']);
+  await pin('Four');
+  await expect.poll(titles).toEqual(['One', 'Four', 'Two', 'Three']);
+  await expect.poll(sections).toEqual(['Pinned', 'Projects', 'Threads']);
+  await pin('Three');
+  await expect.poll(titles).toEqual(['One', 'Four', 'Three', 'Two']);
+  await expect.poll(async () => (await thread('Three')).pinned).toBe(true);
 });

@@ -222,7 +222,10 @@ export function moveMember(
   const rest = shown.filter((m) => m.id !== id);
   const found = rest.findIndex((m) => m.id === before);
   // Never above the head of staff.
-  const at = Math.max(project.head ? 1 : 0, found < 0 ? rest.length : found);
+  const at = Math.max(
+    shown[0]?.id === project.head ? 1 : 0,
+    found < 0 ? rest.length : found
+  );
   const members = [...rest.slice(0, at), moved, ...rest.slice(at)];
   if (members.every((m, i) => m === project.members[i])) return project;
   return { ...project, members, updated: later(project) };

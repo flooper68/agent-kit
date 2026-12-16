@@ -5,7 +5,8 @@ import type { AgentKind } from '@agent-kit/protocol';
 import type { MenuCommand, ThreadSummary } from '../../shared.ts';
 import { useActivity } from './Activity.tsx';
 import type { Client } from './client.ts';
-import { useNow, useSignal, useStored } from './hooks.ts';
+import { readStored, useNow, useSignal, useStored } from './hooks.ts';
+import { PIN_ORDER, THREAD_ORDER, topLevel } from './order.ts';
 import { keysOf } from './keys.ts';
 import { useShortcuts } from './Shortcuts.tsx';
 import { NewThread } from './NewThread.tsx';
@@ -249,8 +250,17 @@ export function App() {
     return () => window.removeEventListener('resize', onResize);
   }, [setHidden]);
 
+  // Down the sidebar as it is shown: Pinned unless it is folded, then Threads.
   const step = (by: number) => {
-    const keys = toTree(all)
+    const { pinned, threads } = topLevel(
+      toTree(all),
+      (node) => node.entry.key,
+      (node) => node.entry.thread.pinned,
+      readStored<string[] | null>(PIN_ORDER, null) ?? [],
+      readStored<string[] | null>(THREAD_ORDER, null) ?? []
+    );
+    const folded = readStored<Record<string, boolean>>('folds', {}).pinned;
+    const keys = [...(folded ? [] : pinned), ...threads]
       .flatMap((node) => [node.entry, ...descendants(node)])
       .map((e) => e.key);
     if (!keys.length) return;

@@ -24,7 +24,14 @@ import { useDrag, type Dragged, type Spot } from './drag.ts';
 import { useAttempt, useNow, useStored } from './hooks.ts';
 import { keysOf } from './keys.ts';
 import { Asked, ProjectsSection, type Ask } from './Projects.tsx';
-import { arrange, moveTo, step, withNew } from './order.ts';
+import {
+  moveTo,
+  PIN_ORDER,
+  step,
+  THREAD_ORDER,
+  topLevel,
+  withNew,
+} from './order.ts';
 import {
   membersOf,
   moveMember,
@@ -448,35 +455,51 @@ export function Sidebar({
   // The top level stands in the order the person gave it, on this computer:
   // a new thread on top of Threads, a thread pinned elsewhere last in Pinned.
   const [threadOrder, setThreadOrder] = useStored<string[] | null>(
-    'thread-order',
+    THREAD_ORDER,
     null
   );
-  const [pinOrder, setPinOrder] = useStored<string[] | null>('pin-order', null);
+  const [pinOrder, setPinOrder] = useStored<string[] | null>(PIN_ORDER, null);
   /** Pinned or not by dragging, until its machine says so too. */
   const [pinning, setPinning] = useState<Record<string, boolean>>({});
   const pinnedOf = ({ key, thread }: Entry) => pinning[key] ?? thread.pinned;
   const keyOfNode = (node: Node) => node.entry.key;
-  const pinnedNodes = arrange(
-    nodes.filter((node) => pinnedOf(node.entry)),
+  const { pinned: pinnedNodes, threads: threadNodes } = topLevel(
+    nodes,
     keyOfNode,
+    (node) => pinnedOf(node.entry),
     pinOrder ?? [],
-    'last'
-  );
-  const threadNodes = arrange(
-    nodes.filter((node) => !pinnedOf(node.entry)),
-    keyOfNode,
-    threadOrder ?? [],
-    'first'
+    threadOrder ?? []
   );
   const shownIn = (zone: string) =>
     (zone === 'pinned' ? pinnedNodes : threadNodes).map(keyOfNode);
-  const orderOf = (zone: string) =>
-    zone === 'pinned'
-      ? withNew(pinOrder ?? [], shownIn(zone), 'last')
-      : withNew(threadOrder ?? [], shownIn(zone), 'first');
+  /**
+   * What each order should hold now: the new keys at their place. Pinned
+   * forgets a thread that is unpinned, so that pinned again it goes last;
+   * Threads keeps the place of a pinned one, where it goes back when it is
+   * unpinned. A key goes when its machine is here and does not have the
+   * thread any more.
+   */
+  const orderOf = (zone: string) => {
+    const pinned = zone === 'pinned';
+    const order = withNew(
+      (pinned ? pinOrder : threadOrder) ?? [],
+      shownIn(zone),
+      pinned ? 'last' : 'first'
+    );
+    const other = new Set(pinned ? shownIn('threads') : []);
+    const online = new Set(
+      clients.filter((c) => c.state === 'online').map((c) => c.connection.id)
+    );
+    const known = new Set(everything.map((e) => e.key));
+    const gone = (key: string) =>
+      other.has(key) ||
+      (online.has(key.slice(0, key.lastIndexOf('/'))) && !known.has(key));
+    return order.some(gone) ? order.filter((key) => !gone(key)) : order;
+  };
   const setOrder = (zone: string, order: string[]) =>
     zone === 'pinned' ? setPinOrder(order) : setThreadOrder(order);
-  // New threads are written at their place, so the next new one goes above.
+  // After every change of the threads. It writes only when an order changes:
+  // `orderOf` gives the stored list itself when nothing is new or gone.
   useEffect(() => {
     for (const [zone, stored] of [
       ['pinned', pinOrder],
@@ -508,8 +531,7 @@ export function Sidebar({
     const pinned = zone === 'pinned';
     setOrder(zone, moveTo(orderOf(zone), shownIn(zone), key, before));
     if (pinnedOf(entry) === pinned) return;
-    if (!pinned) setPinOrder((pinOrder ?? []).filter((k) => k !== key));
-    setPinning({ ...pinning, [key]: pinned });
+    setPinning((now) => ({ ...now, [key]: pinned }));
     void attempt(
       entry.client.call('PATCH', `threads/${entry.thread.id}`, { pinned })
     ).then((done) => {
@@ -712,6 +734,8 @@ export function Sidebar({
           selected={selected}
           onAsk={setAsk}
           drag={drag}
+          onMoves={(key) => moves(key, 'stays')}
+          onMenuClosed={follow}
         />
         <Section
           title="Threads"
