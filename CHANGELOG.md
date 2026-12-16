@@ -6,6 +6,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Added
+
+- Claude threads have Claude Code's Artifact tools, so they can publish pages
+  to your claude.ai account (private to you at first). To leave them out, set
+  `CLAUDE_CODE_ARTIFACT` to `0` under Environment variables on Claude's page in
+  Settings, Providers.
+
 ### Changed
 
 - While a turn runs, Enter and the send button steer your message into it, and

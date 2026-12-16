@@ -2,7 +2,8 @@ import { expect, test } from 'vitest';
 import type { Setup } from './types.ts';
 import { launch, slowBecause } from './claude.ts';
 
-// Fast costs money, so no turn is run: these read what Claude Code would get.
+// How Claude Code is launched, without a turn (fast costs money): these read
+// what Claude Code would get.
 
 const setup = (compactAfter: number | null): Setup => ({
   path: null,
@@ -28,6 +29,15 @@ test('tells a thread fast or not, so that the own setting of Claude Code does no
   });
   // A look at the agent, without a thread, says nothing.
   expect(launch(setup(null)).settings).toBeUndefined();
+});
+
+test('gives Claude its Artifact tools, unless the owner says otherwise', () => {
+  expect(launch(setup(null), { thread: 't_1' }).env).toMatchObject({
+    CLAUDE_CODE_ARTIFACT: '1',
+  });
+  expect(
+    launch({ ...setup(null), env: { CLAUDE_CODE_ARTIFACT: '0' } }).env
+  ).toMatchObject({ CLAUDE_CODE_ARTIFACT: '0' });
 });
 
 test('says why a turn was not fast', () => {

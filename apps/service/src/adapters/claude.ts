@@ -173,6 +173,9 @@ export const launch = (
     ...agentEnv(),
     // Without it Claude has no tools for a plan. The owner can take it back.
     CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
+    // Claude Code leaves out its Artifact tools when a program starts it,
+    // unless this is set. The owner can take it back too, with "0".
+    CLAUDE_CODE_ARTIFACT: '1',
     ...envOf(setup),
     ...(on.thread && { [THREAD_ENV]: on.thread }),
   },
