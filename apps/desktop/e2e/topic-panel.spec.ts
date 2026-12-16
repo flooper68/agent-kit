@@ -228,3 +228,64 @@ test('reads a topic that opens in the panel, and sending opens it there', async 
   await expect(panel()).toContainText('more of the tests');
   await expect(cards().last()).toHaveAttribute('data-shown', 'true');
 });
+
+test('opens a topic that a message from the feed starts in the panel', async () => {
+  await resize(1400);
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_builder',
+    members: [
+      {
+        id: 'm_builder',
+        name: 'Builder',
+        role: 'Builds the parser, one small change at a time.',
+        machine: 'test-mac',
+        folder: work,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'edits',
+      },
+    ],
+    updated: 1_000,
+  });
+  await side().getByRole('button', { name: 'Builder', exact: true }).click();
+  await expect(page.getByText('No topic yet.')).toBeVisible();
+  const message = page
+    .locator('.agent-feed')
+    .getByRole('textbox', { name: 'Message' });
+
+  // The first message to an agent starts its first topic, open in the panel.
+  await message.fill('read the grammar');
+  await message.press('Enter');
+  await expect(panel()).toHaveAccessibleName('Topic: read the grammar');
+  await expect(rail()).toHaveCount(0);
+  await expect(cards()).toHaveCount(1);
+  await expect(cards().first()).toHaveAttribute('data-shown', 'true');
+  await expect(panel()).toContainText('Ended');
+
+  // Alt+Enter starts another, which takes the panel's place.
+  await message.fill('write the lexer');
+  await message.press('Alt+Enter');
+  await expect(panel()).toHaveAccessibleName('Topic: write the lexer');
+  await expect(cards()).toHaveCount(2);
+  await expect(cards().last()).toHaveAttribute('data-shown', 'true');
+  await expect(panel()).toHaveCount(1);
+  await shot('topic-panel-started');
+
+  // In a narrow window the new topic covers the feed, and Topics goes back.
+  await page.keyboard.press('Escape');
+  await resize(860);
+  await message.fill('test the lexer');
+  await message.press('Alt+Enter');
+  await expect(panel()).toHaveAccessibleName('Topic: test the lexer');
+  await expect(page.locator('.agent-feed')).toBeHidden();
+  await panel().getByRole('button', { name: 'Topics' }).click();
+  await expect(panel()).toHaveCount(0);
+  await expect(page.locator('.agent-feed')).toBeVisible();
+  await expect(cards()).toHaveCount(3);
+});

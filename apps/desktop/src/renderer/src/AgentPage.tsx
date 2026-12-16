@@ -816,7 +816,7 @@ export function AgentPage({
         ? undefined
         : // A chosen topic that is gone gives way to the newest.
           (mine.find((e) => e.thread.id === target) ?? latest);
-  /** A message sent into a topic opens it in the panel. */
+  /** A message sent into a topic, or starting one, opens it in the panel. */
   const follow = (e: Entry) => show(e.thread.id);
   const about = (e: Entry) =>
     e === busy
@@ -908,9 +908,16 @@ export function AgentPage({
   };
   const deliver = async (message: SendMessage, to: string) => {
     if (to === 'new') {
-      await client!.start({ agent: member.agent, member: member.id, message });
-      // The next message goes on in that topic, now the newest.
+      const thread = await client!.start({
+        agent: member.agent,
+        member: member.id,
+        message,
+      });
+      // The next message goes on in that topic, now the newest, and it opens
+      // in the panel like a topic sent into. Sent again, the start gives the
+      // same topic, which is already open.
       setTarget(undefined);
+      show(thread.id);
     } else {
       const e = mine.find((m) => m.thread.id === to);
       // Into the topic that works it steers, or with Ctrl/⌘ waits for its
