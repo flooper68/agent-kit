@@ -84,9 +84,11 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   await expect(picker).toBeHidden();
   await expect(add).toBeVisible();
   await expect(add.getByLabel('Name')).toHaveValue('Lead');
-  expect(
-    await page.evaluate(() => getComputedStyle(document.body).pointerEvents)
-  ).not.toBe('none');
+  // A real click in the dialog still lands.
+  await add.getByLabel('Name').click();
+  await page.keyboard.type(' 2');
+  await expect(add.getByLabel('Name')).toHaveValue('Lead 2');
+  await add.getByLabel('Name').fill('Lead');
   // In the dialog the picker closes once the effort is chosen.
   await add.getByRole('button', { name: 'Model', exact: true }).click();
   await picker
