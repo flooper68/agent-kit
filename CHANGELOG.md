@@ -23,7 +23,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   details: a click on its head shows the whole topic there, with a box that
   answers only that topic. Esc, × or a second click closes it, "Open as page"
   or Ctrl-click (⌘-click) opens its own page, and its left edge drags it wider.
-  In a narrow window it covers the feed.
+  In a narrow window it covers the feed. A message from the box under the feed
+  opens the topic it went into there, also a topic it starts.
 
 ### Changed
 

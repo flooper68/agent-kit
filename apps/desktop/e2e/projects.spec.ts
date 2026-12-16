@@ -302,6 +302,11 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   await expect(message).toHaveAttribute('placeholder', 'Write to Builder');
   await message.fill('use summary_write {"text":"The lexer is done."}');
   await message.press('Enter');
+  // The new topic opens in the panel, in place of the details; Escape closes it.
+  await expect(
+    page.getByRole('complementary', { name: /^Topic: / })
+  ).toHaveAccessibleName(/^Topic: use summary_write/);
+  await page.keyboard.press('Escape');
   await expect(rail).toContainText('The lexer is done.');
   const topics = page.locator('section.topic');
   await expect(topics).toHaveCount(1);
@@ -324,6 +329,11 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   await message.fill('role');
   await message.press('Alt+Enter');
   await expect(topics).toHaveCount(2);
+  // The new topic opens in the panel, in place of the details; Escape closes it.
+  await expect(
+    page.getByRole('complementary', { name: /^Topic: / })
+  ).toHaveAccessibleName('Topic: role');
+  await page.keyboard.press('Escape');
   const { threads } = await h.call<{
     threads: { id: string; createdAt: number; instructions?: string }[];
   }>('GET', 'threads');
@@ -386,10 +396,20 @@ test('lets one topic work, and shows the queue of the agent', async () => {
 
   await message.fill('wait 4000\nfirst done');
   await message.press('Enter');
+  // The new topic opens in the panel, in place of the details; Escape closes it.
+  await expect(
+    page.getByRole('complementary', { name: /^Topic: / })
+  ).toHaveAccessibleName('Topic: wait 4000');
+  await page.keyboard.press('Escape');
   await expect(rail).toContainText('Works');
   await message.fill('faster start of the tests');
   await message.press('Alt+Enter');
   await expect(topics).toHaveCount(2);
+  // The new topic opens in the panel, in place of the details; Escape closes it.
+  await expect(
+    page.getByRole('complementary', { name: /^Topic: / })
+  ).toHaveAccessibleName('Topic: faster start of the tests');
+  await page.keyboard.press('Escape');
   await expect(topics.last()).toContainText('Waits in the queue');
   const queue = rail.getByRole('region', { name: 'Queue' });
   await expect(queue).toContainText('Queue · 1');
@@ -448,6 +468,11 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   await page.getByRole('menuitem', { name: /^New topic/ }).click();
   await message.fill('after the sign-in');
   await message.press('Enter');
+  // The new topic opens in the panel, in place of the details; Escape closes it.
+  await expect(
+    page.getByRole('complementary', { name: /^Topic: / })
+  ).toHaveAccessibleName('Topic: after the sign-in');
+  await page.keyboard.press('Escape');
   await expect(topics.last()).toContainText('Waits in the queue');
   // The next message goes on in that new topic.
   await expect(where).toHaveText(/In after the sign-in/);
@@ -516,6 +541,10 @@ for (const how of ['as the newest', 'in the menu'] as const)
     await message.press('Enter');
     await expect(message).toHaveValue('');
     await expect(page.getByRole('alert')).toBeHidden();
+    // The topic it started opens in the panel, once.
+    const panel = page.getByRole('complementary', { name: /^Topic: / });
+    await expect(panel).toHaveAccessibleName('Topic: wait 3000');
+    await expect(panel).toHaveCount(1);
 
     const { threads } = await h.call<{ threads: { id: string }[] }>(
       'GET',
@@ -546,6 +575,7 @@ for (const how of ['as the newest', 'in the menu'] as const)
     await message.press('Alt+Enter');
     await expect(topics).toHaveCount(2);
     await expect(message).toHaveValue('');
+    await expect(panel).toHaveAccessibleName('Topic: go on');
   });
 
 test('sends a message again into the topic picked, when another topic came besides the one a lost first message started', async () => {
@@ -761,6 +791,11 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
     `use summary_write ${JSON.stringify({ text: lines.join('\n') })}\nwritten`
   );
   await message.press('Enter');
+  // The new topic opens in the panel, in place of the details; Escape closes it.
+  await expect(
+    page.getByRole('complementary', { name: /^Topic: / })
+  ).toHaveAccessibleName(/^Topic: use summary_write/);
+  await page.keyboard.press('Escape');
   await expect(rail).toContainText('Line 1.');
   expect(
     await rail
@@ -810,6 +845,9 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
   await expect(page.getByRole('button', { name: 'Where it goes' })).toHaveText(
     /In a new topic/
   );
+  await expect(topic).toHaveAccessibleName('Topic: a new topic');
+  await page.keyboard.press('Escape');
+  await expect(topic).toHaveCount(0);
   await shot('agent-folded');
 
   // Unfolded, it shows its last 3 messages, and says how many are above.

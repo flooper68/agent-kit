@@ -241,6 +241,11 @@ test('pauses an agent and the project, and lets them go on', async () => {
   const message = page.getByRole('textbox', { name: 'Message' });
   await message.fill('Read the new lexer.');
   await message.press('Enter');
+  // Its new topic opens in the panel; closed, the details say why it waits.
+  const topic = page.getByRole('complementary', { name: /^Topic: / });
+  await expect(topic).toHaveAccessibleName('Topic: Read the new lexer.');
+  await page.keyboard.press('Escape');
+  await expect(topic).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Now' })).toContainText(
     'Idle · Paused'
   );
