@@ -253,6 +253,17 @@ input:focus-visible,
       @apply px-4 pb-4 pt-3;
     }
   }
+  /* The frame of Settings without its sections: one page. */
+  .panel.panel-alone {
+    grid-template: 48px minmax(0, 1fr) / minmax(0, 1fr);
+    grid-template-areas: 'head' 'body';
+  }
+  .panel-alone .panel-head {
+    @apply pl-6;
+  }
+  .panel-alone .panel-body {
+    @apply pt-2;
+  }
   .panel-body[data-map] {
     @apply flex flex-col overflow-hidden p-0;
   }
@@ -1061,8 +1072,28 @@ input:focus-visible,
   .topic {
     @apply px-3.5 pb-1;
   }
+  .topic[data-folded] {
+    @apply pb-0;
+  }
   .topic-head {
-    @apply flex h-[38px] w-full items-center gap-2 text-left text-[13px];
+    @apply flex h-[38px] min-w-0 flex-1 items-center gap-2 text-left text-[13px];
+  }
+  .topic > button.feed-line {
+    @apply w-full;
+  }
+  /* About 12 lines of the summary; the last one fades when there is more. */
+  .summary-cap {
+    @apply max-h-[228px] overflow-hidden whitespace-pre-wrap text-[13px] leading-[19px];
+  }
+  .summary-cap[data-capped] {
+    mask-image: linear-gradient(
+      to bottom,
+      black calc(100% - 38px),
+      transparent
+    );
+  }
+  .keys-line {
+    @apply mt-1.5 px-3 text-[11.5px] text-muted-foreground;
   }
   .topic-head:hover b {
     @apply underline;
