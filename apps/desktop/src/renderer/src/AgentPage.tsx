@@ -287,6 +287,7 @@ function TopicCard({
       className="card topic"
       data-folded={folded || undefined}
       data-shown={shown || undefined}
+      data-thread={thread.id}
       aria-label={thread.title}
     >
       <div className="flex items-center gap-1">
@@ -683,11 +684,32 @@ export function AgentPage({
   const mine = threadsOf(all, member);
   /** The topic open in the panel beside the feed. */
   const [shownId, setShownId] = useState(() => openTopics.get(member.id));
+  const panelBox = useRef<HTMLElement>(null);
+  /** The card whose head gets the focus back when the panel closes. */
+  const refocus = useRef<string | null>(null);
   const show = (id: string | undefined) => {
     if (id) openTopics.set(member.id, id);
     else openTopics.delete(member.id);
+    // The focus was in the panel, which goes: back to the topic's card.
+    const at = document.activeElement;
+    refocus.current =
+      !id &&
+      shownId &&
+      (!at || at === document.body || panelBox.current?.contains(at))
+        ? shownId
+        : null;
     setShownId(id);
   };
+  useEffect(() => {
+    const id = refocus.current;
+    if (shownId || !id) return;
+    refocus.current = null;
+    document
+      .querySelector<HTMLElement>(
+        `section.topic[data-thread="${CSS.escape(id)}"] .topic-head`
+      )
+      ?.focus();
+  }, [shownId]);
   const shown = shownId ? mine.find((e) => e.thread.id === shownId) : undefined;
   const room = useRoom(sidebar);
   const [panelWidth, setPanelWidth] = useStored('topic-panel', PANEL.usual);
@@ -696,7 +718,6 @@ export function AgentPage({
   const wide = Math.min(most, Math.max(PANEL.least, panelWidth));
   const resize = (to: number) =>
     setPanelWidth(Math.min(most, Math.max(PANEL.least, Math.round(to))));
-  const panelBox = useRef<HTMLElement>(null);
   const shownKey = shown?.key;
   useEffect(() => {
     if (!shownKey) return;
@@ -1107,6 +1128,22 @@ export function AgentPage({
                 <Failed
                   title="This topic could not be shown"
                   about="It goes on by itself. Open it as a page instead."
+                  more={
+                    <>
+                      <Button
+                        kind="second"
+                        onClick={() => {
+                          show(undefined);
+                          open(shown.key);
+                        }}
+                      >
+                        Open as page
+                      </Button>
+                      <Button kind="second" onClick={() => show(undefined)}>
+                        Close
+                      </Button>
+                    </>
+                  }
                 />
               }
             >
@@ -1155,7 +1192,9 @@ export function AgentPage({
                 queue={queue}
                 why={why}
                 client={client}
-                onOpen={(id) => show(id)}
+                onOpen={(id) => {
+                  if (mine.some((m) => m.thread.id === id)) show(id);
+                }}
                 onEdit={(message) => {
                   setTarget(message.threadId);
                   addToDraft(`member/${member.id}`, writtenOf(message, client));

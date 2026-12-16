@@ -133,6 +133,8 @@ test('opens a topic beside the feed, answers there, and closes it', async () => 
   await expect(panel()).toHaveAccessibleName('Topic: faster tests');
   await page.keyboard.press('Escape');
   await expect(panel()).toHaveCount(0);
+  // The focus goes back to the head of its card.
+  await expect(cards().last().locator('.topic-head')).toBeFocused();
 });
 
 test('keeps the open topic per agent, and opens it as a page', async () => {

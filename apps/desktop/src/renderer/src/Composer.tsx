@@ -37,7 +37,7 @@ import {
   type Attached,
   type Draft,
 } from './drafts.ts';
-import { ATTACH, scrollFromMessage } from './composing.ts';
+import { ATTACH, messageField, scrollFromMessage } from './composing.ts';
 import { useOneStop } from './hooks.ts';
 import { FolderDialog } from './FolderDialog.tsx';
 import { FileChip, ShotButton, SmallPicture } from './FileChip.tsx';
@@ -142,6 +142,8 @@ export function Composer({
   // Asked from the palette.
   useEffect(() => {
     const onAttach = (e: Event) => {
+      // With two boxes on the page, only the one that commands go to.
+      if (input.current !== messageField()) return;
       if ((e as CustomEvent).detail === 'folder') setBrowsing(true);
       else files.current?.click();
     };
@@ -589,7 +591,8 @@ export function Composer({
             }
             if (e.key === 'Backspace' && plain && removeMention())
               return e.preventDefault();
-            if (scrollFromMessage(e, !text)) return e.preventDefault();
+            if (scrollFromMessage(e, !text, e.currentTarget))
+              return e.preventDefault();
             if (e.key !== 'Enter' || e.shiftKey) return;
             e.preventDefault();
             // Held since it did something else.

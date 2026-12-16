@@ -4,12 +4,32 @@ import { TO_START } from './Log.tsx';
 /** Asks the composer to attach files or a folder. */
 export const ATTACH = 'agent-kit:attach';
 
-export const messageField = () =>
-  document.querySelector<HTMLElement>('[aria-label="Message"]');
+/**
+ * The message box that commands go to: the one with the focus, else the last
+ * one on screen (beside an agent's feed, the open topic's).
+ */
+export const messageField = () => {
+  const all = [
+    ...document.querySelectorAll<HTMLElement>('[aria-label="Message"]'),
+  ];
+  return (
+    all.find((e) => e === document.activeElement) ??
+    all.findLast((e) => e.getClientRects().length > 0) ??
+    null
+  );
+};
+/** Where a message box stands: its thread, or the feed of an agent. */
+const PLACE = '.topic-panel, .agent-feed, main';
 export const attachButton = () =>
-  document.querySelector<HTMLButtonElement>('button[aria-label="Attach"]');
+  messageField()
+    ?.closest(PLACE)
+    ?.querySelector<HTMLButtonElement>('button[aria-label="Attach"]') ?? null;
 
-const logOf = () => document.querySelector<HTMLElement>('[role="log"]');
+/** The conversation of the message box, if it stands beside one. */
+const logOf = (from?: Element) =>
+  (from ? from.closest(PLACE) : document)?.querySelector<HTMLElement>(
+    '[role="log"]'
+  ) ?? null;
 
 /**
  * Page Up and Page Down scroll the conversation from the message. ⌘↑ and ⌘↓
@@ -18,9 +38,11 @@ const logOf = () => document.querySelector<HTMLElement>('[role="log"]');
  */
 export function scrollFromMessage(
   e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>,
-  empty: boolean
+  empty: boolean,
+  /** The message box: only its own conversation scrolls. */
+  from?: Element
 ) {
-  const log = logOf();
+  const log = logOf(from);
   if (!log || e.shiftKey || e.altKey) return false;
   const command = window.desktop.platform === 'darwin' ? e.metaKey : e.ctrlKey;
   const other = window.desktop.platform === 'darwin' ? e.ctrlKey : e.metaKey;

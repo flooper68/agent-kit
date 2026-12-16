@@ -685,7 +685,13 @@ export function ThreadView({
           )}
           {/* Never taller than the window below the head: a question that
               scrolls gives the room, the composer keeps its own. */}
-          <div className="column col-start-1 row-start-3 flex max-h-[calc(100vh-3rem)] flex-col gap-2 pb-4">
+          <div
+            className={cn(
+              'column col-start-1 row-start-3 flex flex-col gap-2 pb-4',
+              // In the panel the page's head stands above its own.
+              panel ? 'max-h-[calc(100vh-6rem)]' : 'max-h-[calc(100vh-3rem)]'
+            )}
+          >
             <ConnectionBanner client={client} />
             {closed && (
               <ProviderOff
