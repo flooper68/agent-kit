@@ -11,7 +11,9 @@ Antigravity threads.
   reach Brain, stop and say so.
 - This repository is public. No private names, machine names, addresses, tokens
   or real data in code, commits, pull requests or pictures.
-- The owner is the only author: no co-author lines and no "generated" text.
+- Agents sign their work: every commit ends with the agent's `Co-Authored-By`
+  line, and every pull request description ends with its "Generated with" line:
+  [git](docs/processes/git.md#attribution).
 - Commit, push, open or merge only when your task includes it.
 - Work in your own worktree outside the repository folder, and leave the
   machine clean: [develop](docs/processes/develop.md#your-own-worktree).
