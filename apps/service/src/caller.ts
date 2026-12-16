@@ -126,13 +126,17 @@ export const endsIn = (listing: string): End[] => {
   return ends.filter((e) => e.pid && !Number.isNaN(e.fd));
 };
 
-/** The holders of the other end of one of ours: the ends that point to ours, or that ours points to. */
+/**
+ * The holders of the other end of one of ours: the ends that point to ours, or
+ * that ours points to. The other end may be in this process too, as in tests.
+ */
 export const peerIn = (ends: End[], pid: number, fd: number) => {
   const mine = ends.find((e) => e.pid === pid && e.fd === fd);
   if (!mine?.address.startsWith('0x')) return [];
   const theirs = ends.filter(
     (e) =>
-      e.pid !== pid &&
+      e !== mine &&
+      e.address !== mine.address &&
       e.address.startsWith('0x') &&
       (e.name === `->${mine.address}` || `->${e.address}` === mine.name)
   );

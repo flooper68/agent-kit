@@ -186,7 +186,8 @@ it('takes nobody for the person when it cannot tell', async () => {
     kind: 'thread',
     ids: ['a', 'b'],
   });
-  // Under the systemd unit of the service, in its group: started by it.
+  // Under the systemd unit of the service, in its group: started by it. Linux only.
+  if (process.platform !== 'linux') return;
   const own = readFileSync('/proc/self/cgroup', 'utf8').trim();
   expect(await callingOn(socket, none, me, Promise.resolve(own))).toMatchObject(
     { kind: 'unknown' }
@@ -263,4 +264,16 @@ it('finds the holders of the other end in what `lsof` prints on a Mac', () => {
 it('gives `lsof` its fields in one argument', () => {
   // Apart, `lsof` took the fields for a file and listed nothing on a Mac.
   expect(LSOF_ARGS).toEqual(['-nP', '-U', '-F0pfdn']);
+});
+
+it('finds the other end in the same process, as in tests', () => {
+  const set = (...fields: string[]) => fields.map((f) => `${f}\0`).join('');
+  const listing = [
+    set('p700'),
+    set('f20', 'd0x10', 'n/Users/me/.agent-kit/service.sock'),
+    set('f22', 'd0x22', 'n/Users/me/.agent-kit/service.sock'),
+    set('f23', 'd0x23', 'n->0x22'),
+  ].join('\n');
+  expect(peerIn(endsIn(listing), 700, 22)).toEqual([700]);
+  expect(peerIn(endsIn(listing), 700, 20)).toEqual([]);
 });
