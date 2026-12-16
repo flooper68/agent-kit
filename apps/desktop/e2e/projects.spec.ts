@@ -620,7 +620,11 @@ test('sends a message again into the topic picked, when another topic came besid
   });
 });
 
-for (const first of ['into a topic', 'as the first message'] as const)
+for (const first of [
+  'into a topic',
+  'as the first message',
+  'into a topic, much later',
+] as const)
   test(`sends a message again where it went, ${first}, when another topic came and nothing was picked`, async () => {
     const work = join(h.folder, 'work');
     mkdirSync(work);
@@ -663,7 +667,7 @@ for (const first of ['into a topic', 'as the first message'] as const)
       }
       return all;
     };
-    if (first === 'into a topic') {
+    if (first !== 'as the first message') {
       await message.fill('hello');
       await message.press('Enter');
       await expect.poll(said).toEqual({ hello: ['hello'] });
@@ -672,7 +676,8 @@ for (const first of ['into a topic', 'as the first message'] as const)
       ).toHaveText(/In hello/);
     }
     // The service gets the message, but its answer is lost.
-    const path = first === 'into a topic' ? /\/messages$/ : /\/threads$/;
+    const path =
+      first === 'as the first message' ? /\/threads$/ : /\/messages$/;
     let lost = false;
     await page.route(path, async (route) => {
       if (lost || route.request().method() !== 'POST') return route.continue();
@@ -683,6 +688,14 @@ for (const first of ['into a topic', 'as the first message'] as const)
     await message.fill('sent once');
     await message.press('Enter');
     await expect(page.getByRole('alert')).toContainText('does not answer');
+    if (first === 'into a topic, much later')
+      // The same text much later is a new message, for the newest topic.
+      await page.evaluate(() => {
+        const key = 'unanswered/member/m_builder';
+        const way = JSON.parse(localStorage.getItem(key)!) as { at: number };
+        way.at -= 20 * 60_000;
+        localStorage.setItem(key, JSON.stringify(way));
+      });
     // Meanwhile another topic comes from elsewhere, now the newest (QA-61).
     await h.call('POST', 'threads', {
       agent: 'fake',
@@ -693,12 +706,20 @@ for (const first of ['into a topic', 'as the first message'] as const)
     await message.press('Enter');
     await expect(message).toHaveValue('');
     await expect.poll(said).toEqual(
-      first === 'into a topic'
-        ? {
-            hello: ['hello', 'sent once'],
-            'from elsewhere': ['from elsewhere'],
-          }
-        : { 'sent once': ['sent once'], 'from elsewhere': ['from elsewhere'] }
+      {
+        'into a topic': {
+          hello: ['hello', 'sent once'],
+          'from elsewhere': ['from elsewhere'],
+        },
+        'as the first message': {
+          'sent once': ['sent once'],
+          'from elsewhere': ['from elsewhere'],
+        },
+        'into a topic, much later': {
+          hello: ['hello', 'sent once'],
+          'from elsewhere': ['from elsewhere', 'sent once'],
+        },
+      }[first]
     );
   });
 

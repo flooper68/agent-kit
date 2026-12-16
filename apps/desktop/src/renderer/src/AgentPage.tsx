@@ -649,6 +649,9 @@ function RolePart({
   );
 }
 
+/** How long a message without an answer is sent again the way it went. */
+const AGAIN = 15 * 60_000;
+
 export function AgentPage({
   project,
   member,
@@ -850,13 +853,15 @@ export function AgentPage({
   /**
    * Sends into a topic, or starts one ('new'). A message without an answer may
    * have arrived, so the same message sent again keeps its id where it went
-   * first. When the person picked nothing (`picked` false: "the newest"), it
-   * goes where it went first, whatever topics came meanwhile (QA-56, QA-61).
-   * When they picked a place by hand, the place itself is compared (QA-58): the
-   * same topic, or the one topic that came since a start without an answer
-   * (starting again with the same id gets the topic it made). Another place,
-   * a topic picked among several that came, or a topic that is gone gets the
-   * message anew.
+   * first, for a while (`AGAIN`): a retry comes soon, and a message with the
+   * same text much later is a new one. When the person picked nothing
+   * (`picked` false: "the newest"), it goes where it went first while that
+   * topic is still there, whatever topics came meanwhile and whatever "Where
+   * it goes" shows now (QA-56, QA-61). When they picked a place by hand, the
+   * place itself is compared (QA-58): the same topic, or the one topic that
+   * came since a start without an answer (starting again with the same id gets
+   * the topic it made). Another place, a topic picked among several that came,
+   * or a topic that is gone gets the message anew.
    */
   const send = async (
     message: SendMessage,
@@ -867,8 +872,14 @@ export function AgentPage({
     const what = JSON.stringify(message, (k, v: unknown) =>
       k === 'how' ? undefined : v
     );
-    type Unanswered = { what: string; to: string; known?: string[] };
-    const before = readStored<Unanswered | null>(key, null);
+    type Unanswered = {
+      what: string;
+      to: string;
+      known?: string[];
+      at?: number;
+    };
+    const stored = readStored<Unanswered | null>(key, null);
+    const before = stored?.at && Date.now() - stored.at < AGAIN ? stored : null;
     const came = before?.known
       ? mine.filter((e) => !before.known!.includes(e.thread.id))
       : [];
@@ -884,7 +895,8 @@ export function AgentPage({
         : there);
     const to = same ? before.to : chosen;
     const known = (same && before.known) || mine.map((e) => e.thread.id);
-    localStorage.setItem(key, JSON.stringify({ what, to, known }));
+    const at = (same && before.at) || Date.now();
+    localStorage.setItem(key, JSON.stringify({ what, to, known, at }));
     try {
       await deliver(message, to);
     } catch (error) {
