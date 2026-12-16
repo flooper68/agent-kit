@@ -46,6 +46,6 @@ jobs:
               echo "::warning::Commit ${sha:0:7} has no Co-Authored-By trailer. See docs/processes/git.md#attribution."
             fi
           done
-          if ! printf '%s' "$BODY" | grep -Eiq 'generated with'; then
+          if ! printf '%s' "$BODY" | grep -Eiq '^[^a-z0-9]*generated with'; then
             echo "::warning::The description has no 'Generated with' line. See docs/processes/git.md#attribution."
           fi

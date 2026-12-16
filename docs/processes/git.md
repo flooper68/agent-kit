@@ -90,7 +90,7 @@ may stay small and plain; only the pull request title reaches `main`.
 - **Squash only**, pinned to the head commit that was checked:
 
   ```
-  gh pr merge <n> --squash --match-head-commit <sha> --body "<the What and why paragraph, the Step: line, then the Co-Authored-By line>"
+  gh pr merge <n> --squash --match-head-commit <sha> --body "<the What and why paragraph, the Step: line, a blank line, then the Co-Authored-By line>"
   ```
 
   The commit becomes `type(scope): outcome (#n)` with a short body, the
@@ -112,7 +112,9 @@ machine ([develop.md](develop.md)).
    again when the title is edited.
 2. **`authorship`:** warns when a commit of the pull request has no
    `Co-Authored-By` trailer, or its description no "Generated with" line. It
-   only warns, so a commit the owner makes by hand still passes.
+   only warns, so a commit the owner makes by hand still passes the check. On an
+   agent's pull request the warning matters: the ruleset still asks for the
+   owner's approval.
 
 ## Attribution
 
@@ -126,7 +128,7 @@ that are not attributed, so an unsigned commit blocks the merge.
 - Every pull request description ends with the agent's "Generated with" line,
   such as `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 - The squash commit of a merge carries the trailer too: put it at the end of
-  `--body`.
+  `--body`, after a blank line, or git does not read it as a trailer.
 
 ## Rules for agents
 
