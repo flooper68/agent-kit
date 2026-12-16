@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Machine, ProjectHistory, Thread } from '@agent-kit/protocol';
@@ -31,8 +31,9 @@ it('does what the app does with projects, from a terminal', async () => {
   expect(
     await run('project', 'create', 'Parser', '--description', 'A parser.')
   ).toMatch(/^Created Parser \(p_\w+\)\.\n$/);
-  const work = join(home, 'work');
-  mkdirSync(work);
+  mkdirSync(join(home, 'work'));
+  // As the command gives it: on a Mac the temporary folder is below /private.
+  const work = realpathSync(join(home, 'work'));
   expect(
     await run(
       'agent',
