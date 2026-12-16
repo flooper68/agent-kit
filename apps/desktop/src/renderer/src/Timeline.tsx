@@ -1302,7 +1302,8 @@ export function Timeline({
   const drawn = rows.slice(start, stop);
   useMarks(found, version);
   useEffect(() => {
-    if (fresh && drawn.some((row) => row.key === fresh)) shownNew.current = true;
+    if (fresh && drawn.some((row) => row.key === fresh))
+      shownNew.current = true;
   });
 
   return (
