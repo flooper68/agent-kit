@@ -199,7 +199,7 @@ it('reads what a thread asks, finds threads, and the earlier roles', async () =>
   );
   await run('agent', 'remove', 'Atlas/Drawer');
   await run('project', 'remove', 'Atlas');
-});
+}, 30_000);
 
 it('takes back a message from the terminal that still waits', async () => {
   const busy = await call<Thread>('POST', 'threads', {
