@@ -53,7 +53,7 @@ async function builder() {
     updated: 1_000,
   });
   const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Builder' }).click();
+  await side.getByRole('button', { name: 'Builder', exact: true }).click();
   return side;
 }
 
@@ -91,7 +91,7 @@ test('lists what waits in the Inbox, and an answer goes into the topic', async (
   await expect(inbox).toHaveAccessibleName('Inbox, 1 waits for your answer');
 
   // Home says it first.
-  await side.getByRole('button', { name: 'Home' }).click();
+  await side.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(
     page.getByText(/^1 message waits for your answer, the oldest since today/)
   ).toBeVisible();
@@ -179,6 +179,6 @@ test('a message that only tells stays while it is read, and goes after', async (
   await h.call('PATCH', `threads/${topic!.id}`, { title: 'Lexer merged' });
   await expect(open).toContainText('In Lexer merged');
   expect((await threads())[0]!.ask).toBeTruthy();
-  await side.getByRole('button', { name: 'Home' }).click();
+  await side.getByRole('button', { name: 'Home', exact: true }).click();
   await expect.poll(async () => (await threads())[0]!.ask ?? null).toBeNull();
 });

@@ -55,7 +55,7 @@ test('shows in the feeds who gave work to whom, and the answer', async () => {
     updated: 1_000,
   });
   const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Lead' }).click();
+  await side.getByRole('button', { name: 'Lead', exact: true }).click();
   const message = page.getByRole('textbox', { name: 'Message' });
   await message.fill(
     'use agent_send {"agent":"Reviewer","message":"Read the new lexer and say what is missing."}\nAsked Reviewer.'
@@ -66,7 +66,7 @@ test('shows in the feeds who gave work to whom, and the answer', async () => {
   await expect
     .poll(async () => (await threads()).filter((t) => t.member).length)
     .toBe(2);
-  await side.getByRole('button', { name: 'Reviewer' }).click();
+  await side.getByRole('button', { name: 'Reviewer', exact: true }).click();
   const reviewer = page.locator('section.topic').first();
   await expect(reviewer).toContainText('from Lead');
   await expect(
@@ -75,7 +75,7 @@ test('shows in the feeds who gave work to whom, and the answer', async () => {
   await shot('agent-send-reviewer');
 
   // Lead hears the answer back, in the topic that asked.
-  await side.getByRole('button', { name: 'Lead' }).click();
+  await side.getByRole('button', { name: 'Lead', exact: true }).click();
   const lead = page.locator('section.topic').first();
   await expect(lead).toContainText('Lead to Reviewer');
   await expect(
@@ -105,7 +105,7 @@ test('a message from an agent with less access waits in the queue for you', asyn
     updated: 1_000,
   });
   const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Lead' }).click();
+  await side.getByRole('button', { name: 'Lead', exact: true }).click();
   const message = page.getByRole('textbox', { name: 'Message' });
   await message.fill(
     'use agent_send {"agent":"Reviewer","message":"Read the new lexer."}\nAsked Reviewer.'
@@ -117,7 +117,7 @@ test('a message from an agent with less access waits in the queue for you', asyn
     .poll(async () => (await threads()).filter((t) => t.member).length)
     .toBe(2);
 
-  await side.getByRole('button', { name: 'Reviewer' }).click();
+  await side.getByRole('button', { name: 'Reviewer', exact: true }).click();
   const queue = page.getByRole('region', { name: 'Queue' });
   await expect(queue).toContainText('Lead');
   await expect(queue).toContainText('waits for you');
@@ -171,7 +171,7 @@ test('searches the topics of an agent, and the feed comes back', async () => {
       .toBe(true);
   }
   const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Lead' }).click();
+  await side.getByRole('button', { name: 'Lead', exact: true }).click();
   const field = page.getByRole('searchbox', {
     name: 'Search the topics of Lead',
   });
@@ -237,7 +237,7 @@ test('pauses an agent and the project, and lets them go on', async () => {
   await expect(side.getByRole('img', { name: 'Paused' })).toHaveCount(1);
 
   // A message to it waits, and the agent page says why.
-  await side.getByRole('button', { name: 'Reviewer' }).click();
+  await side.getByRole('button', { name: 'Reviewer', exact: true }).click();
   const message = page.getByRole('textbox', { name: 'Message' });
   await message.fill('Read the new lexer.');
   await message.press('Enter');
@@ -412,7 +412,7 @@ test('a long feed scrolls in itself, not the window', async () => {
   }
   await page.setViewportSize({ width: 1000, height: 600 });
   const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Lead' }).click();
+  await side.getByRole('button', { name: 'Lead', exact: true }).click();
   await expect(page.locator('section.topic')).toHaveCount(10);
   // What scrolled: only the feed, to its end.
   const scrolled = () =>

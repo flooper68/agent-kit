@@ -1179,6 +1179,24 @@ input:focus-visible,
   .kids {
     @apply mt-0.5;
   }
+  /* Dragging a row: it stays pale at its old place, and a blue line shows
+     where it lands. */
+  .side [data-dragged] {
+    @apply opacity-40;
+  }
+  .side [data-drop] {
+    @apply relative;
+  }
+  .side [data-drop]::after {
+    content: '';
+    @apply pointer-events-none absolute left-1 right-1 z-[3] h-0.5 rounded-full bg-info;
+  }
+  .side [data-drop='before']::after {
+    top: -2px;
+  }
+  .side [data-drop='after']::after {
+    bottom: -2px;
+  }
   .kids {
     @apply ml-3.5 border-l pl-1;
   }
