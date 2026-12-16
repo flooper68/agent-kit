@@ -379,6 +379,10 @@ test('keeps an answer that is not sent yet, like a draft', async () => {
 test('queues, steers and stops', async () => {
   await start('wait 3000\nfirst done');
   await expect(log().getByText(/^Working for/)).toBeVisible();
+  await expect(message()).toHaveAttribute(
+    'placeholder',
+    /^Steer this turn, or (Ctrl\+Enter|⌘↩) for the next one$/
+  );
   await say('second message', 'ControlOrMeta+Enter');
   await expect(page.getByLabel('Queued messages')).toContainText(
     'second message'
