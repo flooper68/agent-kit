@@ -1245,6 +1245,8 @@ export function createThreads(deps: Deps) {
     if (
       input.how === 'steer' &&
       from.kind === 'person' &&
+      // A command works only at the start of a turn: it waits for one.
+      !/^\//.test(text) &&
       t.busy &&
       session &&
       !t.stoppedBy

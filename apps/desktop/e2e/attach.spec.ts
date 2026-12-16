@@ -257,7 +257,7 @@ test('keeps the files of a message that waits', async () => {
   expect(thread.id).toBeTruthy();
   await choose(file('notes.txt'));
   await expect(chips()).toHaveCount(1);
-  await button('Queue').click();
+  await message().press('ControlOrMeta+Enter');
   const line = page.getByLabel('Queued messages').getByRole('listitem');
   await expect(line).toContainText('notes.txt');
   await line.hover();
