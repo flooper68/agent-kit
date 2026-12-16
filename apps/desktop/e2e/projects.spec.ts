@@ -286,7 +286,7 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
     updated: 1_000,
   });
   const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Builder' }).click();
+  await side.getByRole('button', { name: 'Builder', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Builder' })).toBeVisible();
   await expect(page.getByText('No topic yet.')).toBeVisible();
   const rail = page.getByRole('complementary', { name: 'Details' });
@@ -378,7 +378,7 @@ test('lets one topic work, and shows the queue of the agent', async () => {
     updated: 1_000,
   });
   const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Builder' }).click();
+  await side.getByRole('button', { name: 'Builder', exact: true }).click();
   const message = page.getByPlaceholder('Write to Builder');
   const rail = page.getByRole('complementary', { name: 'Details' });
   const topics = page.locator('.topic');
@@ -490,7 +490,7 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
     updated: 1_000,
   });
   const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Builder' }).click();
+  await side.getByRole('button', { name: 'Builder', exact: true }).click();
   const message = page.getByRole('textbox', { name: 'Message' });
   const rail = page.getByRole('complementary', { name: 'Details' });
   const topics = page.locator('section.topic');
@@ -567,4 +567,76 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
   await expect(topics.first()).toContainText('use summary_write');
   await topics.first().getByRole('button', { name: 'Fold' }).click();
   await expect(topics.first()).toHaveAttribute('data-folded', 'true');
+});
+
+test('keeps the agents in the order given, by dragging or by the menu, the head of staff first', async () => {
+  const agent = (id: string, name: string) => ({
+    id,
+    name,
+    role: `${name} of the garden planner.`,
+    machine: 'test-mac',
+    folder: h.folder,
+    agent: 'fake' as const,
+    model: null,
+    effort: null,
+    permission: 'edits' as const,
+  });
+  // The head of staff stands last in the record, as when it was added last.
+  await h.call('PUT', 'projects/p_garden', {
+    id: 'p_garden',
+    name: 'Garden planner',
+    description: 'Plans an invented garden.',
+    head: 'm_planner',
+    members: [
+      agent('m_tester', 'Tester'),
+      agent('m_writer', 'Writer'),
+      agent('m_planner', 'Planner'),
+    ],
+    updated: 1_000,
+  });
+  const agents = () => page.locator('.member-row .row-open').allTextContents();
+  const row = (name: string) =>
+    page.locator('.member-row').filter({
+      has: page.getByRole('button', { name, exact: true }),
+    });
+  const recorded = async () =>
+    (await projectsOf())[0]!.members.map((m) => m.name);
+  await expect.poll(agents).toEqual(['Planner', 'Tester', 'Writer']);
+
+  // Dragged above Tester, Writer stays there on every machine.
+  await row('Writer').dragTo(row('Tester'), {
+    targetPosition: { x: 40, y: 4 },
+  });
+  await expect.poll(agents).toEqual(['Planner', 'Writer', 'Tester']);
+  await expect.poll(recorded).toEqual(['Planner', 'Writer', 'Tester']);
+  await shot('agents-order');
+
+  // Nothing goes above the head of staff, and the head does not move.
+  await row('Tester').dragTo(row('Planner'), {
+    targetPosition: { x: 40, y: 4 },
+  });
+  await expect.poll(agents).toEqual(['Planner', 'Tester', 'Writer']);
+  await expect(row('Planner')).not.toHaveAttribute('draggable', 'true');
+
+  // The menu moves it too, and offers no step past an end.
+  await row('Writer').hover();
+  await page.getByRole('button', { name: 'Actions for Writer' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Move down' })).toHaveCount(
+    0
+  );
+  await page.getByRole('menuitem', { name: 'Move up' }).click();
+  await expect.poll(recorded).toEqual(['Planner', 'Writer', 'Tester']);
+  await row('Writer').hover();
+  await page.getByRole('button', { name: 'Actions for Writer' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // The page of the project shows the same order.
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'Garden planner', exact: true })
+    .click();
+  await expect(
+    page.getByRole('region', { name: 'Agents' }).locator('li b')
+  ).toHaveText(['Planner', 'Writer', 'Tester']);
 });

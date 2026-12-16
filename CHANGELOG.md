@@ -12,9 +12,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   to your claude.ai account (private to you at first). To leave them out, set
   `CLAUDE_CODE_ARTIFACT` to `0` under Environment variables on Claude's page in
   Settings, Providers.
+- Pinned threads stand in a section of their own, "Pinned", above the projects.
+  Drag a thread into it to pin it at that place, or out of it to unpin it.
 
 ### Changed
 
+- Threads and the agents of a project stay where you put them. A new thread
+  goes on top, and work no longer moves a row. Drag a row to another place, or
+  use "Move up" and "Move down" in its menu. The head of staff stays first, and
+  the order of agents is the same on every machine.
 - While a turn runs, Enter and the send button steer your message into it, and
   Ctrl+Enter (⌘↩ on a Mac) queues it as the next turn. The send menu lists
   "Steer" first and offers "Queue as next turn". A command such as `/compact`

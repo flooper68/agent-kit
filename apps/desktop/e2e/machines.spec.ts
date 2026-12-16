@@ -388,9 +388,9 @@ test('has one list for all machines, the latest first', async () => {
   await close();
   await expect(page.getByText('No threads yet')).toHaveCount(1);
   const one = await start(mac, 'One');
-  await start(linux, 'Two');
+  const two = await start(linux, 'Two');
   await start(mac, 'Three');
-  const four = await start(linux, 'Four');
+  await start(linux, 'Four');
   await expect.poll(titles).toEqual(['Four', 'Three', 'Two', 'One']);
   await expect(page.locator('nav .section')).toHaveText([
     'Projects',
@@ -398,6 +398,11 @@ test('has one list for all machines, the latest first', async () => {
   ]);
   await mac.call('PATCH', `threads/${one}`, { pinned: true });
   await expect.poll(titles).toEqual(['One', 'Four', 'Three', 'Two']);
+  await expect(page.locator('nav .section')).toHaveText([
+    'Pinned',
+    'Projects',
+    'Threads',
+  ]);
 
   // The keys go the same way, from one machine to the other.
   const title = page.getByRole('heading', { level: 1 });
@@ -407,10 +412,11 @@ test('has one list for all machines, the latest first', async () => {
     await expect(title).toHaveText(next);
   }
 
-  // Nothing moves while the pointer is on the list.
+  // Work moves no row, also while the pointer is on the list. A new thread
+  // goes on top of Threads.
   await row('Two').hover();
-  await linux.call('POST', `threads/${four}/messages`, { text: 'again' });
-  await until(linux, four, 'idle');
+  await linux.call('POST', `threads/${two}/messages`, { text: 'again' });
+  await until(linux, two, 'idle');
   await start(mac, 'Five');
   await expect(row('Five')).toBeVisible();
   expect((await titles()).filter((t) => t !== 'Five')).toEqual([

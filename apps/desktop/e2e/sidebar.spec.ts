@@ -94,7 +94,7 @@ const crowded = () =>
       const box = row.getBoundingClientRect();
       const parts = [
         ...row.querySelectorAll(
-          '.row-open, .row-elsewhere, .when, .row-place, .row-fold, .row-mark, [data-tip^="Sends"], [data-tip="Pinned"]'
+          '.row-open, .row-elsewhere, .when, .row-place, .row-fold, .row-mark, [data-tip^="Sends"]'
         ),
       ].map((part) => [text(part), part.getBoundingClientRect()] as const);
       for (const [i, [name, a]] of parts.entries()) {
@@ -198,12 +198,13 @@ test('shows Pin, Settle and More on the row under the mouse', async () => {
 
   // They open no thread.
   await buttons('Boss').nth(0).click();
-  await expect(row('Boss').getByRole('img', { name: 'Pinned' })).toBeVisible();
+  // Pinned, it stands in a section of its own on top.
+  await expect(page.locator('nav .section').first()).toHaveText('Pinned');
   await expect(page.locator('.row').first()).toContainText('Boss');
   await expect(page.locator('.row[data-selected]')).toHaveCount(0);
   await row('Boss').hover();
   await buttons('Boss').nth(0).click();
-  await expect(row('Boss').getByRole('img', { name: 'Pinned' })).toBeHidden();
+  await expect(side().getByRole('button', { name: 'Pinned' })).toHaveCount(0);
 
   // While it works or asks, Settle is pale and says why.
   for (const [title, why] of [
@@ -303,7 +304,7 @@ test('goes through the rows and their buttons with the arrow keys', async () => 
   await expect.poll(focused).toBe('Unpin');
   await page.keyboard.press('Space');
   await expect.poll(focused).toBe('Pin');
-  await expect(row('One').getByRole('img', { name: 'Pinned' })).toBeHidden();
+  await expect(side().getByRole('button', { name: 'Pinned' })).toHaveCount(0);
 
   await page.keyboard.press('ArrowRight');
   expect(await focused()).toBe('Settle');
@@ -545,4 +546,70 @@ test('names every icon, on every screen', async () => {
     await settings.getByRole('button', { name, exact: true }).click();
     await look(`Settings, ${name}`);
   }
+});
+
+test('keeps threads where they are put: new on top, Pinned by dragging, and Move up', async () => {
+  const titles = () => page.locator('nav .row .row-open').allTextContents();
+  const sections = () => page.locator('nav .section').allTextContents();
+  for (const title of ['One', 'Two', 'Three']) {
+    await start(title);
+    await expect(row(title)).toBeVisible();
+  }
+  await expect.poll(titles).toEqual(['Three', 'Two', 'One']);
+  await expect.poll(async () => (await thread('One')).status).toBe('idle');
+
+  // Work moves no row.
+  const { id, updatedAt } = await thread('One');
+  await h.call('POST', `threads/${id}/messages`, { text: 'again' });
+  await expect
+    .poll(async () => (await thread('One')).updatedAt)
+    .toBeGreaterThan(updatedAt);
+  await page.mouse.move(700, 400);
+  await page.waitForTimeout(500);
+  expect(await titles()).toEqual(['Three', 'Two', 'One']);
+
+  // Dragged, a thread stays where it was dropped.
+  await row('One').dragTo(row('Three'), { targetPosition: { x: 40, y: 4 } });
+  await expect.poll(titles).toEqual(['One', 'Three', 'Two']);
+
+  // Pinned with the button, it goes into Pinned. Dropped there, another one
+  // is pinned at that place.
+  await row('Two').hover();
+  await buttons('Two').nth(0).click();
+  await expect.poll(sections).toEqual(['Pinned', 'Projects', 'Threads']);
+  await row('Three').dragTo(row('Two'), { targetPosition: { x: 40, y: 4 } });
+  await expect.poll(titles).toEqual(['Three', 'Two', 'One']);
+  await expect.poll(async () => (await thread('Three')).pinned).toBe(true);
+  if (process.env.SHOTS) {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.SHOTS}/pinned.png` });
+  }
+
+  // Dragged out of Pinned below One, it is unpinned there.
+  await row('Two').dragTo(row('One'), {
+    targetPosition: { x: 40, y: 58 },
+  });
+  await expect.poll(titles).toEqual(['Three', 'One', 'Two']);
+  await expect.poll(async () => (await thread('Two')).pinned).toBe(false);
+
+  // Without the mouse: Move up in the menu, and none at the top.
+  await row('Two').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move up' }).click();
+  await expect.poll(titles).toEqual(['Three', 'Two', 'One']);
+  await row('Two').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Move down' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Pinned folds, and the order stays after the app starts again.
+  await side().getByRole('button', { name: 'Pinned' }).click();
+  await expect.poll(titles).toEqual(['Two', 'One']);
+  await page.reload();
+  await expect.poll(titles).toEqual(['Two', 'One']);
+  await side().getByRole('button', { name: 'Pinned' }).click();
+  await expect.poll(titles).toEqual(['Three', 'Two', 'One']);
+
+  // A new thread goes on top of Threads.
+  await start('Four');
+  await expect.poll(titles).toEqual(['Three', 'Four', 'Two', 'One']);
 });

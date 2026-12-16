@@ -199,6 +199,35 @@ export function removeMember(project: Project, id: string): Project {
   };
 }
 
+/** The agents in the order the person gave them, the head of staff first. */
+export const membersOf = (project: Project): Member[] => {
+  const head = project.members.find((m) => m.id === project.head);
+  return head
+    ? [head, ...project.members.filter((m) => m !== head)]
+    : project.members;
+};
+
+/**
+ * Puts an agent just before another one, or last when `before` is null. The
+ * head of staff stays first, and the record keeps it first too.
+ */
+export function moveMember(
+  project: Project,
+  id: string,
+  before: string | null
+): Project {
+  const shown = membersOf(project);
+  const moved = shown.find((m) => m.id === id);
+  if (!moved || id === project.head) return project;
+  const rest = shown.filter((m) => m.id !== id);
+  const found = rest.findIndex((m) => m.id === before);
+  // Never above the head of staff.
+  const at = Math.max(project.head ? 1 : 0, found < 0 ? rest.length : found);
+  const members = [...rest.slice(0, at), moved, ...rest.slice(at)];
+  if (members.every((m, i) => m === project.members[i])) return project;
+  return { ...project, members, updated: later(project) };
+}
+
 /** The machine an agent works on, by its name now or before. */
 export const clientOf = (clients: Client[], member: Member) =>
   clients.find(
