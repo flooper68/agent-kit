@@ -1750,6 +1750,8 @@ export function createThreads(deps: Deps) {
       thread.title = input.title.trim();
       t.secret.titledBy = 'person';
     }
+    // Read now: what comes after it is new, for the "New" line of the app.
+    if (input.unread === false && thread.unread) thread.readAt = Date.now();
     for (const key of ['pinned', 'archived', 'unread'] as const)
       if (typeof input[key] === 'boolean') thread[key] = input[key];
     if (thread.archived && !wasArchived) {

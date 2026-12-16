@@ -60,6 +60,11 @@ export interface Thread {
    */
   archived: boolean;
   unread: boolean;
+  /**
+   * When the person last read it: what came after is new to them. Missing
+   * until it was read once, and from an older service.
+   */
+  readAt?: number;
   queued: number;
   /** Set on the top thread when too many turns ran in its tree without a person. */
   paused: boolean;

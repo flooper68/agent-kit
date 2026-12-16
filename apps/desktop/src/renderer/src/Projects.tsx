@@ -8,6 +8,7 @@ import type {
 import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   Boxes,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   Crown,
@@ -67,7 +68,7 @@ import {
 } from './ui.tsx';
 import { AllThreads } from './AllThreads.tsx';
 import { LatelyPart } from './Lately.tsx';
-import { When } from './When.tsx';
+import { Dot, isUnread, strongestOf, When } from './When.tsx';
 import {
   agentName,
   ago,
@@ -98,6 +99,37 @@ const lastOf = (all: Entry[], project: Project) =>
       threadsOf(all, m).map((e) => e.thread.updatedAt)
     )
   );
+
+/** The topics of these agents that the person has not read. */
+const unreadOf = (all: Entry[], members: Member[]) =>
+  members.flatMap((m) => threadsOf(all, m).filter((e) => isUnread(e.thread)));
+
+/** "Mark as read" for all of them, each on its own machine. */
+function useMarkRead() {
+  const attempt = useAttempt();
+  return (entries: Entry[]) =>
+    void attempt(
+      Promise.all(
+        entries.map(({ client, thread }) =>
+          client.call('PATCH', `threads/${thread.id}`, { unread: false })
+        )
+      )
+    );
+}
+
+function ReadItem({ entries }: { entries: Entry[] }) {
+  const markRead = useMarkRead();
+  return (
+    <MenuItem
+      icon={CheckCheck}
+      about={entries.length ? undefined : 'Nothing new to read'}
+      disabled={!entries.length}
+      onSelect={() => markRead(entries)}
+    >
+      Mark as read
+    </MenuItem>
+  );
+}
 
 /** What the app does with projects, wherever it is asked. */
 export type Ask =
@@ -136,6 +168,7 @@ export function ProjectMenu({
   trigger: ReactNode;
 }) {
   const { showPage, clients } = useProjects();
+  const { all } = useWorld();
   const agents = project.members.length;
   return (
     <DropdownMenu>
@@ -147,6 +180,7 @@ export function ProjectMenu({
         >
           Open the project
         </MenuItem>
+        <ReadItem entries={unreadOf(all, project.members)} />
         <MenuItem
           icon={UserPlus}
           onSelect={() => onAsk({ kind: 'add', project })}
@@ -235,6 +269,7 @@ function MemberMenu({
   onClosed?: () => void;
 }) {
   const { clients } = useProjects();
+  const { all } = useWorld();
   const head = project.members.find((m) => m.id === project.head);
   const move = useMoveMember()(project, member);
   return (
@@ -263,6 +298,7 @@ function MemberMenu({
         <MenuItem icon={MessagesSquare} onSelect={onOpen}>
           Open its life
         </MenuItem>
+        <ReadItem entries={unreadOf(all, [member])} />
         <MenuItem
           icon={Pencil}
           onSelect={() => onAsk({ kind: 'edit', project, member })}
@@ -361,11 +397,24 @@ export function ProjectsSection({
         {projects.map((project) => {
           const open = !folded[project.id];
           const on = page?.kind === 'project' && page.id === project.id;
+          // Folded, the project shows the strongest mark of its agents.
+          const mark =
+            open || !project.members.length
+              ? null
+              : strongestOf(
+                  project.members.flatMap((m) =>
+                    threadsOf(all, m).map((e) => e.thread)
+                  )
+                );
           return (
             <li key={project.id}>
               <div
                 className="project-row"
                 data-selected={on || undefined}
+                data-unread={
+                  (mark && unreadOf(all, project.members).length > 0) ||
+                  undefined
+                }
                 aria-current={on ? 'page' : undefined}
               >
                 <button
@@ -381,6 +430,7 @@ export function ProjectsSection({
                   <span className="when-time">
                     {ago(lastOf(all, project), now)}
                   </span>
+                  {mark && <Dot {...mark} />}
                   <ProjectMenu
                     project={project}
                     onAsk={onAsk}
@@ -434,6 +484,7 @@ export function ProjectsSection({
                             (newest !== undefined && newest.key === selected)
                           }
                           newest={newest}
+                          unread={mine.some((e) => isUnread(e.thread))}
                           now={now}
                           drag={drag.source(zone, member.id, !head)}
                           onMenuOpen={() => onMoves(`member/${member.id}`)}
@@ -459,6 +510,7 @@ function MemberRow({
   member,
   selected,
   newest,
+  unread,
   now,
   drag,
   onMenuOpen,
@@ -470,6 +522,8 @@ function MemberRow({
   member: Member;
   selected: boolean;
   newest: Entry | undefined;
+  /** One of its topics is not read, maybe not the newest. */
+  unread: boolean;
   now: number;
   drag: object;
   onMenuOpen: () => void;
@@ -484,6 +538,7 @@ function MemberRow({
       data-line
       data-key={`member/${member.id}`}
       data-selected={selected || undefined}
+      data-unread={unread || undefined}
       data-menu={menu || undefined}
       {...drag}
       onClick={(e) => {
@@ -519,7 +574,7 @@ function MemberRow({
           {member.machine}
         </span>
         <span className="row-end">
-          {newest && <When thread={newest.thread} now={now} />}
+          {newest && <When thread={newest.thread} now={now} unread={unread} />}
           <span className="row-buttons">
             <MemberMenu
               project={project}

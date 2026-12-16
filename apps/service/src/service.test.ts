@@ -63,6 +63,20 @@ it('runs a turn and stores what the agent said', async () => {
   });
 });
 
+it('keeps when the person last read a thread', async () => {
+  const t = await start('one');
+  await until(t.id, 'idle');
+  expect((await thread(t.id)).readAt).toBeUndefined();
+  const before = Date.now();
+  await call('PATCH', `threads/${t.id}`, { unread: false });
+  const read = await thread(t.id);
+  expect(read.unread).toBe(false);
+  expect(read.readAt).toBeGreaterThanOrEqual(before);
+  // Read once more, it stays when it was first read.
+  await call('PATCH', `threads/${t.id}`, { unread: false });
+  expect((await thread(t.id)).readAt).toBe(read.readAt);
+});
+
 it('queues messages for a working thread and runs them in order', async () => {
   // Long enough for the next messages to come in, also on a busy computer.
   const t = await start('wait 500\none');

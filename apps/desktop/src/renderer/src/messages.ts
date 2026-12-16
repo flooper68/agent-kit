@@ -1,4 +1,4 @@
-import type { Item, ItemContent, Task } from '@agent-kit/protocol';
+import type { FeedEntry, Item, ItemContent, Task } from '@agent-kit/protocol';
 import { aboutPlan, changesPlan, toolName } from './tools.ts';
 
 /** The tool with which an agent of a project writes to the person. */
@@ -435,4 +435,54 @@ export function usedOf(all: Iterable<Item>): Used {
     skills: tally(named('Skill').flatMap(said('skill'))),
     helpers: tools.filter((t) => !parentOf(t) && isHelper(t, parents)).length,
   };
+}
+
+/** When a row came, if it says. */
+const rowAt = (row: Row): number | undefined =>
+  'item' in row
+    ? row.item.createdAt
+    : 'at' in row
+      ? row.at
+      : row.kind === 'steps'
+        ? row.rows[0]?.item.createdAt
+        : undefined;
+
+const byPerson = (row: Row): row is Extract<Row, { kind: 'user' }> =>
+  row.kind === 'user' && row.item.content.from.kind === 'person';
+
+/**
+ * The row above which the "New" line stands: the first one after `since`
+ * that the person did not write. Without `since`, a thread read before it
+ * was kept: what came after the person's last message. Null when nothing is.
+ */
+export function newFrom(rows: Row[], since: number | null): string | null {
+  const from =
+    since ??
+    rows.findLast(byPerson)?.item.createdAt ??
+    Number.POSITIVE_INFINITY;
+  const row = rows.find((r) => {
+    const at = rowAt(r);
+    return (
+      at !== undefined &&
+      at > from &&
+      !byPerson(r) &&
+      r.kind !== 'turn' &&
+      r.kind !== 'model'
+    );
+  });
+  return row?.key ?? null;
+}
+
+/**
+ * Where the "New" line of a card stands: before the first entry after
+ * `since` that the person did not write. -1: nowhere.
+ */
+export function newIndex(entries: FeedEntry[], since: number | null) {
+  const mine = (e: FeedEntry) => e.kind === 'in' && e.from === null;
+  const atOf = (e: FeedEntry) => ('at' in e ? e.at : undefined);
+  const from =
+    since ??
+    atOf(entries.findLast(mine) ?? { kind: 'work', ms: 0, steps: 0 }) ??
+    Number.POSITIVE_INFINITY;
+  return entries.findIndex((e) => (atOf(e) ?? 0) > from && !mine(e));
 }
