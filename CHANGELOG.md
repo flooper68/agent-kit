@@ -19,6 +19,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   line above what came since you last read it, and a topic card on an agent's
   page is read once it has been on screen for a moment. "Mark as read" is in
   the menu of a thread, an agent and a project.
+- On an agent's page a topic opens in a panel beside the feed, in place of the
+  details: a click on its head shows the whole topic there, with a box that
+  answers only that topic. Esc, × or a second click closes it, "Open as page"
+  or Ctrl-click (⌘-click) opens its own page, and its left edge drags it wider.
+  In a narrow window it covers the feed.
 
 ### Changed
 
@@ -31,7 +36,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   "Steer" first and offers "Queue as next turn". A command such as `/compact`
   still waits for the next turn.
 - On an agent's page the message box goes on in its newest topic, and sending
-  opens that thread. Alt+Enter (⌥↩ on a Mac) starts a new topic. Older topics
+  opens that topic in the panel beside the feed. Alt+Enter (⌥↩ on a Mac) starts a new topic. Older topics
   fold to one line; the newest shows its last three messages, with a line that
   unfolds the rest.
 - The panel beside an agent's topics shows its role first and its summary

@@ -79,12 +79,17 @@ const onResize = (listener: () => void) => {
   return () => window.removeEventListener('resize', listener);
 };
 
+/** Whether there is room beside the sidebar for a column. */
+export const useRoom = (sidebar: number) =>
+  useSyncExternalStore(onResize, () => window.innerWidth - sidebar >= ROOM);
+
+/** The width of the window, as it changes. */
+export const useWindowWidth = () =>
+  useSyncExternalStore(onResize, () => window.innerWidth);
+
 /** Whether the panel is open is kept, but a card is only for the moment. */
 export function useActivity(sidebar: number) {
-  const room = useSyncExternalStore(
-    onResize,
-    () => window.innerWidth - sidebar >= ROOM
-  );
+  const room = useRoom(sidebar);
   const [kept, setKept] = useStored('activity', false);
   const [card, setCard] = useState(false);
   useEffect(() => setCard(false), [room]);

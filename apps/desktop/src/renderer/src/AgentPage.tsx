@@ -48,8 +48,10 @@ import {
   useProjects,
 } from './projects.ts';
 import { ConnectionBanner } from './Service.tsx';
-import { Header } from './ThreadView.tsx';
-import { readStored, useAttempt } from './hooks.ts';
+import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
+import { useRoom, useWindowWidth } from './Activity.tsx';
+import { Failed, Safe } from './Safe.tsx';
+import { readStored, useAttempt, useStored } from './hooks.ts';
 import { Banner, Button, IconButton, MenuItem, TextArea } from './ui.tsx';
 import { isUnread, When } from './When.tsx';
 import { NewLine } from './Timeline.tsx';
@@ -65,6 +67,24 @@ type Fold = 'folded' | 'last' | 'all';
 
 /** An open card shows this many of its latest messages. */
 const LAST = 3;
+
+/** The width of the topic panel: at first, at least, and what the feed keeps. */
+const PANEL = { usual: 430, least: 360, feed: 400 };
+
+/** The topic open in the panel, per agent, while the app runs. */
+const openTopics = new Map<string, string>();
+
+/** A click that asks for the thread's own page instead of the panel. */
+const toPage = (e: { ctrlKey: boolean; metaKey: boolean }) =>
+  e.ctrlKey || e.metaKey;
+
+/** Escape closes the panel, unless a menu, a dialog or a list has it. */
+const escapes = (e: KeyboardEvent) =>
+  e.key === 'Escape' &&
+  !e.defaultPrevented &&
+  !document.querySelector(
+    '[role="menu"], [role="dialog"], [role="listbox"], [role="alertdialog"]'
+  );
 
 /** How long an open card is on screen, with the window in front, to be read. */
 const READ_MS = 1000;
@@ -225,6 +245,8 @@ function TopicCard({
   now,
   fold,
   onFold,
+  shown,
+  onShow,
 }: {
   topic: Topic;
   member: Member;
@@ -232,6 +254,10 @@ function TopicCard({
   now: number;
   fold: Fold;
   onFold: (fold: Fold) => void;
+  /** Open in the panel beside the feed. */
+  shown: boolean;
+  /** Opens it in the panel, or closes the panel when it is open there. */
+  onShow: () => void;
 }) {
   const { open } = useWorld();
   // The thread as the app knows it now, else as the feed brought it.
@@ -260,6 +286,7 @@ function TopicCard({
       ref={card}
       className="card topic"
       data-folded={folded || undefined}
+      data-shown={shown || undefined}
       aria-label={thread.title}
     >
       <div className="flex items-center gap-1">
@@ -274,7 +301,8 @@ function TopicCard({
         <button
           type="button"
           className="topic-head"
-          onClick={() => open(keyOf(client, thread))}
+          aria-expanded={shown}
+          onClick={(e) => (toPage(e) ? open(keyOf(client, thread)) : onShow())}
         >
           <b className="truncate font-medium">{thread.title}</b>
           <span className="shrink-0 text-muted-foreground">
@@ -302,7 +330,7 @@ function TopicCard({
             <button
               type="button"
               className="feed-line hover:text-foreground"
-              onClick={() => onFold('all')}
+              onClick={() => (shown ? onFold('all') : onShow())}
             >
               <ChevronsUpDown size={13} strokeWidth={1.75} />
               {count(hidden, 'earlier message')}
@@ -625,11 +653,16 @@ export function AgentPage({
   member,
   before,
   now,
+  sidebar,
+  moreThanOne,
 }: {
   project: Project;
   member: Member;
   before: ReactNode;
   now: number;
+  /** How wide the sidebar is, 0 while hidden: the room left for the panel. */
+  sidebar: number;
+  moreThanOne: boolean;
 }) {
   const { all } = useWorld();
   const { clients, showPage } = useProjects();
@@ -648,6 +681,34 @@ export function AgentPage({
   const feedBox = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const mine = threadsOf(all, member);
+  /** The topic open in the panel beside the feed. */
+  const [shownId, setShownId] = useState(() => openTopics.get(member.id));
+  const show = (id: string | undefined) => {
+    if (id) openTopics.set(member.id, id);
+    else openTopics.delete(member.id);
+    setShownId(id);
+  };
+  const shown = shownId ? mine.find((e) => e.thread.id === shownId) : undefined;
+  const room = useRoom(sidebar);
+  const [panelWidth, setPanelWidth] = useStored('topic-panel', PANEL.usual);
+  // The feed keeps its room: a narrower window makes the panel narrower.
+  const most = Math.max(PANEL.least, useWindowWidth() - sidebar - PANEL.feed);
+  const wide = Math.min(most, Math.max(PANEL.least, panelWidth));
+  const resize = (to: number) =>
+    setPanelWidth(Math.min(most, Math.max(PANEL.least, Math.round(to))));
+  const panelBox = useRef<HTMLElement>(null);
+  const shownKey = shown?.key;
+  useEffect(() => {
+    if (!shownKey) return;
+    const close = (e: KeyboardEvent) => {
+      if (!escapes(e)) return;
+      e.preventDefault();
+      show(undefined);
+    };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- show keeps its meaning
+  }, [shownKey]);
   // Loaded again when a topic starts, or one of them changes its state.
   const changes = mine
     .map(
@@ -731,8 +792,8 @@ export function AgentPage({
         ? undefined
         : // A chosen topic that is gone gives way to the newest.
           (mine.find((e) => e.thread.id === target) ?? latest);
-  /** Where a message sent into a topic leads: the thread (T-9 may change it). */
-  const follow = (e: Entry) => open(e.key);
+  /** A message sent into a topic opens it in the panel. */
+  const follow = (e: Entry) => show(e.thread.id);
   const about = (e: Entry) =>
     e === busy
       ? `The topic ${member.name} works on. It reads this after its current step.`
@@ -857,8 +918,16 @@ export function AgentPage({
           <h1 className="truncate font-medium">{member.name}</h1>
         </nav>
       </Header>
-      <div className="agent-page">
-        <div className="flex min-h-0 min-w-0 flex-col">
+      <div
+        className="agent-page"
+        data-panel={shown ? (room ? 'beside' : 'over') : undefined}
+        style={
+          shown && room
+            ? { gridTemplateColumns: `minmax(0, 1fr) ${wide}px` }
+            : undefined
+        }
+      >
+        <div className="agent-feed flex min-h-0 min-w-0 flex-col">
           {client && (
             <div className="px-6">
               <SearchField
@@ -926,6 +995,10 @@ export function AgentPage({
                         // The newest is open, the older ones folded.
                         fold={folds[id] ?? (id === newest ? 'last' : 'folded')}
                         onFold={(fold) => setFolds({ ...folds, [id]: fold })}
+                        shown={id === shown?.thread.id}
+                        onShow={() =>
+                          show(id === shown?.thread.id ? undefined : id)
+                        }
                       />
                     );
                   })}
@@ -989,42 +1062,109 @@ export function AgentPage({
             </p>
           )}
         </div>
-        <aside className="agent-rail" aria-label="Details">
-          <RolePart project={project} member={member} onAsk={setAsk} />
-          <section aria-label="Now" className="text-[13px]">
-            <div className="page-label">Now</div>
-            <p className="flex items-center gap-1.5">
-              <AgentIcon kind={member.agent} size={13} />
-              {working ? 'Works' : 'Idle'}
-              {paused &&
-                (working ? ', paused after this turn' : ' · Paused')} ·{' '}
-              {member.machine}
-            </p>
-            <p className="text-muted-foreground">
-              {count(
-                mine.filter((e) => e.thread.createdAt >= today).length,
-                'topic'
-              )}{' '}
-              today
-            </p>
-          </section>
-          {client && queue.length > 0 && (
-            <QueuePart
-              queue={queue}
-              why={why}
-              client={client}
-              onOpen={(id) => {
-                const e = mine.find((m) => m.thread.id === id);
-                if (e) open(e.key);
-              }}
-              onEdit={(message) => {
-                setTarget(message.threadId);
-                addToDraft(`member/${member.id}`, writtenOf(message, client));
-              }}
-            />
-          )}
-          <SummaryPart project={project} member={member} client={client} />
-        </aside>
+        {shown && (
+          <aside
+            ref={panelBox}
+            className="topic-panel"
+            aria-label={`Topic: ${shown.thread.title}`}
+          >
+            {room && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize the topic"
+                aria-valuenow={wide}
+                aria-valuemin={PANEL.least}
+                aria-valuemax={most}
+                // A stop for Tab: ← and → change the width.
+                tabIndex={0}
+                className="panel-edge"
+                onDoubleClick={() => setPanelWidth(PANEL.usual)}
+                onKeyDown={(e) => {
+                  const by =
+                    e.key === 'ArrowLeft'
+                      ? 16
+                      : e.key === 'ArrowRight'
+                        ? -16
+                        : 0;
+                  if (!by) return;
+                  e.preventDefault();
+                  resize(wide + by);
+                }}
+                onPointerDown={(e) =>
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                }
+                onPointerMove={(e) => {
+                  const box = panelBox.current;
+                  if (box && e.currentTarget.hasPointerCapture(e.pointerId))
+                    resize(box.getBoundingClientRect().right - e.clientX);
+                }}
+              />
+            )}
+            <Safe
+              key={shown.key}
+              instead={
+                <Failed
+                  title="This topic could not be shown"
+                  about="It goes on by itself. Open it as a page instead."
+                />
+              }
+            >
+              <ThreadView
+                entry={shown}
+                before={null}
+                toRequest={0}
+                activity={NO_ACTIVITY}
+                moreThanOne={moreThanOne}
+                panel={{
+                  narrow: !room,
+                  now,
+                  onClose: () => show(undefined),
+                  onPage: () => {
+                    show(undefined);
+                    open(shown.key);
+                  },
+                }}
+              />
+            </Safe>
+          </aside>
+        )}
+        {/* The topic takes the place of the details while it is open. */}
+        {!shown && (
+          <aside className="agent-rail" aria-label="Details">
+            <RolePart project={project} member={member} onAsk={setAsk} />
+            <section aria-label="Now" className="text-[13px]">
+              <div className="page-label">Now</div>
+              <p className="flex items-center gap-1.5">
+                <AgentIcon kind={member.agent} size={13} />
+                {working ? 'Works' : 'Idle'}
+                {paused &&
+                  (working ? ', paused after this turn' : ' · Paused')}{' '}
+                · {member.machine}
+              </p>
+              <p className="text-muted-foreground">
+                {count(
+                  mine.filter((e) => e.thread.createdAt >= today).length,
+                  'topic'
+                )}{' '}
+                today
+              </p>
+            </section>
+            {client && queue.length > 0 && (
+              <QueuePart
+                queue={queue}
+                why={why}
+                client={client}
+                onOpen={(id) => show(id)}
+                onEdit={(message) => {
+                  setTarget(message.threadId);
+                  addToDraft(`member/${member.id}`, writtenOf(message, client));
+                }}
+              />
+            )}
+            <SummaryPart project={project} member={member} client={client} />
+          </aside>
+        )}
       </div>
       <Asked ask={ask} onClose={() => setAsk(null)} />
     </>

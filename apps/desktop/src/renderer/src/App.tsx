@@ -35,7 +35,7 @@ import { Settings, type Section, type Start } from './Settings.tsx';
 import { forgetFailure } from './Service.tsx';
 import { Setup } from './Setup.tsx';
 import { Sidebar, WIDTH } from './Sidebar.tsx';
-import { Header, ThreadView } from './ThreadView.tsx';
+import { Header, ThreadView, useReading } from './ThreadView.tsx';
 import { IconButton } from './ui.tsx';
 import { Usage } from './Usage.tsx';
 import { useClients } from './useClients.ts';
@@ -50,25 +50,6 @@ import {
   WorldContext,
   type Entry,
 } from './world.ts';
-
-/** Reading a thread means having it open in the window in front. */
-function useReading(current: Entry | undefined) {
-  const unread = current?.thread.unread ? current : null;
-  useEffect(() => {
-    if (!unread) return;
-    const { client, thread } = unread;
-    const read = () => {
-      if (document.hasFocus())
-        client
-          .call('PATCH', `threads/${thread.id}`, { unread: false })
-          .catch(() => {});
-    };
-    read();
-    window.addEventListener('focus', read);
-    return () => window.removeEventListener('focus', read);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per thread and change
-  }, [unread?.key]);
-}
 
 /** The menu bar, the Dock and notifications. */
 function useOutside(clients: Client[], all: Entry[], selected: string | null) {
@@ -561,6 +542,8 @@ export function App() {
                   member={shownMember.member}
                   before={before}
                   now={now}
+                  sidebar={hidden ? 0 : width}
+                  moreThanOne={clients.length > 1}
                 />
               ) : shownProject ? (
                 <ProjectPage

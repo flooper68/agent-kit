@@ -308,18 +308,17 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   await expect(topics.first()).toContainText(/Wrote its summary(?! again)/);
   await shot('agent-page');
 
-  // A topic is a thread, which shows what it started with and the way back.
+  // A topic is a thread, which shows what it started with, in the panel.
   await topics.first().locator('.topic-head').click();
-  const box = page.locator('details.start-box');
+  const topic = page.getByRole('complementary', { name: /^Topic: / });
+  const box = topic.locator('details.start-box');
   await expect(box).toContainText('This thread started with');
   await expect(box).toContainText('Your summary · 1 line');
   await box.locator('summary').click();
   await shot('start-box');
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Builder', exact: true })
-    .click();
-  await expect(page.getByRole('heading', { name: 'Builder' })).toBeVisible();
+  await topic.getByRole('button', { name: 'Close the topic' }).click();
+  await expect(topic).toHaveCount(0);
+  await expect(rail).toBeVisible();
 
   // The next topic starts with the summary and the latest of the feed.
   await message.fill('role');
@@ -414,7 +413,7 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   await expect(page.getByLabel('Keys')).toHaveText(
     /^(Enter|↩) steers · (Ctrl\+Enter|⌘↩) queues · (Alt\+Enter|⌥↩) starts a new topic$/
   );
-  // Sent into a topic, it opens that thread.
+  // Sent into a topic, it opens that topic in the panel.
   await message.fill('look left');
   await expect(page.getByRole('button', { name: 'Steer' })).toBeVisible();
   await page.getByRole('button', { name: 'More ways to send' }).click();
@@ -424,13 +423,10 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   ]);
   await page.keyboard.press('Escape');
   await message.press('Enter');
-  await expect(
-    page.getByRole('main').getByRole('button', { name: 'Builder', exact: true })
-  ).toBeVisible();
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Builder', exact: true })
-    .click();
+  const topic = page.getByRole('complementary', { name: 'Topic: wait 4000' });
+  await expect(topic).toContainText('look left');
+  await expect(rail).toHaveCount(0);
+  await topic.getByRole('button', { name: 'Close the topic' }).click();
   await expect(rail.getByRole('region', { name: 'Queue' })).toContainText(
     'Queue · 1'
   );
@@ -574,9 +570,6 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
   const message = page.getByRole('textbox', { name: 'Message' });
   const rail = page.getByRole('complementary', { name: 'Details' });
   const topics = page.locator('section.topic');
-  const back = page
-    .getByRole('main')
-    .getByRole('button', { name: 'Builder', exact: true });
   await expect(page.getByLabel('Keys')).toHaveText(
     /^(Enter|↩) starts a new topic$/
   );
@@ -613,14 +606,17 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  // The box goes on in the newest topic, and sending opens its thread.
+  // The box goes on in the newest topic, and sending opens it in the panel.
   await expect(page.getByLabel('Keys')).toHaveText(
     /^(Enter|↩) sends · (Alt\+Enter|⌥↩) starts a new topic$/
   );
   await message.fill('first answer\nsecond answer');
   await message.press('Enter');
-  await expect(back).toBeVisible();
-  await back.click();
+  const topic = page.getByRole('complementary', { name: /^Topic: / });
+  await expect(topic).toContainText('second answer');
+  // Escape closes it again.
+  await page.keyboard.press('Escape');
+  await expect(topic).toHaveCount(0);
   await expect(topics).toHaveCount(1);
 
   // Alt+Enter starts a new topic, and the older one folds to its head.
@@ -642,9 +638,14 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
     .first()
     .getByRole('button', { name: /^\d+ earlier messages?$/ });
   await expect(earlier).toBeVisible();
+  // It opens the whole topic in the panel; clicked again, the card unfolds.
+  await earlier.click();
+  await expect(topic).toContainText('use summary_write');
   await earlier.click();
   await expect(earlier).toHaveCount(0);
   await expect(topics.first()).toContainText('use summary_write');
+  await page.keyboard.press('Escape');
+  await expect(topic).toHaveCount(0);
   await topics.first().getByRole('button', { name: 'Fold' }).click();
   await expect(topics.first()).toHaveAttribute('data-folded', 'true');
 });
