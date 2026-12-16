@@ -55,12 +55,6 @@ const where = () =>
     };
   });
 
-// QA-48: flaky. Once in four full runs on a busy machine, "Long line 40 of
-// the answer." was not found within 10 s; 20 runs of this test alone all
-// passed (16 December 2026). Until it is found, a failure gets two retries,
-// and Playwright reports the test as flaky when a retry passes.
-test.describe.configure({ retries: 2 });
-
 test('moves a sent message up, with room below for the answer', async () => {
   const folder = join(h.folder, 'parser');
   mkdirSync(folder, { recursive: true });
@@ -88,7 +82,11 @@ test('moves a sent message up, with room below for the answer', async () => {
 
   // A long answer: the end follows, and a little room stays below it.
   await say(lines('Long', 40));
-  await expect(log().getByText(/^Worked for/)).toHaveCount(2);
+  // The end of this turn, the third. The scripted agent answers line by line,
+  // which takes longer than one wait on a busy machine (QA-48).
+  await expect(log().getByText(/^Worked for/)).toHaveCount(3, {
+    timeout: 45_000,
+  });
   await expect(
     log().getByText('Long line 40 of the answer.').nth(1)
   ).toBeVisible();
