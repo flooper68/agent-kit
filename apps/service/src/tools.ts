@@ -424,7 +424,7 @@ export interface PeerCall {
   id?: string;
 }
 
-interface Answer {
+export interface Answer {
   text: string;
   /** This thread will report to the caller, or will not any more. */
   reports?: { ref: string; will: boolean };
@@ -433,7 +433,7 @@ interface Answer {
 }
 
 /** Where a thread comes from. Only services ask each other for it. */
-interface Origin {
+export interface Origin {
   parent: string | null;
   /** The program outside Agent Kit that started it. */
   program: string | null;
@@ -475,7 +475,7 @@ export interface OutsideCall {
   request: McpRequest;
 }
 
-interface McpRequest {
+export interface McpRequest {
   id?: unknown;
   method?: unknown;
   params?: unknown;
@@ -2233,16 +2233,31 @@ export function createTools({
 
   /**
    * `calling`: who it is, as the service knows it. A process of a thread is
-   * that thread, whatever thread it names. A person may name one to act as it.
+   * that thread, whatever thread it names; of a program that threads share,
+   * the one of them it names. A person may name any to act as it.
    */
   const handleOutside = (
     { client, thread, folder, request }: OutsideCall,
-    calling: Calling = { kind: 'person' }
+    calling: Calling
   ) => {
-    if (calling.kind === 'thread')
-      return handleThread(calling.id, request ?? {});
+    if (calling.kind === 'thread') {
+      const named = thread && threads.find(thread)?.id;
+      const id =
+        calling.ids.length === 1
+          ? calling.ids[0]
+          : calling.ids.find((one) => one === named);
+      if (!id)
+        throw new UserError(
+          'Agent Kit cannot tell which thread calls: it runs in a program that several threads share, and names none of them.',
+          403
+        );
+      return handleThread(id, request ?? {});
+    }
     if (calling.kind === 'unknown')
-      throw new UserError('Agent Kit cannot tell who calls.', 403);
+      throw new UserError(
+        `Agent Kit cannot tell who calls: ${calling.why}.`,
+        403
+      );
     const inside = thread && threads.find(thread);
     if (inside) return handleThread(inside.id, request ?? {});
     return handle(

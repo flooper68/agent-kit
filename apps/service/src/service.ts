@@ -1,4 +1,5 @@
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
+import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import {
   checkShortcuts,
@@ -12,7 +13,7 @@ import {
 } from '@agent-kit/protocol';
 import type { AgentAdapter, Setup } from './adapters/types.ts';
 import { createApi } from './api.ts';
-import { callingOn } from './caller.ts';
+import { type Calling, callingOn } from './caller.ts';
 import { createAuth } from './auth.ts';
 import { message, nameMachine, UserError } from './common.ts';
 import { openDb } from './db.ts';
@@ -505,8 +506,18 @@ export async function startService(options: ServiceOptions) {
     onChange: () => changed(),
     everyMs: options.watchMs,
   });
+  const callers = new WeakMap<Socket, Promise<Calling>>();
   const api = createApi({
-    calling: (socket) => callingOn(socket, () => threads.programs()),
+    calling: (socket) => {
+      // A connection that stays open has the same process at its other end.
+      let who = callers.get(socket);
+      if (!who)
+        callers.set(
+          socket,
+          (who = callingOn(socket, () => threads.programs()))
+        );
+      return who;
+    },
     db,
     auth,
     home,
@@ -571,6 +582,7 @@ export async function startService(options: ServiceOptions) {
     auth,
     peers,
     db,
+    tools,
     ready: firstProbe,
     events: events.list,
     close: async () => {

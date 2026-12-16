@@ -95,11 +95,6 @@ export interface ApiDeps {
   calling: (socket: Socket) => Promise<Calling>;
 }
 
-/**
- * All that the socket answers: what the command `agent-kit` needs, and the
- * token with which the app on this computer asks for the rest. Agents can use
- * the command too, so what decides about threads and settings is not here.
- */
 /** On the socket, these ask who calls: a thread gets none of them but `POST outside`. */
 const ASKS_WHO = new Set([
   'GET token',
@@ -111,6 +106,11 @@ const ASKS_WHO = new Set([
   'DELETE peers/:id',
 ]);
 
+/**
+ * All that the socket answers: what the command `agent-kit` needs, and the
+ * token with which the app on this computer asks for the rest. Agents can use
+ * the command too, so what decides about threads and settings is not here.
+ */
 const ON_SOCKET = new Set([
   'GET token',
   'GET machine',
@@ -435,7 +435,11 @@ export function createApi(deps: ApiDeps) {
         return {
           answer: await deps.tools.handleOutside(
             await readJson<OutsideCall>(req),
-            calls.get(req) ?? { kind: 'person' }
+            // Over the network the token says who calls.
+            calls.get(req) ??
+              (local
+                ? { kind: 'unknown', why: 'it was not asked' }
+                : { kind: 'person' })
           ),
         };
       case 'POST pairing':
@@ -594,7 +598,7 @@ export function createApi(deps: ApiDeps) {
         const who = await deps.calling(req.socket);
         if (who.kind === 'unknown')
           throw new UserError(
-            'Agent Kit cannot tell who calls: a process that it started, but for no open thread. It answers only a person, or a thread as itself.',
+            `Agent Kit cannot tell who calls: ${who.why}. It answers only a person, or a thread as itself.`,
             403
           );
         if (who.kind === 'thread' && key !== 'POST outside')
