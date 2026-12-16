@@ -125,6 +125,14 @@ it('steers a running turn instead of starting another', async () => {
   expect(new Set(list.map((i) => i.turn))).toEqual(new Set([1]));
 });
 
+it('queues a command that comes to steer, so that it runs as a command', async () => {
+  const t = await start('wait 5000');
+  await settle();
+  expect((await say(t.id, '/compact', 'steer')).delivery).toBe('queued');
+  expect(lines(await items(t.id))).not.toContain('text:Steered: /compact');
+  await call('POST', `threads/${t.id}/stop`);
+});
+
 it('stops a turn, keeps the queue, and goes on with the next message', async () => {
   const t = await start('wait 5000');
   await settle();

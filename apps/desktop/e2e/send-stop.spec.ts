@@ -109,18 +109,44 @@ test('shows Stop while empty and Send with its menu once text is typed', async (
   await expect(message()).toBeFocused();
   await expect(button('Stop')).toBeVisible();
 
-  // Ctrl+Enter queues too.
+  // Ctrl+Enter (⌘↩) queues too.
   await message().fill('Then the tests.');
-  await message().press('Control+Enter');
+  await message().press('ControlOrMeta+Enter');
   await expect(page.getByLabel('Queued messages')).toContainText(
     'Then the tests.'
   );
 
   // Enter steers, also with the menu there.
+  const steered = log().getByText('Steered', { exact: true });
   await message().fill('Mind the empty input.');
   await message().press('Enter');
-  await expect(log().getByText('Steered', { exact: true })).toBeVisible();
+  await expect(steered).toHaveCount(1);
   await expect(message()).toHaveValue('');
+
+  // The button steers as well.
+  await message().fill('And the long one.');
+  await button('Steer').click();
+  await expect(steered).toHaveCount(2);
+  await expect(message()).toHaveValue('');
+
+  // A waiting message taken back with Edit: Enter steers it too.
+  const waiting = page
+    .getByLabel('Queued messages')
+    .getByRole('listitem')
+    .filter({ hasText: 'Then the tests.' });
+  await waiting.hover();
+  await waiting.getByRole('button', { name: /^Edit/ }).click();
+  await expect(message()).toHaveValue('Then the tests.');
+  await message().press('Enter');
+  await expect(steered).toHaveCount(3);
+  await expect(waiting).toHaveCount(0);
+
+  // A command waits for the next turn, where it works as one.
+  await message().fill('/compact');
+  await message().press('Escape');
+  await message().press('Enter');
+  await expect(page.getByLabel('Queued messages')).toContainText('/compact');
+  await expect(steered).toHaveCount(3);
 
   // Stop works with text typed (the keys of the menu bar are out of reach
   // of a test; the menu item is the same command).
