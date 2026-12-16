@@ -769,6 +769,57 @@ test('sends a message once, and keeps what is written meanwhile', async () => {
   await expect(row('one thread')).toHaveCount(1);
 });
 
+test('sends a message once also when a turn starts or ends before it is sent again', async () => {
+  await start('hello');
+  const lose = () =>
+    page.route(
+      /\/messages$/,
+      async (route) => {
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 }
+    );
+  const working = log().getByText(/^Working for/);
+  // Sent while idle, sent again while the turn it started runs: it would steer.
+  await expect(page.getByLabel('Send', { exact: true })).toBeVisible();
+  await lose();
+  await message().fill('wait 3000\nstarted once');
+  await message().press('Enter');
+  await expect(page.getByRole('alert')).toContainText('does not answer');
+  await expect(page.getByLabel('Steer', { exact: true })).toBeVisible();
+  await message().press('Enter');
+  await expect(message()).toHaveValue('');
+  await expect(working).toBeHidden({ timeout: 10_000 });
+
+  // Steered, sent again after the turn ended: it would start a turn.
+  await say('wait 3000\nfirst done');
+  await expect(working).toBeVisible();
+  await lose();
+  await message().fill('steered once');
+  await message().press('Enter');
+  await expect(page.getByRole('alert')).toContainText('does not answer');
+  await expect(page.getByLabel('Send', { exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
+  await message().press('Enter');
+  await expect(message()).toHaveValue('');
+  await expect(page.getByRole('alert')).toBeHidden();
+
+  const [{ id }] = (await threads()) as [Thread];
+  const { items } = await h.call<ItemList>('GET', `threads/${id}/items`);
+  expect(
+    items.flatMap(({ content }) =>
+      content.kind === 'user' ? content.text : []
+    )
+  ).toEqual([
+    'hello',
+    'wait 3000\nstarted once',
+    'wait 3000\nfirst done',
+    'steered once',
+  ]);
+});
+
 test('attaches an image', async () => {
   await start('hello');
   await page.locator('input[type=file]').setInputFiles({
