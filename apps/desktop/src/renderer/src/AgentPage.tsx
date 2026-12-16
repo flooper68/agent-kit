@@ -848,26 +848,27 @@ export function AgentPage({
     .filter(Boolean)
     .join(' · ');
   /**
-   * Sends into a topic, or starts one ('new'), as the person chose (`choice`:
-   * the newest topic, a topic, or a new one). A message without an answer may
-   * have arrived: sent again with the same choice, it goes the way it went
-   * first, whatever the page learned meanwhile, or a topic it started would
-   * get it a second time (QA-56). A changed choice, or a topic that is gone,
-   * sends it the new way.
+   * Sends into a topic, or starts one ('new'). A message without an answer may
+   * have arrived, so the same message sent again to the same place keeps its
+   * id, however the place was picked (QA-56, QA-58). A start without an answer
+   * may have made a topic: a topic that was not there at the first try counts
+   * as that place, and starting again with the same id gets the same topic.
+   * Another place, or a topic that is gone, gets the message anew.
    */
-  const send = async (message: SendMessage, chosen: string, choice: string) => {
+  const send = async (message: SendMessage, chosen: string) => {
     const key = `unanswered/member/${member.id}`;
     const what = JSON.stringify(message, (k, v: unknown) =>
       k === 'how' ? undefined : v
     );
-    type Unanswered = { what: string; choice: string; to: string };
+    type Unanswered = { what: string; to: string; known: string[] };
     const before = readStored<Unanswered | null>(key, null);
     const same =
       before?.what === what &&
-      before.choice === choice &&
-      (before.to === 'new' || mine.some((e) => e.thread.id === before.to));
+      (chosen === before.to ||
+        (before.to === 'new' && !before.known.includes(chosen)));
     const to = same ? before.to : chosen;
-    localStorage.setItem(key, JSON.stringify({ what, choice, to }));
+    const known = same ? before.known : mine.map((e) => e.thread.id);
+    localStorage.setItem(key, JSON.stringify({ what, to, known }));
     if (to === 'new') {
       await client!.start({ agent: member.agent, member: member.id, message });
       // The next message goes on in that topic, now the newest.
@@ -1062,13 +1063,9 @@ export function AgentPage({
                 left={choose}
                 steers={steers}
                 onSend={(message) =>
-                  send(
-                    message,
-                    into ? into.thread.id : 'new',
-                    target === undefined ? 'newest' : String(target)
-                  )
+                  send(message, into ? into.thread.id : 'new')
                 }
-                onNew={(message) => send(message, 'new', 'new topic')}
+                onNew={(message) => send(message, 'new')}
               />
               {online && (
                 <p className="keys-line" role="note" aria-label="Keys">
