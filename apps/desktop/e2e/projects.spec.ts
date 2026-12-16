@@ -528,6 +528,22 @@ test('sends the first message to an agent once, also when the topic it started s
       content.kind === 'user' ? content.text : []
     )
   ).toEqual(['wait 3000\nstarted once']);
+
+  // Sent again with another choice, it goes where the person chose now.
+  await page.route(
+    /\/messages$/,
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 }
+  );
+  await message.fill('go on');
+  await message.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('does not answer');
+  await message.press('Alt+Enter');
+  await expect(topics).toHaveCount(2);
+  await expect(message).toHaveValue('');
 });
 
 test('folds older topics, goes on in the newest, and shows a long summary whole in a dialog', async () => {
