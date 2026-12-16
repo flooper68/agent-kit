@@ -61,6 +61,7 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   const row = page.locator('.project-row').first();
   await row.hover();
   await expect(row.locator('.when-time')).toBeHidden();
+  await shot('project-new-hover');
 
   // The first agent is the head of staff.
   await page

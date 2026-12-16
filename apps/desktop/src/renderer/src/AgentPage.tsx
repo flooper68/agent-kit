@@ -429,11 +429,14 @@ export function AgentPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- as it changes
   }, [member.id, changes, online]);
   const searching = Boolean(words.trim());
+  // To the end when the feed opens and when a new topic comes, not when older
+  // ones load above or a topic changes while the person reads back.
+  const newest = topics[0]?.thread.id;
   useEffect(() => {
     // Only the feed's own box: scrollIntoView would move the app's frame too.
     const box = feedBox.current;
     if (!searching && box) box.scrollTop = box.scrollHeight;
-  }, [topics, searching]);
+  }, [newest, searching]);
   const older = async () => {
     const oldest = topics.at(-1)?.thread.createdAt;
     const feed = await client!.call<Feed>(

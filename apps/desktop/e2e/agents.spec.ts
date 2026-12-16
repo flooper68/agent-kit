@@ -125,7 +125,7 @@ test('a message from an agent with less access waits in the queue for you', asyn
   // The agent by its name, not the first words of its topic.
   expect(
     (await threads()).find((t) => t.member === 'm_rev')?.statusReason
-  ).toBe('Lead may do less than this agent, so its message waits for you.');
+  ).toBe('Lead may do less than this thread, so its message waits for you.');
   await expect(
     queue.getByRole('button', { name: 'Remove: Read the new lexer.' })
   ).toBeVisible();
@@ -414,16 +414,19 @@ test('a long feed scrolls in itself, not the window', async () => {
   const side = page.getByRole('navigation', { name: 'Threads' });
   await side.getByRole('button', { name: 'Lead' }).click();
   await expect(page.locator('section.topic')).toHaveCount(10);
-  await page.waitForTimeout(300);
   // What scrolled: only the feed, to its end.
-  const scrolled = await page.evaluate(() =>
-    [...document.querySelectorAll('*')]
-      .filter((e) => e.scrollTop > 0)
-      .map((e) => e.className)
-  );
-  expect(scrolled).toEqual([expect.stringContaining('overflow-y-auto')]);
+  const scrolled = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('*')]
+        .filter((e) => e.scrollTop > 0)
+        .map((e) =>
+          e.scrollHeight - e.scrollTop - e.clientHeight < 2 ? 'at end' : 'away'
+        )
+    );
+  await expect.poll(scrolled).toEqual(['at end']);
   await expect(side).toBeInViewport();
   const message = page.getByRole('textbox', { name: 'Message' });
   await expect(message).toBeInViewport({ ratio: 1 });
   await expect(page.locator('section.topic').last()).toBeInViewport();
+  await shot('agent-long-feed');
 });

@@ -9,14 +9,16 @@ type Of<K extends ItemContent['kind']> = Item & {
 };
 export type Message = Of<'user'>;
 
-/** Who wrote a message that a person has to let through, and why it waits. */
-/** Who wrote a held message: an agent by its name, else the thread by its title. */
+/**
+ * Who wrote a message that a person has to let through, and why it waits: an
+ * agent by its name, else the thread by its title.
+ */
 export function heldBy({ content: { from } }: Message) {
   const agent = from.kind === 'thread' ? from.agent : undefined;
   const name = agent ?? ('title' in from ? from.title : 'another thread');
   return {
     name,
-    why: `${name} may do less than ${agent ? 'this agent' : 'this thread'}, so its message waits for you.`,
+    why: `${name} may do less than this thread, so its message waits for you.`,
   };
 }
 export const isKind = <K extends ItemContent['kind']>(

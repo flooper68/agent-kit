@@ -111,6 +111,23 @@ it('does not say that another agent of the project works in its folder', async (
   await until(a.id, 'idle');
 });
 
+it('still says that a thread of another project works in its folder', async () => {
+  await put();
+  const other = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    folder: home,
+    title: 'Elsewhere',
+    message: { text: 'wait 1500\nother done' },
+  });
+  await until(other.id, 'working');
+  const b = await topic('b done');
+  await until(b.id, 'idle');
+  expect(lines(await items(b.id)).join('\n')).toContain(
+    '“Elsewhere” was also working in this folder'
+  );
+  await until(other.id, 'idle');
+});
+
 it('starts waiting messages in the order they were written, over all topics', async () => {
   await put();
   const a = await topic('wait 200\nfirst');

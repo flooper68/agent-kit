@@ -551,7 +551,7 @@ export function createThreads(deps: Deps) {
     t.thread.status = 'needs_you';
     const agent = from.kind === 'thread' ? from.agent : undefined;
     const name = agent ?? ('title' in from ? from.title : 'Another thread');
-    t.thread.statusReason = `${name} may do less than ${agent ? 'this agent' : 'this thread'}, so its message waits for you.`;
+    t.thread.statusReason = `${name} may do less than this thread, so its message waits for you.`;
   };
   const updateStatus = (t: Live) => {
     showStatus(t);
