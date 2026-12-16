@@ -309,7 +309,7 @@ function SummaryPart({
           >
             {summary.text}
           </p>
-          {capped && (
+          {capped && client && (
             <button
               type="button"
               className="mt-1 text-[13px] text-info-text hover:underline"
@@ -375,6 +375,8 @@ function SummaryDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content
         className="panel panel-alone h-[min(640px,100vh-96px)] w-[min(880px,100vw-64px)] max-w-none bg-background p-0 max-[759px]:h-[min(640px,100vh-64px)] max-[759px]:w-[calc(100vw-32px)]"
+        // What is typed is not lost by a click beside the dialog.
+        onPointerDownOutside={(e) => editing && e.preventDefault()}
         // Escape first leaves the edit, then the dialog.
         onEscapeKeyDown={(e) => {
           if (!editing) return;
@@ -644,7 +646,12 @@ export function AgentPage({
     .sort((a, b) => Number(asked(b)) - Number(asked(a)))
     .slice(0, 5);
   const into =
-    target === undefined ? latest : mine.find((e) => e.thread.id === target);
+    target === undefined
+      ? latest
+      : target === null
+        ? undefined
+        : // A chosen topic that is gone gives way to the newest.
+          (mine.find((e) => e.thread.id === target) ?? latest);
   /** Where a message sent into a topic leads: the thread (T-9 may change it). */
   const follow = (e: Entry) => open(e.key);
   const about = (e: Entry) =>
@@ -860,6 +867,8 @@ export function AgentPage({
                     member: member.id,
                     message,
                   });
+                  // The next message goes on in that topic, now the newest.
+                  setTarget(undefined);
                 }}
                 onNew={async (message) => {
                   await client.start({
@@ -872,7 +881,7 @@ export function AgentPage({
                 }}
               />
               {online && (
-                <p className="keys-line" aria-label="Keys">
+                <p className="keys-line" role="note" aria-label="Keys">
                   {keysLine}
                 </p>
               )}

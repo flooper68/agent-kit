@@ -655,12 +655,12 @@ export function Composer({
         {left}
         <span className="min-w-0 flex-1" />
         {right}
-        {working && !empty && (
+        {steers && !empty && (
           <SendMenu
             who={who}
             disabled={busy || off || closed}
             onSend={(how) => void send(how)}
-            onStop={onStop}
+            onStop={working ? onStop : undefined}
             onClosed={() => input.current?.focus()}
           />
         )}
@@ -680,8 +680,8 @@ export function Composer({
           <button
             type="button"
             className="round"
-            aria-label={working ? 'Steer' : 'Send'}
-            data-tip={working ? 'Steer' : 'Send'}
+            aria-label={steers ? 'Steer' : 'Send'}
+            data-tip={steers ? 'Steer' : 'Send'}
             data-tip-keys="↩"
             disabled={
               empty ||
@@ -723,7 +723,8 @@ function SendMenu({
   who?: string;
   disabled: boolean;
   onSend: (how: 'queue' | 'steer') => void;
-  onStop: () => void;
+  /** Not given where the turn cannot be stopped from here. */
+  onStop?: () => void;
   onClosed: () => void;
 }) {
   const chose = useRef(false);
@@ -796,14 +797,15 @@ function SendMenu({
           QUEUE,
           () => onSend('queue')
         )}
-        <DropdownMenu.Separator />
-        {line(
-          Square,
-          'Stop the turn',
-          undefined,
-          keysOf('stop') ?? '⌘.',
-          onStop
-        )}
+        {onStop && <DropdownMenu.Separator />}
+        {onStop &&
+          line(
+            Square,
+            'Stop the turn',
+            undefined,
+            keysOf('stop') ?? '⌘.',
+            onStop
+          )}
       </DropdownMenu.Content>
     </DropdownMenu>
   );

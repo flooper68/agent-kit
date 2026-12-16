@@ -414,6 +414,13 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   );
   // Sent into a topic, it opens that thread.
   await message.fill('look left');
+  await expect(page.getByRole('button', { name: 'Steer' })).toBeVisible();
+  await page.getByRole('button', { name: 'More ways to send' }).click();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    /^Steer/,
+    /^Queue as next turn/,
+  ]);
+  await page.keyboard.press('Escape');
   await message.press('Enter');
   await expect(
     page.getByRole('main').getByRole('button', { name: 'Builder', exact: true })
@@ -444,6 +451,8 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   await message.fill('after the sign-in');
   await message.press('Enter');
   await expect(topics.last()).toContainText('Waits in the queue');
+  // The next message goes on in that new topic.
+  await expect(where).toHaveText(/In after the sign-in/);
   const queue2 = rail.getByRole('region', { name: 'Queue' });
   await expect(queue2).toContainText('is signed in.');
   await shot('agent-signed-out');
