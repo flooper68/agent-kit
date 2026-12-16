@@ -6,6 +6,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
 ### Added
 
 - English narration for every public walkthrough and preview, with optional
@@ -143,5 +145,6 @@ pause` / `project pause`, or with `paused` in `agent_update` and
 - Scheduled messages, usage limits and going on after a limit, control from
   outside the app, and search.
 
-[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/flooper68/agent-kit/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/flooper68/agent-kit/releases/tag/v0.2.1
