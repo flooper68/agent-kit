@@ -30,6 +30,15 @@ test('tells a thread fast or not, so that the own setting of Claude Code does no
   expect(launch(setup(null)).settings).toBeUndefined();
 });
 
+test('gives Claude its Artifact tools, unless the owner says otherwise', () => {
+  expect(launch(setup(null), { thread: 't_1' }).env).toMatchObject({
+    CLAUDE_CODE_ARTIFACT: '1',
+  });
+  expect(
+    launch({ ...setup(null), env: { CLAUDE_CODE_ARTIFACT: '0' } }).env
+  ).toMatchObject({ CLAUDE_CODE_ARTIFACT: '0' });
+});
+
 test('says why a turn was not fast', () => {
   expect(slowBecause('off', 'extra_usage_disabled')).toBe(
     'Claude worked at normal speed: usage credits are turned off.'
