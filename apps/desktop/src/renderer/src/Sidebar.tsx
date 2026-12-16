@@ -12,7 +12,6 @@ import {
   Inbox as Tray,
   Laptop,
   PanelLeft,
-  Pin,
   Search,
   Settings,
   SquarePen,
@@ -21,10 +20,25 @@ import {
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
-import { useNow, useStored } from './hooks.ts';
+import { useDrag, type Dragged, type Spot } from './drag.ts';
+import { useAttempt, useNow, useStored } from './hooks.ts';
 import { keysOf } from './keys.ts';
 import { Asked, ProjectsSection, type Ask } from './Projects.tsx';
-import { ofAgent, useProjects } from './projects.ts';
+import {
+  moveTo,
+  PIN_ORDER,
+  step,
+  THREAD_ORDER,
+  topLevel,
+  withNew,
+} from './order.ts';
+import {
+  membersOf,
+  moveMember,
+  ofAgent,
+  saveProject,
+  useProjects,
+} from './projects.ts';
 import { useRows } from './rows.ts';
 import { shortOf } from './Short.tsx';
 import { onName, ThreadMenu, TitleField, usePlace } from './ThreadMenu.tsx';
@@ -41,6 +55,19 @@ import {
   type Entry,
   type Node,
 } from './world.ts';
+
+/** The key that a row dropped at `spot` goes before, or null for the end. */
+export function beforeOf(
+  shown: string[],
+  key: string,
+  { key: at, after }: Spot
+): string | null {
+  const rest = shown.filter((k) => k !== key);
+  if (at === null) return rest[0] ?? null;
+  const i = rest.indexOf(at);
+  if (i < 0) return null;
+  return after ? (rest[i + 1] ?? null) : at;
+}
 
 export const WIDTH = { usual: 280, least: 200, most: 420 };
 /** Below it a child leaves out its machine, and a state is only an icon. */
@@ -86,6 +113,15 @@ interface RowProps {
   onMoves: (how: 'stays' | 'leaves') => void;
   onMenuClosed: () => void;
   fold?: { open: boolean; below: Entry[]; count: number; toggle: () => void };
+  /** What lets it be dragged to another place. */
+  drag?: object;
+  /** One place up or down in its section, where there is one. */
+  move?: Move;
+}
+
+export interface Move {
+  up?: () => void;
+  down?: () => void;
 }
 
 function Row({
@@ -99,6 +135,8 @@ function Row({
   onMoves,
   onMenuClosed,
   fold,
+  drag,
+  move,
 }: RowProps) {
   const { client, thread } = entry;
   const line = Boolean(parent);
@@ -173,6 +211,7 @@ function Row({
         .join(' · ')}
       data-tip-cut
       className="row"
+      {...(renaming ? {} : drag)}
       onClick={(e) => {
         const on = e.target as Element;
         // Not on one of its buttons, nor in a dialog that it opened.
@@ -190,16 +229,6 @@ function Row({
     >
       <div className="row-first">
         {line && mark}
-        {thread.pinned && !line && (
-          <span
-            role="img"
-            aria-label="Pinned"
-            data-tip="Pinned"
-            className="shrink-0 text-muted-foreground"
-          >
-            <Pin size={13} strokeWidth={2} />
-          </span>
-        )}
         {renaming && (
           <TitleField
             entry={entry}
@@ -262,6 +291,7 @@ function Row({
                 }}
                 onClosed={onMenuClosed}
                 onRename={() => setRenaming(true)}
+                move={move}
               />
             </span>
           )}
@@ -329,14 +359,17 @@ function Section({
   note,
   folded,
   onFold,
+  drop,
 }: {
   title: string;
   note?: ReactNode;
   folded?: boolean;
   onFold?: () => void;
+  /** A row dragged onto the heading lands first in the section. */
+  drop?: object;
 }) {
   return (
-    <div className="section">
+    <div className="section" {...drop}>
       {onFold ? (
         <button
           type="button"
@@ -409,23 +442,141 @@ export function Sidebar({
   const pointing = useRef(false);
   const places = useRef(new Map<string, number>());
   const place = ({ key }: Entry) => places.current.get(key) ?? -1;
+  // The threads that a thread started keep the order of their activity.
   const nodes = toTree(
     all,
-    pointing.current
-      ? (a, b) =>
-          Number(b.thread.pinned) - Number(a.thread.pinned) ||
-          place(a) - place(b)
-      : undefined
+    pointing.current ? (a, b) => place(a) - place(b) : undefined
   );
   if (!pointing.current) {
     const order = nodes.flatMap((node) => [node.entry, ...descendants(node)]);
     places.current = new Map(order.map((e, i) => [e.key, i]));
   }
 
+  // The top level stands in the order the person gave it, on this computer:
+  // a new thread on top of Threads, a thread pinned elsewhere last in Pinned.
+  const [threadOrder, setThreadOrder] = useStored<string[] | null>(
+    THREAD_ORDER,
+    null
+  );
+  const [pinOrder, setPinOrder] = useStored<string[] | null>(PIN_ORDER, null);
+  /** Pinned or not by dragging, until its machine says so too. */
+  const [pinning, setPinning] = useState<Record<string, boolean>>({});
+  const pinnedOf = ({ key, thread }: Entry) => pinning[key] ?? thread.pinned;
+  const keyOfNode = (node: Node) => node.entry.key;
+  const { pinned: pinnedNodes, threads: threadNodes } = topLevel(
+    nodes,
+    keyOfNode,
+    (node) => pinnedOf(node.entry),
+    pinOrder ?? [],
+    threadOrder ?? []
+  );
+  const shownIn = (zone: string) =>
+    (zone === 'pinned' ? pinnedNodes : threadNodes).map(keyOfNode);
+  /**
+   * What each order should hold now: the new keys at their place. Pinned
+   * forgets a thread that is unpinned, so that pinned again it goes last;
+   * Threads keeps the place of a pinned one, where it goes back when it is
+   * unpinned. A key goes when its machine is here and does not have the
+   * thread any more.
+   */
+  const orderOf = (zone: string) => {
+    const pinned = zone === 'pinned';
+    const order = withNew(
+      (pinned ? pinOrder : threadOrder) ?? [],
+      shownIn(zone),
+      pinned ? 'last' : 'first'
+    );
+    const other = new Set(pinned ? shownIn('threads') : []);
+    const online = new Set(
+      clients.filter((c) => c.state === 'online').map((c) => c.connection.id)
+    );
+    const known = new Set(everything.map((e) => e.key));
+    const gone = (key: string) =>
+      other.has(key) ||
+      (online.has(key.slice(0, key.lastIndexOf('/'))) && !known.has(key));
+    return order.some(gone) ? order.filter((key) => !gone(key)) : order;
+  };
+  const setOrder = (zone: string, order: string[]) =>
+    zone === 'pinned' ? setPinOrder(order) : setThreadOrder(order);
+  // After every change of the threads. It writes only when an order changes:
+  // `orderOf` gives the stored list itself when nothing is new or gone.
+  useEffect(() => {
+    for (const [zone, stored] of [
+      ['pinned', pinOrder],
+      ['threads', threadOrder],
+    ] as const) {
+      const order = orderOf(zone);
+      if (stored === null || order !== stored) setOrder(zone, order);
+    }
+  });
+  // What the machines say wins once they say it.
+  useEffect(() => {
+    const done = Object.keys(pinning).filter((key) => {
+      const entry = everything.find((e) => e.key === key);
+      return !entry || entry.thread.pinned === pinning[key];
+    });
+    if (done.length)
+      setPinning(
+        Object.fromEntries(
+          Object.entries(pinning).filter(([key]) => !done.includes(key))
+        )
+      );
+  }, [pinning, everything]);
+
+  const attempt = useAttempt();
+  /** Puts a thread at a place of its zone, pinning or unpinning it. */
+  const putAt = (key: string, zone: string, before: string | null) => {
+    const entry = everything.find((e) => e.key === key);
+    if (!entry) return;
+    const pinned = zone === 'pinned';
+    setOrder(zone, moveTo(orderOf(zone), shownIn(zone), key, before));
+    if (pinnedOf(entry) === pinned) return;
+    setPinning((now) => ({ ...now, [key]: pinned }));
+    void attempt(
+      entry.client.call('PATCH', `threads/${entry.thread.id}`, { pinned })
+    ).then((done) => {
+      if (!done)
+        setPinning((now) =>
+          Object.fromEntries(Object.entries(now).filter(([k]) => k !== key))
+        );
+    });
+  };
+  const drag = useDrag({
+    accepts: (from, to) => {
+      if (from.zone.startsWith('agents:')) return from.zone === to;
+      if (to !== 'pinned' && to !== 'threads') return false;
+      // Pinning needs the machine.
+      const entry = everything.find((e) => e.key === from.key);
+      return from.zone === to || entry?.client.state === 'online';
+    },
+    onDrop: (from: Dragged, spot: Spot) => {
+      const project = from.zone.startsWith('agents:')
+        ? projects.find((p) => `agents:${p.id}` === from.zone)
+        : undefined;
+      const shown = project
+        ? membersOf(project).map((m) => m.id)
+        : shownIn(spot.zone);
+      const before = beforeOf(shown, from.key, spot);
+      if (project)
+        void attempt(
+          saveProject(clients, moveMember(project, from.key, before))
+        );
+      else putAt(from.key, spot.zone, before);
+    },
+  });
+  const moveIn = (zone: string, key: string): Move => {
+    const shown = shownIn(zone);
+    const by = (to: -1 | 1) => {
+      const at = step(shown, key, to);
+      return at ? () => putAt(key, zone, at.before) : undefined;
+    };
+    return { up: by(-1), down: by(1) };
+  };
+
   /** Children stay in sight after their work, until the app starts again. */
   const shown = useRef(new Set<string>());
   const many = clients.length > 1;
-  const rows = (list: Node[], parent?: Entry): ReactNode =>
+  const rows = (list: Node[], parent?: Entry, zone?: string): ReactNode =>
     list.map(({ entry, children, ...node }) => {
       const { key } = entry;
       const below = descendants({ entry, children, ...node });
@@ -434,7 +585,7 @@ export function Sidebar({
       const unfolded =
         folds[key] === undefined ? shown.current.has(key) : !folds[key];
       return (
-        <li key={key}>
+        <li key={key} {...(zone ? drag.target(zone, key) : {})}>
           <Row
             entry={entry}
             selected={key === selected}
@@ -445,6 +596,8 @@ export function Sidebar({
             onOpen={() => open(key)}
             onMoves={(how) => moves(key, how)}
             onMenuClosed={follow}
+            drag={zone ? drag.source(zone, key) : undefined}
+            move={zone ? moveIn(zone, key) : undefined}
             fold={
               children.length
                 ? {
@@ -473,7 +626,7 @@ export function Sidebar({
       (asks(client) ||
         !all.some((e) => e.client === client && !e.thread.archived))
   );
-  const known = clients.every(
+  const ready = clients.every(
     (client) => client.state !== 'connecting' && !awayAt(client, now)
   );
 
@@ -481,6 +634,7 @@ export function Sidebar({
     .filter((e) => e.thread.archived)
     .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);
   const showSettled = folds.settled === false;
+  const showPinned = !folds.pinned;
 
   return (
     <nav
@@ -560,8 +714,29 @@ export function Sidebar({
         data-tips-beside
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1"
         {...keys}
+        {...drag.area}
       >
-        <ProjectsSection now={now} selected={selected} onAsk={setAsk} />
+        {pinnedNodes.length > 0 && (
+          <>
+            <Section
+              title="Pinned"
+              folded={!showPinned}
+              onFold={() => toggle('pinned', !showPinned)}
+              drop={drag.target('pinned', null)}
+            />
+            {showPinned && (
+              <ul className="rows">{rows(pinnedNodes, undefined, 'pinned')}</ul>
+            )}
+          </>
+        )}
+        <ProjectsSection
+          now={now}
+          selected={selected}
+          onAsk={setAsk}
+          drag={drag}
+          onMoves={(key) => moves(key, 'stays')}
+          onMenuClosed={follow}
+        />
         <Section
           title="Threads"
           note={
@@ -571,9 +746,10 @@ export function Sidebar({
               </span>
             )
           }
+          drop={drag.target('threads', null)}
         />
-        <ul className="rows">{rows(nodes)}</ul>
-        {!nodes.length && known && (
+        <ul className="rows">{rows(threadNodes, undefined, 'threads')}</ul>
+        {!nodes.length && ready && (
           <p className="px-3 py-0.5 text-[13px] text-muted-foreground">
             No threads yet
           </p>

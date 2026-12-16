@@ -9,8 +9,15 @@ globalThis.localStorage = {
   setItem: (key: string, value: string) => void stored.set(key, value),
   removeItem: (key: string) => void stored.delete(key),
 } as unknown as Storage;
-const { mergeProjects, ofAgent, outbox, projectsOf, syncProjects } =
-  await import('./projects.ts');
+const {
+  membersOf,
+  mergeProjects,
+  moveMember,
+  ofAgent,
+  outbox,
+  projectsOf,
+  syncProjects,
+} = await import('./projects.ts');
 
 const project = (change: Partial<Project> = {}): Project => ({
   id: 'p_parser',
@@ -102,4 +109,37 @@ it('takes the threads of a known agent out of the list of threads', () => {
   expect(hidden(thread('m_builder'))).toBe(true);
   expect(hidden(thread('m_gone'))).toBe(false);
   expect(hidden(thread())).toBe(false);
+});
+
+it('keeps the agents in the order given, the head of staff first', () => {
+  const [builder] = project().members;
+  const agent = (id: string) => ({ ...builder!, id, name: id });
+  const team = project({
+    head: 'm_head',
+    members: [agent('m_a'), agent('m_b'), agent('m_head'), agent('m_c')],
+  });
+  const ids = (p: Project) => membersOf(p).map((m) => m.id);
+  expect(ids(team)).toEqual(['m_head', 'm_a', 'm_b', 'm_c']);
+  const moved = moveMember(team, 'm_c', 'm_a');
+  expect(moved.members.map((m) => m.id)).toEqual([
+    'm_head',
+    'm_c',
+    'm_a',
+    'm_b',
+  ]);
+  expect(moved.updated).toBeGreaterThan(team.updated);
+  // Never above the head of staff, and the head never moves.
+  expect(ids(moveMember(team, 'm_b', 'm_head'))).toEqual([
+    'm_head',
+    'm_b',
+    'm_a',
+    'm_c',
+  ]);
+  expect(moveMember(team, 'm_head', null)).toBe(team);
+  expect(ids(moveMember(team, 'm_a', null))).toEqual([
+    'm_head',
+    'm_b',
+    'm_c',
+    'm_a',
+  ]);
 });

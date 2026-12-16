@@ -25,7 +25,9 @@ import {
 import { AgentIcon } from './AgentIcon.tsx';
 import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
-import { useStored } from './hooks.ts';
+import type { Drag } from './drag.ts';
+import { useAttempt, useStored } from './hooks.ts';
+import { step } from './order.ts';
 import { ModelPicker } from './ModelPicker.tsx';
 import { PermissionPicker } from './Pickers.tsx';
 import {
@@ -40,6 +42,8 @@ import {
   changeMember,
   changeProject,
   clientOf,
+  membersOf,
+  moveMember,
   newProject,
   pausedOf,
   removeMember,
@@ -49,6 +53,7 @@ import {
   threadsOf,
   useProjects,
 } from './projects.ts';
+import { MoveItems } from './ThreadMenu.tsx';
 import { Header } from './ThreadView.tsx';
 import {
   Button,
@@ -189,31 +194,72 @@ export function ProjectMenu({
   );
 }
 
+/** One place up or down among the agents of its project, below the head of staff. */
+function useMoveMember() {
+  const { clients } = useProjects();
+  const attempt = useAttempt();
+  return (project: Project, member: Member) => {
+    const shown = membersOf(project)
+      .filter((m) => m.id !== project.head)
+      .map((m) => m.id);
+    const by = (to: -1 | 1) => {
+      const at = step(shown, member.id, to);
+      return at
+        ? () =>
+            void attempt(
+              saveProject(clients, moveMember(project, member.id, at.before))
+            )
+        : undefined;
+    };
+    return { up: by(-1), down: by(1) };
+  };
+}
+
 function MemberMenu({
   project,
   member,
   onAsk,
   onOpen,
+  inRow = false,
+  onOpenChange,
+  onClosed,
 }: {
   project: Project;
   member: Member;
   onAsk: (ask: Ask) => void;
   onOpen: () => void;
+  /** In a row of the sidebar, whose keys lead here. */
+  inRow?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** It is gone, and the focus goes back to its row. */
+  onClosed?: () => void;
 }) {
   const { clients } = useProjects();
   const head = project.members.find((m) => m.id === project.head);
+  const move = useMoveMember()(project, member);
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
         <IconButton
           icon={Ellipsis}
           size={15}
           label={`Actions for ${member.name}`}
           tip="More"
-          className="member-more"
+          tabIndex={inRow ? -1 : undefined}
+          className={inRow ? undefined : 'member-more'}
         />
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end" className="min-w-[232px]">
+      <DropdownMenu.Content
+        align={inRow ? 'start' : 'end'}
+        className="min-w-[232px]"
+        onCloseAutoFocus={
+          onClosed &&
+          ((e) => {
+            e.preventDefault();
+            onClosed();
+          })
+        }
+      >
         <MenuItem icon={MessagesSquare} onSelect={onOpen}>
           Open its life
         </MenuItem>
@@ -223,6 +269,7 @@ function MemberMenu({
         >
           Edit the agent
         </MenuItem>
+        <MoveItems move={move} />
         {project.head !== member.id && (
           <MenuItem
             icon={Crown}
@@ -278,10 +325,18 @@ export function ProjectsSection({
   now,
   selected,
   onAsk,
+  drag,
+  onMoves,
+  onMenuClosed,
 }: {
   now: number;
   selected: string | null;
   onAsk: (ask: Ask) => void;
+  /** An agent can be dragged to another place in its project. */
+  drag: Drag;
+  /** The row of `key` may move, and the focus has to follow it. */
+  onMoves: (key: string) => void;
+  onMenuClosed: () => void;
 }) {
   const { all } = useWorld();
   const { projects, page, showPage } = useProjects();
@@ -358,59 +413,34 @@ export function ProjectsSection({
               </div>
               {open && project.members.length > 0 && (
                 <ul className="kids">
-                  {project.members.map((member) => {
+                  {membersOf(project).map((member) => {
                     // A topic that waits for you shows before a newer one.
                     const mine = threadsOf(all, member);
                     const newest =
                       mine.find((e) => e.thread.ask?.wanted) ?? mine[0];
+                    const zone = `agents:${project.id}`;
+                    const head = project.head === member.id;
                     return (
-                      <li key={member.id}>
-                        <div
-                          className="row member-row"
-                          data-line
-                          data-key={`member/${member.id}`}
-                          data-selected={
+                      <li
+                        key={member.id}
+                        {...drag.target(zone, head ? null : member.id)}
+                      >
+                        <MemberRow
+                          project={project}
+                          member={member}
+                          selected={
                             (page?.kind === 'member' &&
                               page.id === member.id) ||
-                            (newest && newest.key === selected) ||
-                            undefined
+                            (newest !== undefined && newest.key === selected)
                           }
-                          onClick={() => openMember(member)}
-                        >
-                          <div className="row-first">
-                            <span
-                              role="img"
-                              aria-label={agentName(member.agent)}
-                              className="row-mark"
-                            >
-                              <AgentIcon kind={member.agent} size={13} />
-                            </span>
-                            <button
-                              type="button"
-                              tabIndex={-1}
-                              className="row-open"
-                            >
-                              {member.name}
-                            </button>
-                            {project.head === member.id && (
-                              <span
-                                role="img"
-                                aria-label="Head of staff"
-                                data-tip="Head of staff"
-                                className="shrink-0 text-muted-foreground"
-                              >
-                                <Crown size={12} strokeWidth={2} />
-                              </span>
-                            )}
-                            {pausedOf(project, member) && <PausedMark />}
-                            <span className="row-elsewhere max-w-[45%] truncate">
-                              {member.machine}
-                            </span>
-                            {newest && (
-                              <When thread={newest.thread} now={now} />
-                            )}
-                          </div>
-                        </div>
+                          newest={newest}
+                          now={now}
+                          drag={drag.source(zone, member.id, !head)}
+                          onMenuOpen={() => onMoves(`member/${member.id}`)}
+                          onMenuClosed={onMenuClosed}
+                          onAsk={onAsk}
+                          onOpen={() => openMember(member)}
+                        />
                       </li>
                     );
                   })}
@@ -421,6 +451,92 @@ export function ProjectsSection({
         })}
       </ul>
     </>
+  );
+}
+
+function MemberRow({
+  project,
+  member,
+  selected,
+  newest,
+  now,
+  drag,
+  onMenuOpen,
+  onMenuClosed,
+  onAsk,
+  onOpen,
+}: {
+  project: Project;
+  member: Member;
+  selected: boolean;
+  newest: Entry | undefined;
+  now: number;
+  drag: object;
+  onMenuOpen: () => void;
+  onMenuClosed: () => void;
+  onAsk: (ask: Ask) => void;
+  onOpen: () => void;
+}) {
+  const [menu, setMenu] = useState(false);
+  return (
+    <div
+      className="row member-row"
+      data-line
+      data-key={`member/${member.id}`}
+      data-selected={selected || undefined}
+      data-menu={menu || undefined}
+      {...drag}
+      onClick={(e) => {
+        // Not on its menu, nor in a dialog that the menu opened.
+        const on = e.target as Element;
+        if (!e.currentTarget.contains(on)) return;
+        if (!on.closest('button:not(.row-open)')) onOpen();
+      }}
+    >
+      <div className="row-first">
+        <span
+          role="img"
+          aria-label={agentName(member.agent)}
+          className="row-mark"
+        >
+          <AgentIcon kind={member.agent} size={13} />
+        </span>
+        <button type="button" tabIndex={-1} className="row-open">
+          {member.name}
+        </button>
+        {project.head === member.id && (
+          <span
+            role="img"
+            aria-label="Head of staff"
+            data-tip="Head of staff"
+            className="shrink-0 text-muted-foreground"
+          >
+            <Crown size={12} strokeWidth={2} />
+          </span>
+        )}
+        {pausedOf(project, member) && <PausedMark />}
+        <span className="row-elsewhere max-w-[45%] truncate">
+          {member.machine}
+        </span>
+        <span className="row-end">
+          {newest && <When thread={newest.thread} now={now} />}
+          <span className="row-buttons">
+            <MemberMenu
+              project={project}
+              member={member}
+              onAsk={onAsk}
+              onOpen={onOpen}
+              inRow
+              onOpenChange={(open) => {
+                if (open) onMenuOpen();
+                setMenu(open);
+              }}
+              onClosed={onMenuClosed}
+            />
+          </span>
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -796,7 +912,7 @@ function Agents({
         </div>
       ) : (
         <ul className="card overflow-hidden">
-          {project.members.map((member) => {
+          {membersOf(project).map((member) => {
             const newest = threadsOf(all, member)[0];
             const waits = threadsOf(all, member).reduce(
               (n, e) => n + e.thread.queued,

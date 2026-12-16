@@ -1,7 +1,9 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { Fragment, useEffect, useState, type MouseEvent } from 'react';
 import type { Task, ThreadChange } from '@agent-kit/protocol';
 import { cn, DropdownMenu, useToast } from '@agent-kit/ui';
 import {
+  ArrowDown,
+  ArrowUp,
   CircleCheck,
   CircleDot,
   CircleStop,
@@ -176,6 +178,7 @@ export function ThreadMenu({
   onOpenChange,
   onClosed,
   onRename,
+  move,
   published = false,
 }: {
   entry: Entry;
@@ -195,6 +198,8 @@ export function ThreadMenu({
   onClosed?: () => void;
   /** The title is changed where it is shown. */
   onRename: () => void;
+  /** One place up or down in the sidebar, where there is one. */
+  move?: { up?: () => void; down?: () => void };
   /** The menu of the open thread, whose actions the palette offers. */
   published?: boolean;
 }) {
@@ -359,17 +364,19 @@ export function ThreadMenu({
               <DropdownMenu.Separator key={i} />
             ) : (
               !action.hidden && (
-                <MenuItem
-                  key={action.id}
-                  icon={action.icon}
-                  why={action.why}
-                  note={action.note}
-                  disabled={action.disabled}
-                  danger={action.danger}
-                  onSelect={action.run}
-                >
-                  {action.label}
-                </MenuItem>
+                <Fragment key={action.id}>
+                  <MenuItem
+                    icon={action.icon}
+                    why={action.why}
+                    note={action.note}
+                    disabled={action.disabled}
+                    danger={action.danger}
+                    onSelect={action.run}
+                  >
+                    {action.label}
+                  </MenuItem>
+                  {action.id === 'pin' && <MoveItems move={move} />}
+                </Fragment>
               )
             )
           )}
@@ -408,6 +415,28 @@ export function ThreadMenu({
               ` Its ${count(direct, 'child thread')} ${direct === 1 ? 'stays and moves' : 'stay and move'} to the top level.`}
           </p>
         </Dialog>
+      )}
+    </>
+  );
+}
+
+/** Only in the menu of a row of the sidebar, not in the palette. */
+export function MoveItems({
+  move,
+}: {
+  move?: { up?: () => void; down?: () => void };
+}) {
+  return (
+    <>
+      {move?.up && (
+        <MenuItem icon={ArrowUp} onSelect={move.up}>
+          Move up
+        </MenuItem>
+      )}
+      {move?.down && (
+        <MenuItem icon={ArrowDown} onSelect={move.down}>
+          Move down
+        </MenuItem>
       )}
     </>
   );
