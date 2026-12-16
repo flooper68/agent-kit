@@ -6,7 +6,8 @@ import type {
   RequestAnswer,
   UsageWindow,
 } from '@agent-kit/protocol';
-import { notFound } from '../system.ts';
+import { spawn } from 'node:child_process';
+import { notFound, THREAD_ENV } from '../system.ts';
 import { fakeVersion } from './fake-programs.ts';
 import type {
   AgentAdapter,
@@ -285,6 +286,8 @@ export function createFakeAdapter(
         throw new Error(notFound(name, null));
       let turn = 0;
       let closed = false;
+      /** The process of `shell` while it runs: the program of this session. */
+      let program: number | undefined;
       const background = new Map<string, BackgroundTask>();
       let { permission } = config;
       let planned = 0;
@@ -453,6 +456,25 @@ export function createFakeAdapter(
               id: textId,
               kind: 'reasoning',
             });
+          }
+          case 'shell': {
+            // `shell <script>` runs it as a program of the session would run
+            // a command, with the thread in its environment.
+            const child = spawn('/bin/sh', ['-c', text], {
+              cwd: config.folder,
+              env: {
+                PATH: process.env.PATH,
+                ...setup.env,
+                [THREAD_ENV]: config.threadId,
+              },
+            });
+            program = child.pid;
+            let output = '';
+            child.stdout.on('data', (d) => (output += d));
+            child.stderr.on('data', (d) => (output += d));
+            await new Promise((resolve) => child.on('close', resolve));
+            program = undefined;
+            return say(output.trim() || 'Nothing.', live, 0);
           }
           case 'run': {
             const callId = id('call');
@@ -760,6 +782,7 @@ export function createFakeAdapter(
           return true;
         },
         endTask: async (task) => endTask(task, 'interrupted'),
+        pid: () => program,
         // Only the stand-in for Claude says what its context is made of.
         ...((kind === 'fake' || kind === 'claude') && {
           context: async () => fakeContext(config.compactAt ?? 400_000),
