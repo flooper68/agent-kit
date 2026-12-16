@@ -851,24 +851,41 @@ export function AgentPage({
    * Sends into a topic, or starts one ('new'). A message without an answer may
    * have arrived, so the same message sent again to the same place keeps its
    * id, however the place was picked (QA-56, QA-58). A start without an answer
-   * may have made a topic: a topic that was not there at the first try counts
-   * as that place, and starting again with the same id gets the same topic.
-   * Another place, or a topic that is gone, gets the message anew.
+   * may have made a topic: the one topic that was not there at the first try
+   * counts as that place, and starting again with the same id gets the same
+   * topic. When more than one came since, the page cannot tell which one the
+   * start made, and a topic picked among them gets the message anew, as does
+   * another place or a topic that is gone.
    */
   const send = async (message: SendMessage, chosen: string) => {
     const key = `unanswered/member/${member.id}`;
     const what = JSON.stringify(message, (k, v: unknown) =>
       k === 'how' ? undefined : v
     );
-    type Unanswered = { what: string; to: string; known: string[] };
+    type Unanswered = { what: string; to: string; known?: string[] };
     const before = readStored<Unanswered | null>(key, null);
+    const came = before?.known
+      ? mine.filter((e) => !before.known!.includes(e.thread.id))
+      : [];
     const same =
       before?.what === what &&
       (chosen === before.to ||
-        (before.to === 'new' && !before.known.includes(chosen)));
+        (before.to === 'new' &&
+          came.length === 1 &&
+          came[0]!.thread.id === chosen));
     const to = same ? before.to : chosen;
-    const known = same ? before.known : mine.map((e) => e.thread.id);
+    const known = (same && before.known) || mine.map((e) => e.thread.id);
     localStorage.setItem(key, JSON.stringify({ what, to, known }));
+    try {
+      await deliver(message, to);
+    } catch (error) {
+      // The service answered: nothing was made, the next try is a new one.
+      if ((error as { status?: number }).status) localStorage.removeItem(key);
+      throw error;
+    }
+    localStorage.removeItem(key);
+  };
+  const deliver = async (message: SendMessage, to: string) => {
     if (to === 'new') {
       await client!.start({ agent: member.agent, member: member.id, message });
       // The next message goes on in that topic, now the newest.
@@ -883,7 +900,6 @@ export function AgentPage({
       });
       if (e) follow(e);
     }
-    localStorage.removeItem(key);
   };
   const choose = (
     <DropdownMenu>

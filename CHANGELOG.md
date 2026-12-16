@@ -48,7 +48,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 - The second press of a double click on Approve or Decline no longer leaves the
   focus on the next request's button, where a later Enter would answer it.
 - A first message to an agent, sent again after its answer was lost, reaches
-  the agent once instead of a second time into the topic it started.
+  the agent once instead of a second time into the topic it started, also when
+  that topic is picked in "Where it goes".
 
 ## [0.3.0] - 2026-12-16
 

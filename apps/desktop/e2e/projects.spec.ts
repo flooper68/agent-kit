@@ -548,6 +548,78 @@ for (const how of ['as the newest', 'in the menu'] as const)
     await expect(message).toHaveValue('');
   });
 
+test('sends a message again into the topic picked, when another topic came besides the one a lost first message started', async () => {
+  const work = join(h.folder, 'work');
+  mkdirSync(work);
+  await h.call('PUT', 'projects/p_parser', {
+    id: 'p_parser',
+    name: 'Parser',
+    description: 'A parser for invented files.',
+    head: 'm_builder',
+    members: [
+      {
+        id: 'm_builder',
+        name: 'Builder',
+        role: 'Builds the parser, one small change at a time.',
+        machine: 'test-mac',
+        folder: work,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'edits',
+      },
+    ],
+    updated: 1_000,
+  });
+  const side = page.getByRole('navigation', { name: 'Threads' });
+  await side.getByRole('button', { name: 'Builder', exact: true }).click();
+  const message = page.getByPlaceholder('Write to Builder');
+  const topics = page.locator('section.topic');
+  let lost = false;
+  await page.route(/\/threads$/, async (route) => {
+    if (lost || route.request().method() !== 'POST') return route.continue();
+    lost = true;
+    await route.fetch();
+    await route.abort();
+  });
+  await message.fill('started once');
+  await message.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('does not answer');
+  // Meanwhile another topic comes from elsewhere.
+  await h.call('POST', 'threads', {
+    agent: 'fake',
+    member: 'm_builder',
+    message: { text: 'from elsewhere' },
+  });
+  await expect(topics).toHaveCount(2);
+  // The page cannot tell which one the lost message started: the topic
+  // picked gets it.
+  await page.getByRole('button', { name: 'Where it goes' }).click();
+  await page.getByRole('menuitem', { name: /^In from elsewhere/ }).click();
+  await message.press('Enter');
+  await expect(message).toHaveValue('');
+
+  const said = async () => {
+    const { threads } = await h.call<{
+      threads: { id: string; title: string }[];
+    }>('GET', 'threads');
+    const all: Record<string, string[]> = {};
+    for (const t of threads) {
+      const { items } = await h.call<{
+        items: { content: { kind: string; text?: string } }[];
+      }>('GET', `threads/${t.id}/items`);
+      all[t.title] = items.flatMap(({ content }) =>
+        content.kind === 'user' ? (content.text ?? []) : []
+      );
+    }
+    return all;
+  };
+  await expect.poll(said).toEqual({
+    'started once': ['started once'],
+    'from elsewhere': ['from elsewhere', 'started once'],
+  });
+});
+
 test('folds older topics, goes on in the newest, and shows a long summary whole in a dialog', async () => {
   const work = join(h.folder, 'work');
   mkdirSync(work);
