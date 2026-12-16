@@ -51,7 +51,7 @@ test('shows Stop while empty and Send with its menu once text is typed', async (
 
   // Empty: Stop alone, where Send stands.
   await expect(button('Stop')).toBeVisible();
-  await expect(button('Queue')).toHaveCount(0);
+  await expect(button('Steer')).toHaveCount(0);
   await expect(more()).toHaveCount(0);
   const place = await button('Stop').boundingBox();
   await shot('send-stop-runs');
@@ -59,8 +59,8 @@ test('shows Stop while empty and Send with its menu once text is typed', async (
   // Typed: Send takes the place of Stop, the chevron beside it.
   await message().fill('Also keep the order of the error messages.');
   await expect(button('Stop')).toHaveCount(0);
-  await expect(button('Queue')).toBeVisible();
-  expect(await button('Queue').boundingBox()).toEqual(place);
+  await expect(button('Steer')).toBeVisible();
+  expect(await button('Steer').boundingBox()).toEqual(place);
   await expect(more()).toHaveAttribute('aria-haspopup', 'menu');
   await expect(more()).toHaveAttribute('aria-expanded', 'false');
   await shot('send-stop-typing');
@@ -75,17 +75,17 @@ test('shows Stop while empty and Send with its menu once text is typed', async (
         document.activeElement?.getAttribute('aria-label')
       )
     );
-    if (tabs.at(-1) === 'Queue') break;
+    if (tabs.at(-1) === 'Steer') break;
   }
-  expect(tabs.slice(-2)).toEqual(['More ways to send', 'Queue']);
+  expect(tabs.slice(-2)).toEqual(['More ways to send', 'Steer']);
 
-  // Enter on the chevron opens the menu with Queue chosen; esc gives it back.
+  // Enter on the chevron opens the menu with Steer chosen; esc gives it back.
   await more().focus();
   await page.keyboard.press('Enter');
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem')).toHaveText([
-    /^Queue\s*Waits, and starts when this turn ends/,
-    /^Steer now\s*The agent reads it after its current step/,
+    /^Steer\s*The agent reads it after its current step\s*↩$/,
+    /^Queue as next turn\s*Waits, and starts when this turn ends\s*CtrlEnter$/,
     /^Stop the turn/,
   ]);
   await expect(menu.getByRole('menuitem').first()).toBeFocused();
@@ -94,25 +94,33 @@ test('shows Stop while empty and Send with its menu once text is typed', async (
   await expect(menu).toHaveCount(0);
   await expect(more()).toBeFocused();
 
-  // Steer from the menu: down and Enter.
+  // Queue from the menu: down and Enter.
   await page.keyboard.press('Enter');
   await expect(menu.getByRole('menuitem').first()).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(
-    menu.getByRole('menuitem', { name: /^Steer now/ })
+    menu.getByRole('menuitem', { name: /^Queue as next turn/ })
   ).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(log().getByText('Steered', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Queued messages')).toContainText(
+    'Also keep the order of the error messages.'
+  );
   await expect(message()).toHaveValue('');
   await expect(message()).toBeFocused();
   await expect(button('Stop')).toBeVisible();
 
-  // Enter queues, also with the menu there.
+  // Ctrl+Enter queues too.
   await message().fill('Then the tests.');
-  await message().press('Enter');
+  await message().press('Control+Enter');
   await expect(page.getByLabel('Queued messages')).toContainText(
     'Then the tests.'
   );
+
+  // Enter steers, also with the menu there.
+  await message().fill('Mind the empty input.');
+  await message().press('Enter');
+  await expect(log().getByText('Steered', { exact: true })).toBeVisible();
+  await expect(message()).toHaveValue('');
 
   // Stop works with text typed (the keys of the menu bar are out of reach
   // of a test; the menu item is the same command).

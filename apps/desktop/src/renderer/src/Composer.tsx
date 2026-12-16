@@ -53,8 +53,8 @@ import { ago, agentName, count, listOf, threadFolder } from './words.ts';
 import { refOf, useWorld, type Entry } from './world.ts';
 import { computer } from './computer.ts';
 
-/** The keys that steer a turn that runs. */
-const STEER = window.desktop?.platform === 'darwin' ? '⌘↩' : 'Ctrl+Enter';
+/** The keys that queue a message while a turn runs; Enter steers it. */
+const QUEUE = window.desktop?.platform === 'darwin' ? '⌘↩' : 'Ctrl+Enter';
 
 /** The rest is only counted. */
 const MOST_PROBLEMS = 3;
@@ -583,7 +583,8 @@ export function Composer({
             e.preventDefault();
             // Held since it did something else.
             if (e.repeat) return;
-            void send(working && (e.metaKey || e.ctrlKey) ? 'steer' : 'queue');
+            // While a turn runs Enter steers it, and Ctrl/⌘ with it queues.
+            void send(working && !(e.metaKey || e.ctrlKey) ? 'steer' : 'queue');
           }}
         />
       </div>
@@ -666,8 +667,8 @@ export function Composer({
           <button
             type="button"
             className="round"
-            aria-label={working ? 'Queue' : 'Send'}
-            data-tip={working ? 'Queue' : 'Send'}
+            aria-label={working ? 'Steer' : 'Send'}
+            data-tip={working ? 'Steer' : 'Send'}
             data-tip-keys="↩"
             disabled={
               empty ||
@@ -677,7 +678,7 @@ export function Composer({
               pending.length > 0 ||
               Boolean(away)
             }
-            onClick={() => void send('queue')}
+            onClick={() => void send(working ? 'steer' : 'queue')}
           >
             <ArrowUp size={17} strokeWidth={2.25} />
           </button>
@@ -769,18 +770,18 @@ function SendMenu({
         }}
       >
         {line(
-          ListEnd,
-          'Queue',
-          'Waits, and starts when this turn ends',
+          CornerDownRight,
+          'Steer',
+          `${who ?? 'The agent'} reads it after its current step`,
           '↩',
-          () => onSend('queue')
+          () => onSend('steer')
         )}
         {line(
-          CornerDownRight,
-          'Steer now',
-          `${who ?? 'The agent'} reads it after its current step`,
-          STEER,
-          () => onSend('steer')
+          ListEnd,
+          'Queue as next turn',
+          'Waits, and starts when this turn ends',
+          QUEUE,
+          () => onSend('queue')
         )}
         <DropdownMenu.Separator />
         {line(

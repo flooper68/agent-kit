@@ -379,11 +379,11 @@ test('keeps an answer that is not sent yet, like a draft', async () => {
 test('queues, steers and stops', async () => {
   await start('wait 3000\nfirst done');
   await expect(log().getByText(/^Working for/)).toBeVisible();
-  await say('second message');
+  await say('second message', 'ControlOrMeta+Enter');
   await expect(page.getByLabel('Queued messages')).toContainText(
     'second message'
   );
-  await say('look left', 'Meta+Enter');
+  await say('look left');
   await expect(log().getByText('Steered', { exact: true })).toBeVisible();
   await expect(page.getByText('Steered: look left')).toBeVisible();
   await expect(page.getByText('second message')).toHaveCount(2);
@@ -820,8 +820,10 @@ test('shows threads that threads started, and their reports', async () => {
   await expect(log()).toContainText(/From\s*Plan it/);
   await page.getByRole('button', { name: 'Back to Plan it' }).click();
   await expect(title()).toHaveText('Plan it');
+  // The report woke it, so this waits for that turn to end.
   await say(
-    `${call('thread_start', { title: 'Endless', message: 'wait 60000' })}\nwait 60000`
+    `${call('thread_start', { title: 'Endless', message: 'wait 60000' })}\nwait 60000`,
+    'ControlOrMeta+Enter'
   );
   await expect(row('Endless')).toBeVisible();
   await page
@@ -929,7 +931,7 @@ test('goes on after the service restarts and after the app closes', async () => 
   );
   await expect(page.getByLabel('Stop', { exact: true })).toBeDisabled();
   await message().fill('kept');
-  await expect(page.getByLabel('Queue', { exact: true })).toBeDisabled();
+  await expect(page.getByLabel('Steer', { exact: true })).toBeDisabled();
   await expect(page.getByLabel('More ways to send')).toBeDisabled();
   await h.startService();
   await expect(
@@ -939,7 +941,8 @@ test('goes on after the service restarts and after the app closes', async () => 
   await expect(log()).toContainText('After a restart of the service');
   await expect(page.locator('.dot[data-kind="needs"]')).toHaveCount(0);
   await expect(message()).toHaveValue('kept');
-  await say('wait 2000\nfinished meanwhile');
+  // The turn that goes on by itself may still run: this waits for it.
+  await say('wait 2000\nfinished meanwhile', 'ControlOrMeta+Enter');
   await h.closeApp();
   await new Promise((resolve) => setTimeout(resolve, 2_500));
   expect((await threads())[0]).toMatchObject({ status: 'idle', unread: true });

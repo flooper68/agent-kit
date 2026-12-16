@@ -23,7 +23,8 @@ test.afterEach(() => h.close());
 const message = () => page.getByLabel('Message', { exact: true });
 const say = async (text: string) => {
   await message().fill(text);
-  await message().press('Enter');
+  // While a turn runs Enter steers; these wait.
+  await message().press('ControlOrMeta+Enter');
   // While one is on its way, Enter does nothing for the next.
   await expect(message()).toHaveValue('');
 };
@@ -73,7 +74,7 @@ test('sends now, edits and removes what waits', async () => {
   await page.keyboard.type('!');
   await expect(message()).toHaveValue('two\n\na draft!');
   await expect(lines()).toHaveText(['three']);
-  await message().press('Enter');
+  await message().press('ControlOrMeta+Enter');
   await expect(lines()).toHaveText(['three', 'two']);
 
   await press('two', 'Remove');
@@ -147,14 +148,14 @@ test('brings back the mentions and the images', async () => {
     buffer: DOT,
   });
   await expect(page.getByAltText('dot.png')).toBeVisible();
-  await message().press('Enter');
+  await message().press('ControlOrMeta+Enter');
   await expect(line('dot.png')).toBeVisible();
   await h.call('POST', `threads/${id}/messages`, { text });
   await press('dot.png', 'Edit');
   await expect(page.getByAltText('dot.png')).toBeVisible();
   await press('Same', 'Edit');
   await expect(message()).toHaveValue('@Same and @Same');
-  await message().press('Enter');
+  await message().press('ControlOrMeta+Enter');
   await expect(line('Same')).toBeVisible();
   const { items } = await h.call<ItemList>('GET', `threads/${id}/items`);
   const waits = items.filter((i) => i.state === 'queued');

@@ -6,6 +6,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Changed
+
+- While a turn runs, Enter steers your message into it, and Ctrl+Enter (⌘↩ on
+  a Mac) queues it as the next turn. The send menu offers "Queue as next turn".
+
 ### Fixed
 
 - The second press of a double click on Approve or Decline no longer leaves the
