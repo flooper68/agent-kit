@@ -49,7 +49,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   focus on the next request's button, where a later Enter would answer it.
 - A first message to an agent, sent again after its answer was lost, reaches
   the agent once instead of a second time into the topic it started, also when
-  that topic is picked in "Where it goes".
+  that topic is picked in "Where it goes", and it stays where it went when
+  another topic of the agent starts before it is sent again.
 
 ## [0.3.0] - 2026-12-16
 

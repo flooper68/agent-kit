@@ -620,6 +620,109 @@ test('sends a message again into the topic picked, when another topic came besid
   });
 });
 
+for (const first of [
+  'into a topic',
+  'as the first message',
+  'into a topic, much later',
+] as const)
+  test(`sends a message again where it went, ${first}, when another topic came and nothing was picked`, async () => {
+    const work = join(h.folder, 'work');
+    mkdirSync(work);
+    await h.call('PUT', 'projects/p_parser', {
+      id: 'p_parser',
+      name: 'Parser',
+      description: 'A parser for invented files.',
+      head: 'm_builder',
+      members: [
+        {
+          id: 'm_builder',
+          name: 'Builder',
+          role: 'Builds the parser, one small change at a time.',
+          machine: 'test-mac',
+          folder: work,
+          agent: 'fake',
+          model: null,
+          effort: null,
+          permission: 'edits',
+        },
+      ],
+      updated: 1_000,
+    });
+    const side = page.getByRole('navigation', { name: 'Threads' });
+    await side.getByRole('button', { name: 'Builder', exact: true }).click();
+    const message = page.getByPlaceholder('Write to Builder');
+    const topics = page.locator('section.topic');
+    const said = async () => {
+      const { threads } = await h.call<{
+        threads: { id: string; title: string }[];
+      }>('GET', 'threads');
+      const all: Record<string, string[]> = {};
+      for (const t of threads) {
+        const { items } = await h.call<{
+          items: { content: { kind: string; text?: string } }[];
+        }>('GET', `threads/${t.id}/items`);
+        all[t.title] = items.flatMap(({ content }) =>
+          content.kind === 'user' ? (content.text ?? []) : []
+        );
+      }
+      return all;
+    };
+    if (first !== 'as the first message') {
+      await message.fill('hello');
+      await message.press('Enter');
+      await expect.poll(said).toEqual({ hello: ['hello'] });
+      await expect(
+        page.getByRole('button', { name: 'Where it goes' })
+      ).toHaveText(/In hello/);
+    }
+    // The service gets the message, but its answer is lost.
+    const path =
+      first === 'as the first message' ? /\/threads$/ : /\/messages$/;
+    let lost = false;
+    await page.route(path, async (route) => {
+      if (lost || route.request().method() !== 'POST') return route.continue();
+      lost = true;
+      await route.fetch();
+      await route.abort();
+    });
+    await message.fill('sent once');
+    await message.press('Enter');
+    await expect(page.getByRole('alert')).toContainText('does not answer');
+    if (first === 'into a topic, much later')
+      // The same text much later is a new message, for the newest topic.
+      await page.evaluate(() => {
+        const key = 'unanswered/member/m_builder';
+        const way = JSON.parse(localStorage.getItem(key)!) as { at: number };
+        way.at -= 20 * 60_000;
+        localStorage.setItem(key, JSON.stringify(way));
+      });
+    // Meanwhile another topic comes from elsewhere, now the newest (QA-61).
+    await h.call('POST', 'threads', {
+      agent: 'fake',
+      member: 'm_builder',
+      message: { text: 'from elsewhere' },
+    });
+    await expect(topics).toHaveCount(2);
+    await message.press('Enter');
+    await expect(message).toHaveValue('');
+    await expect.poll(said).toEqual(
+      {
+        'into a topic': {
+          hello: ['hello', 'sent once'],
+          'from elsewhere': ['from elsewhere'],
+        },
+        'as the first message': {
+          'sent once': ['sent once'],
+          'from elsewhere': ['from elsewhere'],
+        },
+        'into a topic, much later': {
+          hello: ['hello', 'sent once'],
+          'from elsewhere': ['from elsewhere', 'sent once'],
+        },
+      }[first]
+    );
+  });
+
 test('folds older topics, goes on in the newest, and shows a long summary whole in a dialog', async () => {
   const work = join(h.folder, 'work');
   mkdirSync(work);
