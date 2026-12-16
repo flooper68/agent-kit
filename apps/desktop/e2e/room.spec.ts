@@ -55,7 +55,16 @@ const where = () =>
     };
   });
 
+/** The end of a turn. The scripted agent answers word by word, which takes
+ * longer than one wait on a busy machine (QA-48). */
+const turnsEnded = (count: number) =>
+  expect(log().getByText(/^Worked for/)).toHaveCount(count, {
+    timeout: 45_000,
+  });
+
 test('moves a sent message up, with room below for the answer', async () => {
+  // Three turns that may each take long on a busy machine.
+  test.setTimeout(150_000);
   const folder = join(h.folder, 'parser');
   mkdirSync(folder, { recursive: true });
   await h.call('POST', 'threads', {
@@ -69,24 +78,24 @@ test('moves a sent message up, with room below for the answer', async () => {
     .getByRole('button', { name: /^Fix the parser/ })
     .first()
     .click();
-  await expect(log().getByText('Earlier line 30 of the answer.')).toBeVisible();
+  await turnsEnded(1);
+  await expect(
+    log().getByText('Earlier line 30 of the answer.').nth(1)
+  ).toBeVisible();
 
   // A short answer: the message stands near the top, room below it.
   await say('Short answer');
+  await turnsEnded(2);
   await expect(log().getByText('Short answer').nth(1)).toBeVisible();
   await expect.poll(async () => (await where()).sentTop).toBeLessThan(40);
+  await expect.poll(async () => (await where()).atEnd).toBe(true);
   const short = await where();
-  expect(short.atEnd).toBe(true);
   expect(short.below).toBeGreaterThan(short.height / 3);
   await shot('room-short');
 
   // A long answer: the end follows, and a little room stays below it.
   await say(lines('Long', 40));
-  // The end of this turn, the third. The scripted agent answers line by line,
-  // which takes longer than one wait on a busy machine (QA-48).
-  await expect(log().getByText(/^Worked for/)).toHaveCount(3, {
-    timeout: 45_000,
-  });
+  await turnsEnded(3);
   await expect(
     log().getByText('Long line 40 of the answer.').nth(1)
   ).toBeVisible();
