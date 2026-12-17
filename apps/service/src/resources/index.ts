@@ -144,13 +144,23 @@ export function watchShort(deps: {
 }) {
   const judge = createJudge();
   let short: Short = [];
+  let closed = false;
   const look = async () => {
-    const next = judge(await deps.check().catch(() => ({})));
+    const check = await deps.check().catch(() => ({}));
+    // A check can outlast close, and what onChange reads may be gone by then.
+    if (closed) return;
+    const next = judge(check);
     if (next.join() === short.join()) return;
     short = next;
     deps.onChange();
   };
   void look();
   const timer = setInterval(() => void look(), deps.everyMs ?? MINUTE);
-  return { state: () => short, close: () => clearInterval(timer) };
+  return {
+    state: () => short,
+    close: () => {
+      closed = true;
+      clearInterval(timer);
+    },
+  };
 }
