@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'vitest';
 import type { Machine } from '@agent-kit/protocol';
 import { control } from '../control.ts';
 import { call, home, meter } from '../harness.ts';
-import { createMeter } from './index.ts';
+import { createMeter, watchShort } from './index.ts';
 import { createJudge, type Check } from './short.ts';
 
 const GB = 1e9;
@@ -63,6 +63,18 @@ it('says at once that the disk is short', () => {
 
 it('keeps its word while nothing is known', () => {
   expect(judged({}, {}, free(1), {}, {}, {})).toBe('- - d d d d');
+});
+
+it('says nothing more once it is closed, even for a check that was running', async () => {
+  let answer = (_: Check) => {};
+  const check = () => new Promise<Check>((resolve) => (answer = resolve));
+  let changes = 0;
+  const short = watchShort({ check, onChange: () => changes++ });
+  short.close();
+  answer(free(1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(changes).toBe(0);
+  expect(short.state()).toEqual([]);
 });
 
 it('tells the app, and not the command that agents can use', async () => {
