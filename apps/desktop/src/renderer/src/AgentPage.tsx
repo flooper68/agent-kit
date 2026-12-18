@@ -1751,7 +1751,7 @@ export function AgentPage({
                               now
                             );
                             const subtitle = asking
-                              ? `${member.name}: ${thread.ask!.question}`
+                              ? `${member.name}: ${thread.ask!.text}`
                               : replyCount > 0 && lastMsg
                                 ? `${count(replyCount, 'reply', 'replies')} · ${lastActor} ${clock(lastMsg.at)}`
                                 : null;

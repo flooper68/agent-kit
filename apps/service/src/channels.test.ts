@@ -816,19 +816,24 @@ it('allows empty-text channel messages only when attachments are present (post a
   const project = await setupProject();
 
   // Empty text with no attachments is rejected on post.
-  const emptyPost = await raw('POST', 'channels/c_general/messages', {
-    projectId: project.id,
-    text: '   ',
-    wake: false,
+  const emptyPost = await raw('channels/c_general/messages', {
+    method: 'POST',
+    body: JSON.stringify({
+      projectId: project.id,
+      text: '   ',
+      wake: false,
+    }),
   });
   expect(emptyPost.status).toBe(400);
 
   // Upload a real file and post an attachment-only message.
-  const stored = await service.files.store(
-    Buffer.from('hello attachment'),
-    'note.txt',
-    'text/plain'
-  );
+  const uploaded = await raw('files', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain', 'x-file-name': 'note.txt' },
+    body: 'hello attachment',
+  });
+  expect(uploaded.status).toBe(200);
+  const stored = (await uploaded.json()) as { id: string };
   const { message } = (await call('POST', 'channels/c_general/messages', {
     projectId: project.id,
     text: '',
@@ -840,18 +845,21 @@ it('allows empty-text channel messages only when attachments are present (post a
   expect(message.attachments![0]!.id).toBe(stored.id);
 
   // Empty text with no attachments is rejected on sync.
-  const emptySync = await raw('POST', 'channels/c_general/sync', {
-    messages: [
-      {
-        id: 'cm_empty_sync',
-        channelId: 'c_general',
-        projectId: project.id,
-        author: { kind: 'person' },
-        text: '',
-        createdAt: 5_000,
-        updatedAt: 5_000,
-      },
-    ],
+  const emptySync = await raw('channels/c_general/sync', {
+    method: 'POST',
+    body: JSON.stringify({
+      messages: [
+        {
+          id: 'cm_empty_sync',
+          channelId: 'c_general',
+          projectId: project.id,
+          author: { kind: 'person' },
+          text: '',
+          createdAt: 5_000,
+          updatedAt: 5_000,
+        },
+      ],
+    }),
   });
   expect(emptySync.status).toBe(400);
 
@@ -877,6 +885,7 @@ it('allows empty-text channel messages only when attachments are present (post a
       },
     ],
   })) as { messages: ChannelMessage[] };
-  expect(synced.messages).toHaveLength(1);
-  expect(synced.messages[0]!.attachments?.[0]?.name).toBe('note.txt');
+  expect(synced.messages).toHaveLength(2);
+  const syncedMsg = synced.messages.find((m) => m.id === 'cm_att_sync');
+  expect(syncedMsg?.attachments?.[0]?.name).toBe('note.txt');
 });

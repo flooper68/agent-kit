@@ -18,7 +18,11 @@ export function isUiUri(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   if (value.length < 6 || value.length > MAX_URI_LEN) return false;
   if (!value.startsWith('ui://')) return false;
-  return !/[\s\0-\x1f\x7f]/.test(value);
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  return !/\s/.test(value);
 }
 
 /** Parses `mcp__<server>__<tool>` into `{ server, tool }`. */

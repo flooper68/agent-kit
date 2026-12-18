@@ -69,7 +69,7 @@ const mcpCall = async (threadId: string, name: string, args: object) => {
     id: 1,
     method: 'tools/call',
     params: { name, arguments: args },
-  })) as {
+  })) as unknown as {
     result: { content: { text: string }[]; isError?: boolean };
   };
   return res.result;

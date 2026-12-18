@@ -1065,7 +1065,7 @@ export function ChannelPage({
                         message={msg}
                         compact={compact}
                         shown={openRootId === msg.id}
-                        headId={project.head}
+                        headId={project.head ?? undefined}
                         membersById={membersById}
                         memberNames={memberNames}
                         moreThanOne={moreThanOne}
@@ -1241,7 +1241,7 @@ export function ChannelPage({
                   <ChannelMessageRow
                     message={openRoot}
                     compact={false}
-                    headId={project.head}
+                    headId={project.head ?? undefined}
                     membersById={membersById}
                     memberNames={memberNames}
                     moreThanOne={moreThanOne}
@@ -1286,7 +1286,7 @@ export function ChannelPage({
                           key={reply.id}
                           message={reply}
                           compact={compact}
-                          headId={project.head}
+                          headId={project.head ?? undefined}
                           membersById={membersById}
                           memberNames={memberNames}
                           moreThanOne={moreThanOne}
