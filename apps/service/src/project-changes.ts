@@ -33,6 +33,7 @@ export const changeProject = (
     description?: string;
     head?: string;
     paused?: boolean;
+    archived?: boolean;
   },
   now = Date.now()
 ) =>
@@ -44,6 +45,7 @@ export const changeProject = (
     }),
     ...(change.head !== undefined && { head: change.head }),
     ...(change.paused !== undefined && { paused: change.paused }),
+    ...(change.archived !== undefined && { archived: change.archived }),
     updated: later(project, now),
   });
 
@@ -158,7 +160,7 @@ export const describe = (projects: Project[]) =>
         .map((p) => {
           const activeChannels = (p.channels ?? []).filter((c) => !c.archived);
           return [
-            `${p.name} (${p.id})${p.paused ? ', paused' : ''}${p.description.trim() ? `: ${p.description.trim().split('\n')[0]}` : ''}`,
+            `${p.name} (${p.id})${p.paused ? ', paused' : ''}${p.archived ? ', archived' : ''}${p.description.trim() ? `: ${p.description.trim().split('\n')[0]}` : ''}`,
             ...(activeChannels.length
               ? [
                   `  Channels: ${activeChannels.map((c) => `#${c.name} (${c.id})`).join(', ')}`,

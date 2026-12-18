@@ -159,6 +159,7 @@ export const readProject = (input: unknown, at: string): Project => {
     ...(channels !== undefined && { channels }),
     updated: p.updated,
     ...(p.paused === true && { paused: true }),
+    ...(p.archived === true && { archived: true }),
   };
 };
 

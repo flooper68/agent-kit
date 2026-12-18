@@ -509,6 +509,8 @@ export interface Machine {
   channels?: true;
   /** Supports Slack-like channel messages, threads, and reactions. Missing on older services. */
   channelChat?: true;
+  /** Supports archiving projects (`Project.archived`). Missing on older services. */
+  projectArchive?: true;
 }
 
 /**
@@ -529,6 +531,8 @@ export interface Project {
   updated: number;
   /** Its agents finish their turns and start nothing until it goes on. */
   paused?: boolean;
+  /** Moved out of the active Projects list into the folded Archived section. */
+  archived?: boolean;
 }
 
 /** A shared topical discussion channel inside a project, spanning its agents. */

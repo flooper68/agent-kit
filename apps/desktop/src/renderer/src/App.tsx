@@ -7,7 +7,15 @@ import { useActivity } from './Activity.tsx';
 import { APP_VERSION, SEEN_VERSION_KEY } from './changelog.ts';
 import type { Client } from './client.ts';
 import { readStored, useNow, useSignal, useStored } from './hooks.ts';
-import { PIN_ORDER, THREAD_ORDER, topLevel } from './order.ts';
+import {
+  arrange,
+  moveTo,
+  PIN_ORDER,
+  PROJECT_ORDER,
+  THREAD_ORDER,
+  topLevel,
+  withNew,
+} from './order.ts';
 import { keysOf } from './keys.ts';
 import { useShortcuts } from './Shortcuts.tsx';
 import { NewThread } from './NewThread.tsx';
@@ -116,7 +124,36 @@ export function App() {
   /** Shown when no thread is open: Home or a project. */
   const [page, setPage] = useStored<Page | null>('page', null);
   useSignal(outbox.changed);
-  const projects = projectsOf(clients);
+  const [projectOrder, setProjectOrder] = useStored<string[] | null>(
+    PROJECT_ORDER,
+    null
+  );
+  const projects = arrange(
+    projectsOf(clients),
+    (p) => p.id,
+    projectOrder ?? [],
+    'last'
+  );
+  const activeProjectIds = projects.filter((p) => !p.archived).map((p) => p.id);
+  const currentProjectOrder = () => {
+    const order = withNew(projectOrder ?? [], activeProjectIds, 'last');
+    const allOnline =
+      clients.length > 0 &&
+      clients.every((c) => c.state === 'online' && c.machine?.projects);
+    if (!allOnline) return order;
+    const knownIds = new Set(projects.map((p) => p.id));
+    return order.some((id) => !knownIds.has(id))
+      ? order.filter((id) => knownIds.has(id))
+      : order;
+  };
+  useEffect(() => {
+    const next = currentProjectOrder();
+    if (projectOrder === null || next !== projectOrder) setProjectOrder(next);
+  });
+  const moveProject = (id: string, before: string | null) =>
+    setProjectOrder(
+      moveTo(currentProjectOrder(), activeProjectIds, id, before)
+    );
   useEffect(() => syncProjects(clients));
   const now = useNow(true, 20_000);
   const [searching, setSearching] = useState(false);
@@ -532,7 +569,9 @@ export function App() {
     );
   return (
     <WorldContext.Provider value={world}>
-      <ProjectContext.Provider value={{ clients, projects, page, showPage }}>
+      <ProjectContext.Provider
+        value={{ clients, projects, page, showPage, moveProject }}
+      >
         <Previews>
           <div className="flex h-full select-none bg-background text-foreground">
             {!hidden && (
