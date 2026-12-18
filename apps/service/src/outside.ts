@@ -59,7 +59,7 @@ export const bridge = async () => {
 export interface ThreadOptions {
   wait?: boolean;
   messages?: string;
-  [option: string]: string | boolean | undefined;
+  [option: string]: string | string[] | boolean | undefined;
 }
 
 /** Runs one of the agents' tools and prints what it says. */

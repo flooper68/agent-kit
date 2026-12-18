@@ -308,7 +308,7 @@ export function ForwardPortDialog({
             }}
           />
         </Field>
-        <Field label="Label" note="Optional">
+        <Field label="Label" help="Optional">
           <Input
             placeholder="Dev server"
             maxLength={60}

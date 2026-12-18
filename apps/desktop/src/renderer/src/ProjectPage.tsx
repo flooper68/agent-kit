@@ -2047,7 +2047,9 @@ export function ProjectPage({
   // Reset subview when switching projects, or open Instructions when requested.
   useEffect(() => {
     if (editInstructions) {
-      setTabs((prev) => ({ ...prev, [project.id]: 'setup' }));
+      if (tabs[project.id] !== 'setup') {
+        setTabs({ ...tabs, [project.id]: 'setup' });
+      }
       setInstructionsOpen(true);
       setEditInstructionsOnOpen(true);
     } else {

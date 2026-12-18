@@ -222,28 +222,28 @@ export class PortForwardManager {
     connectionId: string,
     wanted: ForwardSpec[]
   ): Promise<Record<string, number>> {
+    const epoch = this.epochOf(connectionId);
     const prev = this.locks.get(connectionId) ?? Promise.resolve();
-    const run = (async () => {
-      await prev.catch(() => {});
-      try {
-        return await this.syncNow(connectionId, wanted);
-      } finally {
-        if (this.locks.get(connectionId) === run) {
-          this.locks.delete(connectionId);
-        }
-      }
-    })();
+    const run = prev
+      .catch(() => {})
+      .then(() => this.syncNow(connectionId, wanted, epoch));
     this.locks.set(connectionId, run);
+    const clear = () => {
+      if (this.locks.get(connectionId) === run) {
+        this.locks.delete(connectionId);
+      }
+    };
+    void run.then(clear, clear);
     return run;
   }
 
   private async syncNow(
     connectionId: string,
-    rawWanted: ForwardSpec[]
+    rawWanted: ForwardSpec[],
+    epoch: number
   ): Promise<Record<string, number>> {
-    if (this.stopped) return {};
+    if (this.stopped || this.epochOf(connectionId) !== epoch) return {};
     const wanted = rawWanted.slice(0, MAX_FORWARDS_PER_MACHINE);
-    const epoch = this.epochOf(connectionId);
     const wantedIds = new Set(wanted.map((w) => w.id));
 
     for (const [k, entry] of [...this.listeners]) {

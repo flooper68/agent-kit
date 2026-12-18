@@ -6,8 +6,45 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
 ### Added
 
+- **Append-only project notes & topic-scoped context:** agents append short
+  standing notes via `note_add` (`note_remove` for head of staff/owner) with a
+  configurable project token budget (`notesBudget`, default 1,500 tokens)
+  instead of per-agent summaries; threads start with compact project
+  instructions, agent role, budgeted newest notes, and topic-scoped channel
+  context.
+- **Unified project & channel tools and CLI:** `project_search`, `topic_read`,
+  `topic_list`, `message_post` (with workspace-confined file attachments),
+  `message_react`, `activity_list`, `instructions_read`/`instructions_write`,
+  and `channel_create`/`channel_update`/`channel_remove` (head of staff /
+  owner), plus matching `agent-kit` CLI subcommands.
+- **Redesigned channel & topic screens:** Slack-like channel stream with
+  `#channel` composer, file uploads & inline attachment previews, seen receipts,
+  emoji reactions, and a resizable **Topic** side panel (`Reply in topic` +
+  `Show details` to inspect the underlying agent session).
+- **Redesigned Agent page:** three focused tabs — **Messages** (direct-message
+  stream with shared channel quotes and inline topic replies), **Work**
+  (day-grouped topic list opening sessions beside it), and **About** (inline
+  role editor with version history, machine/folder/model/permission pickers, and
+  channel membership).
+- **Redesigned Inbox & Home:** **Inbox** groups active topics across **Topics /
+  Mentions / All** with inline replies and automatic read on open; **Home**
+  displays project summary cards with live mention, active-work, and unread
+  counters, agent chips, and channel shortcuts.
+- **Redesigned Project page:** **Activity** (unified log with All / Messages /
+  Work / Notes / Changes filters, search, and inline **Notes** view showing the
+  token-budget cutoff line), **Setup** (identity, folder, instructions preview,
+  agents, channels), and **Instructions for agents** subview with token count
+  and start-context breakdown.
+- **Project colours, icons, machine badges & clean sidebar:** curated project
+  colours and icons editable inline in Project Setup, agent avatar colours
+  editable in Agent About and Add/Edit Agent, compact coloured machine-kind
+  icons (`desktop` / `laptop` / `server`) with hover cards showing machine,
+  platform kind, status, and folder, and a cleaner sidebar without `Channels` /
+  `Agents` group labels.
 - **Interactive MCP Apps & per-MCP hide toggle:** render MCP tools that declare
   a `ui://` resource (SEP-1865 `_meta.ui.resourceUri` or embedded UI resource)
   in a sandboxed `<iframe>` (`sandbox="allow-scripts allow-forms"`) with theme
@@ -41,6 +78,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 - Every completed agent message now shows Copy and timestamp controls (with full
   date tooltip) on hover or keyboard focus rather than permanently below the
   turn, and channel messages include Copy in their hover toolbar.
+
+### Fixed
+
+- Fixed an idempotency issue in the `channel_messages` SQLite migration on
+  existing databases.
+- Fixed a race condition where stopping a remote connection could leave an
+  in-flight port-forward listener open.
+- Fixed sidebar "Edit instructions" routing and agent question subtitles on
+  Agent Work rows.
 
 ## [0.5.0] - 2026-12-18
 
@@ -295,7 +341,8 @@ pause` / `project pause`, or with `paused` in `agent_update` and
 - Scheduled messages, usage limits and going on after a limit, control from
   outside the app, and search.
 
-[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/flooper68/agent-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/flooper68/agent-kit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/flooper68/agent-kit/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/flooper68/agent-kit/compare/v0.3.0...v0.3.1

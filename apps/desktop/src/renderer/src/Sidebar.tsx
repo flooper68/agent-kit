@@ -420,7 +420,7 @@ export function Sidebar({
 }) {
   const { all: everything, open } = useWorld();
   const waiting = waitingForYou(everything).length;
-  const { projects, moveProject } = useProjects();
+  const { projects, moveProject, showPage } = useProjects();
   const [ask, setAsk] = useState<Ask | null>(null);
   // A thread of an agent of a project is under the agent.
   const ofProject = ofAgent(projects);

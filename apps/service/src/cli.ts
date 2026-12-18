@@ -259,7 +259,7 @@ const commands: [
         {
           thread,
           message: text,
-          ...(every !== undefined && { every: minutes(every) }),
+          ...(every !== undefined && { every: minutes(String(every)) }),
           ...(days !== undefined && {
             days: String(days)
               .split(',')
