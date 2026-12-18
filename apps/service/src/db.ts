@@ -96,7 +96,7 @@ const MIGRATIONS = [
      WHERE instr(fold(data ->> '$.title'), fold(data ->> '$.name')) = 0;
    UPDATE threads SET data = json_remove(data, '$.name');`,
   // Shared Slack-style channel messages, threads (`reply_to`), and LWW reactions.
-  `CREATE TABLE channel_messages (
+  `CREATE TABLE IF NOT EXISTS channel_messages (
      id TEXT PRIMARY KEY,
      project_id TEXT NOT NULL,
      channel_id TEXT NOT NULL,
@@ -105,9 +105,9 @@ const MIGRATIONS = [
      updated_at INTEGER NOT NULL,
      seq INTEGER NOT NULL
    ) STRICT;
-   CREATE INDEX channel_messages_channel ON channel_messages (channel_id, updated_at);
-   CREATE INDEX channel_messages_project ON channel_messages (project_id);
-   CREATE INDEX channel_messages_seq ON channel_messages (seq);`,
+   CREATE INDEX IF NOT EXISTS channel_messages_channel ON channel_messages (channel_id, updated_at);
+   CREATE INDEX IF NOT EXISTS channel_messages_project ON channel_messages (project_id);
+   CREATE INDEX IF NOT EXISTS channel_messages_seq ON channel_messages (seq);`,
 ];
 
 const MOST_FOUND = 50;
