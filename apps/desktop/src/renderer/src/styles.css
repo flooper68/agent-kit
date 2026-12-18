@@ -1117,6 +1117,21 @@ input:focus-visible,
     font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
       sans-serif;
   }
+  .channel-attachments {
+    @apply mt-1.5 flex flex-col gap-1.5;
+  }
+  .channel-msg-meta {
+    @apply mt-1.5 flex flex-wrap items-center gap-2;
+  }
+  .channel-msg-meta .reaction-bar {
+    @apply mt-0;
+  }
+  .seen-by {
+    @apply ml-auto inline-flex items-center gap-1.5;
+  }
+  .seen-by-avatar {
+    @apply flex h-4 w-4 items-center justify-center rounded-full border border-background bg-accent text-[9.5px] font-semibold text-foreground;
+  }
   .reaction-bar {
     @apply mt-1.5 flex flex-wrap items-center gap-1;
   }

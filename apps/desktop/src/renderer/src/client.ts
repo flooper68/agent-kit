@@ -2,6 +2,7 @@ import {
   ALIVE_MS,
   findIn,
   mergeReactions,
+  mergeSeenBy,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
   type AgentInfo,
@@ -602,18 +603,26 @@ export class Client {
       map.set(message.id, message);
     } else {
       const reactions = mergeReactions(existing.reactions, message.reactions);
+      const seenBy = mergeSeenBy(existing.seenBy, message.seenBy);
       const threadRef = existing.threadRef ?? message.threadRef;
+      const attachments = existing.attachments?.length
+        ? existing.attachments
+        : message.attachments;
       const latestReactionAt = reactions.reduce((m, r) => Math.max(m, r.at), 0);
+      const latestSeenAt = seenBy.reduce((m, s) => Math.max(m, s.at), 0);
       const updatedAt = Math.max(
         existing.updatedAt,
         message.updatedAt,
-        latestReactionAt
+        latestReactionAt,
+        latestSeenAt
       );
       map.set(message.id, {
         ...existing,
         updatedAt,
         ...(threadRef ? { threadRef } : {}),
+        ...(attachments?.length ? { attachments } : {}),
         ...(reactions.length ? { reactions } : {}),
+        ...(seenBy.length ? { seenBy } : {}),
       });
     }
     this.channelChanged.bump();
