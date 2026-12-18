@@ -5,6 +5,7 @@ import type { AgentEvent } from '../types.ts';
 import {
   createCodexMapper,
   plainCommand,
+  toCommands,
   toLimit,
   toolCall,
   toSetup,
@@ -103,6 +104,39 @@ describe('What Codex has and opens', () => {
       plugins: ['docs-kit', 'Tracker'],
       files: ['/home/someone/parser/AGENTS.md'],
     }));
+
+  it('merges Codex built-in commands with enabled skills', () => {
+    const merged = toCommands(
+      [{ name: 'compact', description: 'Shorten conversation' }],
+      [
+        {
+          skills: [
+            {
+              name: 'review',
+              enabled: true,
+              shortDescription: 'Review changes',
+            },
+            { name: 'disabled-one', enabled: false, description: 'Ignored' },
+            { name: 'compact', enabled: true, description: 'Duplicate' },
+            {
+              name: 'triage',
+              enabled: true,
+              interface: { shortDescription: 'Triage bugs' },
+            },
+          ],
+        },
+      ]
+    );
+    expect(merged).toEqual([
+      {
+        name: 'compact',
+        description: 'Shorten conversation',
+        kind: 'command',
+      },
+      { name: 'review', description: 'Review changes', kind: 'skill' },
+      { name: 'triage', description: 'Triage bugs', kind: 'skill' },
+    ]);
+  });
 });
 
 describe('Codex notifications', () => {

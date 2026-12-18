@@ -348,6 +348,20 @@ export interface Command {
   name: string;
   description: string;
   argumentHint?: string;
+  /** Built-in session command vs reusable skill. Missing on older services. */
+  kind?: 'command' | 'skill';
+}
+
+/** One file or folder inside a thread's working directory, for `@` mentions. */
+export interface WorkspaceEntry {
+  /** Path relative to the searched folder, using `/` separators. */
+  path: string;
+  kind: 'file' | 'folder';
+}
+
+export interface WorkspaceSearch {
+  entries: WorkspaceEntry[];
+  truncated: boolean;
 }
 
 /** Tokens of one kind of work in one part of the asked time. */

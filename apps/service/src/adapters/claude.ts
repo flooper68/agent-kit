@@ -445,7 +445,7 @@ async function open(
       START_MS,
       'Claude Code did not start in time.'
     );
-    emit({ type: 'commands', commands: toCommands(init.commands) });
+    emit({ type: 'commands', commands: mapper.seedCommands(init.commands) });
     // Added after the start, so that the token is not in the process arguments.
     if (config.tools) {
       const { errors } = await session.setMcpServers({

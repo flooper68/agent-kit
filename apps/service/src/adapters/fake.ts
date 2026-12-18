@@ -45,9 +45,27 @@ export const fakeInfo: AgentInfo = {
   ],
   permissions: ['ask', 'edits', 'auto', 'full'],
   commands: [
-    { name: 'compact', description: 'Shorten the conversation' },
-    { name: 'clear', description: 'Start the conversation again' },
-    { name: 'greet', description: 'Say hello', argumentHint: '[name]' },
+    {
+      name: 'compact',
+      description: 'Shorten the conversation',
+      kind: 'command',
+    },
+    {
+      name: 'clear',
+      description: 'Start the conversation again',
+      kind: 'command',
+    },
+    {
+      name: 'greet',
+      description: 'Say hello',
+      argumentHint: '[name]',
+      kind: 'command',
+    },
+    {
+      name: 'review',
+      description: 'Review the current changes',
+      kind: 'skill',
+    },
   ],
 };
 

@@ -1,4 +1,9 @@
-import type { Limit, SessionSetup, UsageWindow } from '@agent-kit/protocol';
+import type {
+  Command,
+  Limit,
+  SessionSetup,
+  UsageWindow,
+} from '@agent-kit/protocol';
 import type { AgentEvent } from '../types.ts';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
 import type { ThreadItem } from './protocol/v2/ThreadItem.ts';
@@ -97,6 +102,43 @@ export const toolCall = (item: ThreadItem): ToolCall | null => {
   }
 };
 
+export interface CodexSkillListEntry {
+  skills: {
+    name: string;
+    description?: string | null;
+    shortDescription?: string | null;
+    enabled: boolean;
+    interface?: {
+      displayName?: string | null;
+      shortDescription?: string | null;
+    } | null;
+  }[];
+}
+
+/** Combines Codex's built-in commands with enabled skills for the slash menu. */
+export const toCommands = (
+  base: Command[],
+  skills: CodexSkillListEntry[]
+): Command[] => {
+  const seen = new Set(base.map((c) => c.name.toLowerCase()));
+  const out: Command[] = base.map((c) => ({ ...c, kind: c.kind ?? 'command' }));
+  for (const entry of skills) {
+    for (const s of entry.skills ?? []) {
+      if (!s.enabled || !s.name) continue;
+      const key = s.name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const description =
+        s.interface?.shortDescription?.trim() ||
+        s.shortDescription?.trim() ||
+        s.description?.trim() ||
+        'Skill';
+      out.push({ name: s.name, description, kind: 'skill' });
+    }
+  }
+  return out;
+};
+
 /** What Codex says it has, as names and states: never addresses or keys. */
 export const toSetup = (
   servers: {
@@ -105,13 +147,7 @@ export const toSetup = (
     authStatus?: string;
     toolsError?: string | null;
   }[],
-  skills: {
-    skills: {
-      name: string;
-      enabled: boolean;
-      interface?: { displayName?: string | null } | null;
-    }[];
-  }[],
+  skills: CodexSkillListEntry[],
   plugins: {
     plugins: {
       id?: string;

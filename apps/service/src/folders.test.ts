@@ -174,3 +174,79 @@ it('reads a file that a conversation names', async () => {
   const headers = { 'x-agent-kit-protocol': '4' };
   expect((await read('docs/a b.md', { headers }, token)).ok).toBe(false);
 });
+
+it('searches workspace files and folders while skipping build dirs and symlinks', async () => {
+  const work = join(at, 'repo');
+  mkdirSync(join(work, 'src/components'), { recursive: true });
+  mkdirSync(join(work, 'node_modules/pkg'), { recursive: true });
+  mkdirSync(join(work, '.git/objects'), { recursive: true });
+  writeFileSync(join(work, 'README.md'), '# Repo');
+  writeFileSync(join(work, 'src/index.ts'), 'export {};');
+  writeFileSync(join(work, 'src/components/Button.tsx'), 'export {};');
+  writeFileSync(join(work, 'node_modules/pkg/index.js'), '');
+  writeFileSync(join(work, '.git/HEAD'), 'ref: refs/heads/main');
+  symlinkSync(join(at), join(work, 'escape-link'));
+
+  const search = (path: string, q = '') =>
+    call<{
+      entries: { path: string; kind: 'file' | 'folder' }[];
+      truncated: boolean;
+    }>(
+      'GET',
+      `workspace?path=${encodeURIComponent(path)}&q=${encodeURIComponent(q)}`
+    );
+
+  const all = await search(work);
+  expect(all.entries.map((e) => e.path)).toEqual(
+    expect.arrayContaining([
+      'README.md',
+      'src',
+      'src/index.ts',
+      'src/components',
+      'src/components/Button.tsx',
+    ])
+  );
+  expect(
+    all.entries.some(
+      (e) =>
+        e.path.startsWith('node_modules') ||
+        e.path.startsWith('.git') ||
+        e.path.includes('escape-link')
+    )
+  ).toBe(false);
+
+  const button = await search(work, 'btn');
+  expect(button.entries[0]).toEqual({
+    path: 'src/components/Button.tsx',
+    kind: 'file',
+  });
+
+  // Security & error handling: own data dir (including symlink), null byte,
+  // unreadable root, and non-app tokens are all rejected.
+  await expect(search(home, 'a')).rejects.toThrow('keeps its own data');
+  const linkToOwn = join(at, 'link-to-own');
+  symlinkSync(home, linkToOwn);
+  await expect(search(linkToOwn, 'a')).rejects.toThrow('keeps its own data');
+  await expect(search(`${work}\0bad`, 'a')).rejects.toThrow('missing');
+
+  const closed = join(at, 'closed-workspace');
+  mkdirSync(closed);
+  chmodSync(closed, 0o000);
+  await expect(search(closed, 'a')).rejects.toThrow('not allowed');
+  chmodSync(closed, 0o700);
+
+  const peer = service.auth.addDevice('other-ws', 'machine');
+  const peerRes = await raw(
+    `workspace?path=${encodeURIComponent(work)}`,
+    { headers: { 'x-agent-kit-protocol': '4' } },
+    peer.token
+  );
+  expect(peerRes.ok).toBe(false);
+  const { id } = await start('ws-auth');
+  const sessionRes = await raw(
+    `workspace?path=${encodeURIComponent(work)}`,
+    {},
+    service.auth.grantSession(id)
+  );
+  expect(sessionRes.status).toBe(401);
+});

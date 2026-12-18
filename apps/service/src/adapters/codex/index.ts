@@ -32,6 +32,7 @@ import {
   changesOf,
   createCodexMapper,
   plainCommand,
+  toCommands,
   toLimit,
   toWindows,
   toSetup,
@@ -99,7 +100,11 @@ const withSandbox = (level: PermissionLevel): Where => ({
 });
 
 const COMMANDS: Command[] = [
-  { name: 'compact', description: 'Shorten the conversation to free context' },
+  {
+    name: 'compact',
+    description: 'Shorten the conversation to free context',
+    kind: 'command',
+  },
 ];
 
 type Params = Record<string, unknown>;
@@ -661,16 +666,15 @@ async function open(
       .then((r) => r?.marketplaces ?? [])
       .catch(() => []),
   ]).then(([servers, skills, plugins]) => {
-    if (!closed)
-      emit({
-        type: 'setup',
-        setup: toSetup(
-          servers,
-          skills,
-          plugins,
-          opened.instructionSources ?? []
-        ),
-      });
+    if (closed) return;
+    emit({
+      type: 'setup',
+      setup: toSetup(servers, skills, plugins, opened.instructionSources ?? []),
+    });
+    emit({
+      type: 'commands',
+      commands: toCommands(COMMANDS, skills),
+    });
   });
 
   const close = async () => {
