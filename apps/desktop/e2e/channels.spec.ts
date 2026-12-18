@@ -138,11 +138,10 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
 
   // Person message appears immediately in the linear channel stream, followed by Lead's reply!
   const stream = page.getByRole('log', { name: 'Messages in #parser-rewrite' });
-  await expect(
-    stream
-      .locator('article.channel-msg')
-      .filter({ hasText: 'outline the AST node layout' })
-  ).toBeVisible();
+  const rootMsg = stream
+    .locator('article.channel-msg')
+    .filter({ hasText: 'outline the AST node layout' });
+  await expect(rootMsg).toBeVisible();
   await expect
     .poll(async () => {
       const { messages } = await h.call<{ messages: ChannelMessage[] }>(
@@ -154,9 +153,8 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
       );
     })
     .toBe(true);
-  await expect(
-    stream.getByRole('article', { name: 'Message from Lead' })
-  ).toBeVisible();
+  // Lead's reply posts inside the topic started by the top-level message (T-11).
+  await expect(rootMsg.getByRole('button', { name: '1 reply' })).toBeVisible();
 
   // Builder joins the channel stream with a follow-up note.
   const { message: builderMsg } = await h.call<{ message: ChannelMessage }>(

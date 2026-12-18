@@ -71,8 +71,12 @@ const USAGE = `Agent Kit
   agent-kit agent feed <agent>      Its topics here, the newest first
   agent-kit agent search <agent> <words>
                                     Lines of its topics here that have them
-  agent-kit summary <agent>         Its summary
-  agent-kit summary write <agent> <text>
+  agent-kit summary <agent>         Its legacy summary
+  agent-kit note list <project>     List shared project notes (with IDs)
+  agent-kit note add <project> <text>
+                                    Append a short shared project note
+  agent-kit note remove <project> <note>
+                                    Remove an outdated project note
                                     An agent is its id, its name or
                                     "Project/Name"
   agent-kit mcp                     The same for programs that speak MCP, such as
@@ -312,7 +316,9 @@ const commands: [
   ['agent feed', 1, 1, project.agentFeed],
   ['agent search', 2, 2, project.agentSearch],
   ['summary', 1, 1, project.summaryRead],
-  ['summary write', 2, 2, project.summaryWrite],
+  ['note list', 1, 1, project.noteList],
+  ['note add', 2, 2, project.noteAdd],
+  ['note remove', 2, 2, project.noteRemove],
   ['version', 0, 0, version],
   ['pair', 0, 0, pair],
   ['devices', 0, 0, devices],

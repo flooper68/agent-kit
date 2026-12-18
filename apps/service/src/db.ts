@@ -6,6 +6,7 @@ import {
   type Item,
   type ItemContent,
   type PermissionLevel,
+  type ProjectNote,
   type Search,
   type Sender,
   type Thread,
@@ -31,6 +32,8 @@ export interface ThreadSecret {
   held?: boolean;
   /** The sender's permission when each held queued item was sent, by item id. */
   heldFrom?: Record<string, PermissionLevel>;
+  /** Optional caller-provided delivery id for queued items, by item id. */
+  deliveryIds?: Record<string, string>;
   /** Its last turn is done, and the one who asked was not told: more waits. */
   untold?: boolean;
   /** A stop or failure left its waiting messages: they wait for the next one. */
@@ -108,6 +111,16 @@ const MIGRATIONS = [
    CREATE INDEX IF NOT EXISTS channel_messages_channel ON channel_messages (channel_id, updated_at);
    CREATE INDEX IF NOT EXISTS channel_messages_project ON channel_messages (project_id);
    CREATE INDEX IF NOT EXISTS channel_messages_seq ON channel_messages (seq);`,
+  // Append-only shared project notes with monotonic tombstones for sync.
+  `CREATE TABLE IF NOT EXISTS project_notes (
+     id TEXT PRIMARY KEY,
+     project_id TEXT NOT NULL,
+     data TEXT NOT NULL,
+     updated_at INTEGER NOT NULL,
+     seq INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX IF NOT EXISTS project_notes_project ON project_notes (project_id, updated_at);
+   CREATE INDEX IF NOT EXISTS project_notes_seq ON project_notes (seq);`,
 ];
 
 const MOST_FOUND = 50;
@@ -162,12 +175,16 @@ export function openDb(path: string) {
       `SELECT max(coalesce((SELECT max(seq) FROM threads), 0),
                   coalesce((SELECT max(seq) FROM items), 0),
                   coalesce((SELECT max(seq) FROM deleted_threads), 0),
-                  coalesce((SELECT max(seq) FROM channel_messages), 0)) AS seq`
+                  coalesce((SELECT max(seq) FROM channel_messages), 0),
+                  coalesce((SELECT max(seq) FROM project_notes), 0)) AS seq`
     )!.seq
   );
 
   const toChannelMessage = (row: Row): ChannelMessage =>
     JSON.parse(row.data as string) as ChannelMessage;
+
+  const toProjectNote = (row: Row): ProjectNote =>
+    JSON.parse(row.data as string) as ProjectNote;
 
   const toItem = (row: Row): Item => ({
     id: row.id as string,
@@ -408,6 +425,38 @@ export function openDb(path: string) {
     deleteChannelMessages: (channelId: string) =>
       run('DELETE FROM channel_messages WHERE channel_id = ?', channelId),
 
+    saveProjectNote(note: ProjectNote) {
+      const next = ++seq;
+      const updatedAt = note.removedAt ?? note.at;
+      run(
+        `INSERT INTO project_notes VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           project_id = excluded.project_id,
+           data = excluded.data,
+           updated_at = excluded.updated_at,
+           seq = excluded.seq`,
+        note.id,
+        note.projectId,
+        JSON.stringify(note),
+        updatedAt,
+        next
+      );
+      return next;
+    },
+    projectNote: (id: string): ProjectNote | null => {
+      const row = one('SELECT data FROM project_notes WHERE id = ?', id);
+      return row ? toProjectNote(row) : null;
+    },
+    projectNotes: (projectId: string): ProjectNote[] =>
+      all(
+        'SELECT data FROM project_notes WHERE project_id = ? ORDER BY updated_at DESC, id DESC',
+        projectId
+      )
+        .map(toProjectNote)
+        .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id)),
+    deleteProjectNotes: (projectId: string) =>
+      run('DELETE FROM project_notes WHERE project_id = ?', projectId),
+
     /** Everything stored after change number `after`, oldest first. */
     changesAfter: (after: number) => ({
       threads: all(
@@ -426,6 +475,13 @@ export function openDb(path: string) {
         after
       ).map((row) => ({
         message: toChannelMessage(row),
+        seq: row.seq as number,
+      })),
+      projectNotes: all(
+        'SELECT data, seq FROM project_notes WHERE seq > ? ORDER BY seq',
+        after
+      ).map((row) => ({
+        note: toProjectNote(row),
         seq: row.seq as number,
       })),
     }),

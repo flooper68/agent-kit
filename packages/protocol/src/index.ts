@@ -531,6 +531,8 @@ export interface Machine {
   portForwards?: true;
   /** Supports interactive MCP Apps (`GET/POST threads/:id/mcp-app/:part`). */
   mcpApps?: true;
+  /** Supports append-only project notes, seen receipts, and topic-scoped context. */
+  projectNotes?: true;
 }
 
 /**
@@ -540,7 +542,7 @@ export interface Machine {
 export interface Project {
   id: string;
   name: string;
-  /** It goes into every thread of the project. */
+  /** Project instructions that go into every thread of the project. */
   description: string;
   /** The member that gets what is written to the project. */
   head: string | null;
@@ -553,6 +555,8 @@ export interface Project {
   paused?: boolean;
   /** Moved out of the active Projects list into the folded Archived section. */
   archived?: boolean;
+  /** Token budget for project notes injected into every new session. Default: 1500. */
+  notesBudget?: number;
 }
 
 /** A shared topical discussion channel inside a project, spanning its agents. */
@@ -579,6 +583,209 @@ export interface ReactionOp {
   at: number;
 }
 
+/** Records that an agent has actually received a channel message in a turn. */
+export interface SeenReceipt {
+  /** Member id of the agent. */
+  id: string;
+  /** Display name of the agent when it received the message. */
+  name: string;
+  /** Timestamp (ms since 1970) when the message was delivered to the agent. */
+  at: number;
+}
+
+/** The only emoji reactions agents may post (`👍` working on it, `✅` done). */
+export const AGENT_REACTIONS = ['👍', '✅'] as const;
+
+/** Default token budget for project notes injected into a new agent session. */
+export const DEFAULT_NOTES_BUDGET = 1_500;
+/** Maximum character length of a single append-only project note. */
+export const NOTE_LONGEST = 500;
+/** Simple deterministic token estimate (`Math.ceil(chars / 4)`). */
+export const estimateTokens = (text: string): number =>
+  text ? Math.ceil(text.length / 4) : 0;
+
+/** One append-only project note shared across all agents of a project. */
+export interface ProjectNote {
+  id: string;
+  projectId: string;
+  text: string;
+  /** `'owner'`, a member id, or an external caller label. */
+  by: string;
+  byName?: string;
+  at: number;
+  /** Underlying thread reference when an agent added the note. */
+  thread?: string;
+  /** Monotonic tombstone when removed by the owner or head of staff. */
+  removed?: boolean;
+  removedAt?: number;
+  removedBy?: string;
+}
+
+export interface ProjectNotesList {
+  notes: ProjectNote[];
+  budgetTokens: number;
+  includedIds: string[];
+  usedTokens: number;
+  omittedCount: number;
+}
+
+export interface ProjectContextBudget {
+  instructionsTokens: number;
+  roleTokens: number;
+  notesTokens: number;
+  notesIncluded: number;
+  notesOmitted: number;
+  notesBudget: number;
+  totalTokens: number;
+}
+
+/** Merges two seen-by receipt lists per member id, keeping the earliest `at`. */
+export function mergeSeenBy(
+  a?: SeenReceipt[],
+  b?: SeenReceipt[],
+  limit = 200
+): SeenReceipt[] {
+  const byId = new Map<string, SeenReceipt>();
+  for (const list of [a ?? [], b ?? []]) {
+    for (const s of list) {
+      if (!s || typeof s.id !== 'string' || !s.id) continue;
+      if (typeof s.at !== 'number' || !Number.isFinite(s.at)) continue;
+      const name = typeof s.name === 'string' ? s.name.trim() : '';
+      const prev = byId.get(s.id);
+      if (!prev || s.at < prev.at) {
+        byId.set(s.id, {
+          id: s.id,
+          name: name || prev?.name || 'Agent',
+          at: s.at,
+        });
+      } else if (
+        s.at === prev.at &&
+        name &&
+        name.localeCompare(prev.name) < 0
+      ) {
+        byId.set(s.id, { ...prev, name });
+      } else if (!prev.name && name) {
+        byId.set(s.id, { ...prev, name });
+      }
+    }
+  }
+  const merged = [...byId.values()].sort(
+    (x, y) => x.at - y.at || x.id.localeCompare(y.id)
+  );
+  if (merged.length > limit) merged.length = limit;
+  return merged;
+}
+
+/** Formats one project note line as injected into start context. */
+export function formatProjectNoteLine(note: ProjectNote): string {
+  const d = new Date(note.at);
+  const day = Number.isNaN(d.getTime())
+    ? 'unknown'
+    : d.toISOString().slice(0, 10);
+  const who = (note.byName || (note.by === 'owner' ? 'Owner' : note.by))
+    .replace(/\s+/g, ' ')
+    .trim();
+  const body = note.text.replace(/\s+/g, ' ').trim();
+  return `- [${day}, ${who}, ${note.id}] ${body}`;
+}
+
+/** Selects the newest active project notes that fit within `budgetTokens`. */
+export function selectNotesForBudget(
+  notes: ProjectNote[],
+  budgetTokens = DEFAULT_NOTES_BUDGET
+): {
+  included: ProjectNote[];
+  omittedCount: number;
+  usedTokens: number;
+  budgetTokens: number;
+} {
+  const budget = Number.isFinite(budgetTokens)
+    ? Math.max(0, Math.floor(budgetTokens))
+    : DEFAULT_NOTES_BUDGET;
+  const active = notes
+    .filter((n) => !n.removed)
+    .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+  const included: ProjectNote[] = [];
+  let usedTokens = 0;
+  for (const note of active) {
+    const cost = estimateTokens(formatProjectNoteLine(note) + '\n');
+    if (usedTokens + cost > budget) break;
+    included.push(note);
+    usedTokens += cost;
+  }
+  return {
+    included,
+    omittedCount: active.length - included.length,
+    usedTokens,
+    budgetTokens: budget,
+  };
+}
+
+/** Idempotently merges two copies of the same project note (body immutable, removal monotonic). */
+export function mergeProjectNote(
+  existing: ProjectNote | null,
+  incoming: ProjectNote
+): { note: ProjectNote; changed: boolean } {
+  if (!existing) {
+    const note: ProjectNote = { ...incoming };
+    if (!note.removed) {
+      delete note.removed;
+      delete note.removedAt;
+      delete note.removedBy;
+    } else if (note.removedAt === undefined) {
+      note.removedAt = note.at + 1;
+    }
+    return { note, changed: true };
+  }
+  const removed = Boolean(existing.removed || incoming.removed);
+  let removedAt = existing.removedAt;
+  let removedBy = existing.removedBy;
+  if (removed) {
+    const inAt = incoming.removed
+      ? (incoming.removedAt ?? incoming.at + 1)
+      : undefined;
+    const exAt = existing.removed
+      ? (existing.removedAt ?? existing.at + 1)
+      : undefined;
+    if (inAt !== undefined && (exAt === undefined || inAt > exAt)) {
+      removedAt = inAt;
+      removedBy = incoming.removedBy ?? existing.removedBy;
+    } else if (inAt !== undefined && exAt !== undefined && inAt === exAt) {
+      removedAt = exAt;
+      if (
+        incoming.removedBy &&
+        (!existing.removedBy ||
+          incoming.removedBy.localeCompare(existing.removedBy) < 0)
+      ) {
+        removedBy = incoming.removedBy;
+      }
+    } else {
+      removedAt = exAt ?? existing.at + 1;
+    }
+  }
+  const byName = existing.byName ?? incoming.byName;
+  const thread = existing.thread ?? incoming.thread;
+  const changed =
+    removed !== Boolean(existing.removed) ||
+    removedAt !== existing.removedAt ||
+    removedBy !== existing.removedBy ||
+    byName !== existing.byName ||
+    thread !== existing.thread;
+  const note: ProjectNote = {
+    ...existing,
+    ...(byName ? { byName } : {}),
+    ...(thread ? { thread } : {}),
+    ...(removed
+      ? {
+          removed: true,
+          ...(removedAt !== undefined ? { removedAt } : {}),
+          ...(removedBy ? { removedBy } : {}),
+        }
+      : {}),
+  };
+  return { note, changed };
+}
+
 /** One message in a project channel, or a reply in a Slack-style thread (`replyTo`). */
 export interface ChannelMessage {
   id: string;
@@ -594,6 +801,8 @@ export interface ChannelMessage {
   threadRef?: string;
   /** LWW reaction ops per `(emoji, by)` for conflict-free cross-machine sync. */
   reactions?: ReactionOp[];
+  /** Agents that have actually received this message in a turn. */
+  seenBy?: SeenReceipt[];
 }
 
 export interface PostChannelMessage {
@@ -1111,6 +1320,7 @@ export type ServerEvent =
   | { type: 'thread_deleted'; seq: number; id: string }
   | { type: 'item'; seq: number; item: Item }
   | { type: 'channel_message'; seq: number; message: ChannelMessage }
+  | { type: 'project_note'; seq: number; note: ProjectNote }
   | { type: 'machine'; machine: Machine }
   /** Active on-demand port forwards on this machine (full snapshot). */
   | { type: 'forwards'; forwards: PortForward[] }

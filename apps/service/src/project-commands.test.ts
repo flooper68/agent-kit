@@ -80,17 +80,18 @@ it('does what the app does with projects, from a terminal', async () => {
   expect((await projects())[0]!.description).toBe('A new parser.');
 
   expect(await run('summary', 'Builder')).toBe('Builder has no summary yet.\n');
-  expect(await run('summary', 'write', 'Builder', 'Done so far.')).toBe(
-    'Builder gets it with its next thread.\n'
-  );
-  expect(await run('summary', 'Builder')).toMatch(
-    /^Done so far\.\n\n\(by the person, .*; 0 earlier\)\n$/
-  );
+  const noteAdded = await run('note', 'add', 'Parser', 'Done so far.');
+  expect(noteAdded).toMatch(/^Added project note \(pn_\w+\) to Parser\.\n$/);
+  const noteId = /\((pn_\w+)\)/.exec(noteAdded)![1]!;
+  expect(await run('note', 'list', 'Parser')).toContain(noteId);
 
   const sent = await run('agent', 'send', 'Builder', 'role');
   const id = /^Started test\/(t_\w+) for Builder\.\n$/.exec(sent)![1]!;
   await until(id, 'idle');
   expect(lines(await items(id)).join('\n')).toContain('Done so far.');
+  expect(await run('note', 'remove', 'Parser', noteId)).toBe(
+    `Removed project note ${noteId} from Parser.\n`
+  );
   expect(await run('agent', 'feed', 'Builder')).toMatch(
     new RegExp(`^## .* \\(test/${id}, .*\\)\\n- A terminal: role\\n`)
   );

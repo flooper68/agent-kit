@@ -114,8 +114,23 @@ export interface Deps {
   event: Events['event'];
   /** The one event: a thread stopped, and the thread `to` has to know. */
   onStopped?: (thread: Thread, outcome: Outcome, to: string) => void;
-  /** Fired whenever a turn finishes cleanly, with its final assistant text. */
+  /** Fired when a queued message actually starts running a turn. */
+  onTurnStarted?: (
+    thread: Thread,
+    turn: number,
+    itemId: string,
+    deliveryId?: string
+  ) => void;
+  /** Fired whenever a turn finishes cleanly, with its final assistant text (may be empty). */
   onTurnCompleted?: (thread: Thread, turn: number, reply: string) => void;
+  /** Fired when a turn stops or fails without completing cleanly. */
+  onTurnEnded?: (thread: Thread, turn: number, outcome: Outcome) => void;
+  /** Fired when a queued message is removed before starting. */
+  onQueuedRemoved?: (
+    thread: Thread,
+    itemId: string,
+    deliveryId?: string
+  ) => void;
   /** A person did not let a message of `to` through to this thread. */
   onRemoved?: (thread: Thread, to: string) => void;
   /** Fired when a thread is settled (archived) or deleted, to release transient resources. */
@@ -616,9 +631,19 @@ export function createThreads(deps: Deps) {
   /** Those for the next turns. The others wait for a person first. */
   const waiting = (t: Live) => queue(t).filter((item) => !item.content.held);
 
+  const takeDeliveryId = (t: Live, itemId: string) => {
+    const deliveryId = t.secret.deliveryIds?.[itemId];
+    if (deliveryId && t.secret.deliveryIds) {
+      delete t.secret.deliveryIds[itemId];
+      if (!Object.keys(t.secret.deliveryIds).length)
+        delete t.secret.deliveryIds;
+    }
+    return deliveryId;
+  };
+
   /**
    * `/clear` in a thread of an agent: a new conversation that starts with the
-   * text of this moment, so with the summary as it is now. No turn runs for it.
+   * text of this moment, so with the notes as they are now. No turn runs for it.
    */
   const startFresh = (t: Live, item: Message, text: string) => {
     closeSession(t);
@@ -630,9 +655,19 @@ export function createThreads(deps: Deps) {
     item.order = ++t.order;
     item.state = 'done';
     t.thread.queued--;
+    const deliveryId = takeDeliveryId(t, item.id);
     saveItem(item);
     addItem(t, { kind: 'notice', text, start: true }, 'done');
     save(t);
+    if (deliveryId) {
+      try {
+        deps.onQueuedRemoved?.(structuredClone(t.thread), item.id, deliveryId);
+      } catch (error) {
+        deps.log?.(
+          `onQueuedRemoved failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
   };
 
   // One topic of an agent works at a time (0.3 step 2). The others wait, and
@@ -708,9 +743,22 @@ export function createThreads(deps: Deps) {
     item.order = ++t.order;
     item.state = 'done';
     t.thread.queued--;
+    const deliveryId = takeDeliveryId(t, item.id);
     saveItem(item);
     showTurn(t);
     save(t);
+    try {
+      deps.onTurnStarted?.(
+        structuredClone(t.thread),
+        t.turn,
+        item.id,
+        deliveryId
+      );
+    } catch (error) {
+      deps.log?.(
+        `onTurnStarted failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
     const { from } = item.content;
     const hears = from.kind === 'thread' && from.ref === listener(t);
     const prompt = toPrompt(item.content, hears);
@@ -859,14 +907,12 @@ export function createThreads(deps: Deps) {
         lastText && lastText.content.kind === 'text'
           ? lastText.content.text.trim()
           : '';
-      if (reply) {
-        try {
-          deps.onTurnCompleted?.(structuredClone(t.thread), t.turn, reply);
-        } catch (error) {
-          deps.log?.(
-            `onTurnCompleted failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
-          );
-        }
+      try {
+        deps.onTurnCompleted?.(structuredClone(t.thread), t.turn, reply);
+      } catch (error) {
+        deps.log?.(
+          `onTurnCompleted failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
+        );
       }
       // The next message may be for someone else, who waits for another reply.
       const [next] = waiting(t);
@@ -877,7 +923,16 @@ export function createThreads(deps: Deps) {
       // A topic goes on only when its message is the oldest of the agent.
       const { member } = t.thread;
       if ((!member || nextOf(member) === t) && startNext(t)) return;
-    } else if (t.thread.member && waiting(t).length) t.secret.stands = true;
+    } else {
+      try {
+        deps.onTurnEnded?.(structuredClone(t.thread), t.turn, outcome);
+      } catch (error) {
+        deps.log?.(
+          `onTurnEnded failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+      if (t.thread.member && waiting(t).length) t.secret.stands = true;
+    }
     // After a stop or a failure the queue waits for the next message.
     showStatus(t);
     if (outcome === 'failed') {
@@ -1357,6 +1412,8 @@ export function createThreads(deps: Deps) {
     t.secret.stands = false;
     if (held && heldFrom)
       t.secret.heldFrom = { ...t.secret.heldFrom, [item.id]: heldFrom };
+    if (input.id)
+      t.secret.deliveryIds = { ...t.secret.deliveryIds, [item.id]: input.id };
     // Rule 6: any message brings a settled thread back.
     t.thread.archived = false;
     if (t.busy) {
@@ -1436,9 +1493,19 @@ export function createThreads(deps: Deps) {
     item.order = ++t.order;
     t.thread.queued--;
     clearHeldFrom(t, item.id);
+    const deliveryId = takeDeliveryId(t, item.id);
     saveItem(item);
     if (held && t.thread.status === 'needs_you') showStatus(t);
     save(t, false);
+    if (deliveryId) {
+      try {
+        deps.onQueuedRemoved?.(structuredClone(t.thread), item.id, deliveryId);
+      } catch (error) {
+        deps.log?.(
+          `onQueuedRemoved failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
     if (tell && held && from.kind === 'thread')
       deps.onRemoved?.(structuredClone(t.thread), from.ref);
     tellLate(t);
@@ -1519,8 +1586,23 @@ export function createThreads(deps: Deps) {
     item.turn = t.turn;
     item.order = ++t.order;
     t.thread.queued--;
+    const deliveryId = takeDeliveryId(t, item.id);
     saveItem(item);
     save(t);
+    if (deliveryId) {
+      try {
+        deps.onTurnStarted?.(
+          structuredClone(t.thread),
+          t.turn,
+          item.id,
+          deliveryId
+        );
+      } catch (error) {
+        deps.log?.(
+          `onTurnStarted failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
     tellLate(t);
     return 'steered';
   };
@@ -2218,6 +2300,8 @@ export function createThreads(deps: Deps) {
 
   const remove = async (id: string) => {
     const t = get(id);
+    const wasBusy = t.busy;
+    const queuedDeliveries = Object.entries(t.secret.deliveryIds ?? {});
     const unfinished = t.busy || t.thread.background || t.quietTimer;
     t.thread.background = false;
     if (unfinished) tell(t, 'interrupted');
@@ -2226,6 +2310,24 @@ export function createThreads(deps: Deps) {
     if (t.quietTimer) clearTimeout(t.quietTimer);
     for (const { timer } of t.texts.values()) if (timer) clearTimeout(timer);
     closeSession(t);
+    if (wasBusy) {
+      try {
+        deps.onTurnEnded?.(structuredClone(t.thread), t.turn, 'interrupted');
+      } catch (error) {
+        deps.log?.(
+          `onTurnEnded failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+    for (const [itemId, deliveryId] of queuedDeliveries) {
+      try {
+        deps.onQueuedRemoved?.(structuredClone(t.thread), itemId, deliveryId);
+      } catch (error) {
+        deps.log?.(
+          `onQueuedRemoved failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
     deps.onSettled?.(id);
     reportWorking();
     const attached = db.items(id).flatMap((i) => files.idsIn(i.content));

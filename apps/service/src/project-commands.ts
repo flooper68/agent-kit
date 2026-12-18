@@ -102,5 +102,10 @@ export const agentSearch = ([agent, query]: string[]) =>
 export const summaryRead = ([agent]: string[]) =>
   tool('summary_read', { agent });
 
-export const summaryWrite = ([agent, text]: string[]) =>
-  tool('summary_write', { agent, text });
+export const noteList = ([project]: string[]) => tool('note_list', { project });
+
+export const noteAdd = ([project, text]: string[]) =>
+  tool('note_add', { project, text });
+
+export const noteRemove = ([project, note]: string[]) =>
+  tool('note_remove', { project, note });

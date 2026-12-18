@@ -388,6 +388,38 @@ export function createApi(deps: ApiDeps) {
         return deps.channels.react(id!, await readJson(req));
       case 'GET projects/:id/history':
         return deps.projects.history(id!);
+      case 'GET projects/:id/notes':
+        return deps.projects.notes(id!, {
+          includeRemoved: url.searchParams.get('all') === '1',
+        });
+      case 'POST projects/:id/notes': {
+        const body = await readJson<{
+          id?: unknown;
+          text?: unknown;
+          at?: unknown;
+        }>(req);
+        return deps.projects.addNote(id!, {
+          id: typeof body.id === 'string' ? body.id : undefined,
+          text: body.text as string,
+          by: 'owner',
+          byName: 'Owner',
+          at: typeof body.at === 'number' ? body.at : undefined,
+        });
+      }
+      case 'POST projects/:id/notes/:part': {
+        if (part !== 'sync')
+          throw new UserError('There is nothing at this address.', 404);
+        const body = await readJson<{ notes: unknown }>(req);
+        return deps.projects.syncNotes(id!, body.notes);
+      }
+      case 'DELETE projects/:id/notes/:part':
+        return deps.projects.removeNote(id!, part!, 'owner');
+      case 'GET projects/:id/context-budget':
+        return deps.projects.contextBudget(
+          id!,
+          url.searchParams.get('member') ?? undefined,
+          url.searchParams.get('channel') ?? undefined
+        );
       case 'GET projects/:id/lately': {
         const before = url.searchParams.get('before');
         return deps.projects.lately(id!, before ? Number(before) : undefined);
@@ -839,6 +871,11 @@ export function createApi(deps: ApiDeps) {
           type: 'channel_message' as const,
           seq,
           message,
+        })),
+        ...changes.projectNotes.map(({ note, seq }) => ({
+          type: 'project_note' as const,
+          seq,
+          note,
         })),
       ];
       events.sort((a, b) => a.seq - b.seq).forEach(send);
