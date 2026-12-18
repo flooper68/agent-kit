@@ -180,7 +180,7 @@ export function Log({
             onEnd?.();
             toEnd();
           }}
-          className="absolute bottom-3 left-1/2 inline-flex h-[30px] -translate-x-1/2 items-center gap-1.5 rounded-full bg-popover px-3 shadow-pop"
+          className="absolute bottom-3 left-1/2 z-20 inline-flex h-[30px] -translate-x-1/2 items-center gap-1.5 rounded-full bg-popover px-3 shadow-pop"
         >
           <ArrowDown size={14} strokeWidth={1.75} />
           Latest

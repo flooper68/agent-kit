@@ -72,14 +72,46 @@ export const toWindows = (
       : []
   );
 
+export interface RawClaudeCommand {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  builtin?: boolean;
+}
+
 export const toCommands = (
-  list: { name: string; description: string; argumentHint?: string }[]
-): Command[] =>
-  list.map(({ name, description, argumentHint }) => ({
-    name,
-    description: description.replace(/ \((user|project|bundled)\)$/, ''),
-    ...(argumentHint ? { argumentHint } : {}),
-  }));
+  list: RawClaudeCommand[],
+  skills?: Iterable<string>
+): Command[] => {
+  const skillSet = new Set([...(skills ?? [])].map((s) => s.toLowerCase()));
+  const seen = new Set<string>();
+  const out: Command[] = [];
+  for (const { name, description, argumentHint, builtin } of list) {
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const kind: Command['kind'] =
+      builtin === false ||
+      skillSet.has(key) ||
+      / \((user|project)\)$/.test(description)
+        ? 'skill'
+        : 'command';
+    out.push({
+      name,
+      description: description.replace(/ \((user|project|bundled)\)$/, ''),
+      ...(argumentHint ? { argumentHint } : {}),
+      kind,
+    });
+  }
+  for (const name of skills ?? []) {
+    const key = name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push({ name, description: 'Skill', kind: 'skill' });
+    }
+  }
+  return out;
+};
 
 const STATES: Record<string, SessionSetup['servers'][number]['state']> = {
   'needs-auth': 'sign-in',
@@ -285,6 +317,8 @@ export function createClaudeMapper() {
   let sessionId: string | null = null;
   let said = false;
   let compacted = false;
+  let knownSkills: string[] = [];
+  let lastRawCommands: RawClaudeCommand[] | null = null;
   let retrying = false;
   /** Messages sent into a running turn that Claude has not read yet. */
   const waiting = new Set<string>();
@@ -365,7 +399,14 @@ export function createClaudeMapper() {
             ended(out);
             ensureTurn();
             adopt(raw.session_id);
+            knownSkills = raw.skills ?? [];
             out.push({ type: 'setup', setup: toSetup(raw) });
+            if (lastRawCommands) {
+              out.push({
+                type: 'commands',
+                commands: toCommands(lastRawCommands, knownSkills),
+              });
+            }
             break;
           case 'compact_boundary': {
             compacted = true;
@@ -420,7 +461,11 @@ export function createClaudeMapper() {
             out.push(background());
             break;
           case 'commands_changed':
-            out.push({ type: 'commands', commands: toCommands(raw.commands) });
+            lastRawCommands = raw.commands;
+            out.push({
+              type: 'commands',
+              commands: toCommands(raw.commands, knownSkills),
+            });
             break;
         }
         break;
@@ -578,5 +623,10 @@ export function createClaudeMapper() {
     waiting.clear();
   };
 
-  return { map, begin };
+  const seedCommands = (raw: RawClaudeCommand[]) => {
+    lastRawCommands = raw;
+    return toCommands(raw, knownSkills);
+  };
+
+  return { map, begin, seedCommands };
 }

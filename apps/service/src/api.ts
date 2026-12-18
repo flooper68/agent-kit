@@ -51,7 +51,12 @@ import { readProject, type Projects } from './projects.ts';
 import { shorten, UserError } from './common.ts';
 import type { Events } from './events.ts';
 import type { Files } from './files.ts';
-import { listFolders, makeFolder, openFile } from './folders.ts';
+import {
+  listFolders,
+  makeFolder,
+  openFile,
+  searchWorkspace,
+} from './folders.ts';
 import type { PeerInfo, PeerMessage, Peers } from './peers.ts';
 import type { Programs } from './programs.ts';
 import type { Providers } from './providers.ts';
@@ -301,6 +306,16 @@ export function createApi(deps: ApiDeps) {
           deps.machine().name,
           deps.home
         );
+      case 'GET workspace': {
+        const rawLimit = Number(url.searchParams.get('limit') ?? '30');
+        return searchWorkspace(
+          url.searchParams.get('path'),
+          url.searchParams.get('q') ?? '',
+          deps.machine().name,
+          deps.home,
+          Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 30
+        );
+      }
       case 'POST folders':
         return makeFolder(
           (await readJson<{ path?: unknown }>(req)).path,

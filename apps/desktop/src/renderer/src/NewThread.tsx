@@ -145,6 +145,7 @@ export function NewThread({
           clients={clients}
           draftKey="new"
           folder={folder ?? client.machine?.folders[0]}
+          workspaceFolder={folder}
           side="bottom"
           commands={agent?.commands ?? []}
           placeholder="What should the agent do?"

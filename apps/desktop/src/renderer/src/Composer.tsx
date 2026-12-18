@@ -5,12 +5,18 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { Command, SendMessage } from '@agent-kit/protocol';
+import type {
+  Command,
+  SendMessage,
+  WorkspaceEntry,
+  WorkspaceSearch,
+} from '@agent-kit/protocol';
 import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   ArrowUp,
   ChevronUp,
   CornerDownRight,
+  FileText,
   Folder,
   ListEnd,
   MessageSquare,
@@ -39,6 +45,15 @@ import {
 } from './drafts.ts';
 import { ATTACH, messageField, scrollFromMessage } from './composing.ts';
 import { useOneStop } from './hooks.ts';
+import {
+  detectComposerTrigger,
+  formatWorkspaceMention,
+  isTriggerDismissed,
+  rankCommands,
+  scoreMatch,
+  splitWorkspacePath,
+  type DismissedTrigger,
+} from './composerTriggers.ts';
 import { FolderDialog } from './FolderDialog.tsx';
 import { FileChip, ShotButton, SmallPicture } from './FileChip.tsx';
 import { keysOf } from './keys.ts';
@@ -70,6 +85,7 @@ export function Composer({
   self,
   agents,
   folder = null,
+  workspaceFolder,
   side = 'top',
   commands,
   working = false,
@@ -100,6 +116,8 @@ export function Composer({
   agents?: { id: string; name: string; sub?: string }[];
   /** Where the agent works. Looking for another folder begins beside it. */
   folder?: string | null;
+  /** Real workspace folder for `@file`/`@folder` suggestions (omit when none). */
+  workspaceFolder?: string | null;
   /** Where its menu opens. */
   side?: 'top' | 'bottom';
   commands: Command[];
@@ -140,8 +158,15 @@ export function Composer({
   useEffect(() => {
     if (problem) setProblems([problem.text]);
   }, [problem]);
-  const [closedAt, setClosedAt] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<DismissedTrigger | null>(null);
+  const [workspaceEntries, setWorkspaceEntries] = useState<WorkspaceEntry[]>(
+    []
+  );
+  const workspaceReq = useRef(0);
+  /** Clients whose older service returned 404 for `GET workspace`. */
+  const unsupportedWorkspace = useRef(new Set<string>());
   const [caret, setCaret] = useState(draft.text.length);
+  const [hasSelection, setHasSelection] = useState(false);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
@@ -212,126 +237,256 @@ export function Composer({
       (e) =>
         e.key !== key && !e.thread.archived && e.thread.title === thread.title
     );
-  const before = text.slice(0, caret);
-  const typed = /^\/(\S*)$/.exec(text)?.[1]?.toLowerCase();
-  // Not behind a mention that is there already.
-  const asked = mentions.some((m) => endOf(m) === caret)
-    ? undefined
-    : /(?:^|\s)@([^\s@]{0,40})$/.exec(before)?.[1]?.toLowerCase();
-  const suggested: Suggestion[] =
-    closedAt === text
-      ? []
-      : typed !== undefined
-        ? commands
-            .filter(({ name }) => name.toLowerCase().includes(typed))
-            .sort(
-              (a, b) =>
-                Number(b.name.toLowerCase().startsWith(typed)) -
-                Number(a.name.toLowerCase().startsWith(typed))
-            )
-            .map(({ name, description, argumentHint }) => ({
-              key: name,
-              view: (
-                <>
-                  <code className="w-[170px] shrink-0 truncate">
-                    /{name}
-                    {argumentHint && (
-                      <span className="text-muted-foreground">
-                        {' '}
-                        {argumentHint}
-                      </span>
-                    )}
-                  </code>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                    {description}
-                  </span>
-                </>
-              ),
-              take: () => place(`/${name} `, name.length + 2),
-            }))
-        : asked !== undefined
-          ? agents
-            ? agents
-                .filter((a) => a.name.toLowerCase().includes(asked))
-                .sort(
-                  (a, b) =>
-                    Number(b.name.toLowerCase().startsWith(asked)) -
-                    Number(a.name.toLowerCase().startsWith(asked))
-                )
-                .map((a) => ({
-                  key: a.name,
-                  view: (
-                    <>
-                      <span className="tile h-5 w-5 rounded-[6px] text-[10px]">
-                        {a.name.slice(0, 1)}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-medium">
-                        @{a.name}
-                      </span>
-                      {a.sub && (
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          {a.sub}
-                        </span>
-                      )}
-                    </>
-                  ),
-                  take: () => {
-                    const from = caret - asked.length;
-                    const next = `${text.slice(0, from)}${a.name} ${text.slice(caret)}`;
-                    place(next, from + a.name.length + 1);
-                  },
-                }))
-            : all
-                .filter(
-                  ({ key, thread }) =>
-                    key !== self &&
-                    !thread.archived &&
-                    ` ${thread.title.toLowerCase()}`.includes(` ${asked}`)
-                )
-                .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt)
-                .slice(0, 30)
-                .map((entry) => {
-                  const { client, thread, key } = entry;
-                  return {
-                    key,
-                    view: (
-                      <>
-                        <MessageSquare
-                          size={15}
-                          strokeWidth={1.75}
-                          className="text-muted-foreground"
-                        />
-                        <span className="min-w-0 flex-1 truncate">
-                          {thread.title}
-                        </span>
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          {twins(entry)
-                            ? [
-                                threadFolder(thread),
-                                client.name,
-                                ago(thread.updatedAt, Date.now()),
-                              ].join(' · ')
-                            : `${threadFolder(thread)} · ${agentName(thread.agent)}`}
-                        </span>
-                      </>
-                    ),
-                    take: () => {
-                      const from = caret - asked.length;
-                      const title = mentionTitle(thread.title);
-                      const next = `${text.slice(0, from)}${title} ${text.slice(caret)}`;
-                      const at = from + title.length + 1;
-                      const mention = {
-                        title,
-                        ref: refOf(entry),
-                        at: from - 1,
-                      };
-                      place(next, at, {
-                        mentions: [...moved(mentions, text, next, at), mention],
-                      });
-                    },
-                  };
-                })
-          : [];
+  const rawTrigger = hasSelection
+    ? null
+    : detectComposerTrigger(text, caret, mentions);
+  const activeTrigger = isTriggerDismissed(rawTrigger, dismissed)
+    ? null
+    : rawTrigger;
+  useEffect(() => {
+    if (dismissed && !isTriggerDismissed(rawTrigger, dismissed)) {
+      setDismissed(null);
+    }
+  }, [dismissed, rawTrigger]);
+
+  const mentionQuery =
+    !agents && activeTrigger?.kind === 'mention' ? activeTrigger.query : null;
+  useEffect(() => {
+    if (
+      mentionQuery === null ||
+      !workspaceFolder ||
+      client.state !== 'online' ||
+      unsupportedWorkspace.current.has(client.connection.id)
+    ) {
+      workspaceReq.current++;
+      setWorkspaceEntries([]);
+      return;
+    }
+    const seq = ++workspaceReq.current;
+    const delay = mentionQuery ? 90 : 0;
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams({
+        path: workspaceFolder,
+        q: mentionQuery,
+        limit: '12',
+      });
+      void client
+        .call<WorkspaceSearch>('GET', `workspace?${qs.toString()}`)
+        .then((res) => {
+          if (workspaceReq.current === seq)
+            setWorkspaceEntries(res.entries ?? []);
+        })
+        .catch((error: { status?: number }) => {
+          if (error?.status === 404) {
+            unsupportedWorkspace.current.add(client.connection.id);
+          }
+          if (workspaceReq.current === seq) setWorkspaceEntries([]);
+        });
+    }, delay);
+    return () => {
+      clearTimeout(timer);
+      workspaceReq.current++;
+    };
+  }, [mentionQuery, workspaceFolder, client, client.state]);
+
+  const { suggested, suggestionLabel } = (() => {
+    if (!activeTrigger)
+      return { suggested: [] as Suggestion[], suggestionLabel: 'Suggestions' };
+    if (activeTrigger.kind === 'command' || activeTrigger.kind === 'skill') {
+      const isSkillMode = activeTrigger.kind === 'skill';
+      const list = rankCommands(
+        commands,
+        activeTrigger.query,
+        activeTrigger.kind
+      ).map(({ name, description, argumentHint, kind }) => ({
+        key: name,
+        view: (
+          <>
+            <code className="w-[170px] shrink-0 truncate">
+              /{name}
+              {argumentHint && (
+                <span className="text-muted-foreground"> {argumentHint}</span>
+              )}
+            </code>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+              {description}
+            </span>
+            {!isSkillMode && kind === 'skill' && (
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                skill
+              </span>
+            )}
+          </>
+        ),
+        take: () => {
+          const head = text.slice(0, activeTrigger.rangeStart);
+          const tail = text.slice(activeTrigger.rangeEnd);
+          const hasSpace = tail.startsWith(' ');
+          const inserted = `/${name}${hasSpace ? '' : ' '}`;
+          const next = `${head}${inserted}${tail}`;
+          const at = head.length + inserted.length + (hasSpace ? 1 : 0);
+          place(next, at, { mentions: moved(mentions, text, next, at) });
+        },
+      }));
+      return {
+        suggested: list,
+        suggestionLabel: isSkillMode ? 'Skills' : 'Commands',
+      };
+    }
+
+    const asked = activeTrigger.query;
+    if (agents) {
+      const list = agents
+        .map((agent, index) => ({
+          agent,
+          score: scoreMatch(agent.name, asked),
+          index,
+        }))
+        .filter((item) => item.score >= 0)
+        .sort((a, b) =>
+          b.score !== a.score ? b.score - a.score : a.index - b.index
+        )
+        .map(({ agent: a }) => ({
+          key: a.name,
+          view: (
+            <>
+              <span className="tile h-5 w-5 rounded-[6px] text-[10px]">
+                {a.name.slice(0, 1)}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-medium">
+                @{a.name}
+              </span>
+              {a.sub && (
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {a.sub}
+                </span>
+              )}
+            </>
+          ),
+          take: () => {
+            const head = text.slice(0, activeTrigger.rangeStart);
+            const tail = text.slice(activeTrigger.rangeEnd);
+            const hasSpace = tail.startsWith(' ');
+            const inserted = `@${a.name}${hasSpace ? '' : ' '}`;
+            const next = `${head}${inserted}${tail}`;
+            const at = head.length + inserted.length + (hasSpace ? 1 : 0);
+            place(next, at);
+          },
+        }));
+      return { suggested: list, suggestionLabel: 'Agents' };
+    }
+
+    const askedLower = asked.toLowerCase();
+    const threadEntries = all
+      .filter(({ key, thread }) => key !== self && !thread.archived)
+      .map((entry) => ({
+        entry,
+        score: askedLower ? scoreMatch(entry.thread.title, askedLower) : 0,
+      }))
+      .filter(({ score }) => score >= 0)
+      .sort((a, b) =>
+        b.score !== a.score
+          ? b.score - a.score
+          : b.entry.thread.updatedAt - a.entry.thread.updatedAt
+      )
+      .slice(0, workspaceEntries.length > 0 ? 8 : 30)
+      .map(({ entry }) => entry);
+
+    const hasFiles = workspaceEntries.length > 0;
+    const hasThreads = threadEntries.length > 0;
+    const fileItems: Suggestion[] = workspaceEntries.map((entry) => {
+      const { dir, name } = splitWorkspacePath(entry.path);
+      const Icon = entry.kind === 'folder' ? Folder : FileText;
+      return {
+        key: `file:${entry.kind}:${entry.path}`,
+        group: hasThreads ? 'Files & folders' : undefined,
+        view: (
+          <>
+            <Icon
+              size={15}
+              strokeWidth={1.75}
+              className="shrink-0 text-muted-foreground"
+            />
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-medium">
+                {name}
+                {entry.kind === 'folder' ? '/' : ''}
+              </span>
+              {dir && (
+                <span className="ml-1.5 text-xs text-muted-foreground">
+                  {dir}
+                </span>
+              )}
+            </span>
+          </>
+        ),
+        take: () => {
+          const head = text.slice(0, activeTrigger.rangeStart);
+          const tail = text.slice(activeTrigger.rangeEnd);
+          const hasSpace = tail.startsWith(' ');
+          const token = formatWorkspaceMention(entry);
+          const inserted = `${token}${hasSpace ? '' : ' '}`;
+          const next = `${head}${inserted}${tail}`;
+          const at = head.length + inserted.length + (hasSpace ? 1 : 0);
+          place(next, at, { mentions: moved(mentions, text, next, at) });
+        },
+      };
+    });
+
+    const threadItems: Suggestion[] = threadEntries.map((entry) => {
+      const { client, thread, key } = entry;
+      return {
+        key,
+        group: hasFiles ? 'Threads' : undefined,
+        view: (
+          <>
+            <MessageSquare
+              size={15}
+              strokeWidth={1.75}
+              className="shrink-0 text-muted-foreground"
+            />
+            <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {twins(entry)
+                ? [
+                    threadFolder(thread),
+                    client.name,
+                    ago(thread.updatedAt, Date.now()),
+                  ].join(' · ')
+                : `${threadFolder(thread)} · ${agentName(thread.agent)}`}
+            </span>
+          </>
+        ),
+        take: () => {
+          const from = activeTrigger.rangeStart + 1;
+          const tail = text.slice(activeTrigger.rangeEnd);
+          const hasSpace = tail.startsWith(' ');
+          const title = mentionTitle(thread.title);
+          const inserted = `${title}${hasSpace ? '' : ' '}`;
+          const next = `${text.slice(0, from)}${inserted}${tail}`;
+          const at = from + inserted.length + (hasSpace ? 1 : 0);
+          const mention = {
+            title,
+            ref: refOf(entry),
+            at: activeTrigger.rangeStart,
+          };
+          place(next, at, {
+            mentions: [...moved(mentions, text, next, at), mention],
+          });
+        },
+      };
+    });
+
+    return {
+      suggested: [...fileItems, ...threadItems],
+      suggestionLabel:
+        hasFiles && hasThreads
+          ? 'Files and threads'
+          : hasFiles
+            ? 'Files'
+            : 'Threads',
+    };
+  })();
   const suggestions = useSuggestions(suggested);
 
   // --- files and sending
@@ -483,8 +638,12 @@ export function Composer({
       }}
     >
       <Suggestions
-        label={typed === undefined ? 'Threads' : 'Commands'}
-        className={typed === undefined ? 'w-[420px] max-w-full' : 'w-full'}
+        label={suggestionLabel}
+        className={
+          activeTrigger?.kind === 'command' || activeTrigger?.kind === 'skill'
+            ? 'w-full'
+            : 'w-[460px] max-w-full'
+        }
         {...suggestions}
       />
       {dragging && (
@@ -594,6 +753,9 @@ export function Composer({
           ref={input}
           rows={rows}
           aria-label="Message"
+          aria-controls={suggested.length > 0 ? suggestions.id : undefined}
+          aria-expanded={suggested.length > 0 ? true : undefined}
+          aria-activedescendant={suggestions.activeId}
           value={text}
           placeholder={placeholder}
           disabled={closed}
@@ -604,15 +766,21 @@ export function Composer({
               : undefined
           }
           onChange={(e) => {
-            const { value, selectionStart } = e.target;
+            const { value, selectionStart, selectionEnd } = e.target;
             setProblems([]);
             change({
               text: value,
               mentions: moved(mentions, text, value, selectionStart),
             });
             setCaret(selectionStart);
+            setHasSelection(selectionStart !== selectionEnd);
           }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onSelect={(e) => {
+            setCaret(e.currentTarget.selectionStart);
+            setHasSelection(
+              e.currentTarget.selectionStart !== e.currentTarget.selectionEnd
+            );
+          }}
           onPaste={(e) => {
             if (noAttach) return;
             const { files, folders } = given(e.clipboardData);
@@ -625,20 +793,28 @@ export function Composer({
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             const plain = !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
-            // A command or agent @mention typed in full is sent, not completed.
+            // A command, skill, or highlighted agent @mention typed in full is sent, not completed.
+            const chosenKey =
+              suggestions.list[suggestions.chosen]?.key.toLowerCase();
             const whole =
               e.key === 'Enter' &&
-              (suggestions.list[suggestions.chosen]?.key.toLowerCase() ===
-                typed ||
-                (asked !== undefined &&
-                  Boolean(
-                    agents?.some((a) => a.name.toLowerCase() === asked)
-                  )));
+              activeTrigger !== null &&
+              chosenKey !== undefined &&
+              (((activeTrigger.kind === 'command' ||
+                activeTrigger.kind === 'skill') &&
+                chosenKey === activeTrigger.query) ||
+                (activeTrigger.kind === 'mention' &&
+                  Boolean(agents) &&
+                  chosenKey === activeTrigger.query.toLowerCase()));
             if (plain && !whole && suggestions.onKey(e.key))
               return e.preventDefault();
-            if (e.key === 'Escape' && suggested.length) {
+            if (e.key === 'Escape' && suggested.length && activeTrigger) {
               e.preventDefault();
-              return setClosedAt(text);
+              return setDismissed({
+                kind: activeTrigger.kind,
+                rangeStart: activeTrigger.rangeStart,
+                query: activeTrigger.query,
+              });
             }
             if (e.key === 'Backspace' && plain && removeMention())
               return e.preventDefault();

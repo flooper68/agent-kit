@@ -8,6 +8,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Added
 
+- **Slash commands, mid-message skills & workspace `@` mentions:** the composer
+  now supports ranked prefix/boundary/fuzzy search for prompt-start `/command`
+  and mid-message `/skill` triggers (with Codex skills surfaced alongside
+  Claude and Antigravity), caret-aware Escape dismissal, and `@file` / `@folder`
+  workspace path autocomplete alongside `@thread` and channel `@agent` mentions.
 - **Drag to reorder & archive projects:** drag projects (or use **Move up** /
   **Move down** in the project menu) to keep them in your preferred order across
   restarts, and archive finished projects into a folded **Archived** section in
