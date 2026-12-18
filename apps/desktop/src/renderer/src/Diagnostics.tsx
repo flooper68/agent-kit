@@ -66,7 +66,9 @@ function useFacts(clients: Client[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when one comes or goes
   }, [online]);
   useEffect(() => {
-    for (const client of clients.filter((c) => c.state === 'offline'))
+    for (const client of clients.filter(
+      (c) => c.state === 'offline' && Boolean(c.connection.url)
+    ))
       void window.desktop
         .reasonOf(client.connection.url)
         .then((reason) =>
@@ -93,7 +95,14 @@ function problemsOf(
   reason: Reason | undefined
 ): Problem[] {
   const { state, older, local } = client;
-  if (state === 'offline')
+  if (state === 'offline') {
+    if (client.connection.ssh && !client.connection.url) {
+      return [
+        {
+          text: `The SSH tunnel to ${client.connection.ssh.target} is not connected. Check that the host is awake and reachable with ssh.`,
+        },
+      ];
+    }
     return [
       reason === 'refused'
         ? {
@@ -102,6 +111,7 @@ function problemsOf(
           }
         : { text: reason ? REASONS[reason] : REASONS.silent },
     ];
+  }
   if (state === 'refused')
     return [
       {

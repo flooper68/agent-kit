@@ -8,6 +8,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Added
 
+- **SSH machine connections:** connect to remote Agent Kit machines over a
+  supervised local SSH tunnel (`~/.ssh/config` host discovery or
+  `user@host[:port]`) as an alternative to Tailscale, with automatic reconnect
+  and clean shutdown.
 - **Slash commands, mid-message skills & workspace `@` mentions:** the composer
   now supports ranked prefix/boundary/fuzzy search for prompt-start `/command`
   and mid-message `/skill` triggers (with Codex skills surfaced alongside

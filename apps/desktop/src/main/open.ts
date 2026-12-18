@@ -10,7 +10,7 @@ import type { ReadableStream } from 'node:stream/web';
 import { app, shell } from 'electron';
 import type { ToOpen } from '../shared.ts';
 import { wayOf } from './kinds.ts';
-import { remoteConnections } from './machines.ts';
+import { remoteConnection } from './machines.ts';
 import { localConnection } from './service.ts';
 
 /** "Mac" there, else "computer". */
@@ -56,11 +56,9 @@ const cleanName = (name: string) => {
 async function copy(what: ToOpen): Promise<string> {
   const { connection: id, machine } = what;
   const connection =
-    id === 'local'
-      ? await localConnection()
-      : remoteConnections().find((c) => c.id === id);
+    id === 'local' ? await localConnection() : remoteConnection(id);
   const away = new Problem(`${machine} does not answer.`);
-  if (!connection) throw away;
+  if (!connection || !connection.url) throw away;
   const address =
     'file' in what
       ? `files/${encodeURIComponent(what.file)}`
