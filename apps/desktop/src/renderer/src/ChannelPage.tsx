@@ -52,6 +52,8 @@ import {
   AgentAvatar,
   dayLabel,
   elapsedOf,
+  markChannelTopicRead,
+  markChannelTopicsRead,
   PersonAvatar,
   SlackBody,
 } from './slack.tsx';
@@ -578,6 +580,27 @@ export function ChannelPage({
     : undefined;
   const openReplies = openRoot ? (repliesByRoot.get(openRoot.id) ?? []) : [];
 
+  // Mark viewed standalone root messages and any open topic read in the shared
+  // Inbox/Home read-watermark store so badges stay in sync across views.
+  useEffect(() => {
+    if (!chat.loaded) return;
+    const updates: { rootId: string; at: number }[] = [];
+    for (const root of rootMessages) {
+      const replies = repliesByRoot.get(root.id);
+      if (!replies?.length) {
+        updates.push({ rootId: root.id, at: root.createdAt });
+      }
+    }
+    if (openRoot) {
+      const latest = Math.max(
+        openRoot.createdAt,
+        ...openReplies.map((r) => r.createdAt)
+      );
+      updates.push({ rootId: openRoot.id, at: latest });
+    }
+    markChannelTopicsRead(updates);
+  }, [chat.loaded, rootMessages, repliesByRoot, openRoot, openReplies]);
+
   // Auto-scroll thread panel only when near the bottom (or right after opening / posting).
   const prevReplyCount = useRef(0);
   const forceThreadScroll = useRef(true);
@@ -772,13 +795,14 @@ export function ChannelPage({
     setProblem(null);
     const targets = resolveTargets(message.text);
     forceThreadScroll.current = true;
-    await chat.postMessage(message.text, {
+    const posted = await chat.postMessage(message.text, {
       replyTo: openRoot.id,
       targets,
       attachments: message.attachments,
       sourceClient: composerClient,
       onWarning: setProblem,
     });
+    markChannelTopicRead(openRoot.id, Math.max(Date.now(), posted.createdAt));
     if (alsoSendToChannel) {
       setAlsoSendToChannel(false);
       await chat.postMessage(message.text, {
