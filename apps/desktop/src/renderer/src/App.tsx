@@ -25,7 +25,8 @@ import { choosePlace } from './places.tsx';
 import { Previews } from './Preview.tsx';
 import { AgentPage } from './AgentPage.tsx';
 import { ChannelPage } from './ChannelPage.tsx';
-import { Home, ProjectPage } from './Projects.tsx';
+import { Home } from './Projects.tsx';
+import { ProjectPage } from './ProjectPage.tsx';
 import { InboxPage } from './Inbox.tsx';
 import {
   channelOf,
@@ -647,6 +648,9 @@ export function App() {
                   project={shownProject}
                   before={before}
                   now={now}
+                  editInstructions={
+                    page?.kind === 'project' ? page.editInstructions : undefined
+                  }
                 />
               ) : page?.kind === 'inbox' ? (
                 <InboxPage

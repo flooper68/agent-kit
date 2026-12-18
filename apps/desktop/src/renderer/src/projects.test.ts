@@ -270,3 +270,27 @@ it('preserves archived state across older services without projectArchive suppor
   );
   outbox.forget({ written: ['p_parser'] });
 });
+
+it('preserves notesBudget (including 0) across older services without projectNotes support', () => {
+  const zeroBudget = project({ updated: 2_000, notesBudget: 0 });
+  const strippedEdit = project({ name: 'Parser Edited', updated: 3_000 });
+  const oldBox = machine('old-box', [strippedEdit]);
+  const newMac = machine('new-mac', [zeroBudget]);
+  newMac.client.machine!.projectNotes = true;
+  const merged = projectsOf([oldBox.client, newMac.client]);
+  expect(merged[0]).toMatchObject({
+    name: 'Parser Edited',
+    updated: 3_000,
+    notesBudget: 0,
+  });
+
+  // On a single older service, outbox keeps notesBudget instead of forgetting it.
+  const onlyOld = machine('only-old', [project({ updated: 4_000 })]);
+  outbox.write(project({ updated: 4_000, notesBudget: 800 }));
+  syncProjects([onlyOld.client]);
+  expect(projectsOf([onlyOld.client])[0]?.notesBudget).toBe(800);
+  expect(
+    outbox.written.some((p) => p.id === 'p_parser' && p.notesBudget === 800)
+  ).toBe(true);
+  outbox.forget({ written: ['p_parser'] });
+});

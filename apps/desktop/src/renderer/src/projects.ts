@@ -67,7 +67,9 @@ export function mergeProjects(
         project.updated > known.updated ||
         (project.updated === known.updated &&
           ((project.channels !== undefined && known.channels === undefined) ||
-            (project.archived && !known.archived)))
+            (project.archived && !known.archived) ||
+            (project.notesBudget !== undefined &&
+              known.notesBudget === undefined)))
       )
         newest.set(project.id, project);
     }
@@ -117,6 +119,23 @@ export function projectsOf(clients: Client[]): Project[] {
   const knownArchived = new Map(
     archiveCapable.map((p) => [p.id, Boolean(p.archived)])
   );
+  // Older services (without `machine.projectNotes`) strip `notesBudget` on save.
+  // Keep `notesBudget` from notes-capable machines / outbox so an older
+  // machine's edit never silently resets a custom notes budget.
+  const notesCapable = mergeProjects(
+    [
+      ...clients
+        .filter((c) => c.machine?.projectNotes)
+        .map((c) => c.machine?.projects),
+      outbox.written,
+    ],
+    removed
+  );
+  const knownNotesBudget = new Map(
+    notesCapable
+      .filter((p) => p.notesBudget !== undefined)
+      .map((p) => [p.id, p.notesBudget!])
+  );
   return merged.map((p) => {
     let next = p;
     if (next.channels === undefined) {
@@ -135,6 +154,9 @@ export function projectsOf(clients: Client[]): Project[] {
     }
     if (!next.archived && knownArchived.get(next.id)) {
       next = { ...next, archived: true };
+    }
+    if (next.notesBudget === undefined && knownNotesBudget.has(next.id)) {
+      next = { ...next, notesBudget: knownNotesBudget.get(next.id)! };
     }
     return next;
   });
@@ -169,15 +191,20 @@ export function syncProjects(clients: Client[]) {
         Boolean(machine.projectArchive) &&
         Boolean(there) &&
         Boolean(project.archived) !== Boolean(there?.archived);
+      const missingNotesBudget =
+        Boolean(machine.projectNotes) &&
+        project.notesBudget !== undefined &&
+        there?.notesBudget !== project.notesBudget;
       if (
         there &&
         there.updated >= project.updated &&
         !missingChannels &&
-        !missingArchived
+        !missingArchived &&
+        !missingNotesBudget
       )
         continue;
       const payload =
-        missingChannels || missingArchived
+        missingChannels || missingArchived || missingNotesBudget
           ? {
               ...project,
               updated: Math.max(project.updated, there?.updated ?? 0) + 1,
@@ -204,16 +231,21 @@ export function syncProjects(clients: Client[]) {
             p.channels === undefined ||
             q.channels !== undefined) &&
           (!c.machine!.projectArchive ||
-            Boolean(q.archived) === Boolean(p.archived))
+            Boolean(q.archived) === Boolean(p.archived)) &&
+          (!c.machine!.projectNotes ||
+            p.notesBudget === undefined ||
+            q.notesBudget === p.notesBudget)
       );
     const anyChannelCapable = clients.some((c) => c.machine?.channels);
     const anyArchiveCapable = clients.some((c) => c.machine?.projectArchive);
+    const anyNotesCapable = clients.some((c) => c.machine?.projectNotes);
     outbox.forget({
       written: outbox.written
         .filter(
           (p) =>
             (p.channels === undefined || anyChannelCapable) &&
             (!p.archived || anyArchiveCapable) &&
+            (p.notesBudget === undefined || anyNotesCapable) &&
             clients.every((c) => has(c, p))
         )
         .map((p) => p.id),
@@ -262,7 +294,10 @@ export const newProject = (name: string, description: string): Project => ({
 export const changeProject = (
   project: Project,
   change: Partial<
-    Pick<Project, 'name' | 'description' | 'head' | 'paused' | 'archived'>
+    Pick<
+      Project,
+      'name' | 'description' | 'head' | 'paused' | 'archived' | 'notesBudget'
+    >
   >
 ): Project => {
   const next: Project = { ...project, ...change, updated: later(project) };
@@ -517,7 +552,7 @@ export type Page =
   | { kind: 'home' }
   /** With the key of the thread whose message is open beside the list. */
   | { kind: 'inbox'; key?: string }
-  | { kind: 'project'; id: string }
+  | { kind: 'project'; id: string; editInstructions?: boolean }
   | { kind: 'channel'; project: string; id: string }
   | { kind: 'member'; id: string };
 

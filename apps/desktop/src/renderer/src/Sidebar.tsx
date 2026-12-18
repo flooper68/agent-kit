@@ -739,7 +739,17 @@ export function Sidebar({
         <ProjectsSection
           now={now}
           selected={selected}
-          onAsk={setAsk}
+          onAsk={(next) => {
+            if (next.kind === 'description') {
+              showPage({
+                kind: 'project',
+                id: next.project.id,
+                editInstructions: true,
+              });
+              return;
+            }
+            setAsk(next);
+          }}
           drag={drag}
           onMoves={(key) => moves(key, 'stays')}
           onMenuClosed={follow}
