@@ -15,11 +15,13 @@ import {
   Menu,
   nativeImage,
   Notification,
+  protocol,
   session,
   shell,
   Tray,
   type MenuItemConstructorOptions,
 } from 'electron';
+import type { McpAppCsp } from '@agent-kit/protocol';
 import type {
   MenuCommand,
   NewMachine,
@@ -37,6 +39,7 @@ import {
   removeMachine,
 } from './machines.ts';
 import { PortForwardManager, type ForwardSpec } from './forwards.ts';
+import { McpAppStore } from './mcpApps.ts';
 import { openFile, removeOldCopies } from './open.ts';
 import { reasonOf } from './reason.ts';
 import { installService, localConnection } from './service.ts';
@@ -47,10 +50,17 @@ import { readSshConfigHosts } from './sshConfig.ts';
 if (process.env.AGENT_KIT_APP_DATA)
   app.setPath('userData', process.env.AGENT_KIT_APP_DATA);
 
+// Register isolated `mcp-app://` scheme before app.ready so sandboxed MCP App
+// iframes receive their own independent CSP header without weakening the host CSP.
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'mcp-app', privileges: { standard: true, secure: true } },
+]);
+
 let window: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let threads: ThreadSummary[] = [];
 let quitting = false;
+const mcpAppStore = new McpAppStore();
 /** Enough for the drafts. Nobody notices it when the app quits. */
 const WRITE_MS = 200;
 
@@ -110,7 +120,7 @@ function createWindow() {
 
   // Links open in the browser. The window itself never leaves the app.
   const openOutside = (url: string) => {
-    if (/^(https?|mailto):/.test(url)) void shell.openExternal(url);
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url);
   };
   created.webContents.setWindowOpenHandler(({ url }) => {
     openOutside(url);
@@ -121,6 +131,23 @@ function createWindow() {
     if (event.url === created.webContents.getURL()) return;
     event.preventDefault();
     openOutside(event.url);
+  });
+  // Block untrusted MCP App iframes from navigating to the host renderer or unknown URLs.
+  created.webContents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame) return;
+    if (
+      event.url === 'about:blank' ||
+      event.url === 'about:srcdoc' ||
+      mcpAppStore.hasUrl(event.url)
+    )
+      return;
+    event.preventDefault();
+  });
+  created.webContents.on('did-start-navigation', (_, __, ___, isMainFrame) => {
+    if (isMainFrame) mcpAppStore.clear();
+  });
+  created.webContents.on('render-process-gone', () => {
+    mcpAppStore.clear();
   });
 
   const address = process.env.ELECTRON_RENDERER_URL;
@@ -314,6 +341,7 @@ else {
   app.on('activate', show);
   app.on('before-quit', () => {
     quitting = true;
+    mcpAppStore.clear();
     portForwards.stopAll();
     sshTunnels.stopAll();
     // Drafts reach the disk late: without this the last words are lost. To hold
@@ -349,6 +377,10 @@ else {
     (_, connectionId: string, forwards: ForwardSpec[]) =>
       portForwards.sync(connectionId, forwards)
   );
+  ipcMain.handle('register-mcp-app', (_, html: string, csp?: McpAppCsp) =>
+    mcpAppStore.register(html, csp)
+  );
+  ipcMain.on('release-mcp-app', (_, id: string) => mcpAppStore.release(id));
   ipcMain.handle('open-file', (_, what: ToOpen) => openFile(what));
   ipcMain.handle('reason-of', (_, address: string) => reasonOf(address));
   ipcMain.handle('app-version', () => app.getVersion());
@@ -371,6 +403,7 @@ else {
 
   void removeOldCopies();
   void app.whenReady().then(() => {
+    protocol.handle('mcp-app', (req) => mcpAppStore.handle(req));
     keys = keysOfAll(savedKeys());
     Menu.setApplicationMenu(Menu.buildFromTemplate(menu()));
     const icon = nativeImage.createFromDataURL(trayIcon);

@@ -8,6 +8,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Added
 
+- **Interactive MCP Apps & per-MCP hide toggle:** render MCP tools that declare
+  a `ui://` resource (SEP-1865 `_meta.ui.resourceUri` or embedded UI resource)
+  in a sandboxed `<iframe>` (`sandbox="allow-scripts allow-forms"`) with theme
+  variable syncing, auto-resize, and a server-scoped `postMessage` JSON-RPC
+  bridge (`callTool`, `readResource`, `getToolInfo` restricted to the producing
+  MCP server, enforcing `callable` and `readOnly`, and never waking stopped
+  sessions). Hide interactive apps per MCP server from the widget header or
+  **Settings → Providers** to fall back to normal tool output.
 - **On-demand agent port forwarding:** agents can expose local dev servers on
   demand with `port_forward` / `port_unforward` (or manually via **Forward
   port…** in the thread menu). Remote machine ports are tunneled over the

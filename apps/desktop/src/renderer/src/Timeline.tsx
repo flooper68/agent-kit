@@ -53,6 +53,8 @@ import { isKind, newFrom, toLines, toRows, type Row } from './messages.ts';
 import { useLoaded, useSmall } from './Preview.tsx';
 import { Safe } from './Safe.tsx';
 import { Visual } from './Visual.tsx';
+import { McpAppFrame } from './McpAppFrame.tsx';
+import { rememberMcpAppServer, useMcpAppHidden } from './mcpAppPrefs.ts';
 import { FILES, FileLink } from './opening.tsx';
 import {
   describeTool,
@@ -507,6 +509,37 @@ function VisualRow({
 }: { row: RowOf<'visual'> } & Place) {
   const waiting = useWhole(client, item, item.state !== 'open');
   return <Visual item={item} agent={agent} waiting={waiting} />;
+}
+
+/** An interactive MCP App widget, or standard tool output when hidden for its MCP server. */
+function McpAppRow(props: { row: RowOf<'mcp_app'> } & Place) {
+  const { row, client } = props;
+  const server = row.item.content.mcpApp?.server ?? '';
+  const [hidden, setHidden] = useMcpAppHidden(server);
+  useEffect(() => {
+    if (server) rememberMcpAppServer(server);
+  }, [server]);
+
+  if (!server || hidden) {
+    return (
+      <div className="flex flex-col gap-1">
+        <ToolLine {...props} row={{ ...row, kind: 'tool' }} />
+        {server && (
+          <div className="flex items-center gap-2 pl-6 text-xs text-muted-foreground">
+            <span>Interactive app from {server} hidden</span>
+            <button
+              type="button"
+              className="font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+              onClick={() => setHidden(false)}
+            >
+              Show
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  return <McpAppFrame item={row.item} client={client} />;
 }
 
 /** A thread this one started, or a message it sent to one. */
@@ -1209,6 +1242,8 @@ function RowBody(props: { row: Row; foundHere?: boolean } & Place) {
       return <OtherThread {...props} row={row} />;
     case 'visual':
       return <VisualRow {...props} row={row} />;
+    case 'mcp_app':
+      return <McpAppRow {...props} row={row} />;
     case 'images':
       return <ViewedImages {...props} row={row} />;
     case 'ask':

@@ -2,7 +2,7 @@ import type { CommandId } from './commands.ts';
 // What the window may ask of the main process. Everything else goes straight
 // from the window to the services.
 
-import type { Running } from '@agent-kit/protocol';
+import type { McpAppCsp, Running } from '@agent-kit/protocol';
 
 export interface SshConnectionInfo {
   /** SSH host alias from ~/.ssh/config or user@host[:port]. */
@@ -97,6 +97,13 @@ export interface DesktopApi {
     connectionId: string,
     forwards: { id: string; port: number }[]
   ): Promise<Record<string, number>>;
+  /** Registers an untrusted MCP App HTML payload under the isolated `mcp-app://` protocol. */
+  registerMcpApp(
+    html: string,
+    csp?: McpAppCsp
+  ): Promise<{ id: string; url: string }>;
+  /** Releases a previously registered `mcp-app://` payload when its frame unmounts. */
+  releaseMcpApp(id: string): void;
   /** What the menu bar and the Dock show. */
   showThreads(threads: ThreadSummary[]): void;
   notify(notice: { key: string; title: string; body: string }): void;

@@ -44,10 +44,19 @@ export const shorten = (item: Item): Item => {
   if (content.kind !== 'tool') return item;
   const long = (text: unknown) =>
     typeof text === 'string' && text.length > SHORT;
-  if (!long(content.output) && !Object.values(content.input).some(long))
+  const longAppHtml = long(content.mcpApp?.html);
+  if (
+    !long(content.output) &&
+    !longAppHtml &&
+    !Object.values(content.input).some(long)
+  )
     return item;
   const cut = <T>(text: T) =>
     long(text) ? ((text as string).slice(0, SHORT) as T) : text;
+  const mcpApp =
+    content.mcpApp && longAppHtml
+      ? { ...content.mcpApp, html: undefined }
+      : content.mcpApp;
   return {
     ...item,
     content: {
@@ -56,6 +65,7 @@ export const shorten = (item: Item): Item => {
         Object.entries(content.input).map(([key, value]) => [key, cut(value)])
       ),
       output: cut(content.output),
+      ...(mcpApp && { mcpApp }),
       short: true,
     },
   };

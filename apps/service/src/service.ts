@@ -220,6 +220,7 @@ export async function startService(options: ServiceOptions) {
     channelChat: true,
     projectArchive: true,
     portForwards: true,
+    mcpApps: true,
   });
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({

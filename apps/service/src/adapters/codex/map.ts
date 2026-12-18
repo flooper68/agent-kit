@@ -1,9 +1,15 @@
 import type {
   Command,
   Limit,
+  McpApp,
   SessionSetup,
   UsageWindow,
 } from '@agent-kit/protocol';
+import {
+  extractEmbeddedUiResource,
+  extractUiResourceUri,
+  isUiUri,
+} from '../../mcp-apps.ts';
 import type { AgentEvent } from '../types.ts';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.ts';
 import type { ThreadItem } from './protocol/v2/ThreadItem.ts';
@@ -13,7 +19,13 @@ import type { Turn } from './protocol/v2/Turn.ts';
 // From Codex's notifications to the events every agent shares.
 
 type Json = Record<string, unknown>;
-type ToolCall = { name: string; input: Json; output?: string; failed: boolean };
+type ToolCall = {
+  name: string;
+  input: Json;
+  output?: string;
+  failed: boolean;
+  mcpApp?: McpApp;
+};
 
 const textOf = (content: unknown): string =>
   Array.isArray(content)
@@ -66,13 +78,40 @@ export const toolCall = (item: ThreadItem): ToolCall | null => {
         input: changesOf(item),
         failed: item.status === 'failed' || item.status === 'declined',
       };
-    case 'mcpToolCall':
+    case 'mcpToolCall': {
+      const embedded = extractEmbeddedUiResource(item.result?.content);
+      const resourceUri =
+        (isUiUri(item.mcpAppUi?.resourceUri) && item.mcpAppUi!.resourceUri) ||
+        (isUiUri(item.mcpAppResourceUri) && item.mcpAppResourceUri) ||
+        (isUiUri(item.appContext?.resourceUri) &&
+          item.appContext!.resourceUri) ||
+        extractUiResourceUri(item.result?._meta) ||
+        embedded?.uri ||
+        null;
+      const structured =
+        item.result?.structuredContent &&
+        typeof item.result.structuredContent === 'object' &&
+        !Array.isArray(item.result.structuredContent)
+          ? (item.result.structuredContent as Record<string, unknown>)
+          : undefined;
+      const mcpApp: McpApp | undefined = resourceUri
+        ? {
+            server: item.server,
+            tool: item.tool,
+            resourceUri,
+            ...(embedded?.html ? { html: embedded.html } : {}),
+            ...(embedded?.csp ? { csp: embedded.csp } : {}),
+            ...(structured ? { structuredContent: structured } : {}),
+          }
+        : undefined;
       return {
         name: `mcp__${item.server}__${item.tool}`,
         input: (item.arguments ?? {}) as Json,
         output: item.error?.message ?? textOf(item.result?.content),
         failed: item.status === 'failed',
+        ...(mcpApp ? { mcpApp } : {}),
       };
+    }
     case 'dynamicToolCall':
       return {
         name: item.tool,
@@ -254,9 +293,10 @@ export function createCodexMapper() {
     const child = parentCall ? { parentCall } : {};
     const tool = toolCall(value);
     if (tool) {
-      const { name, input, output, failed } = tool;
+      const { name, input, output, failed, mcpApp } = tool;
       const imageHint =
         value.type === 'imageView' ? { viewedImage: true as const } : {};
+      const appHint = mcpApp ? { mcpApp } : {};
       if (!ended)
         return [
           {
@@ -266,6 +306,7 @@ export function createCodexMapper() {
             input,
             ...child,
             ...imageHint,
+            ...appHint,
           },
         ];
       outputs.delete(value.id);
@@ -278,6 +319,7 @@ export function createCodexMapper() {
           output,
           isError: failed,
           ...imageHint,
+          ...appHint,
         },
       ];
     }
