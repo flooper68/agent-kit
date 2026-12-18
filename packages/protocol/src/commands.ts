@@ -134,6 +134,13 @@ export const COMMANDS = [
     agent: true,
   },
   {
+    id: 'toggle-terminal',
+    label: 'Show or hide the terminal',
+    menu: 'Toggle Terminal',
+    accelerator: 'Ctrl+`',
+    agent: true,
+  },
+  {
     id: 'overview',
     label: 'Overview',
     menu: 'Overview…',
@@ -170,7 +177,15 @@ export const commandOf = (id: string): Command | undefined =>
 export const groupOf = (id: string): Group => {
   if (id === 'settings' || id.startsWith('settings-') || id === 'add-machine')
     return 'Settings';
-  if (['toggle-sidebar', 'toggle-activity', 'overview', 'usage'].includes(id))
+  if (
+    [
+      'toggle-sidebar',
+      'toggle-activity',
+      'toggle-terminal',
+      'overview',
+      'usage',
+    ].includes(id)
+  )
     return 'View';
   if (
     [
@@ -260,17 +275,23 @@ export function writeKeysFor(platform: string) {
 /** What to press with a key so that it is a command: `⌘` or `Ctrl`. */
 export const commandKey = () => (onMac ? '⌘' : 'Ctrl+');
 
+/** Whether two parsed key strings denote the same shortcut on this platform. */
+const sameKeys = (a: string | undefined, b: string | undefined) =>
+  Boolean(a && b) && (a === b || (!onMac && keysText(a) === keysText(b)));
+
 /** The key of each command: the person's, else the default when nobody took it. */
 export function keysOfAll(own: Shortcuts['keys'] = {}) {
   const result: Record<string, string> = {};
-  const taken = new Set(
-    Object.values(own).filter((k): k is string => Boolean(k))
-  );
+  const taken = Object.values(own).filter((k): k is string => Boolean(k));
   for (const { id, accelerator } of COMMANDS as readonly Command[]) {
     const mine = Object.hasOwn(own, id) ? own[id] : undefined;
     const given = accelerator && parseKeys(accelerator)!.text;
     if (mine) result[id] = mine;
-    else if (mine === undefined && given && !taken.has(given))
+    else if (
+      mine === undefined &&
+      given &&
+      !taken.some((t) => sameKeys(t, given))
+    )
       result[id] = given;
   }
   return result;
@@ -318,7 +339,7 @@ export function shortcutProblem(
     return { problem: `${shown} is needed by the system.` };
   const all = keysOfAll(own);
   const usedBy = Object.keys(all).find(
-    (other) => other !== id && all[other] === text
+    (other) => other !== id && sameKeys(all[other], text)
   );
   if (usedBy)
     return {

@@ -1102,6 +1102,28 @@ input:focus-visible,
   .panel-edge {
     @apply absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize outline-none after:absolute after:inset-y-0 after:left-[2px] after:w-[3px] after:transition-colors hover:after:bg-ring/30 focus-visible:after:bg-ring active:after:bg-ring/70;
   }
+  .terminal-drawer {
+    @apply relative;
+  }
+  .terminal-edge {
+    @apply absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize outline-none after:absolute after:inset-x-0 after:top-[2px] after:h-[3px] after:transition-colors hover:after:bg-ring/30 focus-visible:after:bg-ring active:after:bg-ring/70;
+  }
+  .terminal-pad {
+    @apply bg-[#fafaf9] px-2.5 py-2 dark:bg-[#131316];
+  }
+  .terminal-host {
+    @apply overflow-hidden;
+  }
+  .terminal-host .xterm {
+    @apply h-full;
+  }
+  .terminal-host .xterm-viewport {
+    background-color: transparent !important;
+    overflow-x: hidden !important;
+  }
+  .terminal-host .xterm-scrollable-element > .scrollbar.horizontal {
+    display: none !important;
+  }
   .topic[data-folded] {
     @apply pb-0;
   }

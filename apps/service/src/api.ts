@@ -16,6 +16,7 @@ import {
   WS_PROTOCOL,
   type AgentInfo,
   type AgentKind,
+  type CreateTerminal,
   type Device,
   type Machine,
   type NewSchedule,
@@ -55,6 +56,7 @@ import type { Programs } from './programs.ts';
 import type { Providers } from './providers.ts';
 import type { SignIns } from './signins.ts';
 import type { Usage } from './usage/index.ts';
+import type { Terminals } from './terminals.ts';
 import type { Threads } from './threads.ts';
 import type { OutsideCall, PeerCall, Tools } from './tools.ts';
 
@@ -83,6 +85,7 @@ export interface ApiDeps {
   usage: Usage;
   resources: () => Promise<Resources>;
   tools: Tools;
+  terminals: Terminals;
   peers: Peers;
   peerInfo: () => PeerInfo;
   log: (line: string) => void;
@@ -304,6 +307,21 @@ export function createApi(deps: ApiDeps) {
         );
       case 'GET threads':
         return { threads: threads.list(), seq: db.seq() };
+      case 'GET terminals':
+        return {
+          terminals: deps.terminals.list(
+            url.searchParams.get('thread') ?? undefined,
+            url.searchParams.get('folder') ?? undefined
+          ),
+        };
+      case 'POST terminals':
+        return deps.terminals.create(await readJson<CreateTerminal>(req));
+      case 'POST terminals/:id/clear':
+        deps.terminals.clear(id!);
+        return {};
+      case 'DELETE terminals/:id':
+        deps.terminals.close(id!);
+        return {};
       case 'POST threads': {
         const input = deps.projects.forStart(
           readStart(await readJson<StartThread>(req))
@@ -358,6 +376,7 @@ export function createApi(deps: ApiDeps) {
           : threads.change(id!, input);
       }
       case 'DELETE threads/:id':
+        deps.terminals.closeForThread(id!);
         await threads.remove(id!);
         return {};
       case 'GET threads/:id/items': {
@@ -647,6 +666,11 @@ export function createApi(deps: ApiDeps) {
     maxPayload: 1_000,
     handleProtocols: () => WS_PROTOCOL,
   });
+  const terminalSockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: 64 * 1024,
+    handleProtocols: () => WS_PROTOCOL,
+  });
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
@@ -659,6 +683,18 @@ export function createApi(deps: ApiDeps) {
       null;
     const device = auth.device(token);
     if (!device) refused(token);
+    const termMatch = url.pathname.match(/^\/api\/v1\/terminals\/([\w-]+)$/);
+    if (termMatch && device?.kind === 'app') {
+      const termId = termMatch[1]!;
+      if (!deps.terminals.has(termId)) {
+        socket.end('HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n');
+        return;
+      }
+      terminalSockets.handleUpgrade(req, socket, head, (ws) =>
+        deps.terminals.attach(termId, ws, device.id)
+      );
+      return;
+    }
     if (url.pathname !== '/api/v1/events' || device?.kind !== 'app') {
       socket.end(
         `HTTP/1.1 ${device ? '404 Not Found' : '401 Unauthorized'}\r\nconnection: close\r\n\r\n`
@@ -751,6 +787,7 @@ export function createApi(deps: ApiDeps) {
     disconnect: (deviceId: string) => {
       for (const [client, id] of clients)
         if (id === deviceId) client.terminate();
+      deps.terminals.disconnect(deviceId);
     },
     close: async () => {
       closing = true;

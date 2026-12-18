@@ -224,6 +224,7 @@ const IN_THREAD: CommandId[] = [
 const IN_VIEW: CommandId[] = [
   'toggle-sidebar',
   'toggle-activity',
+  'toggle-terminal',
   'overview',
   'usage',
 ];
@@ -270,6 +271,7 @@ const menu = (): MenuItemConstructorOptions[] => [
     submenu: [
       item('toggle-sidebar'),
       item('toggle-activity'),
+      item('toggle-terminal'),
       item('overview'),
       item('usage'),
       ...extra(IN_VIEW, ['View']),

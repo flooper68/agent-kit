@@ -20,8 +20,10 @@
     },
     "apps/desktop": {
       "name": "@agent-kit/desktop",
-      "version": "0.2.1",
+      "version": "0.3.1",
       "dependencies": {
+        "@xterm/addon-fit": "0.11.0",
+        "@xterm/xterm": "6.0.0",
         "dompurify": "3.5.1",
       },
       "devDependencies": {
@@ -46,7 +48,7 @@
     },
     "apps/docs": {
       "name": "@agent-kit/docs",
-      "version": "0.2.1",
+      "version": "0.3.1",
       "dependencies": {
         "@astrojs/mdx": "8.0.2",
         "astro": "7.3.7",
@@ -66,7 +68,7 @@
     },
     "apps/service": {
       "name": "@agent-kit/service",
-      "version": "0.2.1",
+      "version": "0.3.1",
       "dependencies": {
         "@agent-kit/protocol": "workspace:*",
         "@anthropic-ai/claude-agent-sdk": "0.3.346",
@@ -79,7 +81,7 @@
     },
     "apps/storybook": {
       "name": "@agent-kit/storybook",
-      "version": "0.2.1",
+      "version": "0.3.1",
       "dependencies": {
         "@agent-kit/ui": "workspace:*",
         "react": "18.3.1",
@@ -108,11 +110,11 @@
     },
     "packages/protocol": {
       "name": "@agent-kit/protocol",
-      "version": "0.2.1",
+      "version": "0.3.1",
     },
     "packages/ui": {
       "name": "@agent-kit/ui",
-      "version": "0.2.1",
+      "version": "0.3.1",
       "dependencies": {
         "@radix-ui/react-dialog": "1.1.15",
         "@radix-ui/react-popover": "1.1.15",
@@ -1038,6 +1040,10 @@
     "@vue/shared": ["@vue/shared@3.5.47", "", {}, "sha512-MrIBiAoWPEs9NBg2ZElTghaUMDfpVL+Zbogw31saY9vmHXShBncOAUzuYkAVASRWB3AsDhgCcn8L9LDG7Lez2Q=="],
 
     "@xmldom/xmldom": ["@xmldom/xmldom@0.8.15", "", {}, "sha512-/5NV/vDALVFDXgLmfsy9TRCBlKwO2LNBFzpzvb9iIj+jR+eSc6DLYYvVOdivT/jm7MtU6TebYuRmzEOI7w40UA=="],
+
+    "@xterm/addon-fit": ["@xterm/addon-fit@0.11.0", "", {}, "sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g=="],
+
+    "@xterm/xterm": ["@xterm/xterm@6.0.0", "", {}, "sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg=="],
 
     "abbrev": ["abbrev@4.0.0", "", {}, "sha512-a1wflyaL0tHtJSmLSOVybYhy22vRih4eduhhrkcjgrWGnRfrZtovJ2FRjxuTtkkj47O/baf0R86QU5OuYpz8fA=="],
 

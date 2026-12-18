@@ -28,6 +28,7 @@ import {
   Search as Glass,
   Settings,
   SquarePen,
+  SquareTerminal,
   TextCursorInput,
   type LucideIcon,
 } from 'lucide-react';
@@ -63,6 +64,7 @@ const ICONS: Partial<Record<CommandId, LucideIcon>> = {
   'attach-folder': Folder,
   'toggle-sidebar': PanelLeft,
   'toggle-activity': PanelRight,
+  'toggle-terminal': SquareTerminal,
   overview: Gauge,
   usage: ChartColumn,
   settings: Settings,
