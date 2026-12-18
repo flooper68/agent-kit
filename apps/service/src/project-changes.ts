@@ -1,4 +1,10 @@
-import type { Channel, Member, Project } from '@agent-kit/protocol';
+import type {
+  Channel,
+  Member,
+  Project,
+  ProjectColor,
+  ProjectIcon,
+} from '@agent-kit/protocol';
 import { newId, UserError } from './common.ts';
 import { readProject } from './projects.ts';
 
@@ -15,7 +21,8 @@ const checked = (project: Project) => readProject(project, project.id);
 export const newProject = (
   name: string,
   description = '',
-  now = Date.now()
+  now = Date.now(),
+  appearance?: { color?: ProjectColor; icon?: ProjectIcon }
 ): Project =>
   checked({
     id: newId('p'),
@@ -24,6 +31,8 @@ export const newProject = (
     head: null,
     members: [],
     updated: now,
+    ...(appearance?.color !== undefined && { color: appearance.color }),
+    ...(appearance?.icon !== undefined && { icon: appearance.icon }),
   });
 
 export const changeProject = (
@@ -35,6 +44,8 @@ export const changeProject = (
     paused?: boolean;
     archived?: boolean;
     notesBudget?: number;
+    color?: ProjectColor;
+    icon?: ProjectIcon;
   },
   now = Date.now()
 ) =>
@@ -50,6 +61,8 @@ export const changeProject = (
     ...(change.notesBudget !== undefined && {
       notesBudget: change.notesBudget,
     }),
+    ...(change.color !== undefined && { color: change.color }),
+    ...(change.icon !== undefined && { icon: change.icon }),
     updated: later(project, now),
   });
 

@@ -1,16 +1,38 @@
+import type { KeyboardEvent } from 'react';
+import {
+  AGENT_COLORS,
+  PROJECT_COLORS,
+  PROJECT_ICONS,
+  type AgentColor,
+  type MachineKind,
+  type Project,
+  type ProjectColor,
+  type ProjectIcon,
+} from '@agent-kit/protocol';
 import { cn, MarkdownRenderer, type MarkdownParts } from '@agent-kit/ui';
 import {
+  BookOpen,
   Braces,
   FileText,
   FlaskConical,
   FolderKanban,
+  Globe,
+  Laptop,
   Mail,
+  Monitor,
+  Rocket,
+  Server,
+  Sparkles,
+  Terminal,
   User,
+  type LucideIcon,
 } from 'lucide-react';
+import type { Client } from './client.ts';
 import { FILES } from './opening.tsx';
 
-// Shared Slack-style visual primitives used across Channels (Boards 2.1–2.4),
-// Agent Messages & Work (Boards 3.1–3.2), and Inbox (Board 4.1).
+// Shared Slack-style visual primitives used across Sidebar, Channels (Boards 2.1–2.4),
+// Agent Messages & Work (Boards 3.1–3.4), Inbox & Home (Boards 4.1–4.2), and
+// Project Activity & Setup (Boards 5.1–5.4).
 
 /** Calendar day key and label ("Today", "Yesterday", "12 Dec"). */
 export function dayLabel(
@@ -51,99 +73,241 @@ export function elapsedOf(
   return `${hrs}h`;
 }
 
-/** Deterministic soft avatar palette per agent name (extended with custom colours in PR 13). */
-const AVATAR_STYLES = [
-  'bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300',
-  'bg-violet-500/15 text-violet-700 dark:bg-violet-400/20 dark:text-violet-300',
-  'bg-rose-500/15 text-rose-700 dark:bg-rose-400/20 dark:text-rose-300',
-  'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300',
-  'bg-amber-500/15 text-amber-700 dark:bg-amber-400/20 dark:text-amber-300',
-] as const;
-
-export function agentTint(name: string): string {
+function hashText(text: string): number {
   let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
   }
-  return AVATAR_STYLES[hash % AVATAR_STYLES.length]!;
+  return hash;
 }
 
-const PROJECT_PALETTE = [
-  {
-    name: 'Indigo',
-    iconName: 'braces',
+/** Curated agent avatar colours ("Who is who", T-11). */
+export const AGENT_COLOR_META: Record<
+  AgentColor,
+  { label: string; avatar: string; swatch: string }
+> = {
+  sky: {
+    label: 'Sky',
+    avatar: 'bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300',
+    swatch: 'bg-sky-500',
+  },
+  violet: {
+    label: 'Violet',
+    avatar:
+      'bg-violet-500/15 text-violet-700 dark:bg-violet-400/20 dark:text-violet-300',
+    swatch: 'bg-violet-500',
+  },
+  rose: {
+    label: 'Rose',
+    avatar:
+      'bg-rose-500/15 text-rose-700 dark:bg-rose-400/20 dark:text-rose-300',
+    swatch: 'bg-rose-500',
+  },
+  emerald: {
+    label: 'Emerald',
+    avatar:
+      'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300',
+    swatch: 'bg-emerald-500',
+  },
+  amber: {
+    label: 'Amber',
+    avatar:
+      'bg-amber-500/15 text-amber-700 dark:bg-amber-400/20 dark:text-amber-300',
+    swatch: 'bg-amber-500',
+  },
+  indigo: {
+    label: 'Indigo',
+    avatar:
+      'bg-indigo-500/15 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-300',
+    swatch: 'bg-indigo-500',
+  },
+  teal: {
+    label: 'Teal',
+    avatar:
+      'bg-teal-500/15 text-teal-700 dark:bg-teal-400/20 dark:text-teal-300',
+    swatch: 'bg-teal-500',
+  },
+  orange: {
+    label: 'Orange',
+    avatar:
+      'bg-orange-500/15 text-orange-700 dark:bg-orange-400/20 dark:text-orange-300',
+    swatch: 'bg-orange-500',
+  },
+};
+
+export function agentColorId(name: string, color?: AgentColor): AgentColor {
+  if (color && color in AGENT_COLOR_META) return color;
+  return AGENT_COLORS[hashText(name) % AGENT_COLORS.length]!;
+}
+
+export function agentTint(name: string, color?: AgentColor): string {
+  return AGENT_COLOR_META[agentColorId(name, color)].avatar;
+}
+
+/** Curated project colours ("Who is who", T-11). */
+export const PROJECT_COLOR_META: Record<
+  ProjectColor,
+  { label: string; bar: string; badge: string; swatch: string }
+> = {
+  indigo: {
+    label: 'Indigo',
     bar: 'bg-indigo-500',
     badge: 'bg-indigo-600 text-white',
-    icon: Braces,
+    swatch: 'bg-indigo-600',
   },
-  {
-    name: 'Rose',
-    iconName: 'mail',
+  rose: {
+    label: 'Rose',
     bar: 'bg-rose-500',
     badge: 'bg-rose-600 text-white',
-    icon: Mail,
+    swatch: 'bg-rose-600',
   },
-  {
-    name: 'Emerald',
-    iconName: 'document',
+  emerald: {
+    label: 'Emerald',
     bar: 'bg-emerald-600',
     badge: 'bg-emerald-600 text-white',
-    icon: FileText,
+    swatch: 'bg-emerald-600',
   },
-  {
-    name: 'Purple',
-    iconName: 'flask',
+  purple: {
+    label: 'Purple',
     bar: 'bg-purple-600',
     badge: 'bg-purple-600 text-white',
-    icon: FlaskConical,
+    swatch: 'bg-purple-600',
   },
-  {
-    name: 'Sky',
-    iconName: 'folder',
+  sky: {
+    label: 'Sky',
     bar: 'bg-sky-500',
     badge: 'bg-sky-600 text-white',
-    icon: FolderKanban,
+    swatch: 'bg-sky-600',
   },
-] as const;
+  amber: {
+    label: 'Amber',
+    bar: 'bg-amber-500',
+    badge: 'bg-amber-600 text-white',
+    swatch: 'bg-amber-600',
+  },
+  teal: {
+    label: 'Teal',
+    bar: 'bg-teal-500',
+    badge: 'bg-teal-600 text-white',
+    swatch: 'bg-teal-600',
+  },
+  slate: {
+    label: 'Slate',
+    bar: 'bg-slate-500',
+    badge: 'bg-slate-600 text-white',
+    swatch: 'bg-slate-600',
+  },
+};
 
+/** Curated project icons ("Who is who", T-11). */
+export const PROJECT_ICON_META: Record<
+  ProjectIcon,
+  { label: string; icon: LucideIcon }
+> = {
+  braces: { label: 'braces', icon: Braces },
+  mail: { label: 'mail', icon: Mail },
+  document: { label: 'document', icon: FileText },
+  flask: { label: 'flask', icon: FlaskConical },
+  folder: { label: 'folder', icon: FolderKanban },
+  terminal: { label: 'terminal', icon: Terminal },
+  book: { label: 'book', icon: BookOpen },
+  sparkles: { label: 'sparkles', icon: Sparkles },
+  rocket: { label: 'rocket', icon: Rocket },
+  globe: { label: 'globe', icon: Globe },
+};
+
+const DEFAULT_PROJECT_PAIRINGS: readonly {
+  color: ProjectColor;
+  icon: ProjectIcon;
+}[] = [
+  { color: 'indigo', icon: 'braces' },
+  { color: 'rose', icon: 'mail' },
+  { color: 'emerald', icon: 'document' },
+  { color: 'purple', icon: 'flask' },
+  { color: 'sky', icon: 'folder' },
+];
+
+export function projectAppearance(
+  project: Pick<Project, 'name' | 'color' | 'icon'>
+) {
+  const fallback =
+    DEFAULT_PROJECT_PAIRINGS[
+      hashText(project.name) % DEFAULT_PROJECT_PAIRINGS.length
+    ]!;
+  const colorId: ProjectColor =
+    project.color && project.color in PROJECT_COLOR_META
+      ? project.color
+      : fallback.color;
+  const iconId: ProjectIcon =
+    project.icon && project.icon in PROJECT_ICON_META
+      ? project.icon
+      : fallback.icon;
+  const c = PROJECT_COLOR_META[colorId];
+  const i = PROJECT_ICON_META[iconId];
+  return {
+    colorId,
+    name: c.label,
+    bar: c.bar,
+    badge: c.badge,
+    swatch: c.swatch,
+    iconId,
+    iconName: i.label,
+    icon: i.icon,
+  };
+}
+
+/** @deprecated Prefer `projectAppearance(project)` so explicit colour/icon are respected. */
 export function projectAccent(name: string) {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
-  }
-  return PROJECT_PALETTE[hash % PROJECT_PALETTE.length]!;
+  return projectAppearance({ name });
 }
 
 export function ProjectBadge({
+  project,
   name,
+  color,
+  icon,
   size = 'md',
 }: {
-  name: string;
-  size?: 'sm' | 'md';
+  project?: Pick<Project, 'name' | 'color' | 'icon'>;
+  name?: string;
+  color?: ProjectColor;
+  icon?: ProjectIcon;
+  size?: 'xs' | 'sm' | 'md';
 }) {
-  const accent = projectAccent(name);
-  const Icon = accent.icon;
+  const appearance = projectAppearance(
+    project ?? { name: name ?? '', color, icon }
+  );
+  const Icon = appearance.icon;
+  const dims =
+    size === 'xs'
+      ? 'h-[18px] w-[18px] rounded-[4px]'
+      : size === 'sm'
+        ? 'h-5 w-5 rounded-[5px]'
+        : 'h-8 w-8 rounded-lg';
+  const iconPx = size === 'xs' ? 11 : size === 'sm' ? 12 : 16;
   return (
     <span
       className={cn(
         'inline-flex shrink-0 items-center justify-center',
-        size === 'sm' ? 'h-5 w-5 rounded-[5px]' : 'h-8 w-8 rounded-lg',
-        accent.badge
+        dims,
+        appearance.badge
       )}
       aria-hidden="true"
     >
-      <Icon size={size === 'sm' ? 12 : 16} strokeWidth={2} />
+      <Icon size={iconPx} strokeWidth={2} />
     </span>
   );
 }
 
 export function AgentAvatar({
   name,
+  color,
   size = 'md',
   online,
   className,
 }: {
   name: string;
+  color?: AgentColor;
   size?: 'xs' | 'sm' | 'md';
   online?: boolean;
   className?: string;
@@ -159,7 +323,7 @@ export function AgentAvatar({
       className={cn(
         'relative inline-flex shrink-0 items-center justify-center font-semibold',
         dims,
-        agentTint(name),
+        agentTint(name, color),
         className
       )}
       aria-hidden="true"
@@ -197,6 +361,255 @@ export function PersonAvatar({
     >
       <User size={iconSize} strokeWidth={1.75} />
     </span>
+  );
+}
+
+const MACHINE_STYLES = [
+  'bg-sky-500/15 text-sky-600 dark:bg-sky-400/20 dark:text-sky-300',
+  'bg-orange-500/15 text-orange-600 dark:bg-orange-400/20 dark:text-orange-300',
+  'bg-emerald-500/15 text-emerald-600 dark:bg-emerald-400/20 dark:text-emerald-300',
+  'bg-violet-500/15 text-violet-600 dark:bg-violet-400/20 dark:text-violet-300',
+  'bg-rose-500/15 text-rose-600 dark:bg-rose-400/20 dark:text-rose-300',
+  'bg-amber-500/15 text-amber-600 dark:bg-amber-400/20 dark:text-amber-300',
+] as const;
+
+function machineKindOf(machineName: string, client?: Client): MachineKind {
+  if (client?.machine?.kind) return client.machine.kind;
+  const platform = client?.machine?.platform;
+  if (platform === 'linux') return 'server';
+  if (/book|laptop|air|pro/i.test(machineName)) return 'laptop';
+  if (/linux|vps|server|box|vm/i.test(machineName)) return 'server';
+  return 'desktop';
+}
+
+function platformLabelOf(client?: Client): string {
+  const p = client?.machine?.platform;
+  if (p === 'darwin') return 'Mac';
+  if (p === 'linux') return 'Linux';
+  if (p === 'win32') return 'Windows';
+  return '';
+}
+
+function shortFolderPath(folder?: string): string {
+  if (!folder) return '';
+  return folder.replace(
+    /^(?:\/(?:Users|home)\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/,
+    '~'
+  );
+}
+
+/**
+ * Compact coloured machine-kind icon ("Who is who", T-11).
+ * Hover shows machine name, kind, online/offline state, and folder.
+ */
+export function MachineBadge({
+  machine,
+  client,
+  folder,
+  className,
+}: {
+  machine: string;
+  client?: Client;
+  folder?: string;
+  className?: string;
+}) {
+  const kind = machineKindOf(machine, client);
+  const Icon =
+    kind === 'laptop' ? Laptop : kind === 'server' ? Server : Monitor;
+  const colorCls = MACHINE_STYLES[hashText(machine) % MACHINE_STYLES.length]!;
+  const plat = platformLabelOf(client);
+  const kindText = plat ? `${plat} ${kind}` : kind;
+  const stateText =
+    client?.state === 'online'
+      ? 'online'
+      : client?.state === 'connecting'
+        ? 'connecting'
+        : 'offline';
+  const shortDir = shortFolderPath(folder);
+  const moreLines = [`${kindText} · ${stateText}`, shortDir]
+    .filter(Boolean)
+    .join('\n');
+
+  return (
+    <span
+      role="img"
+      aria-label={`${machine} (${kindText}, ${stateText})`}
+      data-tip={machine}
+      data-tip-more={moreLines}
+      className={cn(
+        'inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px]',
+        colorCls,
+        className
+      )}
+    >
+      <Icon size={11} strokeWidth={2} aria-hidden="true" />
+    </span>
+  );
+}
+
+function onRadioGroupKey<T extends string>(
+  e: KeyboardEvent<HTMLButtonElement>,
+  items: readonly T[],
+  index: number,
+  onPick: (value: T) => void
+) {
+  let next: number | null = null;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+    next = (index + 1) % items.length;
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+    next = (index - 1 + items.length) % items.length;
+  } else if (e.key === 'Home') {
+    next = 0;
+  } else if (e.key === 'End') {
+    next = items.length - 1;
+  }
+  if (next === null) return;
+  e.preventDefault();
+  onPick(items[next]!);
+  const group = e.currentTarget.closest('[role="radiogroup"]');
+  const radios = group?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  radios?.[next]?.focus();
+}
+
+/** Inline picker for project colour and icon (Board 5.3 Setup). */
+export function ProjectAppearancePicker({
+  name,
+  color,
+  icon,
+  onChange,
+}: {
+  name: string;
+  color?: ProjectColor;
+  icon?: ProjectIcon;
+  onChange: (next: { color?: ProjectColor; icon?: ProjectIcon }) => void;
+}) {
+  const active = projectAppearance({ name, color, icon });
+  return (
+    <div className="flex flex-col gap-3">
+      <div>
+        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+          Colour
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Project colour"
+          className="flex flex-wrap gap-1.5"
+        >
+          {PROJECT_COLORS.map((id, idx) => {
+            const meta = PROJECT_COLOR_META[id];
+            const selected = active.colorId === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={meta.label}
+                data-tip={meta.label}
+                tabIndex={selected ? 0 : -1}
+                className={cn(
+                  'inline-flex h-6 w-6 items-center justify-center rounded-full transition-transform hover:scale-110',
+                  meta.swatch,
+                  selected &&
+                    'ring-2 ring-foreground ring-offset-2 ring-offset-background'
+                )}
+                onClick={() => onChange({ color: id })}
+                onKeyDown={(e) =>
+                  onRadioGroupKey(e, PROJECT_COLORS, idx, (picked) =>
+                    onChange({ color: picked })
+                  )
+                }
+              />
+            );
+          })}
+        </div>
+      </div>
+      <div>
+        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+          Icon
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Project icon"
+          className="flex flex-wrap gap-1.5"
+        >
+          {PROJECT_ICONS.map((id, idx) => {
+            const meta = PROJECT_ICON_META[id];
+            const Icon = meta.icon;
+            const selected = active.iconId === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={meta.label}
+                data-tip={meta.label}
+                tabIndex={selected ? 0 : -1}
+                className={cn(
+                  'inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors',
+                  selected
+                    ? `${active.badge} border-transparent`
+                    : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                )}
+                onClick={() => onChange({ icon: id })}
+                onKeyDown={(e) =>
+                  onRadioGroupKey(e, PROJECT_ICONS, idx, (picked) =>
+                    onChange({ icon: picked })
+                  )
+                }
+              >
+                <Icon size={14} strokeWidth={2} />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Compact swatch row for picking an agent's avatar colour. */
+export function AgentColorPicker({
+  name,
+  color,
+  onChange,
+}: {
+  name: string;
+  color?: AgentColor;
+  onChange: (next: AgentColor) => void;
+}) {
+  const active = agentColorId(name, color);
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Agent colour"
+      className="flex flex-wrap items-center gap-1.5"
+    >
+      {AGENT_COLORS.map((id, idx) => {
+        const meta = AGENT_COLOR_META[id];
+        const selected = active === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            aria-label={meta.label}
+            data-tip={meta.label}
+            tabIndex={selected ? 0 : -1}
+            className={cn(
+              'inline-flex h-5 w-5 items-center justify-center rounded-full transition-transform hover:scale-110',
+              meta.swatch,
+              selected &&
+                'ring-2 ring-foreground ring-offset-2 ring-offset-background'
+            )}
+            onClick={() => onChange(id)}
+            onKeyDown={(e) => onRadioGroupKey(e, AGENT_COLORS, idx, onChange)}
+          />
+        );
+      })}
+    </div>
   );
 }
 

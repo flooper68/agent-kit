@@ -533,7 +533,57 @@ export interface Machine {
   mcpApps?: true;
   /** Supports append-only project notes, seen receipts, and topic-scoped context. */
   projectNotes?: true;
+  /** Supports custom project colours/icons and agent colours. */
+  projectAppearance?: true;
+  /** Physical or hosting kind of this machine, used for its compact icon. */
+  kind?: MachineKind;
+  /** Operating system platform of this machine, shown in the machine hover card. */
+  platform?: 'darwin' | 'linux' | 'win32';
 }
+
+/** Curated project colours shown in the sidebar, page headers, and Home cards. */
+export const PROJECT_COLORS = [
+  'indigo',
+  'rose',
+  'emerald',
+  'purple',
+  'sky',
+  'amber',
+  'teal',
+  'slate',
+] as const;
+export type ProjectColor = (typeof PROJECT_COLORS)[number];
+
+/** Curated project icons shown in the sidebar, page headers, and Home cards. */
+export const PROJECT_ICONS = [
+  'braces',
+  'mail',
+  'document',
+  'flask',
+  'folder',
+  'terminal',
+  'book',
+  'sparkles',
+  'rocket',
+  'globe',
+] as const;
+export type ProjectIcon = (typeof PROJECT_ICONS)[number];
+
+/** Curated agent avatar colours shown on an agent's letter wherever it appears. */
+export const AGENT_COLORS = [
+  'sky',
+  'violet',
+  'rose',
+  'emerald',
+  'amber',
+  'indigo',
+  'teal',
+  'orange',
+] as const;
+export type AgentColor = (typeof AGENT_COLORS)[number];
+
+/** Machine form-factor shown as a compact coloured icon beside agent names. */
+export type MachineKind = 'desktop' | 'laptop' | 'server';
 
 /**
  * A name, a description and its agents. The app writes the same record to every
@@ -557,6 +607,10 @@ export interface Project {
   archived?: boolean;
   /** Token budget for project notes injected into every new session. Default: 1500. */
   notesBudget?: number;
+  /** Optional curated colour for the project badge and Home card bar. */
+  color?: ProjectColor;
+  /** Optional curated icon for the project badge. */
+  icon?: ProjectIcon;
 }
 
 /** A shared topical discussion channel inside a project, spanning its agents. */
@@ -1021,6 +1075,8 @@ export interface Member {
   permission: PermissionLevel;
   /** It finishes its turn and starts nothing; its messages wait. */
   paused?: boolean;
+  /** Optional curated avatar colour for this agent. */
+  color?: AgentColor;
 }
 
 /** One text of a description or a role, and who wrote it. */

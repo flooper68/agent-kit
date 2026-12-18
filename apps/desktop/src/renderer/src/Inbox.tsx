@@ -25,8 +25,10 @@ import {
   AgentAvatar,
   getChannelReadAt,
   hasYouMention,
+  MachineBadge,
   markChannelTopicRead,
   PersonAvatar,
+  ProjectBadge,
   SlackBody,
   subscribeChannelRead,
 } from './slack.tsx';
@@ -44,6 +46,7 @@ type InboxTab = 'topics' | 'mentions' | 'all';
 interface CardMsg {
   id: string;
   authorName: string;
+  member?: Member;
   isPerson: boolean;
   isHead?: boolean;
   text: string;
@@ -415,6 +418,7 @@ function InboxTopicCardView({
       <header className="flex items-start gap-2.5 border-b px-4 py-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
+            {card.project && <ProjectBadge project={card.project} size="xs" />}
             {card.kind === 'channel' ? (
               <button
                 type="button"
@@ -442,6 +446,7 @@ function InboxTopicCardView({
               >
                 <AgentAvatar
                   name={card.member.name}
+                  color={card.member.color}
                   size="xs"
                   online={memberOnline}
                 />
@@ -505,40 +510,58 @@ function InboxTopicCardView({
         )}
 
         <div className="flex flex-col gap-3">
-          {visibleMessages.map((msg) => (
-            <div key={msg.id} className="flex items-start gap-2.5">
-              {msg.isPerson ? (
-                <PersonAvatar size="md" />
-              ) : (
-                <AgentAvatar name={msg.authorName} size="md" />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[13.5px] font-semibold text-foreground">
-                    {msg.authorName}
-                  </span>
-                  {msg.isHead && (
-                    <Crown
-                      size={12}
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                      className="text-muted-foreground"
-                    />
-                  )}
-                  {!msg.isPerson && <span className="agent-badge">AGENT</span>}
-                  <time className="text-[11.5px] tabular-nums text-muted-foreground">
-                    {formatInboxTime(msg.at, now)}
-                  </time>
-                </div>
-                <div className="text-[13.5px] leading-[20px] text-foreground">
-                  <SlackBody
-                    content={msg.text}
-                    memberNames={card.memberNames}
+          {visibleMessages.map((msg) => {
+            const msgClient = msg.member
+              ? clientOf(clients, msg.member)
+              : undefined;
+            return (
+              <div key={msg.id} className="flex items-start gap-2.5">
+                {msg.isPerson ? (
+                  <PersonAvatar size="md" />
+                ) : (
+                  <AgentAvatar
+                    name={msg.authorName}
+                    color={msg.member?.color}
+                    size="md"
                   />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[13.5px] font-semibold text-foreground">
+                      {msg.authorName}
+                    </span>
+                    {msg.isHead && (
+                      <Crown
+                        size={12}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="text-muted-foreground"
+                      />
+                    )}
+                    {!msg.isPerson && (
+                      <span className="agent-badge">AGENT</span>
+                    )}
+                    {!msg.isPerson && msg.member && (
+                      <MachineBadge
+                        machine={msg.member.machine}
+                        client={msgClient}
+                        folder={msg.member.folder}
+                      />
+                    )}
+                    <time className="text-[11.5px] tabular-nums text-muted-foreground">
+                      {formatInboxTime(msg.at, now)}
+                    </time>
+                  </div>
+                  <div className="text-[13.5px] leading-[20px] text-foreground">
+                    <SlackBody
+                      content={msg.text}
+                      memberNames={card.memberNames}
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {isFailed && card.kind === 'thread' && (
@@ -871,6 +894,7 @@ export function InboxPage({
               messages.push({
                 id: m.id,
                 authorName,
+                member: mem,
                 isPerson,
                 isHead: Boolean(mem && project.head === mem.id),
                 text: body,
@@ -937,10 +961,16 @@ export function InboxPage({
         for (let idx = 0; idx < feedTopic.entries.length; idx++) {
           const e = feedTopic.entries[idx]!;
           if (e.kind === 'in') {
+            const fromMember =
+              e.from !== null
+                ? project?.members.find((m) => m.name === e.from)
+                : undefined;
             messages.push({
               id: `${thread.id}:in:${e.at}:${idx}`,
               authorName: e.from ?? 'You',
+              member: fromMember,
               isPerson: e.from === null,
+              isHead: Boolean(fromMember && project?.head === fromMember.id),
               text: e.text,
               at: e.at,
             });
@@ -948,6 +978,7 @@ export function InboxPage({
             messages.push({
               id: `${thread.id}:out:${e.at}:${idx}`,
               authorName: member?.name ?? thread.title,
+              member,
               isPerson: false,
               isHead: Boolean(member && project?.head === member.id),
               text: e.text,
@@ -958,6 +989,7 @@ export function InboxPage({
             messages.push({
               id: `${thread.id}:ask:${e.at}:${idx}`,
               authorName: member?.name ?? thread.title,
+              member,
               isPerson: false,
               isHead: Boolean(member && project?.head === member.id),
               text: decorate ? `@you ${e.text}` : e.text,
@@ -977,6 +1009,7 @@ export function InboxPage({
         messages.push({
           id: `${thread.id}:ask:${thread.ask.at}`,
           authorName: member?.name ?? thread.title,
+          member,
           isPerson: false,
           isHead: Boolean(member && project?.head === member.id),
           text: decorate ? `@you ${thread.ask.text}` : thread.ask.text,
@@ -987,6 +1020,7 @@ export function InboxPage({
         messages.push({
           id: `${thread.id}:title`,
           authorName: member?.name ?? thread.title,
+          member,
           isPerson: false,
           text: thread.statusReason ?? thread.title,
           at: thread.updatedAt,

@@ -222,18 +222,24 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
     page.getByRole('button', { name: 'Permission', exact: true })
   ).toBeVisible();
 
-  // Edit role, test Reset restores original value, then edit and save.
+  // Edit colour and role, test Reset restores original values, then edit and save.
+  await page.getByRole('radio', { name: 'Rose' }).click();
   await roleBox.fill('Temporary unsaved role.');
   await page.getByRole('button', { name: 'Reset' }).click();
   await expect(roleBox).toHaveValue(
     'Writes the code of the parser. Small changes, each with a test.'
   );
+  await page.getByRole('radio', { name: 'Emerald' }).click();
   await roleBox.fill(
     'Writes the code of the parser. Small changes, each with a test. Keeps the examples working.'
   );
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(
     0
+  );
+  await expect(page.getByRole('radio', { name: 'Emerald' })).toHaveAttribute(
+    'aria-checked',
+    'true'
   );
 
   // Earlier roles history shows previous version.

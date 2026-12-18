@@ -294,3 +294,54 @@ it('preserves notesBudget (including 0) across older services without projectNot
   ).toBe(true);
   outbox.forget({ written: ['p_parser'] });
 });
+
+it('preserves project colour/icon and agent colour across older services without projectAppearance', () => {
+  const styled = project({
+    updated: 2_000,
+    color: 'emerald',
+    icon: 'terminal',
+    members: [{ ...project().members[0]!, color: 'rose' }],
+  });
+  const strippedEdit = project({ name: 'Parser Styled', updated: 3_000 });
+  const oldBox = machine('old-box', [strippedEdit]);
+  const newMac = machine('new-mac', [styled]);
+  newMac.client.machine!.projectAppearance = true;
+  const merged = projectsOf([oldBox.client, newMac.client]);
+  expect(merged[0]).toMatchObject({
+    name: 'Parser Styled',
+    updated: 3_000,
+    color: 'emerald',
+    icon: 'terminal',
+  });
+  expect(merged[0]!.members[0]!.color).toBe('rose');
+
+  // Tie-breaker prefers member.color even when project color/icon are unset.
+  const onlyMemberColor = project({
+    updated: 3_500,
+    members: [{ ...project().members[0]!, color: 'amber' }],
+  });
+  const plainSameTs = project({ updated: 3_500 });
+  expect(
+    mergeProjects([[plainSameTs], [onlyMemberColor]])[0]!.members[0]!.color
+  ).toBe('amber');
+
+  // Single older service: outbox retains appearance fields rather than forgetting them.
+  const onlyOld = machine('only-old', [project({ updated: 4_000 })]);
+  outbox.write(
+    project({
+      updated: 4_000,
+      color: 'teal',
+      icon: 'rocket',
+      members: [{ ...project().members[0]!, color: 'violet' }],
+    })
+  );
+  syncProjects([onlyOld.client]);
+  const kept = projectsOf([onlyOld.client])[0]!;
+  expect(kept.color).toBe('teal');
+  expect(kept.icon).toBe('rocket');
+  expect(kept.members[0]!.color).toBe('violet');
+  expect(
+    outbox.written.some((p) => p.id === 'p_parser' && p.color === 'teal')
+  ).toBe(true);
+  outbox.forget({ written: ['p_parser'] });
+});

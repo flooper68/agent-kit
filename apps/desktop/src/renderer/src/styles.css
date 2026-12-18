@@ -1025,17 +1025,11 @@ input:focus-visible,
   .member-row .row-open {
     flex: 0 1 auto;
   }
-  .member-row .row-elsewhere {
+  .member-row .row-end {
     @apply ml-auto;
   }
   .channel-row {
     @apply cursor-default;
-  }
-  .project-group {
-    @apply flex h-6 items-center gap-1 pl-2 pr-1 pt-1 text-[11px] font-medium uppercase tracking-[0.04em] text-muted-foreground/80;
-  }
-  .project-group:not(:first-child) {
-    @apply mt-1.5;
   }
   .channel-pill {
     @apply inline-flex max-w-full shrink-0 items-center gap-0.5 rounded-md bg-accent/80 px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground;
@@ -1454,7 +1448,7 @@ input:focus-visible,
   }
   /* Not read: the name stands out, beside the blue dot. */
   .row[data-unread] .row-open,
-  .project-row[data-unread] .project-open > span {
+  .project-row[data-unread] .project-open > span:last-child {
     @apply font-semibold text-foreground;
   }
   .row-elsewhere {

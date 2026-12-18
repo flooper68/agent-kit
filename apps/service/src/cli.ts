@@ -47,8 +47,9 @@ const USAGE = `Agent Kit
                                     How full its context is; Claude: what it
                                     holds, and where it compacts (400K)
   agent-kit project list            Projects and their agents
-  agent-kit project create <name> [--description <text>]
+  agent-kit project create <name> [--description <text>] [--color <color>] [--icon <icon>]
   agent-kit project update <project> [--name <text>] [--description <text>]
+                           [--color <color>] [--icon <icon>]
   agent-kit project remove <project>  Only one without agents
   agent-kit project lately <project> Who wrote to whom, what agents changed
   agent-kit project history <project>
@@ -61,7 +62,7 @@ const USAGE = `Agent Kit
                                     \`project restore\` brings it back
   agent-kit agent add <project> <name> [--role <text>] [--folder <path>]
                       [--agent <kind>] [--model <id>] [--effort <level>]
-                      [--permission <level>] [--head]
+                      [--permission <level>] [--color <color>] [--head]
                                     On this machine. --head: the head of staff
   agent-kit agent update <agent> [--name <text>] [--role <text>] [the same]
   agent-kit agent remove <agent>    Its threads stay
@@ -502,6 +503,8 @@ const main = async () => {
       restore: { type: 'boolean' },
       off: { type: 'boolean' },
       'notes-budget': { type: 'string' },
+      color: { type: 'string' },
+      icon: { type: 'string' },
     },
   });
   // The longest match: `service install` before `service`.
