@@ -71,30 +71,35 @@ export function agentTint(name: string): string {
 const PROJECT_PALETTE = [
   {
     name: 'Indigo',
+    iconName: 'braces',
     bar: 'bg-indigo-500',
     badge: 'bg-indigo-600 text-white',
     icon: Braces,
   },
   {
     name: 'Rose',
+    iconName: 'mail',
     bar: 'bg-rose-500',
     badge: 'bg-rose-600 text-white',
     icon: Mail,
   },
   {
     name: 'Emerald',
+    iconName: 'document',
     bar: 'bg-emerald-600',
     badge: 'bg-emerald-600 text-white',
     icon: FileText,
   },
   {
     name: 'Purple',
+    iconName: 'flask',
     bar: 'bg-purple-600',
     badge: 'bg-purple-600 text-white',
     icon: FlaskConical,
   },
   {
     name: 'Sky',
+    iconName: 'folder',
     bar: 'bg-sky-500',
     badge: 'bg-sky-600 text-white',
     icon: FolderKanban,

@@ -34,7 +34,7 @@ const projectsOf = async (on = h) =>
 test('makes a project, adds its agents, and writes to the head of staff', async () => {
   const work = join(h.folder, 'work');
   mkdirSync(work);
-  const side = page.getByRole('navigation');
+  const side = page.getByRole('navigation', { name: 'Threads' });
   await side.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(page.getByText('No project yet')).toBeVisible();
   await shot('home-empty');
@@ -49,14 +49,10 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
     );
   await shot('new-project');
   await created.getByRole('button', { name: 'Create' }).click();
-  await expect(page.getByRole('heading', { name: 'Parser 3' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Setup' })).toBeVisible();
   await expect(
     side.getByRole('button', { name: 'Parser 3', exact: true })
   ).toBeVisible();
-  // A project without agents is not offline: it has none yet.
-  await expect(page.getByRole('region', { name: 'Lately' })).toContainText(
-    'No agent yet.'
-  );
   // On hover the row's button takes the place of its time, all of it.
   const row = page.locator('.project-row').first();
   await row.hover();
@@ -64,10 +60,7 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   await shot('project-new-hover');
 
   // The first agent is the head of staff.
-  await page
-    .getByRole('button', { name: 'Add an agent', exact: true })
-    .last()
-    .click();
+  await page.getByRole('button', { name: 'Add an agent' }).click();
   const add = page.getByRole('dialog', { name: 'Add an agent to Parser 3' });
   await add.getByLabel('Name').fill('Lead');
   await add.getByLabel('Role').fill('Keeps the plan and gives out the work.');
@@ -106,7 +99,7 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   await shot('add-first');
   await add.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(add).toBeHidden();
-  const agents = page.getByRole('region', { name: 'Agents' });
+  const agents = page.getByRole('region', { name: 'Agents', exact: true });
   await expect(agents).toContainText('LeadHead of staff');
   await expect(side.getByRole('button', { name: /^Lead/ })).toBeVisible();
   const [first] = await projectsOf();
@@ -137,13 +130,19 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
     })
     .toBe('Builder');
 
-  // A new description, and back to the one before.
-  await page.getByRole('button', { name: 'Edit the description' }).click();
-  await page.getByRole('textbox', { name: 'Description' }).fill('Only tests.');
+  // A new description (instructions for agents), and back to the one before.
+  await page
+    .getByRole('region', { name: 'Instructions for agents' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  await page.getByRole('button', { name: 'Edit the instructions' }).click();
+  await page
+    .getByRole('textbox', { name: 'Instructions for agents' })
+    .fill('Only tests.');
   await page.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('region', { name: 'Description' })).toContainText(
-    'Only tests.'
-  );
+  await expect(
+    page.getByRole('region', { name: 'Instructions for agents' })
+  ).toContainText('Only tests.');
   await page.getByRole('button', { name: 'Earlier versions' }).click();
   const versions = page.getByRole('region', { name: 'Versions' });
   await versions
@@ -152,23 +151,24 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
     .click();
   await shot('description-versions');
   await versions.getByRole('button', { name: 'Use this version' }).click();
-  await expect(page.getByRole('region', { name: 'Description' })).toContainText(
-    'Small changes, each with a test.'
-  );
+  await expect(
+    page.getByRole('region', { name: 'Instructions for agents' })
+  ).toContainText('Small changes, each with a test.');
   const { description } = await h.call<ProjectHistory>(
     'GET',
     `projects/${first!.id}/history`
   );
   expect(description).toHaveLength(3);
 
-  // What is written to the project goes to the head of staff, in a thread of
-  // its own that is not among the threads.
+  // Project page has no message composer; write to the agent directly.
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0);
+  await side.getByRole('button', { name: 'Builder', exact: true }).click();
   const message = page.getByRole('textbox', { name: 'Message' });
-  await expect(message).toHaveAttribute('placeholder', 'Write to Parser 3');
+  await expect(message).toHaveAttribute('placeholder', 'Message Builder');
   await message.fill('look at unit eight please');
   await message.press('Enter');
   await expect(
-    page.getByRole('heading', { name: /^look at unit eight/ })
+    page.getByRole('complementary', { name: /^Topic: look at unit eight/ })
   ).toBeVisible();
   const threads = (
     await h.call<{ threads: { member?: string }[] }>('GET', 'threads')
@@ -177,6 +177,7 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   expect(threads.map((t) => t.member)).toEqual([builder.id]);
   await expect(side.getByText('No threads yet')).toBeVisible();
   await side.getByRole('button', { name: 'Parser 3', exact: true }).click();
+  await page.getByRole('tab', { name: 'Setup' }).click();
 
   // Removing an agent leaves its threads; a project goes once it has none.
   await agents.getByRole('button', { name: 'Actions for Lead' }).click();
@@ -222,7 +223,7 @@ test('is one project on two machines: the newer wins, and a change waits for a m
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await addMachine(page, linux, true);
     await page.keyboard.press('Escape');
-    const side = page.getByRole('navigation');
+    const side = page.getByRole('navigation', { name: 'Threads' });
     await expect(
       side.getByRole('button', { name: 'Parser', exact: true })
     ).toBeVisible();
@@ -236,8 +237,14 @@ test('is one project on two machines: the newer wins, and a change waits for a m
     // Changed while one machine is away, it gets the change when it is back.
     await linux.stopService();
     await side.getByRole('button', { name: 'Parser', exact: true }).click();
-    await page.getByRole('button', { name: 'Edit the description' }).click();
-    await page.getByRole('textbox', { name: 'Description' }).fill('Changed.');
+    await page
+      .getByRole('region', { name: 'Instructions for agents' })
+      .getByRole('button', { name: 'Open' })
+      .click();
+    await page.getByRole('button', { name: 'Edit the instructions' }).click();
+    await page
+      .getByRole('textbox', { name: 'Instructions for agents' })
+      .fill('Changed.');
     await page.getByRole('button', { name: 'Save' }).click();
     await expect
       .poll(async () => (await projectsOf())[0]?.description)
@@ -568,11 +575,12 @@ test('keeps the agents in the order given, by dragging or by the menu, the head 
 
   // The page of the project shows the same order.
   await page
-    .getByRole('navigation')
+    .getByRole('navigation', { name: 'Threads' })
     .getByRole('button', { name: 'Garden planner', exact: true })
     .click();
+  await page.getByRole('tab', { name: 'Setup' }).click();
   await expect(
-    page.getByRole('region', { name: 'Agents' }).locator('li b')
+    page.getByRole('region', { name: 'Agents', exact: true }).locator('li b')
   ).toHaveText(['Planner', 'Tester', 'Writer']);
 });
 
@@ -617,7 +625,7 @@ test('reorders projects by drag and menu, and archives and restores them', async
     make('p_gamma', 'Gamma', now - 60_000)
   );
 
-  const side = page.getByRole('navigation');
+  const side = page.getByRole('navigation', { name: 'Threads' });
   const activeList = side.getByRole('list', { name: 'Projects', exact: true });
   const activeNames = () =>
     activeList.locator('.project-open > span').allTextContents();
@@ -682,7 +690,7 @@ test('reorders projects by drag and menu, and archives and restores them', async
 
   // Reload the app: custom order and archived state persist.
   await page.reload();
-  const sideAfter = page.getByRole('navigation');
+  const sideAfter = page.getByRole('navigation', { name: 'Threads' });
   await expect
     .poll(() =>
       sideAfter
