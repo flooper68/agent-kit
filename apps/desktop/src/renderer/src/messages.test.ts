@@ -507,3 +507,93 @@ describe('newIndex', () => {
     expect(newIndex(entries.slice(1, 3), null)).toBe(-1);
   });
 });
+
+describe('viewed images', () => {
+  const readImage = (
+    filePath: string,
+    snapId?: string,
+    extra: Partial<Item> & { isError?: boolean } = {}
+  ) =>
+    item(
+      {
+        kind: 'tool',
+        callId: `img${count}`,
+        name: 'Read',
+        input: { file_path: filePath },
+        isError: extra.isError ?? false,
+        ...(snapId
+          ? {
+              images: [
+                {
+                  id: snapId,
+                  name: filePath.split('/').at(-1) ?? 'image.png',
+                  mimeType: 'image/png',
+                  size: 120,
+                },
+              ],
+            }
+          : {}),
+      },
+      extra.state ?? 'done'
+    );
+
+  it('merges consecutive viewed images, dedupes identical ones, keeps distinct snapshots, and stays unfolded', () => {
+    const bashBefore = item({
+      kind: 'tool',
+      callId: 'b1',
+      name: 'Bash',
+      input: { command: 'ls' },
+      isError: false,
+    });
+    const a1 = readImage('shot-a.png', 'f1');
+    const a1Dup = readImage('shot-a.png', 'f1');
+    const a2 = readImage('shot-a.png', 'f2');
+    const b = readImage('shot-b.webp');
+    const bashAfter = item({
+      kind: 'tool',
+      callId: 'b2',
+      name: 'Bash',
+      input: { command: 'pwd' },
+      isError: false,
+    });
+    const rows = toLines(toRows([bashBefore, a1, a1Dup, a2, b, bashAfter]));
+    expect(rows.map((r) => r.kind)).toEqual(['tool', 'images', 'tool']);
+    const strip = rows[1]!;
+    expect(strip.kind).toBe('images');
+    if (strip.kind === 'images') {
+      expect(strip.key).toBe(a1.id);
+      expect(strip.items.map((it) => it.id)).toEqual([a1.id, a2.id, b.id]);
+    }
+  });
+
+  it('leaves failed, open, or declined image reads as regular tool rows', () => {
+    const failed = readImage('missing.png', undefined, { isError: true });
+    const open = readImage('loading.png', undefined, { state: 'open' });
+    const declinedTool = readImage('secret.png');
+    const declinedApproval = item({
+      kind: 'approval',
+      title: 'Read',
+      tool: 'Read',
+      input: { file_path: 'secret.png' },
+      callId:
+        declinedTool.content.kind === 'tool' ? declinedTool.content.callId : '',
+      answer: { kind: 'approval', approved: false },
+    });
+    const rows = toRows([failed, open, declinedTool, declinedApproval]);
+    expect(rows.map((r) => r.kind)).toEqual(['tool', 'tool', 'tool']);
+  });
+
+  it('tracks deduped aliases for Find and includes images rows in newFrom()', () => {
+    const first = readImage('dup.png', 'f1');
+    const second = readImage('dup.png', 'f1');
+    const rows = toRows([first, second]);
+    expect(rows).toHaveLength(1);
+    const strip = rows[0]!;
+    expect(strip.kind).toBe('images');
+    if (strip.kind === 'images') {
+      expect(strip.aliasOf).toEqual({ [second.id]: first.id });
+    }
+    expect(newFrom(rows, first.createdAt - 1)).toBe(first.id);
+    expect(newFrom(rows, first.createdAt + 1)).toBeNull();
+  });
+});

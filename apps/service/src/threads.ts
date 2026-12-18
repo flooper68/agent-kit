@@ -43,7 +43,7 @@ import {
 } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
 import type { Events, Reasons } from './events.ts';
-import { isPicture, type Files } from './files.ts';
+import { isImagePath, isPicture, type Files } from './files.ts';
 import { ASK_OWNER } from './feed.ts';
 import type { Found } from './projects.ts';
 import { noFolder } from './folders.ts';
@@ -178,6 +178,8 @@ interface Live {
   texts: Map<string, Text>;
   /** Open tool calls by id. One of a helper is open until the helper ends. */
   tools: Map<string, Item>;
+  /** Open tool calls explicitly flagged by the adapter as image views. */
+  viewedImageCalls: Set<string>;
   /** Open request items by id, with the agent's own request id. */
   requests: Map<string, { item: Item; requestId: string }>;
   /** Waiting messages that are on their way into the running turn. */
@@ -192,6 +194,8 @@ export function createThreads(deps: Deps) {
   const { db, files, publish, providers } = deps;
   const adapters = new Map(deps.adapters.map((a) => [a.kind, a]));
   const live = new Map<string, Live>();
+  const pendingSnapshots = new Set<Promise<void>>();
+  let closed = false;
 
   // --- storing and publishing
 
@@ -356,6 +360,7 @@ export function createThreads(deps: Deps) {
       quietTimer: null,
       texts: new Map(),
       tools: new Map(),
+      viewedImageCalls: new Set(),
       requests: new Map(),
       steering: new Set(),
     };
@@ -965,6 +970,7 @@ export function createThreads(deps: Deps) {
       item.state = 'cancelled';
       saveItem(item);
       t.tools.delete(id);
+      t.viewedImageCalls.delete(id);
     }
     for (const [id] of requests) cancelRequest(t, id);
   };
@@ -1072,6 +1078,7 @@ export function createThreads(deps: Deps) {
           input: event.input,
         };
         if (event.parentCall) content.parentCall = event.parentCall;
+        if (event.viewedImage) t.viewedImageCalls.add(event.callId);
         t.tools.set(event.callId, addItem(t, content, 'open'));
         return;
       }
@@ -1109,14 +1116,50 @@ export function createThreads(deps: Deps) {
           }
         }
         if (event.type === 'tool_ended') clearTimeout(shown.timer);
+        let snapPromise: Promise<Attachment | null> | null = null;
         if (event.type === 'tool_updated') {
           if (event.input) item.content.input = event.input;
         } else if (!helperOf(t, event.callId)) {
           item.content.isError = event.isError;
           item.state = 'done';
           t.tools.delete(event.callId);
+          const flagged =
+            Boolean(event.viewedImage) || t.viewedImageCalls.has(event.callId);
+          t.viewedImageCalls.delete(event.callId);
+          const filePath =
+            typeof item.content.input.file_path === 'string'
+              ? item.content.input.file_path
+              : '';
+          if (
+            !closed &&
+            !event.isError &&
+            filePath &&
+            (flagged || (item.content.name === 'Read' && isImagePath(filePath)))
+          ) {
+            snapPromise = files.snapshot(filePath, t.thread.folder);
+          }
         }
-        return saveItem(item);
+        saveItem(item);
+        if (snapPromise) {
+          const threadId = t.thread.id;
+          const job = snapPromise
+            .then(async (snap) => {
+              if (!snap) return;
+              if (closed || !live.has(threadId)) {
+                await files.release([snap.id]).catch(() => {});
+                return;
+              }
+              if (item.content.kind !== 'tool') return;
+              item.content.images = [snap];
+              saveItem(item);
+            })
+            .catch(() => {})
+            .finally(() => {
+              pendingSnapshots.delete(job);
+            });
+          pendingSnapshots.add(job);
+        }
+        return;
       }
       case 'request': {
         const item = addItem(t, event.content, 'open');
@@ -2607,6 +2650,7 @@ export function createThreads(deps: Deps) {
         for (const entry of t.texts.values()) flushText(entry);
     },
     close: async () => {
+      closed = true;
       clearInterval(sweep);
       clearInterval(tick);
       for (const t of live.values()) {
@@ -2619,6 +2663,7 @@ export function createThreads(deps: Deps) {
         t.session = null;
         await session?.close().catch(() => {});
       }
+      await Promise.allSettled(pendingSnapshots);
     },
   };
 }

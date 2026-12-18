@@ -106,6 +106,8 @@ export type AgentEvent =
       name: string;
       input: Record<string, unknown>;
       parentCall?: string;
+      /** True when the agent explicitly reported viewing an image (e.g. Codex imageView). */
+      viewedImage?: boolean;
     }
   | {
       type: 'tool_updated';
@@ -118,6 +120,8 @@ export type AgentEvent =
       callId: string;
       output?: string;
       isError: boolean;
+      /** True when the tool result contained an image viewed by the agent. */
+      viewedImage?: boolean;
     }
   | {
       type: 'request';

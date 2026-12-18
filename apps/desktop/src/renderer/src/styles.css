@@ -1959,6 +1959,28 @@ input:focus-visible,
   .picture-place {
     @apply inline-flex h-40 w-60 flex-col items-center justify-center gap-2 rounded-xl bg-muted p-3 text-center align-top text-[13px] leading-[18px] text-muted-foreground;
   }
+  /* Viewed-images strip under a "Viewed N images" line. */
+  .viewed-strip {
+    @apply mb-2 mt-1.5 flex flex-wrap gap-2 pl-[22px];
+  }
+  .viewed-tile {
+    @apply relative inline-flex h-[88px] w-[132px] shrink-0 overflow-hidden rounded-lg border bg-muted/40 outline-none transition-colors hover:border-foreground/30;
+    cursor: zoom-in;
+  }
+  .viewed-tile:focus-visible,
+  .viewed-tile[data-found] {
+    box-shadow: 0 0 0 2px hsl(var(--ring));
+  }
+  .viewed-tile > img {
+    @apply h-full w-full object-cover;
+  }
+  .viewed-tile-loading {
+    @apply animate-pulse cursor-default;
+  }
+  .viewed-tile-error {
+    @apply flex-col items-center justify-center gap-1 px-2 text-center text-muted-foreground;
+    cursor: default;
+  }
   .preview {
     @apply flex flex-col text-[13px] leading-[18px] text-muted-foreground shadow-none;
   }
@@ -1975,10 +1997,10 @@ input:focus-visible,
     @apply flex min-h-0 flex-1 items-center justify-center overflow-hidden px-[72px] pb-10 pt-2 text-foreground;
   }
   .preview .place > button {
-    @apply flex h-full w-full items-center justify-center outline-none;
+    @apply inline-flex min-h-0 min-w-0 max-h-full max-w-full items-center justify-center outline-none;
   }
   .preview .place :is(img, video) {
-    @apply block max-h-full max-w-full rounded-md object-contain;
+    @apply block max-h-[calc(100vh-96px)] max-w-[calc(100vw-144px)] rounded-md object-contain;
   }
   .preview .place > button:enabled > img {
     cursor: zoom-in;

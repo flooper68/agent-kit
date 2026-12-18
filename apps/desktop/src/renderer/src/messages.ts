@@ -1,4 +1,5 @@
 import type { FeedEntry, Item, ItemContent, Task } from '@agent-kit/protocol';
+import { mediaOf } from './media.ts';
 import { aboutPlan, changesPlan, toolName } from './tools.ts';
 
 /** The tool with which an agent of a project writes to the person. */
@@ -39,6 +40,8 @@ export type Row = { key: string } & (
   | { kind: 'thread'; item: Of<'tool'> }
   /** A picture that an agent drew, or one that it still draws. */
   | { kind: 'visual'; item: Of<'tool'> }
+  /** Consecutive image files viewed by the agent, merged into one thumbnail strip. */
+  | { kind: 'images'; items: Of<'tool'>[]; aliasOf?: Record<string, string> }
   /** An agent of a project asked or told the person, with when they answered. */
   | { kind: 'ask'; item: Of<'tool'>; answeredAt?: number }
   | { kind: 'approval'; item: Of<'approval'> }
@@ -250,6 +253,32 @@ export function besides(all: Iterable<Item>, tasks: Task[] = []): Beside[] {
   ];
 }
 
+const viewedImageKey = (item: Of<'tool'>): string =>
+  item.content.images?.[0]?.id ??
+  (typeof item.content.input.file_path === 'string'
+    ? item.content.input.file_path
+    : '');
+
+const isViewedImage = (
+  item: Of<'tool'>,
+  approval?: Of<'approval'>
+): boolean => {
+  if (item.state !== 'done' || item.content.isError) return false;
+  if (approval?.state === 'open') return false;
+  if (
+    approval?.content.answer?.kind === 'approval' &&
+    !approval.content.answer.approved
+  )
+    return false;
+  if ((item.content.images?.length ?? 0) > 0) return true;
+  const filePath = item.content.input.file_path;
+  return (
+    toolName(item.content.name) === 'Read' &&
+    typeof filePath === 'string' &&
+    mediaOf(filePath) === 'image'
+  );
+};
+
 /** With `within`, only what the helper agent behind that tool call did. */
 export function toRows(all: Iterable<Item>, within?: string): Row[] {
   const items = inOrder(all);
@@ -351,7 +380,18 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
         rows.push({ key, kind: 'thread', item });
       else if (tool === 'show_visual' && !item.content.isError)
         rows.push({ key, kind: 'visual', item });
-      else if (
+      else if (isViewedImage(item, approvals.get(callId))) {
+        const id = viewedImageKey(item);
+        if (before?.kind === 'images') {
+          const prev = before.items.at(-1);
+          if (!prev || !id || viewedImageKey(prev) !== id)
+            before.items.push(item);
+          else {
+            before.aliasOf ??= {};
+            before.aliasOf[item.id] = prev.id;
+          }
+        } else rows.push({ key, kind: 'images', items: [item] });
+      } else if (
         aboutPlan(tool) &&
         before?.kind === 'tool' &&
         aboutPlan(before.item.content.name)
@@ -445,7 +485,9 @@ const rowAt = (row: Row): number | undefined =>
       ? row.at
       : row.kind === 'steps'
         ? row.rows[0]?.item.createdAt
-        : undefined;
+        : row.kind === 'images'
+          ? row.items[0]?.createdAt
+          : undefined;
 
 const byPerson = (row: Row): row is Extract<Row, { kind: 'user' }> =>
   row.kind === 'user' && row.item.content.from.kind === 'person';

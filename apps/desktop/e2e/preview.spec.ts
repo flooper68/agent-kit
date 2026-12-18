@@ -100,12 +100,18 @@ test('shows the pictures of a reply, small and large', async () => {
   await expect(preview()).toHaveCount(0);
   await expect(small('Before')).toBeFocused();
 
-  // A link to one shows it too, alone. A click beside it closes it.
+  // A link to one shows it too, alone. A click anywhere on the overlay beside the image closes it.
   await log().getByRole('link', { name: 'the old one' }).click();
   await expect(preview()).toContainText('before.svg');
   await expect(preview()).not.toContainText(' of ');
-  await expect(preview().getByRole('img')).toBeVisible();
-  await place.click({ position: { x: 4, y: 4 } });
+  const solo = preview().getByRole('img');
+  await expect(solo).toBeVisible();
+  const imgBox = (await solo.boundingBox())!;
+  const placeBox = (await place.boundingBox())!;
+  await page.mouse.click(
+    Math.max(placeBox.x + 80, imgBox.x - 24),
+    imgBox.y + imgBox.height / 2
+  );
   await expect(preview()).toHaveCount(0);
 });
 
