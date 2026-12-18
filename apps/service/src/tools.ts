@@ -6,6 +6,7 @@ import {
   AGENT_REACTIONS,
   NOTE_LONGEST,
   agentProblem,
+  estimateTokens,
   formatProjectNoteLine,
   tokensText,
   COMMANDS,
@@ -14,7 +15,9 @@ import {
   keysOfAll,
   keysText,
   parseKeys,
+  type ActivityFilter,
   type AgentInfo,
+  type ChannelMessage,
   type FeedEntry,
   type Machine,
   type Member,
@@ -33,6 +36,7 @@ import type { Calling } from './caller.ts';
 import { less, LEVELS, message, UserError } from './common.ts';
 import type { Channels } from './channels.ts';
 import type { Events } from './events.ts';
+import type { Files } from './files.ts';
 import { fromHome, noFolder, toHome } from './folders.ts';
 import type { Forwards } from './forwards.ts';
 import {
@@ -46,14 +50,18 @@ import { isInside, isWorktreeOf } from './places.ts';
 import { checkChoices, LEAST_COMPACT } from './check.ts';
 import { INSTRUCTIONS, INSTRUCTIONS_OUTSIDE, shorten } from './prompts.ts';
 import {
+  addChannel,
   addMember,
+  changeChannel,
   changeMember,
   changeProject,
   describe as describeProjects,
+  findChannel,
   findMember,
   same,
   findProject,
   newProject,
+  removeChannel,
   removeMember,
 } from './project-changes.ts';
 import { isPaused, type Projects } from './projects.ts';
@@ -87,6 +95,18 @@ const MEMBERS_ONLY = [
   'note_list',
   'note_add',
   'note_remove',
+  'search',
+  'topic_read',
+  'topic_list',
+  'channel_history',
+  'activity_list',
+  'instructions_read',
+  'instructions_write',
+  'channel_create',
+  'channel_update',
+  'channel_remove',
+  'message_post',
+  'message_react',
   'ask_owner',
   'agent_send',
   'history_search',
@@ -94,7 +114,13 @@ const MEMBERS_ONLY = [
   'channel_react',
 ];
 /** Among project agents, only the head of staff (or outside owner) gets these. */
-const HEAD_ONLY = ['note_remove'];
+const HEAD_ONLY = [
+  'note_remove',
+  'instructions_write',
+  'channel_create',
+  'channel_update',
+  'channel_remove',
+];
 
 /** In seconds. Many MCP clients give up on a call after a minute. */
 const MAX_WAIT = 50;
@@ -456,6 +482,222 @@ const noteRemove = z.object({
   note: z.string().trim().min(1).max(64).describe('Project note id (pn_...)'),
 });
 
+const optionalProject = z
+  .string()
+  .optional()
+  .describe(
+    'Project name or id. Required from outside Agent Kit; optional for a project agent (defaults to your project)'
+  );
+
+const unifiedSearch = z.object({
+  project: optionalProject,
+  query: z.string().trim().min(1).max(200).describe('Words to search for'),
+  channel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe('Optional channel id or name to restrict search to'),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .optional()
+    .describe('Maximum hits to return (default 20)'),
+});
+
+const topicReadSchema = z.object({
+  topic_id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .describe('Root channel message id (cm_...) of the topic'),
+  channel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe('Optional channel id or name (auto-detected from topic_id)'),
+  project: optionalProject,
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe('Maximum replies to return (default 100)'),
+});
+
+const channelHistorySchema = z.object({
+  project: optionalProject,
+  channel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe('Channel id or name. Default: your current thread channel'),
+  before: z
+    .number()
+    .optional()
+    .describe('Only messages older than this timestamp (ms since 1970)'),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe('Maximum messages to return (default 30)'),
+});
+
+const topicListSchema = z.object({
+  project: optionalProject,
+  channel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe('Optional channel id or name to filter by'),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe('Maximum topics to return (default 30)'),
+});
+
+const activityListSchema = z.object({
+  project: optionalProject,
+  kind: z
+    .enum(['all', 'messages', 'work', 'notes', 'changes'])
+    .optional()
+    .describe('Filter activity kind (default "all")'),
+  before: z
+    .number()
+    .optional()
+    .describe('Only entries older than this timestamp (ms since 1970)'),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe('Maximum entries to return (default 30)'),
+});
+
+const channelCreateSchema = z.object({
+  project: optionalProject,
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .describe('Channel name, e.g. "design"'),
+  description: z
+    .string()
+    .max(1000)
+    .optional()
+    .describe('Short description of the channel purpose'),
+  members: z
+    .array(z.string().trim().min(1).max(100))
+    .optional()
+    .describe(
+      'Optional agent names or IDs scoped to this channel (omit for all project agents)'
+    ),
+});
+
+const channelUpdateSchema = z.object({
+  project: optionalProject,
+  channel: z.string().trim().min(1).max(64).describe('Channel id or name'),
+  name: z.string().trim().min(1).max(60).optional(),
+  description: z.string().max(1000).optional(),
+  members: z
+    .array(z.string().trim().min(1).max(100))
+    .nullable()
+    .optional()
+    .describe('Agent names/IDs scoped to this channel, or null for all agents'),
+  archived: z.boolean().optional(),
+});
+
+const channelRemoveSchema = z.object({
+  project: optionalProject,
+  channel: z.string().trim().min(1).max(64).describe('Channel id or name'),
+});
+
+const instructionsReadSchema = z.object({
+  project: optionalProject,
+});
+
+const instructionsWriteSchema = z.object({
+  project: optionalProject,
+  text: z
+    .string()
+    .max(20_000)
+    .describe('Full project instructions text (injected into every session)'),
+});
+
+const messagePostSchema = z.object({
+  project: optionalProject,
+  channel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe(
+      'Channel id or name (e.g. "general"). Default: the channel of your current thread'
+    ),
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40_000)
+    .describe(
+      'Message text to post. Mention @AgentName to wake another project agent'
+    ),
+  reply_to: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe('Optional root channel message id to reply inside a topic'),
+  files: z
+    .array(z.string().trim().min(1).max(500))
+    .max(20)
+    .optional()
+    .describe(
+      'Optional local file paths (inside your folder for agents) to attach to the message'
+    ),
+});
+
+const messageReactSchema = z.object({
+  message_id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .describe('Channel message id (cm_...) to react to'),
+  emoji: z
+    .string()
+    .trim()
+    .min(1)
+    .max(32)
+    .describe(
+      'Emoji reaction (agents are limited to "👍" working on it or "✅" done; owner may use any emoji)'
+    ),
+  on: z
+    .boolean()
+    .optional()
+    .describe('True to add (default), false to remove the reaction'),
+});
+
 const level = z
   .enum(['ask', 'edits', 'auto', 'full'])
   .optional()
@@ -488,6 +730,15 @@ const projectUpdate = z.object({
     .optional()
     .describe(
       'true: move the project into Archived in the sidebar. false: restore it'
+    ),
+  notes_budget: z
+    .number()
+    .int()
+    .min(0)
+    .max(20_000)
+    .optional()
+    .describe(
+      'Token budget for project notes injected into every new session (default 1500)'
     ),
 });
 const agentAdd = z.object({
@@ -628,13 +879,27 @@ export interface ToolDeps {
     | 'removeNote'
     | 'feed'
     | 'lately'
+    | 'activity'
     | 'search'
+    | 'searchProject'
     | 'history'
   >;
   /** Not there: no update can be asked for. */
   updates?: Pick<Updates, 'ask'>;
   /** Shared Slack-style channel chat store. */
-  channels?: Pick<Channels, 'get' | 'post' | 'react' | 'markTurnPosted'>;
+  channels?: Pick<
+    Channels,
+    | 'get'
+    | 'post'
+    | 'react'
+    | 'markTurnPosted'
+    | 'topicRead'
+    | 'history'
+    | 'topicList'
+    | 'removeChannel'
+  >;
+  /** Local attachment storage for `message_post` with `files`. */
+  files?: Pick<Files, 'storePath' | 'release'>;
   /** On-demand TCP port forwarding for threads on this machine. */
   forwards?: Pick<Forwards, 'create' | 'closeOwned'>;
   /** The threads here in whose messages the words stand, as ⌘K finds them. */
@@ -653,10 +918,112 @@ export function createTools({
   shortcuts,
   projects,
   channels,
+  files,
   forwards,
   updates,
   search,
 }: ToolDeps) {
+  /** Resolves the project scope for a project-agent or outside caller, plus allowed channels. */
+  const projectScope = (me: Caller, requestedProject?: string) => {
+    if (me.outside) {
+      if (!requestedProject)
+        throw new UserError('Which project? Give "project".');
+      const project = findProject(projects.list(), requestedProject);
+      return {
+        project,
+        member: null as Member | null,
+        allowedChannels: undefined as Set<string> | undefined,
+      };
+    }
+    if (!me.member || !isHere(machineOf(me.ref)))
+      throw new UserError(
+        'Only an agent of a project or an outside caller can use this tool.',
+        403
+      );
+    const found = projects.member(me.member);
+    if (!found)
+      throw new UserError('This thread does not belong to a project.', 404);
+    if (requestedProject) {
+      const requested = findProject(projects.list(), requestedProject);
+      if (requested.id !== found.project.id)
+        throw new UserError(
+          'You can only access your own project with this tool.',
+          403
+        );
+    }
+    const allowedChannels = new Set(
+      (found.project.channels ?? [])
+        .filter((c) => !c.members || c.members.includes(found.member.id))
+        .map((c) => c.id)
+    );
+    return {
+      project: found.project,
+      member: found.member,
+      allowedChannels,
+    };
+  };
+
+  /** Requires outside caller (owner) or the project's head of staff. */
+  const headOrOutside = (
+    me: Caller,
+    requestedProject: string | undefined,
+    deniedMessage: string
+  ) => {
+    const scope = projectScope(me, requestedProject);
+    if (scope.member && scope.project.head !== scope.member.id)
+      throw new UserError(deniedMessage, 403);
+    return scope;
+  };
+
+  const resolveChannelMembers = (
+    project: ReturnType<typeof projects.list>[number],
+    refs: string[]
+  ): string[] => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const ref of refs) {
+      const clean = ref.trim();
+      const found =
+        project.members.find((m) => m.id === clean) ??
+        project.members.find((m) => same(m.name, clean));
+      if (!found)
+        throw new UserError(
+          `Agent "${clean}" was not found in ${project.name}.`,
+          404
+        );
+      if (!seen.has(found.id)) {
+        seen.add(found.id);
+        ids.push(found.id);
+      }
+    }
+    return ids;
+  };
+
+  const formatStamp = (at: number) => {
+    const d = new Date(at);
+    return Number.isNaN(d.getTime())
+      ? 'unknown'
+      : d.toISOString().slice(0, 16).replace('T', ' ');
+  };
+
+  const formatChannelMessage = (m: ChannelMessage) => {
+    const who = m.author.kind === 'person' ? 'You' : m.author.name;
+    const stamp = formatStamp(m.createdAt);
+    const activeReactions = (m.reactions ?? []).filter((r) => r.on);
+    const reactionCounts = new Map<string, number>();
+    for (const r of activeReactions)
+      reactionCounts.set(r.emoji, (reactionCounts.get(r.emoji) ?? 0) + 1);
+    const meta: string[] = [];
+    if (m.attachments?.length)
+      meta.push(`files: ${m.attachments.map((a) => a.name).join(', ')}`);
+    if (m.seenBy?.length)
+      meta.push(`seen by: ${m.seenBy.map((s) => s.name).join(', ')}`);
+    if (reactionCounts.size)
+      meta.push(
+        `reactions: ${[...reactionCounts.entries()].map(([e, c]) => (c > 1 ? `${e}×${c}` : e)).join(' ')}`
+      );
+    return `[${m.id}] ${stamp} ${who}: ${m.text}${meta.length ? `\n  (${meta.join(' · ')})` : ''}`;
+  };
   const callerOf = (t: Thread): Caller => ({
     ref: refOf(t.id),
     title: t.title,
@@ -1395,14 +1762,27 @@ export function createTools({
         'Renames a project, writes its description again, archives or restores it, or pauses all its agents: then no agent of it can resume it, only a person. The earlier description is kept, and the person sees that you changed it.',
       schema: projectUpdate,
       run: async (me: Caller, input: z.infer<typeof projectUpdate>) => {
+        if (!me.outside && me.member) {
+          headOrOutside(
+            me,
+            input.project,
+            'Only the person or the head of staff can update this project.'
+          );
+        }
         const before = findProject(projects.list(), input.project);
         const project = await projects.put(
-          changeProject(before, input),
+          changeProject(before, {
+            name: input.name,
+            description: input.description,
+            paused: input.paused,
+            archived: input.archived,
+            notesBudget: input.notes_budget,
+          }),
           byOf(me)
         );
         tell(
           me,
-          `changed the project “${project.name}”: ${changed(input, ['name', 'description', 'paused', 'archived'])}.`
+          `changed the project “${project.name}”: ${changed(input, ['name', 'description', 'paused', 'archived', 'notes_budget'])}.`
         );
         return {
           text: `Changed ${project.name}.${input.paused === undefined ? '' : project.paused ? ' Its agents finish their turns and start nothing until it goes on.' : ' Its agents go on.'}${input.archived === undefined ? '' : project.archived ? ' Moved to Archived.' : ' Restored from Archived.'}${input.paused !== undefined && project.members.some((m) => !isHere(m.machine)) ? ' Agents on other machines hear of it when the app passes the record on.' : ''}`,
@@ -1663,6 +2043,495 @@ export function createTools({
         );
         return {
           text: `Removed project note ${note.id}.`,
+        };
+      },
+    },
+
+    search: {
+      about: (outside: boolean) =>
+        outside
+          ? 'Searches across a project: channel messages, project notes, and local agent threads (newest first).'
+          : 'Searches across your project: channel messages you can access, project notes, and local agent threads (newest first).',
+      schema: unifiedSearch,
+      run: async (me: Caller, input: z.infer<typeof unifiedSearch>) => {
+        const { project, member, allowedChannels } = projectScope(
+          me,
+          input.project
+        );
+        let channelId: string | undefined;
+        if (input.channel) {
+          const ch = findChannel(project, input.channel);
+          if (member && allowedChannels && !allowedChannels.has(ch.id))
+            throw new UserError(
+              `${member.name} is not a member of #${ch.name}.`,
+              403
+            );
+          channelId = ch.id;
+        }
+        threads.flush();
+        const { hits, more } = projects.searchProject(project.id, input.query, {
+          channel: channelId,
+          limit: input.limit,
+          allowedChannels,
+        });
+        if (!hits.length)
+          return {
+            text: `No matches for "${input.query.trim()}" in ${project.name}.`,
+          };
+        const lines = hits.map((h) => {
+          const stamp = formatStamp(h.at);
+          if (h.kind === 'note')
+            return `- [note ${h.id}] ${stamp} ${h.by ?? 'Owner'}: ${h.snippet}`;
+          if (h.kind === 'message')
+            return `- [#${h.channelName} topic ${h.topicId} msg ${h.id}] ${stamp} ${h.by ?? 'You'}: ${h.snippet}`;
+          return `- [thread ${refOf(h.thread!)} "${h.title ?? ''}"] ${stamp}: ${h.snippet}`;
+        });
+        return {
+          text: `${lines.join('\n')}${more ? '\n\nMore matches exist — narrow your query or increase limit.' : ''}`,
+        };
+      },
+    },
+
+    topic_read: {
+      about: () =>
+        'Reads a channel topic (root message + replies, with seen-by receipts and reactions).',
+      schema: topicReadSchema,
+      run: async (me: Caller, input: z.infer<typeof topicReadSchema>) => {
+        if (!channels)
+          throw new UserError('Channel chat is not enabled here.', 501);
+        const existingMsg = channels.get(input.topic_id);
+        let projectId = input.project;
+        if (!projectId && me.outside) {
+          if (!existingMsg) throw new UserError('There is no such topic.', 404);
+          projectId = existingMsg.projectId;
+        }
+        const { project, member, allowedChannels } = projectScope(
+          me,
+          projectId
+        );
+        let ch = input.channel
+          ? findChannel(project, input.channel)
+          : undefined;
+        let topicId = input.topic_id;
+        if (existingMsg) {
+          if (existingMsg.projectId !== project.id)
+            throw new UserError(
+              me.outside
+                ? 'That topic does not belong to this project.'
+                : 'You can only read topics in your own project.',
+              me.outside ? 404 : 403
+            );
+          topicId = existingMsg.replyTo ?? existingMsg.id;
+          if (!ch)
+            ch = project.channels?.find((c) => c.id === existingMsg.channelId);
+        }
+        if (!ch)
+          throw new UserError('There is no such topic in this project.', 404);
+        if (member && allowedChannels && !allowedChannels.has(ch.id))
+          throw new UserError(
+            `${member.name} is not a member of #${ch.name}.`,
+            403
+          );
+        const result = channels.topicRead(ch.id, topicId, {
+          limit: input.limit,
+        });
+        const lines = [
+          `# #${ch.name} · topic ${result.topicId} (${result.totalReplies} ${result.totalReplies === 1 ? 'reply' : 'replies'})`,
+          formatChannelMessage(result.root),
+          ...(result.omitted > 0
+            ? [`… (${result.omitted} earlier replies omitted)`]
+            : []),
+          ...result.replies.map(formatChannelMessage),
+        ];
+        return { text: lines.join('\n') };
+      },
+    },
+
+    channel_history: {
+      about: () =>
+        'Reads recent top-level messages (topics) in a project channel, newest first, with reply counts and pagination.',
+      schema: channelHistorySchema,
+      run: async (me: Caller, input: z.infer<typeof channelHistorySchema>) => {
+        if (!channels)
+          throw new UserError('Channel chat is not enabled here.', 501);
+        const { project, member, allowedChannels } = projectScope(
+          me,
+          input.project
+        );
+        const rawChannel = input.channel ?? me.channel;
+        if (!rawChannel) throw new UserError('Which channel? Give "channel".');
+        const ch = findChannel(project, rawChannel);
+        if (member && allowedChannels && !allowedChannels.has(ch.id))
+          throw new UserError(
+            `${member.name} is not a member of #${ch.name}.`,
+            403
+          );
+        const { items, more } = channels.history(ch.id, {
+          before: input.before,
+          limit: input.limit,
+        });
+        if (!items.length) return { text: `No messages in #${ch.name} yet.` };
+        const lines = items.map(({ message: m, replyCount }) => {
+          const repliesNote =
+            replyCount > 0
+              ? ` (${replyCount} ${replyCount === 1 ? 'reply' : 'replies'})`
+              : '';
+          return `${formatChannelMessage(m)}${repliesNote}`;
+        });
+        const oldest = items.at(-1)!.message.createdAt;
+        return {
+          text: `${lines.join('\n')}${more ? `\n\nOlder messages: before ${oldest}.` : ''}`,
+        };
+      },
+    },
+
+    topic_list: {
+      about: () =>
+        'Lists recent topics in a project (or one channel), sorted by latest activity.',
+      schema: topicListSchema,
+      run: async (me: Caller, input: z.infer<typeof topicListSchema>) => {
+        if (!channels)
+          throw new UserError('Channel chat is not enabled here.', 501);
+        const { project, member, allowedChannels } = projectScope(
+          me,
+          input.project
+        );
+        let channelId: string | undefined;
+        if (input.channel) {
+          const ch = findChannel(project, input.channel);
+          if (member && allowedChannels && !allowedChannels.has(ch.id))
+            throw new UserError(
+              `${member.name} is not a member of #${ch.name}.`,
+              403
+            );
+          channelId = ch.id;
+        }
+        const topics = channels.topicList(project.id, channelId, {
+          limit: input.limit,
+          allowedChannels,
+        });
+        if (!topics.length)
+          return { text: `No topics in ${project.name} yet.` };
+        const lines = topics.map((t) => {
+          const stamp = formatStamp(t.lastAt);
+          const preview = t.root.text.replace(/\s+/g, ' ').trim().slice(0, 120);
+          return `- [${t.id}] #${t.channelName} · ${stamp} · ${t.replyCount} ${t.replyCount === 1 ? 'reply' : 'replies'} · ${t.participants.join(', ')}: ${preview}`;
+        });
+        return { text: lines.join('\n') };
+      },
+    },
+
+    activity_list: {
+      about: () =>
+        'Reads the unified project activity log (messages, agent work sessions, notes, and instruction/role changes), newest first.',
+      schema: activityListSchema,
+      run: async (me: Caller, input: z.infer<typeof activityListSchema>) => {
+        const { project, allowedChannels } = projectScope(me, input.project);
+        threads.flush();
+        const { entries, more } = projects.activity(project.id, {
+          kind: (input.kind ?? 'all') as ActivityFilter,
+          before: input.before,
+          limit: input.limit,
+          allowedChannels,
+        });
+        if (!entries.length)
+          return { text: `No matching activity in ${project.name} yet.` };
+        const lines = entries.map((e) => {
+          const stamp = formatStamp(e.at);
+          if (e.kind === 'message') {
+            const where = e.channelName
+              ? `#${e.channelName} (${e.topicId})`
+              : e.thread
+                ? refOf(e.thread)
+                : 'DM';
+            return `- [message] ${stamp} ${e.from ?? 'You'} in ${where}: ${e.text}`;
+          }
+          if (e.kind === 'work')
+            return `- [work] ${stamp} ${e.memberName} (${refOf(e.thread)}, ${e.status}): ${e.title}`;
+          if (e.kind === 'note')
+            return `- [note ${e.action}] ${stamp} ${e.byName ?? e.by} (${e.noteId}): ${e.text}`;
+          return `- [change] ${stamp} ${e.by} updated ${e.what === 'role' ? `role of ${e.member}` : 'project instructions'}`;
+        });
+        const oldest = entries.at(-1)!.at;
+        return {
+          text: `${lines.join('\n')}${more ? `\n\nOlder activity: before ${oldest}.` : ''}`,
+        };
+      },
+    },
+
+    instructions_read: {
+      about: () =>
+        'Reads the project instructions and their estimated token count.',
+      schema: instructionsReadSchema,
+      run: async (
+        me: Caller,
+        input: z.infer<typeof instructionsReadSchema>
+      ) => {
+        const { project } = projectScope(me, input.project);
+        const body = project.description.trim();
+        if (!body)
+          return {
+            text: `${project.name} has no instructions yet (0 tokens).`,
+          };
+        return {
+          text: `${body}\n\n(~${estimateTokens(body)} tokens)`,
+        };
+      },
+    },
+
+    instructions_write: {
+      about: () =>
+        'Updates the project instructions (injected into every session). Allowed for the owner and the head of staff; recorded in project Activity.',
+      schema: instructionsWriteSchema,
+      run: async (
+        me: Caller,
+        input: z.infer<typeof instructionsWriteSchema>
+      ) => {
+        const { project } = headOrOutside(
+          me,
+          input.project,
+          'Only the person or the head of staff can update project instructions.'
+        );
+        const next = await projects.put(
+          changeProject(project, { description: input.text }),
+          byOf(me)
+        );
+        tell(me, `updated the instructions of “${next.name}”.`);
+        return {
+          text: `Updated instructions of ${next.name} (~${estimateTokens(next.description.trim())} tokens). Recorded in project Activity.`,
+        };
+      },
+    },
+
+    channel_create: {
+      about: () =>
+        'Creates a channel inside a project. Allowed for the owner and the head of staff.',
+      schema: channelCreateSchema,
+      run: async (me: Caller, input: z.infer<typeof channelCreateSchema>) => {
+        const { project } = headOrOutside(
+          me,
+          input.project,
+          'Only the person or the head of staff can create a channel.'
+        );
+        const memberIds =
+          input.members !== undefined
+            ? resolveChannelMembers(project, input.members)
+            : undefined;
+        const { project: next, channel } = addChannel(project, {
+          name: input.name,
+          description: input.description,
+          members: memberIds,
+        });
+        await projects.put(next, byOf(me));
+        tell(me, `created channel #${channel.name} in “${next.name}”.`);
+        return {
+          text: `Created channel #${channel.name} (${channel.id}) in ${next.name}.`,
+        };
+      },
+    },
+
+    channel_update: {
+      about: () =>
+        'Updates a project channel (name, description, members, or archived state). Allowed for the owner and the head of staff.',
+      schema: channelUpdateSchema,
+      run: async (me: Caller, input: z.infer<typeof channelUpdateSchema>) => {
+        const { project } = headOrOutside(
+          me,
+          input.project,
+          'Only the person or the head of staff can update a channel.'
+        );
+        const target = findChannel(project, input.channel);
+        const memberIds =
+          input.members === null
+            ? null
+            : input.members !== undefined
+              ? resolveChannelMembers(project, input.members)
+              : undefined;
+        const { project: next, channel } = changeChannel(project, target.id, {
+          name: input.name,
+          description: input.description,
+          members: memberIds,
+          archived: input.archived,
+        });
+        await projects.put(next, byOf(me));
+        tell(me, `updated channel #${channel.name} in “${next.name}”.`);
+        return {
+          text: `Updated channel #${channel.name} (${channel.id})${channel.archived ? ' [archived]' : ''}.`,
+        };
+      },
+    },
+
+    channel_remove: {
+      about: () =>
+        'Removes a channel and its messages from a project. Allowed for the owner and the head of staff.',
+      schema: channelRemoveSchema,
+      run: async (me: Caller, input: z.infer<typeof channelRemoveSchema>) => {
+        const { project } = headOrOutside(
+          me,
+          input.project,
+          'Only the person or the head of staff can remove a channel.'
+        );
+        const target = findChannel(project, input.channel);
+        const next = removeChannel(project, target.id);
+        await projects.put(next, byOf(me));
+        channels?.removeChannel(target.id);
+        tell(me, `removed channel #${target.name} from “${next.name}”.`);
+        return {
+          text: `Removed channel #${target.name} (${target.id}) from ${next.name}.`,
+        };
+      },
+    },
+
+    message_post: {
+      about: (outside: boolean) =>
+        outside
+          ? 'Posts a message (with optional reply_to topic and local file attachments) to a project channel. Mentioning @AgentName wakes that agent.'
+          : 'Posts a message (with optional reply_to topic and local file attachments) to a project channel. Mentioning @AgentName wakes that agent.',
+      schema: messagePostSchema,
+      run: async (me: Caller, input: z.infer<typeof messagePostSchema>) => {
+        if (!channels)
+          throw new UserError('Channel chat is not enabled here.', 501);
+        const { project, member, allowedChannels } = projectScope(
+          me,
+          input.project
+        );
+        const rawChannel = input.channel ?? me.channel;
+        if (!rawChannel) throw new UserError('Which channel? Give "channel".');
+        const ch = findChannel(project, rawChannel);
+        if (ch.archived)
+          throw new UserError(`Channel #${ch.name} is archived.`, 403);
+        if (member && allowedChannels && !allowedChannels.has(ch.id))
+          throw new UserError(
+            `${member.name} is not a member of #${ch.name}.`,
+            403
+          );
+        const attachmentIds: string[] = [];
+        let posted: { message: ChannelMessage; woken: string[] };
+        const threadId = me.outside ? undefined : idOf(me.ref);
+        const ownThread = threadId ? threads.find(threadId) : undefined;
+        const replyTo =
+          input.reply_to ??
+          (member && ch.id === ownThread?.channel
+            ? ownThread?.channelReplyTo
+            : undefined);
+        try {
+          if (input.files?.length) {
+            if (!files)
+              throw new UserError(
+                'File attachments are unavailable here.',
+                501
+              );
+            const baseFolder = me.folder ?? member?.folder ?? homedir();
+            for (const path of input.files) {
+              const stored = await files.storePath(path, baseFolder, {
+                allowOutside: me.outside === true,
+              });
+              attachmentIds.push(stored.id);
+            }
+          }
+          posted = channels.post(ch.id, {
+            projectId: project.id,
+            text: input.message,
+            ...(replyTo ? { replyTo } : {}),
+            ...(attachmentIds.length ? { attachments: attachmentIds } : {}),
+            author: member
+              ? { kind: 'member', id: member.id, name: member.name }
+              : { kind: 'person' },
+            ...(member ? { threadRef: me.ref } : {}),
+            wake: true,
+          });
+        } catch (error) {
+          if (attachmentIds.length)
+            await files?.release(attachmentIds).catch(() => {});
+          throw error;
+        }
+        const { message, woken } = posted;
+        if (
+          threadId &&
+          ch.id === ownThread?.channel &&
+          (!ownThread.channelReplyTo ||
+            message.replyTo === ownThread.channelReplyTo)
+        ) {
+          channels.markTurnPosted(threadId, threads.turnOf(threadId));
+        }
+        const wokenNames = woken
+          .map((id) => project.members.find((m) => m.id === id)?.name)
+          .filter(Boolean);
+        return {
+          text:
+            `Posted in #${ch.name} (${message.id}${message.replyTo ? `, topic ${message.replyTo}` : ''}${attachmentIds.length ? `, ${attachmentIds.length} ${attachmentIds.length === 1 ? 'file' : 'files'}` : ''}).` +
+            (wokenNames.length ? ` Woke: ${wokenNames.join(', ')}.` : ''),
+        };
+      },
+    },
+
+    message_react: {
+      about: (outside: boolean) =>
+        outside
+          ? 'Adds or removes an emoji reaction on a channel message.'
+          : 'Adds or removes an agent reaction ("👍" working on it, or "✅" done) on a project channel message.',
+      schema: messageReactSchema,
+      run: async (me: Caller, input: z.infer<typeof messageReactSchema>) => {
+        if (!channels)
+          throw new UserError('Channel chat is not enabled here.', 501);
+        const on = input.on ?? true;
+        if (me.outside) {
+          const existingMsg = channels.get(input.message_id);
+          if (!existingMsg)
+            throw new UserError('There is no such channel message.', 404);
+          channels.react(input.message_id, {
+            emoji: input.emoji,
+            by: 'person',
+            byName: 'You',
+            on,
+          });
+          return {
+            text: on
+              ? `Reacted with ${input.emoji} on ${input.message_id}.`
+              : `Removed ${input.emoji} on ${input.message_id}.`,
+          };
+        }
+        if (
+          !(AGENT_REACTIONS as readonly string[]).includes(input.emoji.trim())
+        )
+          throw new UserError(
+            `Agents can only react with ${AGENT_REACTIONS.join(' or ')}.`,
+            400
+          );
+        const { project, member, allowedChannels } = projectScope(me);
+        if (!member)
+          throw new UserError(
+            'Only an agent of a project can react to a channel message.',
+            403
+          );
+        const existingMsg = channels.get(input.message_id);
+        if (!existingMsg)
+          throw new UserError('There is no such channel message.', 404);
+        if (existingMsg.projectId !== project.id)
+          throw new UserError(
+            'You can only react to messages in your own project.',
+            403
+          );
+        const ch = project.channels?.find(
+          (c) => c.id === existingMsg.channelId
+        );
+        if (!ch || ch.archived)
+          throw new UserError('This channel is unavailable.', 403);
+        if (allowedChannels && !allowedChannels.has(ch.id))
+          throw new UserError(
+            `${member.name} is not a member of #${ch.name}.`,
+            403
+          );
+        channels.react(input.message_id, {
+          emoji: input.emoji,
+          by: member.id,
+          byName: member.name,
+          on,
+        });
+        return {
+          text: on
+            ? `Reacted with ${input.emoji} on ${input.message_id}.`
+            : `Removed ${input.emoji} on ${input.message_id}.`,
         };
       },
     },

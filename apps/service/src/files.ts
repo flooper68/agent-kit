@@ -6,11 +6,12 @@ import {
   fstatSync,
   openSync,
   readSync,
+  realpathSync,
   statSync,
 } from 'node:fs';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Attachment, Item } from '@agent-kit/protocol';
@@ -185,6 +186,106 @@ export function createFiles(
     return file;
   };
 
+  /** Copies a local file into the attachment store (used by `message_post` with `files`). */
+  const storePath = async (
+    filePath: string,
+    folder: string,
+    opts?: { allowOutside?: boolean }
+  ): Promise<Attachment> => {
+    if (!filePath || filePath.includes('\0'))
+      throw new UserError('Invalid file path.');
+    const asked = resolve(folder, fromHome(filePath));
+    let realAsked: string;
+    try {
+      realAsked = realpathSync.native(asked);
+    } catch {
+      throw new UserError(`File "${filePath}" could not be read.`, 404);
+    }
+    if (!opts?.allowOutside) {
+      let realFolder: string;
+      try {
+        realFolder = realpathSync.native(folder);
+      } catch {
+        throw new UserError('Working folder is unavailable.', 403);
+      }
+      const prefix = realFolder.endsWith(sep) ? realFolder : realFolder + sep;
+      if (realAsked !== realFolder && !realAsked.startsWith(prefix))
+        throw new UserError(
+          `File "${filePath}" is outside your working folder.`,
+          403
+        );
+    }
+    let fd: number;
+    try {
+      fd = openSync(
+        realAsked,
+        constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0)
+      );
+    } catch {
+      throw new UserError(`File "${filePath}" could not be read.`, 404);
+    }
+    const id = newId('f', 16);
+    const name = cleanName(basename(realAsked));
+    const place = join(root, id);
+    let size = 0;
+    let mimeType = 'application/octet-stream';
+    try {
+      const info = fstatSync(fd);
+      if (!info.isFile())
+        throw new UserError(`"${filePath}" is not a regular file.`);
+      if (!info.size) throw new UserError(`${name} is empty.`);
+      if (info.size > LARGEST)
+        throw new UserError(`${name} is larger than 100 MB.`, 413);
+      const header = Buffer.alloc(Math.min(16, info.size));
+      readSync(fd, header, 0, header.length, 0);
+      const ext = /\.([a-z\d]+)$/i.exec(name)?.[1]?.toLowerCase() ?? '';
+      mimeType =
+        magicMime(header) ??
+        IMAGE_EXTS[ext] ??
+        (ext === 'pdf'
+          ? 'application/pdf'
+          : ext === 'json'
+            ? 'application/json'
+            : ext === 'txt' || ext === 'md' || ext === 'log'
+              ? 'text/plain'
+              : 'application/octet-stream');
+      await mkdir(place, { recursive: true, mode: 0o700 });
+      const stream = createReadStream('', { fd, start: 0, autoClose: true });
+      fd = -1;
+      await pipeline(
+        stream,
+        new Transform({
+          transform(chunk: Buffer, _, done) {
+            size += chunk.length;
+            done(
+              size > LARGEST
+                ? new UserError(`${name} is larger than 100 MB.`, 413)
+                : null,
+              chunk
+            );
+          },
+        }),
+        createWriteStream(join(place, name), { mode: 0o600, flags: 'wx' })
+      );
+      if (!size) throw new UserError(`${name} is empty.`);
+    } catch (error) {
+      if (fd >= 0) closeSync(fd);
+      await rm(place, { recursive: true, force: true });
+      if ((error as NodeJS.ErrnoException).code === 'ENOSPC')
+        throw new UserError(`There is no space left on ${machine()}.`, 507);
+      throw error;
+    }
+    const file: Attachment = { id, name, mimeType, size };
+    db.run(
+      'INSERT INTO files VALUES (?, ?, ?, ?)',
+      file.id,
+      file.name,
+      file.mimeType,
+      file.size
+    );
+    return file;
+  };
+
   /**
    * Snapshots an image file viewed by an agent into the attachments store so
    * later overwrites or deletions of scratch paths do not break history.
@@ -296,15 +397,25 @@ export function createFiles(
     );
   };
 
-  /** The files that messages or viewed-image tool items name, in all threads. */
-  const named = () =>
-    new Set(
+  /** The files that messages, channel messages, or viewed-image tool items name. */
+  const named = () => {
+    const ids = new Set<string>(
       db
         .all(
           `SELECT content FROM items WHERE (kind = 'user' AND content LIKE '%"attachments":[{%') OR (kind = 'tool' AND content LIKE '%"images":[{%')`
         )
         .flatMap((row) => idsIn(JSON.parse(row.content as string)))
     );
+    for (const row of db.all(
+      `SELECT data FROM channel_messages WHERE data LIKE '%"attachments":[{%'`
+    )) {
+      const msg = JSON.parse(row.data as string) as {
+        attachments?: Attachment[];
+      };
+      for (const a of msg.attachments ?? []) ids.add(a.id);
+    }
+    return ids;
+  };
   const idsIn = (content: Item['content']) =>
     content.kind === 'user'
       ? content.attachments.map((a) => a.id)
@@ -317,6 +428,7 @@ export function createFiles(
     pathOf,
     find,
     store,
+    storePath,
     snapshot,
     idsIn,
     /** Those of a thread that is gone. Another one may still name them. */
