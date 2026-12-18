@@ -32,6 +32,9 @@ const api: DesktopApi = {
   sshHosts: () => ipcRenderer.invoke('ssh-hosts'),
   syncForwards: (connectionId, forwards) =>
     ipcRenderer.invoke('sync-forwards', connectionId, forwards),
+  registerMcpApp: (html, csp) =>
+    ipcRenderer.invoke('register-mcp-app', html, csp),
+  releaseMcpApp: (id) => ipcRenderer.send('release-mcp-app', id),
   showThreads: (threads) => ipcRenderer.send('show-threads', threads),
   notify: (notice) => ipcRenderer.send('notify', notice),
   pathOf: (file) => webUtils.getPathForFile(file),

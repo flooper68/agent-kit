@@ -289,6 +289,8 @@ export type ItemContent =
       short?: boolean;
       /** Snapshots of images the agent viewed during this tool call. */
       images?: Attachment[];
+      /** Interactive MCP App (SEP-1865) metadata for rendering a `ui://` widget. */
+      mcpApp?: McpApp;
     }
   | {
       kind: 'approval';
@@ -527,6 +529,8 @@ export interface Machine {
   projectArchive?: true;
   /** Supports on-demand TCP port forwarding (`POST forwards`, `WS /api/v1/forwards/:id`). */
   portForwards?: true;
+  /** Supports interactive MCP Apps (`GET/POST threads/:id/mcp-app/:part`). */
+  mcpApps?: true;
 }
 
 /**
@@ -1317,3 +1321,51 @@ export interface CreatePortForward {
   port: number;
   label?: string;
 }
+
+/** Optional CSP allowlist declared by an MCP App resource's `_meta.ui.csp`. */
+export interface McpAppCsp {
+  connectDomains?: string[];
+  resourceDomains?: string[];
+  frameDomains?: string[];
+}
+
+/** Interactive MCP App (SEP-1865) descriptor attached to an MCP tool call. */
+export interface McpApp {
+  /** MCP server name (used for scoping bridge calls & per-MCP hide toggle). */
+  server: string;
+  /** Tool name on that server (without the `mcp__<server>__` prefix). */
+  tool: string;
+  /** `ui://` resource URI declared by the tool or tool result metadata. */
+  resourceUri: string;
+  /** Inline HTML snapshot when embedded directly in the tool result. */
+  html?: string;
+  /** Structured output payload delivered to the widget via `ui/notifications/tool-result`. */
+  structuredContent?: Record<string, unknown>;
+  /** Optional CSP domain allowlists from resource metadata. */
+  csp?: McpAppCsp;
+}
+
+export interface McpAppResource {
+  uri: string;
+  mimeType: string;
+  html: string;
+  csp?: McpAppCsp;
+}
+
+export interface McpAppToolInfo {
+  name: string;
+  description?: string;
+  readOnly: boolean;
+  callable: boolean;
+}
+
+export interface McpAppToolResult {
+  content: unknown[];
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+}
+
+export type McpAppBridgeRequest =
+  | { action: 'readResource'; uri: string }
+  | { action: 'getToolInfo'; tool: string }
+  | { action: 'callTool'; tool: string; arguments?: Record<string, unknown> };

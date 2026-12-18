@@ -12,11 +12,19 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentInfo,
+  McpAppToolInfo,
   PermissionLevel,
   Question,
   RequestAnswer,
 } from '@agent-kit/protocol';
 import { UserError, within } from '../common.ts';
+import {
+  extractResourceHtml,
+  extractUiResourceUri,
+  isAppCallable,
+  isUiUri,
+  parseMcpToolName,
+} from '../mcp-apps.ts';
 import { agentEnv, findProgram, notFound, THREAD_ENV } from '../system.ts';
 import {
   contextOf,
@@ -371,6 +379,93 @@ async function open(
   };
   const session = query({ prompt: input.stream(), options });
 
+  /** Cached MCP server tool descriptors for MCP Apps (SEP-1865). */
+  type ToolDescriptor = McpAppToolInfo & {
+    server: string;
+    resourceUri?: string;
+  };
+  let mcpCatalog = new Map<string, Map<string, ToolDescriptor>>();
+  let catalogLoaded = false;
+  let catalogLoading: Promise<void> | null = null;
+  const startedToolNames = new Map<string, string>();
+  const normServer = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const refreshMcpCatalog = () => {
+    const run = (async () => {
+      try {
+        const statuses = await session.mcpServerStatus();
+        const next = new Map<string, Map<string, ToolDescriptor>>();
+        for (const srv of statuses) {
+          const tools = new Map<string, ToolDescriptor>();
+          for (const t of srv.tools ?? []) {
+            const uri = extractUiResourceUri(t._meta);
+            tools.set(t.name, {
+              server: srv.name,
+              name: t.name,
+              description: t.description,
+              readOnly: Boolean(t.annotations?.readOnly),
+              callable: isAppCallable(t._meta),
+              ...(uri && { resourceUri: uri }),
+            });
+          }
+          next.set(srv.name, tools);
+          const norm = normServer(srv.name);
+          if (norm !== srv.name && !next.has(norm)) next.set(norm, tools);
+        }
+        mcpCatalog = next;
+        catalogLoaded = true;
+      } catch {
+        // Older CLI or closed session: leave cache as-is.
+      }
+    })();
+    catalogLoading = run;
+    return run;
+  };
+
+  const lookupTool = (server: string, tool: string) =>
+    mcpCatalog.get(server)?.get(tool) ??
+    mcpCatalog.get(normServer(server))?.get(tool);
+
+  const enrichMcpApp = async (event: AgentEvent) => {
+    if (event.type === 'tool_started') {
+      startedToolNames.set(event.callId, event.name);
+      if (event.mcpApp) return;
+      const parsed = parseMcpToolName(event.name);
+      if (!parsed) return;
+      if (catalogLoading && !catalogLoaded)
+        await within(catalogLoading, 1_500, '').catch(() => {});
+      const desc = lookupTool(parsed.server, parsed.tool);
+      if (desc?.resourceUri) {
+        event.mcpApp = {
+          server: desc.server,
+          tool: parsed.tool,
+          resourceUri: desc.resourceUri,
+        };
+      }
+      return;
+    }
+    if (event.type === 'tool_ended') {
+      const name = startedToolNames.get(event.callId);
+      startedToolNames.delete(event.callId);
+      if (event.isError || !name) return;
+      const parsed = parseMcpToolName(name);
+      if (!parsed) return;
+      if (catalogLoading && !catalogLoaded)
+        await within(catalogLoading, 1_500, '').catch(() => {});
+      const desc = lookupTool(parsed.server, parsed.tool);
+      if (event.mcpApp) {
+        // Prefer the raw server name from mcpServerStatus when available.
+        if (desc?.server) event.mcpApp.server = desc.server;
+      } else if (desc?.resourceUri) {
+        event.mcpApp = {
+          server: desc.server,
+          tool: parsed.tool,
+          resourceUri: desc.resourceUri,
+        };
+      }
+    }
+  };
+
   const usage = async () => {
     const use = await session.getContextUsage({ detail: 'summary' });
     emit({
@@ -410,12 +505,15 @@ async function open(
           // The size is asked for before the turn ends, while the process is surely there.
           if (event.type === 'turn_ended')
             await within(usage(), 3_000, '').catch(() => {});
-          if (event.type === 'setup')
+          if (event.type === 'setup') {
             event.setup.files = instructionFiles(
               config.folder,
               setup.home ?? join(homedir(), '.claude'),
               event.setup.files
             );
+            void refreshMcpCatalog();
+          }
+          await enrichMcpApp(event);
           emit(event);
         }
       }
@@ -528,6 +626,38 @@ async function open(
       return true;
     },
     endTask: (id) => session.stopTask(id),
+    async mcpAppReadResource(server, uri) {
+      if (!isUiUri(uri))
+        throw new UserError('MCP App resources must use the ui:// scheme.');
+      if (typeof session.readMcpResource !== 'function')
+        throw new UserError(
+          'This Claude Code version does not support reading MCP App resources.',
+          501
+        );
+      try {
+        const res = await session.readMcpResource(server, uri);
+        return extractResourceHtml(res?.contents, uri);
+      } catch (error) {
+        if (error instanceof UserError) throw error;
+        throw new UserError(
+          (error as Error).message || 'Could not load MCP App resource.',
+          502
+        );
+      }
+    },
+    async mcpAppGetToolInfo(server, tool) {
+      if (!catalogLoaded || !lookupTool(server, tool)) {
+        await refreshMcpCatalog();
+      }
+      const desc = lookupTool(server, tool);
+      if (!desc) return null;
+      return {
+        name: desc.name,
+        ...(desc.description ? { description: desc.description } : {}),
+        readOnly: desc.readOnly,
+        callable: desc.callable,
+      };
+    },
     // The quick estimate: no turn, nothing sent to the token count.
     context: async () =>
       contextOf(await session.getContextUsage({ detail: 'summary' })),

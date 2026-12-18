@@ -2,10 +2,14 @@ import type {
   AgentInfo,
   AgentKind,
   ContextDetail,
+  McpAppResource,
+  McpAppToolInfo,
+  McpAppToolResult,
   Outcome,
   RequestAnswer,
   UsageWindow,
 } from '@agent-kit/protocol';
+import { UserError } from '../common.ts';
 import { spawn } from 'node:child_process';
 import { notFound, THREAD_ENV } from '../system.ts';
 import { fakeVersion } from './fake-programs.ts';
@@ -692,6 +696,32 @@ export function createFakeAdapter(
               output: result.content[0].text,
             });
           }
+          case 'mcp-app': {
+            const server = rest[0] || 'demo-ui';
+            const tool = rest[1] || 'counter';
+            const callId = id('call');
+            const resourceUri = `ui://${server}/${tool}.html`;
+            const mcpApp = {
+              server,
+              tool,
+              resourceUri,
+              structuredContent: { count: 3, title: 'Live Counter' },
+            };
+            emit({
+              type: 'tool_started',
+              callId,
+              name: `mcp__${server}__${tool}`,
+              input: { initial: 3 },
+              mcpApp,
+            });
+            return emit({
+              type: 'tool_ended',
+              callId,
+              isError: false,
+              output: `Counter ready at 3 (${server}/${tool})`,
+              mcpApp,
+            });
+          }
           case 'limit':
             emit({
               type: 'limit',
@@ -805,6 +835,143 @@ export function createFakeAdapter(
         ...((kind === 'fake' || kind === 'claude') && {
           context: async () => fakeContext(config.compactAt ?? 400_000),
         }),
+        async mcpAppReadResource(server, uri): Promise<McpAppResource> {
+          if (!uri.startsWith(`ui://${server}/`))
+            throw new UserError('Unknown MCP App resource.', 404);
+          if (uri.endsWith('/status.html')) {
+            return {
+              uri,
+              mimeType: 'text/html;profile=mcp-app',
+              html: '<!doctype html><html><body><p id="status">Resource ok</p></body></html>',
+            };
+          }
+          return {
+            uri,
+            mimeType: 'text/html;profile=mcp-app',
+            html: `<!doctype html>
+<html>
+<head>
+<style>
+  body { margin: 0; padding: 14px 16px; font: 13px/1.45 system-ui, -apple-system, sans-serif; color: var(--foreground, #111); background: transparent; }
+  .card { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .meta { display: flex; flex-direction: column; gap: 2px; }
+  .title { font-weight: 600; font-size: 14px; }
+  .sub { font-size: 12px; opacity: 0.7; }
+  .actions { display: flex; align-items: center; gap: 8px; }
+  button { font: inherit; font-weight: 500; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border, #ccc); background: var(--card, #fff); color: var(--foreground, #111); cursor: pointer; }
+  button:hover { opacity: 0.9; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="meta">
+      <div class="title" id="title">Interactive widget</div>
+      <div class="sub" id="value">Count: …</div>
+    </div>
+    <div class="actions">
+      <button id="inc" type="button">Increment</button>
+    </div>
+  </div>
+  <script>
+    let seq = 1;
+    let count = 0;
+    const pending = new Map();
+    const send = (method, params) => new Promise((resolve, reject) => {
+      const id = seq++;
+      pending.set(id, { resolve, reject });
+      window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+    });
+    const notify = (method, params) => {
+      window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+    };
+    const render = () => {
+      document.getElementById('value').textContent = 'Count: ' + count;
+      notify('ui/notifications/size-changed', { height: document.body.scrollHeight });
+    };
+    window.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.id !== undefined && pending.has(msg.id)) {
+        const p = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(msg.error.message || 'RPC error'));
+        else p.resolve(msg.result);
+        return;
+      }
+      if (msg.method === 'ui/notifications/tool-result') {
+        const sc = msg.params && msg.params.structuredContent;
+        if (sc && typeof sc.count === 'number') count = sc.count;
+        if (sc && typeof sc.title === 'string') document.getElementById('title').textContent = sc.title;
+        render();
+      }
+      if (msg.method === 'ui/notifications/host-context-changed') {
+        const vars = msg.params && msg.params.styles && msg.params.styles.variables;
+        if (vars) {
+          for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(k, v);
+        }
+      }
+    });
+    document.getElementById('inc').addEventListener('click', async () => {
+      const res = await send('tools/call', { name: 'increment', arguments: { current: count } });
+      if (res && res.structuredContent && typeof res.structuredContent.count === 'number') {
+        count = res.structuredContent.count;
+        render();
+      }
+    });
+    send('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'demo-counter', version: '1.0.0' }, appCapabilities: {} })
+      .then((res) => {
+        const vars = res && res.hostContext && res.hostContext.styles && res.hostContext.styles.variables;
+        if (vars) {
+          for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(k, v);
+        }
+        notify('ui/notifications/initialized', {});
+        render();
+      });
+  </script>
+</body>
+</html>`,
+          };
+        },
+        async mcpAppGetToolInfo(server, tool): Promise<McpAppToolInfo | null> {
+          if (server !== 'demo-ui' && server !== 'charts') return null;
+          if (tool === 'increment' || tool === 'counter') {
+            return {
+              name: tool,
+              description: 'Increment the demo counter',
+              readOnly: true,
+              callable: true,
+            };
+          }
+          if (tool === 'write_secret') {
+            return {
+              name: tool,
+              description: 'Write tool blocked from UI',
+              readOnly: false,
+              callable: true,
+            };
+          }
+          if (tool === 'model_only') {
+            return {
+              name: tool,
+              description: 'Not callable by app',
+              readOnly: true,
+              callable: false,
+            };
+          }
+          return null;
+        },
+        async mcpAppCallTool(server, tool, args): Promise<McpAppToolResult> {
+          if (
+            (server !== 'demo-ui' && server !== 'charts') ||
+            tool !== 'increment'
+          )
+            throw new UserError(`Unknown tool ${tool}.`, 404);
+          const next = Number(args.current ?? 0) + 1;
+          return {
+            content: [{ type: 'text', text: `Count is now ${next}` }],
+            structuredContent: { count: next },
+          };
+        },
         async close() {
           closed = true;
         },

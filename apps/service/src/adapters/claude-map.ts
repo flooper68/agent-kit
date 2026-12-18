@@ -8,12 +8,14 @@ import type {
   ContextDetail,
   ContextList,
   ContextPart,
+  McpApp,
   Outcome,
   SessionSetup,
   UsageWindow,
 } from '@agent-kit/protocol';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { extractEmbeddedUiResource, parseMcpToolName } from '../mcp-apps.ts';
 import type { AgentEvent } from './types.ts';
 
 /** Sent by Claude Code 2.1.346 and missing from the SDK's types. */
@@ -322,6 +324,8 @@ export function createClaudeMapper() {
   let retrying = false;
   /** Messages sent into a running turn that Claude has not read yet. */
   const waiting = new Set<string>();
+  /** Maps tool_use_id -> MCP tool name so tool_result can attach embedded ui:// apps. */
+  const toolNames = new Map<string, string>();
   /** The open streamed block per conversation: the main one and each helper. */
   const streams = new Map<string, { message: string; block: string | null }>();
   /** The tool call that began a task. The list of tasks does not say it. */
@@ -548,7 +552,8 @@ export function createClaudeMapper() {
               text: block.thinking?.trim(),
               parentCall,
             });
-          else if (block.type === 'tool_use')
+          else if (block.type === 'tool_use') {
+            if (block.id && block.name) toolNames.set(block.id, block.name);
             out.push({
               type: 'tool_started',
               callId: block.id!,
@@ -556,6 +561,7 @@ export function createClaudeMapper() {
               input: (block.input ?? {}) as Record<string, unknown>,
               parentCall,
             });
+          }
         }
         break;
       }
@@ -568,12 +574,32 @@ export function createClaudeMapper() {
             const viewedImage =
               Array.isArray(block.content) &&
               (block.content as Block[]).some((b) => b.type === 'image');
+            const name = block.tool_use_id
+              ? toolNames.get(block.tool_use_id)
+              : undefined;
+            if (block.tool_use_id) toolNames.delete(block.tool_use_id);
+            const parsed = name ? parseMcpToolName(name) : null;
+            const embedded =
+              parsed && !block.is_error
+                ? extractEmbeddedUiResource(block.content)
+                : null;
+            const mcpApp: McpApp | undefined =
+              parsed && embedded
+                ? {
+                    server: parsed.server,
+                    tool: parsed.tool,
+                    resourceUri: embedded.uri,
+                    html: embedded.html,
+                    ...(embedded.csp && { csp: embedded.csp }),
+                  }
+                : undefined;
             out.push({
               type: 'tool_ended',
               callId: block.tool_use_id!,
               output: toolOutput(block.content),
               isError: Boolean(block.is_error),
               ...(viewedImage ? { viewedImage: true } : {}),
+              ...(mcpApp ? { mcpApp } : {}),
             });
           }
         break;

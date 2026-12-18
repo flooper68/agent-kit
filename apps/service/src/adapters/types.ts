@@ -5,6 +5,10 @@ import type {
   ContextDetail,
   ContextUse,
   Limit,
+  McpApp,
+  McpAppResource,
+  McpAppToolInfo,
+  McpAppToolResult,
   Outcome,
   PermissionLevel,
   Question,
@@ -108,6 +112,8 @@ export type AgentEvent =
       parentCall?: string;
       /** True when the agent explicitly reported viewing an image (e.g. Codex imageView). */
       viewedImage?: boolean;
+      /** Interactive MCP App metadata when the tool exposes a `ui://` widget. */
+      mcpApp?: McpApp;
     }
   | {
       type: 'tool_updated';
@@ -122,6 +128,8 @@ export type AgentEvent =
       isError: boolean;
       /** True when the tool result contained an image viewed by the agent. */
       viewedImage?: boolean;
+      /** Interactive MCP App metadata resolved from the tool descriptor or result. */
+      mcpApp?: McpApp;
     }
   | {
       type: 'request';
@@ -176,6 +184,19 @@ export interface AgentSession {
   endTask?(id: string): Promise<void>;
   /** What the context is made of now. Only an agent that says it. */
   context?(): Promise<ContextDetail>;
+  /** Reads a `ui://` MCP App resource from a connected server in this live session. */
+  mcpAppReadResource?(server: string, uri: string): Promise<McpAppResource>;
+  /** Looks up metadata (readOnly, callable) for one tool on a connected MCP server. */
+  mcpAppGetToolInfo?(
+    server: string,
+    tool: string
+  ): Promise<McpAppToolInfo | null>;
+  /** Calls a read-only, app-callable tool on a connected MCP server without a model turn. */
+  mcpAppCallTool?(
+    server: string,
+    tool: string,
+    args: Record<string, unknown>
+  ): Promise<McpAppToolResult>;
   /** The number of its process, if the agent says it. */
   pid?(): number | undefined;
   close(): Promise<void>;

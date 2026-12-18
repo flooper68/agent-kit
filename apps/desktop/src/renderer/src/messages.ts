@@ -40,6 +40,8 @@ export type Row = { key: string } & (
   | { kind: 'thread'; item: Of<'tool'> }
   /** A picture that an agent drew, or one that it still draws. */
   | { kind: 'visual'; item: Of<'tool'> }
+  /** An interactive MCP App (SEP-1865) widget rendered from a tool's `ui://` resource. */
+  | { kind: 'mcp_app'; item: Of<'tool'>; approval?: Of<'approval'> }
   /** Consecutive image files viewed by the agent, merged into one thumbnail strip. */
   | { kind: 'images'; items: Of<'tool'>[]; aliasOf?: Record<string, string> }
   /** An agent of a project asked or told the person, with when they answered. */
@@ -373,6 +375,22 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
         rows.push({ key, kind: 'thread', item });
       else if (tool === 'show_visual' && !item.content.isError)
         rows.push({ key, kind: 'visual', item });
+      else if (
+        item.content.mcpApp &&
+        item.state === 'done' &&
+        !item.content.isError &&
+        approvals.get(callId)?.state !== 'open' &&
+        !(
+          approvals.get(callId)?.content.answer?.kind === 'approval' &&
+          !approvals.get(callId)!.content.answer!.approved
+        )
+      )
+        rows.push({
+          key,
+          kind: 'mcp_app',
+          item,
+          approval: approvals.get(callId),
+        });
       else if (isViewedImage(item, approvals.get(callId))) {
         const id = viewedImageKey(item);
         if (before?.kind === 'images') {

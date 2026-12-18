@@ -1,11 +1,14 @@
 import type {
   AgentInfo,
   Command,
+  McpAppToolInfo,
+  McpAppToolResult,
   Model as ModelInfo,
   PermissionLevel,
   RequestAnswer,
 } from '@agent-kit/protocol';
 import { UserError } from '../../common.ts';
+import { extractResourceHtml, isAppCallable, isUiUri } from '../../mcp-apps.ts';
 import {
   findProgram,
   notFound,
@@ -721,6 +724,96 @@ async function open(
     // Codex keeps the permission of a running turn. All that is new counts with
     // the session of the next one.
     update: async () => false,
+    async mcpAppReadResource(server, uri) {
+      if (closed) throw new UserError('This session is not running.', 409);
+      if (!isUiUri(uri))
+        throw new UserError('MCP App resources must use the ui:// scheme.');
+      try {
+        const res = await rpc.call<{ contents?: unknown[] }>(
+          'mcpResource/read',
+          { server, uri, threadId }
+        );
+        return extractResourceHtml(res?.contents, uri);
+      } catch (error) {
+        if (error instanceof UserError) throw error;
+        throw new UserError(
+          (error as Error).message || 'Could not load MCP App resource.',
+          502
+        );
+      }
+    },
+    async mcpAppGetToolInfo(server, tool): Promise<McpAppToolInfo | null> {
+      if (closed) throw new UserError('This session is not running.', 409);
+      type ServerEntry = {
+        name: string;
+        tools?: Record<
+          string,
+          {
+            description?: string;
+            annotations?: { readOnlyHint?: boolean; readOnly?: boolean };
+            _meta?: Record<string, unknown>;
+          }
+        >;
+      };
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page++) {
+        const list = await rpc
+          .call<{ data?: ServerEntry[]; nextCursor?: string | null }>(
+            'mcpServerStatus/list',
+            {
+              detail: 'toolsAndAuthOnly',
+              threadId,
+              ...(cursor ? { cursor } : {}),
+            }
+          )
+          .catch(() => ({ data: [], nextCursor: null }));
+        const found = list.data?.find((s) => s.name === server);
+        if (found) {
+          if (!found.tools || !Object.hasOwn(found.tools, tool)) return null;
+          const desc = found.tools[tool];
+          if (!desc) return null;
+          return {
+            name: tool,
+            ...(desc.description ? { description: desc.description } : {}),
+            readOnly: Boolean(
+              desc.annotations?.readOnlyHint ?? desc.annotations?.readOnly
+            ),
+            callable: isAppCallable(desc._meta),
+          };
+        }
+        if (!list.nextCursor) break;
+        cursor = list.nextCursor;
+      }
+      return null;
+    },
+    async mcpAppCallTool(server, tool, args): Promise<McpAppToolResult> {
+      if (closed) throw new UserError('This session is not running.', 409);
+      try {
+        const res = await rpc.call<{
+          content?: unknown[];
+          structuredContent?: Record<string, unknown>;
+          isError?: boolean;
+        }>('mcpServer/toolCall', {
+          server,
+          tool,
+          arguments: args,
+          threadId,
+        });
+        return {
+          content: Array.isArray(res?.content) ? res.content : [],
+          ...(res?.structuredContent && {
+            structuredContent: res.structuredContent,
+          }),
+          ...(res?.isError !== undefined && { isError: res.isError }),
+        };
+      } catch (error) {
+        if (error instanceof UserError) throw error;
+        throw new UserError(
+          (error as Error).message || 'Could not call MCP App tool.',
+          502
+        );
+      }
+    },
     pid: rpc.pid,
     close,
     /** One program serves all Codex threads. It ends only if it hangs. */
