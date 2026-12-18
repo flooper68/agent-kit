@@ -1202,6 +1202,7 @@ export function AgentPage({
                 client={client}
                 draftKey={`member/${member.id}`}
                 folder={member.folder}
+                workspaceFolder={member.folder}
                 commands={[]}
                 placeholder={`Write to ${member.name}`}
                 off={!online}

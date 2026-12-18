@@ -117,6 +117,7 @@ const info: Omit<AgentInfo, 'problem'> = {
     {
       name: 'compact',
       description: 'Shorten the conversation to free context',
+      kind: 'command',
     },
   ],
 };

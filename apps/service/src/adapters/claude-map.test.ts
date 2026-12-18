@@ -4,6 +4,7 @@ import {
   contextOf,
   createClaudeMapper,
   instructionFiles,
+  toCommands,
   toSetup,
   toWindows,
 } from './claude-map.ts';
@@ -67,6 +68,52 @@ describe('Claude messages', () => {
       plugins: ['review-kit'],
       files: ['/home/someone/parser/CLAUDE.md'],
     }));
+
+  it('tags built-in commands vs skills in toCommands and deduplicates', () => {
+    expect(
+      toCommands(
+        [
+          {
+            name: 'compact',
+            description: 'Compact context (bundled)',
+            builtin: true,
+          },
+          { name: 'compact', description: 'Duplicate ignored', builtin: true },
+          {
+            name: 'plugin-audit',
+            description: 'Audit from plugin',
+            builtin: false,
+          },
+          { name: 'deploy', description: 'Deploy app (project)' },
+          { name: 'release-notes', description: 'Write notes' },
+        ],
+        ['release-notes', 'extra-skill']
+      )
+    ).toEqual([
+      { name: 'compact', description: 'Compact context', kind: 'command' },
+      { name: 'plugin-audit', description: 'Audit from plugin', kind: 'skill' },
+      { name: 'deploy', description: 'Deploy app', kind: 'skill' },
+      { name: 'release-notes', description: 'Write notes', kind: 'skill' },
+      { name: 'extra-skill', description: 'Skill', kind: 'skill' },
+    ]);
+
+    // Seeding init commands re-emits skill tags once system:init reports skills.
+    const mapper = createClaudeMapper();
+    mapper.begin();
+    const seeded = mapper.seedCommands([
+      { name: 'compact', description: 'Compact', builtin: true },
+      { name: 'triage', description: 'Triage bugs' },
+    ]);
+    expect(seeded.find((c) => c.name === 'triage')?.kind).toBe('command');
+    const initEvents = mapper.map({
+      type: 'system',
+      subtype: 'init',
+      session_id: 's_1',
+      skills: ['triage'],
+    } as unknown as Raw);
+    const updated = of(initEvents, 'commands')[0]?.commands;
+    expect(updated?.find((c) => c.name === 'triage')?.kind).toBe('skill');
+  });
 
   it('maps tool calls, one allowed and one declined', () => {
     const events = replay('tools');

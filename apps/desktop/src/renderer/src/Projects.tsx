@@ -1678,6 +1678,7 @@ export function ProjectPage({
             client={client}
             draftKey={`project/${project.id}`}
             folder={head.folder}
+            workspaceFolder={head.folder}
             commands={[]}
             placeholder={`Write to ${project.name}`}
             off={client.state !== 'online'}

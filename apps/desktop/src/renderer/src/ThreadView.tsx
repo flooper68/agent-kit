@@ -263,12 +263,13 @@ export function ThreadView({
   const online = client.state === 'online';
   const working = thread.startedAt !== null;
 
+  const setupSkills = thread.setup?.skills.length ?? 0;
   useEffect(() => {
     if (online)
       client
         .call<Command[]>('GET', `${path}/commands`)
         .then(setCommands, () => {});
-  }, [client, path, online, working]);
+  }, [client, path, online, working, setupSkills]);
 
   const call = (method: string, to: string, body?: object) =>
     attempt(client.call(method, to, body));
@@ -893,6 +894,7 @@ export function ThreadView({
                   self={entry.key}
                   // A folder the service made is no place to look for others.
                   folder={thread.ownFolder ? null : thread.folder}
+                  workspaceFolder={thread.ownFolder ? null : thread.folder}
                   commands={commands}
                   focus={toMessage}
                   taken={taken}
