@@ -1191,20 +1191,61 @@ input:focus-visible,
   }
   .agent-page {
     @apply grid min-h-0 flex-1;
-    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-columns: minmax(0, 1fr);
     /* One row as high as the page: the feed scrolls in itself, not the app. */
     grid-template-rows: minmax(0, 1fr);
   }
-  .agent-rail {
-    @apply flex min-h-0 flex-col gap-5 overflow-y-auto border-l px-4 pb-6 pt-1;
+  .page-tabs {
+    @apply flex shrink-0 items-center gap-5 border-b px-6;
   }
-  @media (max-width: 900px) {
-    .agent-page {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .agent-rail {
-      @apply hidden;
-    }
+  .page-tabs > button {
+    @apply -mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent py-2.5 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground;
+  }
+  .page-tabs > button[aria-selected='true'] {
+    @apply border-foreground text-foreground;
+  }
+  .day-divider {
+    @apply my-3 flex items-center gap-3 text-[11.5px] font-medium text-muted-foreground;
+  }
+  .day-divider::before,
+  .day-divider::after {
+    content: '';
+    @apply h-px flex-1 bg-border;
+  }
+  .day-divider > span {
+    @apply rounded-full border bg-background px-2.5 py-0.5;
+  }
+  .agent-badge {
+    @apply inline-flex items-center rounded bg-accent px-1.5 py-[1px] text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground;
+  }
+  .mention-agent {
+    @apply inline-block rounded bg-sky-500/15 px-1 py-px font-medium text-sky-700 dark:bg-sky-400/20 dark:text-sky-300;
+  }
+  .mention-you {
+    @apply inline-block rounded bg-amber-400/25 px-1 py-px font-medium text-amber-800 dark:bg-amber-400/20 dark:text-amber-300;
+  }
+  .dm-quote {
+    @apply mt-1.5 rounded-lg border border-l-[3px] border-l-border bg-card/60 px-3 py-2 text-[13px];
+  }
+  .work-day {
+    @apply pb-1.5 pt-3 text-[12px] font-medium text-muted-foreground first:pt-0;
+  }
+  .work-list {
+    @apply divide-y divide-border/70;
+  }
+  .work-row {
+    @apply -mx-2 flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-accent/40;
+  }
+  .work-row[data-shown],
+  .channel-msg[data-shown] {
+    background: hsl(45 93% 93% / 0.85);
+  }
+  .dark .work-row[data-shown],
+  .dark .channel-msg[data-shown] {
+    background: hsl(42 60% 20% / 0.45);
+  }
+  .drop-overlay {
+    @apply pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-muted-foreground/40 bg-background/90 text-center backdrop-blur-[2px];
   }
   .topic {
     @apply px-3.5 pb-1;
@@ -1264,17 +1305,6 @@ input:focus-visible,
   }
   .topic > button.feed-line {
     @apply w-full;
-  }
-  /* About 12 lines of the summary; the last one fades when there is more. */
-  .summary-cap {
-    @apply max-h-[228px] overflow-hidden whitespace-pre-wrap text-[13px] leading-[19px];
-  }
-  .summary-cap[data-capped] {
-    mask-image: linear-gradient(
-      to bottom,
-      black calc(100% - 38px),
-      transparent
-    );
   }
   .keys-line {
     @apply mt-1.5 px-3 text-[11.5px] text-muted-foreground;

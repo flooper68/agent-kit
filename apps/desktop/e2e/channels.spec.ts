@@ -182,11 +182,12 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
       );
     })
     .toBe(true);
-  await expect(rootMsg.getByRole('button', { name: '1 reply' })).toBeVisible();
+  await expect(rootMsg.getByRole('button', { name: /1 reply/ })).toBeVisible();
   await expect(rootMsg.getByLabel('Seen by Lead')).toBeVisible();
   await expect(
     rootMsg.locator('.reaction-pill').filter({ hasText: '✅' })
   ).toBeVisible();
+  await expect(rootMsg.locator('.mention-agent')).toContainText('@Lead');
 
   // Builder joins the channel stream with a follow-up note.
   const { message: builderMsg } = await h.call<{ message: ChannelMessage }>(
@@ -215,13 +216,14 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await expect(thumbsPill).toHaveAttribute('aria-pressed', 'true');
   await shot('channel-stream');
 
-  // Open a Topic panel on Builder's message via "Reply in topic".
+  // Open a Topic panel on Builder's message via "Reply in topic" — root turns yellow (Board 2.2).
   await builderCard.hover();
   await builderCard.getByRole('button', { name: 'Reply in topic' }).click();
   const topicPanel = page.getByRole('complementary', {
     name: 'Topic in #parser-rewrite',
   });
   await expect(topicPanel).toBeVisible();
+  await expect(builderCard).toHaveAttribute('data-shown', 'true');
 
   // Reply inside the topic mentioning @Builder -> Builder replies inside the topic!
   const topicComposer = topicPanel.getByRole('textbox', { name: 'Message' });
@@ -257,11 +259,10 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await page.keyboard.press('Escape');
   await expect(topicPanel).toBeHidden();
 
-  // 1:1 sessions on an agent page stay cleanly separated from channels.
+  // On Builder's agent page, channel work appears as a shared quote in Messages and under Work.
   await side.getByRole('button', { name: 'Builder', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Builder' })).toBeVisible();
-  const tablist = page.getByRole('tablist', { name: 'Topic filter' });
-  await expect(tablist).toBeVisible();
-  await tablist.getByRole('tab', { name: /^1:1/ }).click();
-  await expect(page.locator('section.topic')).toHaveCount(0);
+  await expect(
+    page.getByRole('log', { name: 'Messages with Builder' })
+  ).toContainText('I answered in #parser-rewrite');
 });
