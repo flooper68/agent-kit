@@ -35,6 +35,7 @@ import { Settings, type Section, type Start } from './Settings.tsx';
 import { forgetFailure } from './Service.tsx';
 import { Setup } from './Setup.tsx';
 import { Sidebar, WIDTH } from './Sidebar.tsx';
+import { TERMINAL_TOGGLE } from './TerminalDrawer.tsx';
 import { Header, ThreadView, useReading } from './ThreadView.tsx';
 import { IconButton } from './ui.tsx';
 import { Usage } from './Usage.tsx';
@@ -332,6 +333,11 @@ export function App() {
     },
     'toggle-sidebar': () => setHidden(!hidden),
     'toggle-activity': () => current && activity.toggle(),
+    'toggle-terminal': () => {
+      if (settings || usage || overview) return;
+      if (current || shownMember)
+        window.dispatchEvent(new CustomEvent(TERMINAL_TOGGLE));
+    },
     'next-thread': () => {
       toPanel(null);
       step(1);
@@ -398,6 +404,7 @@ export function App() {
       all.length > 1 && 'previous-thread',
       'toggle-sidebar',
       Boolean(current) && 'toggle-activity',
+      Boolean(current || shownMember) && 'toggle-terminal',
       'usage',
       'settings',
       'settings-machines',

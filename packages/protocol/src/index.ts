@@ -1088,3 +1088,33 @@ export interface Diagnostics {
     times?: number;
   }[];
 }
+
+/** An interactive shell session running on a machine. */
+export interface Terminal {
+  id: string;
+  /** Thread id on this machine, when opened for a thread. */
+  thread?: string;
+  folder: string;
+  title: string;
+  cols: number;
+  rows: number;
+  running: boolean;
+  exitCode: number | null;
+  createdAt: number;
+}
+
+export interface CreateTerminal {
+  thread?: string;
+  folder?: string;
+  title?: string;
+  cols?: number;
+  rows?: number;
+}
+
+export type TerminalClientMessage =
+  | { type: 'input'; data: string }
+  | { type: 'resize'; cols: number; rows: number };
+
+export type TerminalServerMessage =
+  | { type: 'output'; data: string }
+  | { type: 'exit'; code: number | null };

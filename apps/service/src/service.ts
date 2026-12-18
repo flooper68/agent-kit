@@ -31,6 +31,7 @@ import {
 } from './resources/index.ts';
 import { createSignIns } from './signins.ts';
 import { databaseFile, socketFile } from './system.ts';
+import { createTerminals } from './terminals.ts';
 import { createThreads } from './threads.ts';
 import { createTools } from './tools.ts';
 import { createUpdates, SENDER, type Launch } from './updates.ts';
@@ -512,6 +513,12 @@ export async function startService(options: ServiceOptions) {
     everyMs: options.watchMs,
   });
   const callers = new WeakMap<Socket, Promise<Calling>>();
+  const terminals = createTerminals({
+    machine: () => machineName,
+    folderOf: (threadId) => threads.find(threadId)?.folder ?? null,
+    log,
+  });
+
   const api = createApi({
     calling: (socket) => {
       // A connection that stays open has the same process at its other end.
@@ -546,6 +553,7 @@ export async function startService(options: ServiceOptions) {
       programs: threads.programs,
     }),
     tools,
+    terminals,
     peers,
     peerInfo,
     log,
@@ -599,6 +607,7 @@ export async function startService(options: ServiceOptions) {
       signIns.close();
       programs.close();
       short.close();
+      terminals.closeAll();
       await api.close();
       await threads.close();
       db.close();
