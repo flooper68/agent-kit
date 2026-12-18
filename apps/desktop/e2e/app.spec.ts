@@ -70,7 +70,9 @@ test('starts a thread and shows what the agent does', async () => {
   ).toBeVisible();
   await page.getByRole('button', { name: 'Back to the thread' }).click();
   await expect(title()).toHaveText('Look around');
-  await expect(page.getByRole('button', { name: 'Copy reply' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Copy reply' }).last()
+  ).toBeVisible();
 });
 
 test('asks for approval, with the tool and its input', async () => {
@@ -1319,4 +1321,47 @@ test('puts a short folder name right before the title', async () => {
     return range.getBoundingClientRect().right;
   });
   expect((await slash.boundingBox())!.x - end).toBeLessThan(8);
+});
+
+test('shows copy and timestamp controls on agent messages only on hover or focus', async () => {
+  await start(
+    'say First reply here.\nthink checking details\nsay Second reply here.'
+  );
+  const msgs = log().locator('[data-agent-message]');
+  await expect(msgs).toHaveCount(2);
+  const first = msgs.first();
+  const controls = first.locator('[data-agent-controls]');
+  await expect(controls).toHaveCSS('opacity', '0');
+
+  // Hovering an agent message reveals Copy reply and timestamp, even above a tool row.
+  await first.hover();
+  await expect(controls).toHaveCSS('opacity', '1');
+  const copyBtn = controls.getByRole('button', { name: 'Copy reply' });
+  await expect(copyBtn).toBeVisible();
+  await expect(controls.locator('span[data-tip]')).toBeVisible();
+  if (process.env.SHOTS) {
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await first.hover();
+      await page.waitForTimeout(250);
+      await page.screenshot({
+        path: `${process.env.SHOTS}/hover-agent-controls-${theme}.png`,
+      });
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
+
+  // Clicking Copy reply works and shows Copied feedback.
+  await copyBtn.click();
+  const copiedBtn = controls.getByRole('button', { name: 'Copied' });
+  await expect(copiedBtn).toBeVisible();
+
+  // Moving focus and cursor away hides controls again.
+  await page.locator('h1').click();
+  await page.mouse.move(0, 0);
+  await expect(controls).toHaveCSS('opacity', '0');
+
+  // Keyboard focus inside the controls reveals them for accessibility.
+  await controls.locator('button').first().focus();
+  await expect(controls).toHaveCSS('opacity', '1');
 });

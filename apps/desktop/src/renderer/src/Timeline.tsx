@@ -722,7 +722,7 @@ function UserMessage({
     );
   return (
     <div
-      className="group relative mt-3 flex flex-col items-end gap-1"
+      className="group relative mt-3 flex flex-col items-end gap-1 hover:z-10 focus-within:z-10"
       data-pictures=""
     >
       {pictures.length > 0 && (
@@ -760,7 +760,7 @@ function UserMessage({
           )}
         </div>
       )}
-      <div className="meta absolute right-0 top-full h-[22px] opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+      <div className="meta pointer-events-none absolute right-0 top-full h-[22px] opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
         <span
           data-tip={new Date(item.createdAt).toLocaleString(
             window.desktop.locale
@@ -1028,7 +1028,6 @@ const spacing = (row: Row, before: Row | undefined) => {
     (r?.kind === 'user' && r.item.content.from.kind === 'report');
   if (line(row) && line(before)) return '-mt-3';
   if (event(row) && event(before)) return '-mt-1';
-  if (row.kind === 'end') return '-mt-1';
   return '';
 };
 
@@ -1148,24 +1147,56 @@ function StepsLine({ row: line, ...place }: { row: RowOf<'steps'> } & Place) {
   );
 }
 
-function RowBody(props: { row: Row } & Place) {
-  const { row, client } = props;
+function AssistantMessage({
+  row,
+  foundHere,
+}: {
+  row: RowOf<'text'>;
+  foundHere?: boolean;
+}) {
+  const { item } = row;
+  const text = item.content.text;
+  const live = item.state === 'open';
+  const at = row.at ?? item.createdAt;
+  return (
+    <div
+      className="group relative hover:z-10 focus-within:z-10"
+      data-agent-message=""
+    >
+      <div data-key={row.key} className={foundHere ? 'found-here' : undefined}>
+        <MarkdownRenderer
+          className="md"
+          content={text}
+          parts={FILES}
+          math
+          data-pictures=""
+          data-live={live || undefined}
+        />
+      </div>
+      {!live && text.trim() && (
+        <div
+          className="meta pointer-events-none mt-0.5 h-[22px] opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
+          data-agent-controls=""
+        >
+          <CopyButton text={text} label="Copy reply" className="-ml-1" />
+          <span data-tip={new Date(at).toLocaleString(window.desktop.locale)}>
+            {clock(at)}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RowBody(props: { row: Row; foundHere?: boolean } & Place) {
+  const { row, client, foundHere } = props;
   switch (row.kind) {
     case 'user':
       return <UserMessage {...props} row={row} />;
     case 'turn':
       return <TurnLine row={row} />;
     case 'text':
-      return (
-        <MarkdownRenderer
-          className="md"
-          content={row.item.content.text}
-          parts={FILES}
-          math
-          data-pictures=""
-          data-live={row.item.state === 'open' || undefined}
-        />
-      );
+      return <AssistantMessage row={row} foundHere={foundHere} />;
     case 'thinking':
       return <Thinking row={row} />;
     case 'tool':
@@ -1202,13 +1233,6 @@ function RowBody(props: { row: Row } & Place) {
       );
     case 'error':
       return <Problem text={row.item.content.text} />;
-    case 'end':
-      return (
-        <div className="meta">
-          <CopyButton text={row.text} label="Copy reply" className="-ml-1" />
-          {clock(row.at)}
-        </div>
-      );
   }
 }
 
@@ -1248,7 +1272,7 @@ const RowView = memo(
   function RowView({
     className,
     ...props
-  }: { row: Row; className: string } & Place) {
+  }: { row: Row; className: string; foundHere?: boolean } & Place) {
     const { row } = props;
     return (
       <div
@@ -1267,6 +1291,7 @@ const RowView = memo(
   },
   (a, b) =>
     a.className === b.className &&
+    a.foundHere === b.foundHere &&
     a.client === b.client &&
     a.folder === b.folder &&
     sameRow(a.row, b.row)
@@ -1330,7 +1355,11 @@ function marked(element: Element, words: string): Range[] {
   if (!words) return [];
   const nodes: Text[] = [];
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    if (node.parentElement?.closest('[data-agent-controls], .meta')) continue;
+    nodes.push(node);
+  }
   const starts: number[] = [];
   let text = '';
   for (const node of nodes) {
@@ -1554,12 +1583,14 @@ export function Timeline({
                 {row.key === fresh && <NewLine />}
                 <RowView
                   row={row}
+                  foundHere={row.key === found?.item}
                   className={cn(
                     spacing(row, rows[start + i - 1]),
                     row.key === goTo && 'found',
                     row.key === found?.item &&
                       row.kind !== 'steps' &&
                       row.kind !== 'images' &&
+                      row.kind !== 'text' &&
                       'found-here'
                   )}
                   {...place}

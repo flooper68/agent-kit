@@ -48,7 +48,7 @@ import {
   TerminalDrawer,
 } from './TerminalDrawer.tsx';
 import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
-import { Banner, IconButton, MenuItem, Spin } from './ui.tsx';
+import { Banner, CopyButton, IconButton, MenuItem, Spin } from './ui.tsx';
 import { ago, clock, count } from './words.ts';
 import { useWorld, type Entry } from './world.ts';
 
@@ -184,7 +184,12 @@ function ChannelMessageRow({
     >
       <div className="channel-msg-gutter">
         {compact ? (
-          <span className="channel-msg-compact-time">
+          <span
+            className="channel-msg-compact-time"
+            data-tip={new Date(message.createdAt).toLocaleString(
+              window.desktop.locale
+            )}
+          >
             {clock(message.createdAt)}
           </span>
         ) : (
@@ -208,7 +213,12 @@ function ChannelMessageRow({
                 · {member.machine}
               </span>
             )}
-            <time className="text-[11.5px] tabular-nums text-muted-foreground">
+            <time
+              className="text-[11.5px] tabular-nums text-muted-foreground"
+              data-tip={new Date(message.createdAt).toLocaleString(
+                window.desktop.locale
+              )}
+            >
               {clock(message.createdAt)}
             </time>
             {canInspect && onInspect && (
@@ -298,6 +308,11 @@ function ChannelMessageRow({
           </button>
         ))}
         <EmojiPickerButton onPick={onReact} />
+        <CopyButton
+          text={message.text}
+          label="Copy message"
+          className="channel-action-btn h-6 w-auto"
+        />
         {!inThreadPanel && onReply && (
           <button
             type="button"

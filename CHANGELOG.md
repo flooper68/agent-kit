@@ -6,6 +6,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Changed
+
+- Every completed agent message now shows Copy and timestamp controls (with full
+  date tooltip) on hover or keyboard focus rather than permanently below the
+  turn, and channel messages include Copy in their hover toolbar.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added
