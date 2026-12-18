@@ -127,8 +127,35 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
     (c) => c.name === 'parser-rewrite'
   )!;
 
-  // Post a message interactively in the channel composer (mentions @Lead via autocomplete).
+  // Composer uses mention-only routing (no "Default responder" dropdown).
+  await expect(
+    page.getByRole('button', { name: 'Default responder' })
+  ).toHaveCount(0);
+
+  // Posting without @mention logs a channel note and wakes nobody (no seen-by, no reaction).
   const composer = page.getByRole('textbox', { name: 'Message' });
+  await composer.fill('Standing note: keep AST nodes immutable.');
+  await composer.press('Enter');
+  const stream = page.getByRole('log', { name: 'Messages in #parser-rewrite' });
+  const noteCard = stream
+    .locator('article.channel-msg')
+    .filter({ hasText: 'keep AST nodes immutable' });
+  await expect(noteCard).toBeVisible();
+  await expect(noteCard.locator('.seen-by')).toHaveCount(0);
+  await expect(noteCard.locator('.reaction-pill')).toHaveCount(0);
+
+  // Attach a file in the channel composer and mention @Lead via autocomplete.
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({
+      name: 'grammar.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('expr := term ("+" term)*\n'),
+    });
+  await expect(
+    page.locator('.file-chip').filter({ hasText: 'grammar.txt' })
+  ).toBeVisible();
   await composer.click();
   await page.keyboard.type('@Le');
   await expect(page.getByRole('option', { name: /@Lead/ })).toBeVisible();
@@ -136,12 +163,14 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await page.keyboard.type('outline the AST node layout for binary operators.');
   await page.keyboard.press('Enter');
 
-  // Person message appears immediately in the linear channel stream, followed by Lead's reply!
-  const stream = page.getByRole('log', { name: 'Messages in #parser-rewrite' });
+  // Person message appears with its attachment; once Lead finishes, seen-by, ✅, and 1 reply appear.
   const rootMsg = stream
     .locator('article.channel-msg')
     .filter({ hasText: 'outline the AST node layout' });
   await expect(rootMsg).toBeVisible();
+  await expect(
+    rootMsg.locator('.file-chip').filter({ hasText: 'grammar.txt' })
+  ).toBeVisible();
   await expect
     .poll(async () => {
       const { messages } = await h.call<{ messages: ChannelMessage[] }>(
@@ -153,8 +182,11 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
       );
     })
     .toBe(true);
-  // Lead's reply posts inside the topic started by the top-level message (T-11).
   await expect(rootMsg.getByRole('button', { name: '1 reply' })).toBeVisible();
+  await expect(rootMsg.getByLabel('Seen by Lead')).toBeVisible();
+  await expect(
+    rootMsg.locator('.reaction-pill').filter({ hasText: '✅' })
+  ).toBeVisible();
 
   // Builder joins the channel stream with a follow-up note.
   const { message: builderMsg } = await h.call<{ message: ChannelMessage }>(
@@ -167,21 +199,13 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
       wake: false,
     }
   );
-  // Lead reacts with 👀 to Builder's message.
-  await h.call('POST', `channel-messages/${builderMsg.id}/reactions`, {
-    emoji: '👀',
-    by: 'm_lead',
-    byName: 'Lead',
-    on: true,
-  });
 
   const builderCard = stream.locator(
     `article.channel-msg[data-message-id="${builderMsg.id}"]`
   );
   await expect(builderCard).toBeVisible();
-  await expect(builderCard.locator('.reaction-pill')).toContainText('👀');
 
-  // Hover Builder's message and add 👍 reaction interactively.
+  // Hover Builder's message and add 👍 reaction interactively (owner keeps full emoji picker).
   await builderCard.hover();
   await builderCard.getByRole('button', { name: 'React with 👍' }).click();
   const thumbsPill = builderCard
@@ -189,23 +213,23 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
     .filter({ hasText: '👍' });
   await expect(thumbsPill).toBeVisible();
   await expect(thumbsPill).toHaveAttribute('aria-pressed', 'true');
-  await shot('slack-channel');
+  await shot('channel-stream');
 
-  // Open a Slack thread on Builder's message via "Reply in thread".
+  // Open a Topic panel on Builder's message via "Reply in topic".
   await builderCard.hover();
-  await builderCard.getByRole('button', { name: 'Reply in thread' }).click();
-  const threadPanel = page.getByRole('complementary', {
-    name: 'Thread in #parser-rewrite',
+  await builderCard.getByRole('button', { name: 'Reply in topic' }).click();
+  const topicPanel = page.getByRole('complementary', {
+    name: 'Topic in #parser-rewrite',
   });
-  await expect(threadPanel).toBeVisible();
+  await expect(topicPanel).toBeVisible();
 
-  // Reply inside the Slack thread mentioning @Builder -> Builder replies inside the thread!
-  const threadComposer = threadPanel.getByRole('textbox', { name: 'Message' });
-  await threadComposer.fill(
+  // Reply inside the topic mentioning @Builder -> Builder replies inside the topic!
+  const topicComposer = topicPanel.getByRole('textbox', { name: 'Message' });
+  await topicComposer.fill(
     '@Builder please double-check right-associative exponentiation.'
   );
-  await threadComposer.press('Enter');
-  await expect(threadPanel).toContainText(
+  await topicComposer.press('Enter');
+  await expect(topicPanel).toContainText(
     'please double-check right-associative exponentiation.'
   );
   await expect
@@ -219,18 +243,19 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
       ).length;
     })
     .toBeGreaterThanOrEqual(1);
+  await expect(topicPanel.getByLabel('Seen by Builder')).toBeVisible();
 
-  // Inline thread summary bar appears beneath Builder's message in the main stream!
+  // Inline topic summary bar appears beneath Builder's message in the main stream!
   await expect(builderCard.locator('.thread-bar')).toContainText(/2 replies/);
-  await shot('slack-thread-panel');
+  await shot('channel-topic-panel');
 
   // Toggle 👍 off cleanly.
   await thumbsPill.click();
   await expect(thumbsPill).toHaveCount(0);
 
-  // Close thread panel with Escape.
+  // Close topic panel with Escape.
   await page.keyboard.press('Escape');
-  await expect(threadPanel).toBeHidden();
+  await expect(topicPanel).toBeHidden();
 
   // 1:1 sessions on an agent page stay cleanly separated from channels.
   await side.getByRole('button', { name: 'Builder', exact: true }).click();

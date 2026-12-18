@@ -810,3 +810,73 @@ it('does not falsely mark seenBy on direct thread messages, clears 👍 on failu
     failAfter.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_high')?.on
   ).toBeFalsy();
 });
+
+it('allows empty-text channel messages only when attachments are present (post and sync)', async () => {
+  await boot();
+  const project = await setupProject();
+
+  // Empty text with no attachments is rejected on post.
+  const emptyPost = await raw('POST', 'channels/c_general/messages', {
+    projectId: project.id,
+    text: '   ',
+    wake: false,
+  });
+  expect(emptyPost.status).toBe(400);
+
+  // Upload a real file and post an attachment-only message.
+  const stored = await service.files.store(
+    Buffer.from('hello attachment'),
+    'note.txt',
+    'text/plain'
+  );
+  const { message } = (await call('POST', 'channels/c_general/messages', {
+    projectId: project.id,
+    text: '',
+    attachments: [stored.id],
+    wake: false,
+  })) as { message: ChannelMessage };
+  expect(message.text).toBe('');
+  expect(message.attachments).toHaveLength(1);
+  expect(message.attachments![0]!.id).toBe(stored.id);
+
+  // Empty text with no attachments is rejected on sync.
+  const emptySync = await raw('POST', 'channels/c_general/sync', {
+    messages: [
+      {
+        id: 'cm_empty_sync',
+        channelId: 'c_general',
+        projectId: project.id,
+        author: { kind: 'person' },
+        text: '',
+        createdAt: 5_000,
+        updatedAt: 5_000,
+      },
+    ],
+  });
+  expect(emptySync.status).toBe(400);
+
+  // Empty text with attachment metadata is accepted on sync.
+  const synced = (await call('POST', 'channels/c_general/sync', {
+    messages: [
+      {
+        id: 'cm_att_sync',
+        channelId: 'c_general',
+        projectId: project.id,
+        author: { kind: 'person' },
+        text: '',
+        attachments: [
+          {
+            id: stored.id,
+            name: 'note.txt',
+            mimeType: 'text/plain',
+            size: 16,
+          },
+        ],
+        createdAt: 5_100,
+        updatedAt: 5_100,
+      },
+    ],
+  })) as { messages: ChannelMessage[] };
+  expect(synced.messages).toHaveLength(1);
+  expect(synced.messages[0]!.attachments?.[0]?.name).toBe('note.txt');
+});

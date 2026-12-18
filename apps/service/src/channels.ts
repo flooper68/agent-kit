@@ -161,11 +161,11 @@ const checkId = (value: unknown, what: string) => {
   return value;
 };
 
-const checkText = (value: unknown) => {
+const checkText = (value: unknown, allowEmpty = false) => {
   if (typeof value !== 'string')
     throw new UserError('The message text must be a string.');
   const trimmed = value.trim();
-  if (!trimmed) throw new UserError('The message is empty.');
+  if (!trimmed && !allowEmpty) throw new UserError('The message is empty.');
   if (trimmed.length > MAX_TEXT)
     throw new UserError(`A channel message can have ${MAX_TEXT} characters.`);
   return trimmed;
@@ -752,7 +752,6 @@ export function createChannels(deps: {
   ): { message: ChannelMessage; woken: string[] } => {
     const cid = checkId(channelId, 'The channel id');
     const projectId = checkId(input.projectId, 'The project id');
-    const text = checkText(input.text);
     const author = checkAuthor(input.author);
     const now = Date.now();
     const createdAt = validTimestamp(input.createdAt, now);
@@ -801,6 +800,7 @@ export function createChannels(deps: {
       }
       if (list.length) resolvedAttachments = list;
     }
+    const text = checkText(input.text, Boolean(resolvedAttachments?.length));
     const incoming: ChannelMessage = {
       id,
       projectId,
@@ -951,7 +951,8 @@ export function createChannels(deps: {
       const m = raw as Record<string, unknown>;
       const id = checkId(m.id, 'The message id');
       const projectId = checkId(m.projectId, 'The project id');
-      const text = checkText(m.text);
+      const attachments = checkAttachmentsMeta(m.attachments);
+      const text = checkText(m.text, Boolean(attachments?.length));
       const author = checkAuthor(m.author);
       const createdAt = validTimestamp(m.createdAt, Date.now());
       const updatedAt = validTimestamp(m.updatedAt, createdAt);
@@ -961,7 +962,6 @@ export function createChannels(deps: {
           : undefined;
       const reactions = checkReactions(m.reactions);
       const seenBy = checkSeenBy(m.seenBy);
-      const attachments = checkAttachmentsMeta(m.attachments);
       const threadRef = checkThreadRef(m.threadRef);
       candidates.push({
         id,
