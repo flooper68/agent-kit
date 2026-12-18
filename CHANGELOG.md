@@ -8,6 +8,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Added
 
+- **Images the agent viewed:** consecutive image reads by Claude, Codex, or
+  Antigravity now appear as a collapsible **Viewed N images** thumbnail strip
+  right in the timeline (expanded by default) with full-window lightbox preview
+  and `←`/`→` stepping; the service snapshots viewed images so overwritten or
+  deleted scratch screenshots stay intact in history and clean up with the
+  thread.
 - **What's new** full changelog inside **Settings → What's new** (and the
   command palette and app menu), rendering the full release history with release
   badges and an unseen-update indicator after upgrades.
@@ -18,6 +24,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 - Default shortcut for **Toggle Terminal** changed to `⌘J` (`Ctrl+J` on
   Linux/Windows), and **Next thread that needs you** moved to `⌘⇧J`
   (`Ctrl+Shift+J`).
+
+### Fixed
+
+- Clicking anywhere on the dark overlay around an image in the full-window
+  preview viewer now closes it reliably (previously only the outer padding
+  margin closed it).
 
 ## [0.4.0] - 2026-12-18
 

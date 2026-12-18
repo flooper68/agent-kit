@@ -283,6 +283,8 @@ export type ItemContent =
        * `items?short`. `GET threads/:id/items/:item` gives it whole.
        */
       short?: boolean;
+      /** Snapshots of images the agent viewed during this tool call. */
+      images?: Attachment[];
     }
   | {
       kind: 'approval';
