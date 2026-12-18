@@ -379,11 +379,12 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
         item.content.mcpApp &&
         item.state === 'done' &&
         !item.content.isError &&
-        approvals.get(callId)?.state !== 'open' &&
-        !(
-          approvals.get(callId)?.content.answer?.kind === 'approval' &&
-          !approvals.get(callId)!.content.answer!.approved
-        )
+        (() => {
+          const ap = approvals.get(callId);
+          if (ap?.state === 'open') return false;
+          const ans = ap?.content.answer;
+          return !(ans?.kind === 'approval' && !ans.approved);
+        })()
       )
         rows.push({
           key,

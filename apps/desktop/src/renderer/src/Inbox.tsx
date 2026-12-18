@@ -879,7 +879,8 @@ export function InboxPage({
               m.author.kind === 'member'
                 ? membersById.get(m.author.id)
                 : undefined;
-            const authorName = isPerson ? 'You' : (mem?.name ?? m.author.name);
+            const authorName =
+              m.author.kind === 'person' ? 'You' : (mem?.name ?? m.author.name);
             if (!seenWho.has(authorName)) {
               seenWho.add(authorName);
               participants.push(authorName);
