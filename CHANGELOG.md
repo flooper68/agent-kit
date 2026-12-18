@@ -8,6 +8,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Added
 
+- **On-demand agent port forwarding:** agents can expose local dev servers on
+  demand with `port_forward` / `port_unforward` (or manually via **Forward
+  port…** in the thread menu). Remote machine ports are tunneled over the
+  authenticated Agent Kit WebSocket (working over both Tailscale and SSH) with
+  one-click **Open**, **Copy**, and **Stop** pills above the composer, and
+  clean up automatically when a thread is settled or deleted.
 - **SSH machine connections:** connect to remote Agent Kit machines over a
   supervised local SSH tunnel (`~/.ssh/config` host discovery or
   `user@host[:port]`) as an alternative to Tailscale, with automatic reconnect

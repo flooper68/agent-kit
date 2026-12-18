@@ -32,9 +32,11 @@ import trayIcon2x from '../../resources/trayTemplate@2x.png?inline';
 import {
   addMachine,
   computerName,
+  remoteConnection,
   remoteConnections,
   removeMachine,
 } from './machines.ts';
+import { PortForwardManager, type ForwardSpec } from './forwards.ts';
 import { openFile, removeOldCopies } from './open.ts';
 import { reasonOf } from './reason.ts';
 import { installService, localConnection } from './service.ts';
@@ -312,6 +314,7 @@ else {
   app.on('activate', show);
   app.on('before-quit', () => {
     quitting = true;
+    portForwards.stopAll();
     sshTunnels.stopAll();
     // Drafts reach the disk late: without this the last words are lost. To hold
     // back the event instead would also hold back a Mac that is shutting down.
@@ -320,6 +323,10 @@ else {
   });
   // Closing the window leaves the app in the menu bar.
   app.on('window-all-closed', () => {});
+
+  const portForwards = new PortForwardManager(
+    (id) => remoteConnection(id) ?? null
+  );
 
   sshTunnels.onReady((id) => window?.webContents.send('ssh-ready', id));
 
@@ -331,8 +338,17 @@ else {
   ipcMain.handle('add-machine', (_, machine: NewMachine) =>
     addMachine(machine)
   );
-  ipcMain.handle('remove-machine', (_, id: string) => removeMachine(id));
+  ipcMain.handle('remove-machine', (_, id: string) => {
+    const res = removeMachine(id);
+    portForwards.stopForConnection(id);
+    return res;
+  });
   ipcMain.handle('ssh-hosts', () => readSshConfigHosts());
+  ipcMain.handle(
+    'sync-forwards',
+    (_, connectionId: string, forwards: ForwardSpec[]) =>
+      portForwards.sync(connectionId, forwards)
+  );
   ipcMain.handle('open-file', (_, what: ToOpen) => openFile(what));
   ipcMain.handle('reason-of', (_, address: string) => reasonOf(address));
   ipcMain.handle('app-version', () => app.getVersion());

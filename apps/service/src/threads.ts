@@ -113,6 +113,8 @@ export interface Deps {
   onTurnCompleted?: (thread: Thread, turn: number, reply: string) => void;
   /** A person did not let a message of `to` through to this thread. */
   onRemoved?: (thread: Thread, to: string) => void;
+  /** Fired when a thread is settled (archived) or deleted, to release transient resources. */
+  onSettled?: (threadId: string) => void;
   onWorking?: (count: number) => void;
   /** How many turns a tree may run without a person. 0 means no end. */
   maxTurnsAlone: () => number;
@@ -2024,6 +2026,7 @@ export function createThreads(deps: Deps) {
       t.secret.settled = true;
       const { background } = thread;
       closeSession(t);
+      deps.onSettled?.(id);
       if (background) tell(t, 'interrupted');
     }
     save(t, false);
@@ -2211,6 +2214,7 @@ export function createThreads(deps: Deps) {
     if (t.quietTimer) clearTimeout(t.quietTimer);
     for (const { timer } of t.texts.values()) if (timer) clearTimeout(timer);
     closeSession(t);
+    deps.onSettled?.(id);
     reportWorking();
     const attached = db.items(id).flatMap((i) => files.idsIn(i.content));
     publish({ type: 'thread_deleted', seq: db.deleteThread(id), id });

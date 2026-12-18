@@ -31,6 +31,7 @@ import { less, LEVELS, message, UserError } from './common.ts';
 import type { Channels } from './channels.ts';
 import type { Events } from './events.ts';
 import { fromHome, noFolder, toHome } from './folders.ts';
+import type { Forwards } from './forwards.ts';
 import {
   NOT_ITS_THREAD,
   Unreachable,
@@ -64,6 +65,8 @@ const THREADS_ONLY = [
   'show_visual',
   'service_update',
   'ask_owner',
+  'port_forward',
+  'port_unforward',
 ];
 /** Only for a person, in a terminal: removing asks the person first. */
 const OUTSIDE_ONLY = ['project_remove', 'agent_remove'];
@@ -365,6 +368,38 @@ const visual = z.object({
     ),
 });
 
+const portForward = z.object({
+  port: z
+    .number()
+    .int()
+    .min(1)
+    .max(65535)
+    .describe('Local TCP port on this machine to forward to the person'),
+  label: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .optional()
+    .describe('Short label shown in the app, such as "Dev server"'),
+});
+
+const portUnforward = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Forward id returned by port_forward'),
+  port: z
+    .number()
+    .int()
+    .min(1)
+    .max(65535)
+    .optional()
+    .describe('Port number to stop forwarding'),
+});
+
 const shortcut = z.object({
   command: z
     .string()
@@ -565,6 +600,8 @@ export interface ToolDeps {
   updates?: Pick<Updates, 'ask'>;
   /** Shared Slack-style channel chat store. */
   channels?: Pick<Channels, 'get' | 'post' | 'react' | 'markTurnPosted'>;
+  /** On-demand TCP port forwarding for threads on this machine. */
+  forwards?: Pick<Forwards, 'create' | 'closeOwned'>;
   /** The threads here in whose messages the words stand, as ⌘K finds them. */
   search?: (words: string) => Search;
 }
@@ -581,6 +618,7 @@ export function createTools({
   shortcuts,
   projects,
   channels,
+  forwards,
   updates,
   search,
 }: ToolDeps) {
@@ -1238,6 +1276,59 @@ export function createTools({
             `The HTML has ${input.html.length} characters, more than 200,000. Make it simpler.`
           );
         return { text: 'Shown to the person.' };
+      },
+    },
+
+    port_forward: {
+      about: () =>
+        'Forwards a local TCP port on this machine to the person’s Agent Kit app so they can open your dev server or preview directly in their browser. Only call when you have started a server the person needs to view; call port_unforward when it stops.',
+      schema: portForward,
+      run: async (me: Caller, input: z.infer<typeof portForward>) => {
+        if (me.outside || !isHere(machineOf(me.ref)))
+          throw new UserError(
+            'Only a thread on this machine can forward a port.',
+            403
+          );
+        if (!forwards)
+          throw new UserError(
+            'Port forwarding is not enabled on this machine.',
+            501
+          );
+        const fwd = forwards.create({
+          threadId: idOf(me.ref),
+          port: input.port,
+          label: input.label,
+        });
+        return {
+          text: `Forwarding port ${fwd.port}${fwd.label ? ` (${fwd.label})` : ''} (id: ${fwd.id}). The person can now open it from this thread. Call port_unforward when the server stops.`,
+        };
+      },
+    },
+
+    port_unforward: {
+      about: () =>
+        'Stops an active port forward that this thread opened, by id or port number.',
+      schema: portUnforward,
+      run: async (me: Caller, input: z.infer<typeof portUnforward>) => {
+        if (me.outside || !isHere(machineOf(me.ref)))
+          throw new UserError(
+            'Only a thread on this machine can stop a port forward.',
+            403
+          );
+        if (!forwards)
+          throw new UserError(
+            'Port forwarding is not enabled on this machine.',
+            501
+          );
+        if (!input.id && input.port === undefined)
+          throw new UserError('Give either "id" or "port".');
+        const removed = forwards.closeOwned(idOf(me.ref), {
+          id: input.id,
+          port: input.port,
+        });
+        return {
+          text: `Stopped forwarding port ${removed.port}${removed.label ? ` (${removed.label})` : ''}.`,
+        };
       },
     },
 

@@ -21,6 +21,7 @@ import { openDb } from './db.ts';
 import { diagnosticsOf, lastLines, logPath } from './diagnostics.ts';
 import { createEvents } from './events.ts';
 import { attachmentsFolder, createFiles } from './files.ts';
+import { createForwards } from './forwards.ts';
 import { createPeers, MACHINE_NAME } from './peers.ts';
 import { createPrograms, type Source } from './programs.ts';
 import { createProviders } from './providers.ts';
@@ -218,6 +219,7 @@ export async function startService(options: ServiceOptions) {
     channels: true,
     channelChat: true,
     projectArchive: true,
+    portForwards: true,
   });
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({
@@ -432,6 +434,7 @@ export async function startService(options: ServiceOptions) {
     onTurnCompleted: (thread, turn, reply) =>
       channels.onAgentTurnCompleted(thread, turn, reply),
     onRemoved: (thread, to) => tools.removed(thread, to),
+    onSettled: (id) => forwards.closeForThread(id),
     grantTools: (id) => ({
       url: `http://127.0.0.1:${port}/mcp`,
       token: auth.grantSession(id),
@@ -464,6 +467,12 @@ export async function startService(options: ServiceOptions) {
     maxTurnsAlone: () => settings().maxTurnsAlone,
     log,
   });
+  const forwards = createForwards({
+    hasThread: (id) => Boolean(threads.find(id)),
+    servicePort: () => port,
+    onChange: (list) => api.publish({ type: 'forwards', forwards: list }),
+    log,
+  });
   const tools = createTools({
     updates,
     threads,
@@ -478,6 +487,7 @@ export async function startService(options: ServiceOptions) {
     },
     projects,
     channels,
+    forwards,
     search: (words) => {
       threads.flush();
       return db.search(words);
@@ -573,6 +583,7 @@ export async function startService(options: ServiceOptions) {
     }),
     tools,
     terminals,
+    forwards,
     peers,
     peerInfo,
     log,
@@ -628,6 +639,7 @@ export async function startService(options: ServiceOptions) {
       programs.close();
       short.close();
       terminals.closeAll();
+      forwards.closeAll();
       await api.close();
       await threads.close();
       db.close();
