@@ -10,7 +10,7 @@ import type { Thread } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
 // Integrated terminal drawer on a thread: real interactive shell, multiple tabs,
-// side-by-side split view, and Ctrl+` toggle. Invented project and names.
+// side-by-side split view, and Cmd/Ctrl+J toggle. Invented project and names.
 
 let h: Harness;
 let app: ElectronApplication;
@@ -88,8 +88,8 @@ test('opens a terminal drawer, runs commands, splits panes, and keeps sessions a
   });
   await shot('terminal-split');
 
-  // Pressing Ctrl+` while xterm is focused closes the drawer cleanly.
-  await page.keyboard.press('Control+Backquote');
+  // Pressing Ctrl+J (Cmd+J on macOS) while xterm is focused closes the drawer cleanly.
+  await page.keyboard.press('ControlOrMeta+j');
   await expect(drawer).toBeHidden();
 
   // Reopening via the Toggle Terminal menu command preserves running shells.
