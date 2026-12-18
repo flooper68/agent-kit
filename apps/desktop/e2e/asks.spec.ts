@@ -1,18 +1,24 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import type { Thread } from '@agent-kit/protocol';
+import {
+  expect,
+  test,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
+import type { ChannelMessage, Project, Thread } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
-// An agent of a project writes to the person (0.3 step 3).
+// T-11 Boards 4.1 (Slack-like Inbox of topics) and 4.2 (Home project cards).
 
 let h: Harness;
+let app: ElectronApplication;
 let page: Page;
 
 test.beforeEach(async () => {
   h = new Harness();
   await h.startService();
-  ({ page } = await h.openApp());
+  ({ app, page } = await h.openApp());
 });
 test.afterEach(() => h.close());
 
@@ -20,7 +26,7 @@ const shot = async (name: string) => {
   if (!process.env.SHOTS) return;
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(350);
     await page.screenshot({
       path: `${process.env.SHOTS}/${name}-${theme}.png`,
     });
@@ -28,157 +34,207 @@ const shot = async (name: string) => {
   await page.emulateMedia({ colorScheme: 'light' });
 };
 
-/** A project with one agent, Builder, on the stand-in agent. */
-async function builder() {
-  const work = join(h.folder, 'work');
-  mkdirSync(work);
-  await h.call('PUT', 'projects/p_parser', {
+const resize = (width: number, height = 840) =>
+  app.evaluate(
+    ({ BrowserWindow }, size) =>
+      BrowserWindow.getAllWindows()[0]!.setContentSize(size[0]!, size[1]!),
+    [width, height]
+  );
+
+const ASK =
+  'use ask_owner {"text":"Unit 6 is ready: all 214 tests pass. May I merge unit 6?","answers":["Merge now","Wait"]}\nI asked.';
+
+const threads = async () =>
+  (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
+
+async function setupProjects() {
+  const work1 = join(h.folder, 'parser');
+  const work2 = join(h.folder, 'letters');
+  mkdirSync(work1);
+  mkdirSync(work2);
+  const p1: Project = {
     id: 'p_parser',
-    name: 'Parser',
-    description: 'A parser for invented files.',
-    head: 'm_builder',
+    name: 'Parser 3',
+    description: 'Expression parser with clear spans.',
+    head: 'm_lead',
     members: [
+      {
+        id: 'm_lead',
+        name: 'Lead',
+        role: 'Plans units and coordinates work.',
+        machine: 'test-mac',
+        folder: work1,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'full',
+      },
       {
         id: 'm_builder',
         name: 'Builder',
         role: 'Builds the parser, one small change at a time.',
         machine: 'test-mac',
-        folder: work,
+        folder: work1,
         agent: 'fake',
         model: null,
         effort: null,
         permission: 'full',
       },
     ],
+    channels: [
+      {
+        id: 'c_general',
+        name: 'general',
+        description: 'Whole project.',
+        createdAt: 1_000,
+      },
+      {
+        id: 'c_unit8',
+        name: 'unit-8',
+        description: 'Join unit 8 with unit 4?',
+        createdAt: 1_100,
+      },
+    ],
     updated: 1_000,
-  });
-  const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Builder', exact: true }).click();
-  return side;
+  };
+  const p2: Project = {
+    id: 'p_letters',
+    name: 'Weekly letter',
+    description: 'Short weekly summary for subscribers.',
+    head: 'm_editor',
+    members: [
+      {
+        id: 'm_editor',
+        name: 'Editor',
+        role: 'Drafts and checks each issue.',
+        machine: 'test-mac',
+        folder: work2,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'full',
+      },
+    ],
+    channels: [
+      {
+        id: 'c_letters_general',
+        name: 'general',
+        description: 'Editorial notes.',
+        createdAt: 1_200,
+      },
+    ],
+    updated: 1_200,
+  };
+  await h.call('PUT', `projects/${p1.id}`, p1);
+  await h.call('PUT', `projects/${p2.id}`, p2);
+  return { p1, p2 };
 }
 
-const ASK =
-  'use ask_owner {"text":"The lexer passes. Merge it now, or wait for the parser?","answers":["Merge now","Wait"]}\nI asked.';
+test('Inbox shows Slack-like Topics / Mentions / All cards and replies in place; Home shows project cards', async () => {
+  await resize(1380, 840);
+  const { p1 } = await setupProjects();
 
-const write = async (text: string) => {
-  const message = page.getByRole('textbox', { name: 'Message' });
-  await message.fill(text);
-  await message.press('Enter');
-};
+  // Seed a channel topic with @you mention in #unit-8.
+  const { message: root } = await h.call<{ message: ChannelMessage }>(
+    'POST',
+    'channels/c_unit8/messages',
+    {
+      projectId: p1.id,
+      text: 'Unit 8 reads numbers inside lists, and unit 4 is the list. I would join them.',
+      author: { kind: 'member', id: 'm_builder', name: 'Builder' },
+      wake: false,
+    }
+  );
+  await h.call('POST', 'channels/c_unit8/messages', {
+    projectId: p1.id,
+    replyTo: root.id,
+    text: 'If you say yes, I plan 4 and 8 as one unit for Builder.\n\n@you Join unit 8 with unit 4?',
+    author: { kind: 'member', id: 'm_lead', name: 'Lead' },
+    wake: false,
+  });
 
-const threads = async () =>
-  (await h.call<{ threads: Thread[] }>('GET', 'threads')).threads;
-
-test('shows in the feed what an agent asked the person', async () => {
-  await builder();
-  await write(ASK);
-  const topic = page.locator('section.topic').first();
-  await expect(topic).toContainText('Builder to you');
-  await expect(topic).toContainText('waits for you');
-  await expect(topic).toContainText('The lexer passes.');
-  const [asked] = await threads();
-  expect(asked!.ask).toMatchObject({ answers: ['Merge now', 'Wait'] });
-  await shot('agent-ask');
-});
-
-test('lists what waits in the Inbox, and an answer goes into the topic', async () => {
-  const side = await builder();
-  await write(ASK);
+  // Seed a direct question from Builder via ask_owner.
+  await h.call('POST', 'threads', {
+    member: 'm_builder',
+    message: { text: ASK },
+  });
   await expect.poll(async () => (await threads())[0]?.ask).toBeTruthy();
-  const [topic] = await threads();
-  await h.call('PATCH', `threads/${topic!.id}`, { title: 'Lexer review' });
-  const inbox = side.getByRole('button', { name: /^Inbox/ });
-  await expect(inbox).toHaveAccessibleName('Inbox, 1 waits for your answer');
 
-  // Home says it first.
+  const side = page.getByRole('navigation', { name: 'Threads' });
+
+  // Board 4.2: Home is a project-cards dashboard (no duplicated Inbox list, no summaries).
   await side.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(page.getByText('2 projects · 0 agents work')).toBeVisible();
   await expect(
-    page.getByText(/^1 message waits for your answer, the oldest since today/)
+    page.getByRole('button', { name: /2 mention you in the Inbox/ })
   ).toBeVisible();
-  const waiting = page.getByLabel('Waiting for you');
-  await expect(waiting).toContainText('The lexer passes.');
-  await expect(page.getByText('1 wait for you')).toHaveCount(0);
-  await expect(page.getByText('1 waits for you')).toBeVisible();
-  await shot('home-waiting');
+  await expect(page.locator('article.home-project-card')).toHaveCount(2);
+  await expect(page.getByLabel('Waiting for you')).toHaveCount(0);
+  const parserCard = page.locator('article[data-project-card="p_parser"]');
+  await expect(parserCard).toContainText('Parser 3');
+  await expect(parserCard).toContainText('mention you');
+  await expect(parserCard).toContainText('work now');
+  await expect(parserCard).toContainText('new messages');
+  await expect(parserCard).toContainText('Builder');
+  await expect(parserCard).toContainText('unit-8');
+  await shot('home-projects');
 
-  // ⌘⇧J opens the message beside the list.
-  await h.menu('Next Thread That Needs You');
-  const open = page.getByRole('article', { name: 'From Builder' });
-  await expect(open).toContainText('Builder to you');
-  await expect(open).toContainText('Builder is idle.');
-  await expect(page.getByText('1 waits for your answer')).toBeVisible();
-  await shot('inbox-open');
+  // Board 4.1: Inbox has Topics / Mentions / All tabs and Slack-like topic cards.
+  await side.getByRole('button', { name: /^Inbox/ }).click();
+  const tabs = page.getByRole('tablist', { name: 'Inbox filter' });
+  await expect(tabs.getByRole('tab', { name: /^Topics/ })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await expect(tabs.getByRole('tab', { name: /^Mentions/ })).toBeVisible();
+  await expect(tabs.getByRole('tab', { name: 'All' })).toBeVisible();
 
-  // The same question is a card in its thread.
-  await open.getByRole('button', { name: /^In / }).click();
-  const card = page.getByLabel('To you');
-  await expect(card).toContainText('To you · Also in your Inbox');
-  await expect(card.getByRole('button', { name: 'Merge now' })).toBeVisible();
-  await shot('thread-ask');
+  const cards = page.locator('article.inbox-topic-card');
+  await expect(cards).toHaveCount(2);
+  const unit8Card = page.getByRole('article', { name: 'Topic in #unit-8' });
+  const builderCard = page.getByRole('article', { name: 'Topic in Builder' });
+  await expect(unit8Card).toContainText('Join unit 8 with unit 4?');
+  await expect(builderCard).toContainText('May I merge unit 6?');
+  await shot('inbox-topics');
 
-  // An answer from the Inbox is your message in the topic.
-  await inbox.click();
-  await page
-    .getByRole('list', { name: 'Waiting for you' })
-    .getByRole('button')
-    .first()
-    .click();
-  await open.getByRole('button', { name: 'Merge now' }).click();
-  await expect(page.getByText(/^Sent at/)).toBeVisible();
-  await expect(inbox).toHaveAccessibleName('Inbox');
+  // Switch to Mentions tab: both topics mention @you / ask you.
+  await tabs.getByRole('tab', { name: /^Mentions/ }).click();
+  await expect(cards).toHaveCount(2);
+
+  // Reply in place inside the #unit-8 topic card -> marks read and posts reply into the channel topic!
+  const replyInput = unit8Card.getByPlaceholder('Reply in the topic…');
+  await replyInput.fill('Yes, join unit 8 with unit 4.');
+  await replyInput.press('Enter');
+  await expect(unit8Card).toContainText('Yes, join unit 8 with unit 4.');
+  await expect(unit8Card).toContainText('Read');
+
+  // Answer Builder's direct question right inside its Inbox card.
+  await builderCard.getByRole('button', { name: 'Merge now' }).click();
   await expect.poll(async () => (await threads())[0]!.ask ?? null).toBeNull();
-  await page.getByRole('button', { name: 'Home' }).click();
-  await expect(page.getByText(/^Nothing waits for you\./)).toBeVisible();
 });
 
-test('a failed topic of an agent starts again from the Inbox', async () => {
-  const side = await builder();
-  await write('fail No luck');
+test('a failed topic of an agent starts again or is left from the Inbox', async () => {
+  await resize(1380, 840);
+  await setupProjects();
+  await h.call('POST', 'threads', {
+    member: 'm_builder',
+    message: { text: 'fail No luck' },
+  });
+  await expect.poll(async () => (await threads())[0]?.status).toBe('failed');
+
+  const side = page.getByRole('navigation', { name: 'Threads' });
   await side.getByRole('button', { name: /^Inbox/ }).click();
-  await page.getByRole('button', { name: /^From the app/ }).click();
-  const open = page.getByRole('article', { name: 'From the app' });
-  await expect(open).toContainText('failed');
-  await shot('inbox-failed');
-  await open.getByRole('button', { name: 'Start the topic again' }).click();
+  const card = page.getByRole('article', { name: 'Topic in Builder' });
+  await expect(card).toContainText('failed');
+  await card.getByRole('button', { name: 'Start the topic again' }).click();
   await expect.poll(async () => (await threads()).length).toBe(2);
   await expect
     .poll(async () => (await threads()).filter((t) => t.archived).length)
     .toBe(1);
-  const again = (await threads()).find((t) => !t.archived)!;
-  expect(again.member).toBe('m_builder');
 
-  // It fails again: Leave it only settles it.
-  await page.getByRole('button', { name: /^From the app/ }).click();
-  await open.getByRole('button', { name: 'Leave it' }).click();
+  await expect(card).toContainText('failed');
+  await card.getByRole('button', { name: 'Leave it' }).click();
   await expect
     .poll(async () => (await threads()).filter((t) => t.archived).length)
     .toBe(2);
-  await expect(page.getByText('Nothing waits for you')).toBeVisible();
-});
-
-test('a message that only tells stays while it is read, and goes after', async () => {
-  const side = await builder();
-  await write(
-    'use ask_owner {"text":"The lexer is merged.","wanted":false}\nTold.'
-  );
-  await expect.poll(async () => (await threads())[0]?.ask).toBeTruthy();
-  const [topic] = await threads();
-  const inbox = side.getByRole('button', { name: /^Inbox/ });
-  // It waits for no answer, so it is not counted.
-  await expect(inbox).toHaveAccessibleName('Inbox');
-  await inbox.click();
-  await expect(page.getByText('1 only tells you something')).toBeVisible();
-  await page
-    .getByRole('list', { name: 'Waiting for you' })
-    .getByRole('button')
-    .first()
-    .click();
-  const open = page.getByRole('article', { name: 'From Builder' });
-  await expect(open).toContainText('The lexer is merged.');
-  // A change of the thread draws the page again; the message stays.
-  await h.call('PATCH', `threads/${topic!.id}`, { title: 'Lexer merged' });
-  await expect(open).toContainText('In Lexer merged');
-  expect((await threads())[0]!.ask).toBeTruthy();
-  await side.getByRole('button', { name: 'Home', exact: true }).click();
-  await expect.poll(async () => (await threads())[0]!.ask ?? null).toBeNull();
 });

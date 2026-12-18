@@ -197,7 +197,7 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   await side.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(
     page.getByRole('main').getByRole('button', { name: /^Parser 3/ })
-  ).toContainText('No summary yet. Builder writes it.');
+  ).toContainText('work · 1 agent · 0 channels');
   await shot('home');
 });
 
@@ -649,11 +649,9 @@ test('reorders projects by drag and menu, and archives and restores them', async
 
   // Home reflects the same custom order.
   await side.getByRole('button', { name: 'Home', exact: true }).click();
-  await expect(page.getByRole('main').locator('ul.card li b')).toHaveText([
-    'Gamma',
-    'Beta',
-    'Alpha',
-  ]);
+  await expect(
+    page.getByRole('main').locator('article.home-project-card b')
+  ).toHaveText(['Gamma', 'Beta', 'Alpha']);
 
   // Archive Beta from its menu: it leaves active Projects and enters folded Archived.
   await projectRow('Beta').hover();
@@ -663,10 +661,9 @@ test('reorders projects by drag and menu, and archives and restores them', async
   const archivedToggle = side.getByRole('button', { name: 'Archived' });
   await expect(archivedToggle).toBeVisible();
   await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('main').locator('ul.card li b')).toHaveText([
-    'Gamma',
-    'Alpha',
-  ]);
+  await expect(
+    page.getByRole('main').locator('article.home-project-card b')
+  ).toHaveText(['Gamma', 'Alpha']);
 
   // Expand Archived, open Beta, inspect the archived banner, and capture screenshots.
   await archivedToggle.click();

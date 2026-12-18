@@ -1,5 +1,12 @@
 import { cn, MarkdownRenderer, type MarkdownParts } from '@agent-kit/ui';
-import { User } from 'lucide-react';
+import {
+  Braces,
+  FileText,
+  FlaskConical,
+  FolderKanban,
+  Mail,
+  User,
+} from 'lucide-react';
 import { FILES } from './opening.tsx';
 
 // Shared Slack-style visual primitives used across Channels (Boards 2.1–2.4),
@@ -31,7 +38,10 @@ export function dayLabel(
 }
 
 /** Short elapsed duration ("4m", "1h", "12s") for active work labels. */
-export function elapsedOf(startedAt: number | undefined, now: number): string {
+export function elapsedOf(
+  startedAt: number | null | undefined,
+  now: number
+): string {
   if (!startedAt) return '';
   const ms = Math.max(0, now - startedAt);
   if (ms < 60_000) return `${Math.max(1, Math.floor(ms / 1000))}s`;
@@ -56,6 +66,70 @@ export function agentTint(name: string): string {
     hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
   }
   return AVATAR_STYLES[hash % AVATAR_STYLES.length]!;
+}
+
+const PROJECT_PALETTE = [
+  {
+    name: 'Indigo',
+    bar: 'bg-indigo-500',
+    badge: 'bg-indigo-600 text-white',
+    icon: Braces,
+  },
+  {
+    name: 'Rose',
+    bar: 'bg-rose-500',
+    badge: 'bg-rose-600 text-white',
+    icon: Mail,
+  },
+  {
+    name: 'Emerald',
+    bar: 'bg-emerald-600',
+    badge: 'bg-emerald-600 text-white',
+    icon: FileText,
+  },
+  {
+    name: 'Purple',
+    bar: 'bg-purple-600',
+    badge: 'bg-purple-600 text-white',
+    icon: FlaskConical,
+  },
+  {
+    name: 'Sky',
+    bar: 'bg-sky-500',
+    badge: 'bg-sky-600 text-white',
+    icon: FolderKanban,
+  },
+] as const;
+
+export function projectAccent(name: string) {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return PROJECT_PALETTE[hash % PROJECT_PALETTE.length]!;
+}
+
+export function ProjectBadge({
+  name,
+  size = 'md',
+}: {
+  name: string;
+  size?: 'sm' | 'md';
+}) {
+  const accent = projectAccent(name);
+  const Icon = accent.icon;
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center',
+        size === 'sm' ? 'h-5 w-5 rounded-[5px]' : 'h-8 w-8 rounded-lg',
+        accent.badge
+      )}
+      aria-hidden="true"
+    >
+      <Icon size={size === 'sm' ? 12 : 16} strokeWidth={2} />
+    </span>
+  );
 }
 
 export function AgentAvatar({
@@ -122,6 +196,91 @@ export function PersonAvatar({
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const CODE_SPAN_RE = /(```[\s\S]*?```|`[^`\n]+`)/g;
+const YOU_MENTION_RE = /(?<![\w/])@you(?![\w-])/i;
+
+/** Returns true if text contains an `@you` mention outside inline or fenced code. */
+export function hasYouMention(text: string): boolean {
+  const parts = text.split(CODE_SPAN_RE);
+  for (let i = 0; i < parts.length; i += 2) {
+    if (YOU_MENTION_RE.test(parts[i]!)) return true;
+  }
+  return false;
+}
+
+// Bounded shared store for channel-topic read watermarks (shared across Inbox,
+// ChannelPage, and Home so opening a topic in any view updates unread counts).
+const CHANNEL_READ_KEY = 'inbox-read-channels';
+const CHANNEL_READ_MAX = 500;
+const channelReadListeners = new Set<() => void>();
+
+function loadChannelReadMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(CHANNEL_READ_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveChannelReadMap(map: Record<string, number>) {
+  try {
+    const entries = Object.entries(map);
+    if (entries.length > CHANNEL_READ_MAX) {
+      entries.sort((a, b) => b[1] - a[1]);
+      const trimmed = Object.fromEntries(entries.slice(0, CHANNEL_READ_MAX));
+      localStorage.setItem(CHANNEL_READ_KEY, JSON.stringify(trimmed));
+    } else {
+      localStorage.setItem(CHANNEL_READ_KEY, JSON.stringify(map));
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export function getChannelReadAt(rootId: string): number {
+  return loadChannelReadMap()[rootId] ?? 0;
+}
+
+export function markChannelTopicsRead(
+  updates: readonly { rootId: string; at: number }[]
+): boolean {
+  if (!updates.length) return false;
+  const map = loadChannelReadMap();
+  let changed = false;
+  for (const { rootId, at } of updates) {
+    if (at > (map[rootId] ?? 0)) {
+      map[rootId] = at;
+      changed = true;
+    }
+  }
+  if (!changed) return false;
+  saveChannelReadMap(map);
+  for (const fn of channelReadListeners) fn();
+  return true;
+}
+
+export function markChannelTopicRead(rootId: string, at: number): boolean {
+  return markChannelTopicsRead([{ rootId, at }]);
+}
+
+export function subscribeChannelRead(fn: () => void): () => void {
+  channelReadListeners.add(fn);
+  return () => {
+    channelReadListeners.delete(fn);
+  };
+}
 
 /**
  * Decorates `@you` and `@MemberName` tokens outside inline/fenced code into
@@ -134,7 +293,7 @@ export function highlightMentions(text: string, memberNames: string[]): string {
   const alts = ['you', ...names.map(escapeRe)].join('|');
   const mentionRe = new RegExp(`(?<![\\w/])@(${alts})(?![\\w-])`, 'gi');
   // Split around fenced code blocks and inline code spans so code is untouched.
-  const parts = text.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  const parts = text.split(CODE_SPAN_RE);
   return parts
     .map((part, i) => {
       if (i % 2 === 1) return part;
