@@ -20,6 +20,7 @@ import {
   type CreateTerminal,
   type Device,
   type Machine,
+  type McpAppBridgeRequest,
   type NewSchedule,
   type Pair,
   type Paired,
@@ -453,6 +454,18 @@ export function createApi(deps: ApiDeps) {
         if (!whole) throw new UserError('This step is not there.', 404);
         return whole;
       }
+      case 'GET threads/:id/mcp-app/:part':
+        return threads.mcpAppResource(
+          id!,
+          part!,
+          url.searchParams.get('uri') ?? undefined
+        );
+      case 'POST threads/:id/mcp-app/:part':
+        return threads.mcpAppBridge(
+          id!,
+          part!,
+          await readJson<McpAppBridgeRequest>(req)
+        );
       case 'GET threads/:id/context':
         return threads.context(id!);
       case 'GET threads/:id/commands': {

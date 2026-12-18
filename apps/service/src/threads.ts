@@ -7,6 +7,10 @@ import type {
   Command,
   Item,
   ItemContent,
+  McpAppBridgeRequest,
+  McpAppResource,
+  McpAppToolInfo,
+  McpAppToolResult,
   NewSchedule,
   Outcome,
   PermissionLevel,
@@ -48,6 +52,7 @@ import { ASK_OWNER } from './feed.ts';
 import type { Found } from './projects.ts';
 import { noFolder } from './folders.ts';
 import { isInside } from './places.ts';
+import { isUiUri } from './mcp-apps.ts';
 import {
   endedText,
   handover,
@@ -1097,6 +1102,7 @@ export function createThreads(deps: Deps) {
           input: event.input,
         };
         if (event.parentCall) content.parentCall = event.parentCall;
+        if (event.mcpApp) content.mcpApp = event.mcpApp;
         if (event.viewedImage) t.viewedImageCalls.add(event.callId);
         t.tools.set(event.callId, addItem(t, content, 'open'));
         return;
@@ -1140,6 +1146,12 @@ export function createThreads(deps: Deps) {
           if (event.input) item.content.input = event.input;
         } else if (!helperOf(t, event.callId)) {
           item.content.isError = event.isError;
+          if (event.mcpApp) {
+            item.content.mcpApp = {
+              ...item.content.mcpApp,
+              ...event.mcpApp,
+            };
+          }
           item.state = 'done';
           t.tools.delete(event.callId);
           const flagged =
@@ -2664,6 +2676,136 @@ export function createThreads(deps: Deps) {
     get: (id: string) => structuredClone(get(id).thread),
     find: (id: string) => structuredClone(live.get(id)?.thread ?? null),
     commands: (id: string) => get(id).secret.commands as Command[] | null,
+    mcpAppResource: async (
+      threadId: string,
+      itemId: string,
+      requestedUri?: string
+    ): Promise<McpAppResource> => {
+      const t = get(threadId);
+      const item = db.items(threadId, 0).find((each) => each.id === itemId);
+      if (!item || item.content.kind !== 'tool' || !item.content.mcpApp)
+        throw new UserError('That step has no interactive MCP app.', 404);
+      const { mcpApp } = item.content;
+      if (mcpApp.server === 'agent-kit')
+        throw new UserError(
+          'Internal Agent Kit tools cannot be bridged as MCP apps.',
+          403
+        );
+      if (requestedUri !== undefined && !isUiUri(requestedUri))
+        throw new UserError('MCP App resources must use the ui:// scheme.');
+      if (!requestedUri && mcpApp.html) {
+        return {
+          uri: mcpApp.resourceUri,
+          mimeType: 'text/html;profile=mcp-app',
+          html: providers.hide(mcpApp.html),
+          ...(mcpApp.csp && { csp: mcpApp.csp }),
+        };
+      }
+      const session = t.session;
+      if (!session)
+        throw new UserError(
+          'This session is not running. Continue the thread to load this interactive app.',
+          409
+        );
+      if (!session.mcpAppReadResource)
+        throw new UserError(
+          'This agent does not support reading MCP App resources.',
+          501
+        );
+      t.lastActive = Date.now();
+      const res = await session.mcpAppReadResource(
+        mcpApp.server,
+        requestedUri ?? mcpApp.resourceUri
+      );
+      return { ...res, html: providers.hide(res.html) };
+    },
+    mcpAppBridge: async (
+      threadId: string,
+      itemId: string,
+      req: McpAppBridgeRequest
+    ): Promise<
+      McpAppResource | { info: McpAppToolInfo | null } | McpAppToolResult
+    > => {
+      const t = get(threadId);
+      const item = db.items(threadId, 0).find((each) => each.id === itemId);
+      if (!item || item.content.kind !== 'tool' || !item.content.mcpApp)
+        throw new UserError('That step has no interactive MCP app.', 404);
+      const session = t.session;
+      if (!session)
+        throw new UserError(
+          'This session is not running. Continue the thread to interact with this app.',
+          409
+        );
+      const { server } = item.content.mcpApp;
+      if (server === 'agent-kit')
+        throw new UserError(
+          'Internal Agent Kit tools cannot be bridged as MCP apps.',
+          403
+        );
+      t.lastActive = Date.now();
+      switch (req?.action) {
+        case 'readResource': {
+          if (!isUiUri(req.uri))
+            throw new UserError('MCP App resources must use the ui:// scheme.');
+          if (!session.mcpAppReadResource)
+            throw new UserError(
+              'This agent does not support reading MCP App resources.',
+              501
+            );
+          const res = await session.mcpAppReadResource(server, req.uri);
+          return { ...res, html: providers.hide(res.html) };
+        }
+        case 'getToolInfo': {
+          const tool = typeof req.tool === 'string' ? req.tool.trim() : '';
+          if (!tool) throw new UserError('A tool name is required.');
+          if (!session.mcpAppGetToolInfo) return { info: null };
+          return { info: await session.mcpAppGetToolInfo(server, tool) };
+        }
+        case 'callTool': {
+          const tool = typeof req.tool === 'string' ? req.tool.trim() : '';
+          if (!tool) throw new UserError('A tool name is required.');
+          if (
+            req.arguments !== undefined &&
+            (typeof req.arguments !== 'object' ||
+              req.arguments === null ||
+              Array.isArray(req.arguments))
+          )
+            throw new UserError('Tool arguments must be a JSON object.');
+          if (!session.mcpAppCallTool || !session.mcpAppGetToolInfo)
+            throw new UserError(
+              'This agent does not support interactive MCP App tool calls.',
+              501
+            );
+          const info = await session.mcpAppGetToolInfo(server, tool);
+          if (!info)
+            throw new UserError(
+              `Tool "${tool}" is not offered by MCP server "${server}".`,
+              403
+            );
+          if (!info.callable)
+            throw new UserError(
+              `Tool "${tool}" is not allowed to be called from an interactive app.`,
+              403
+            );
+          if (!info.readOnly)
+            throw new UserError(
+              `Tool "${tool}" is not read-only and cannot be called automatically from an interactive app.`,
+              403
+            );
+          if (!t.session || t.session !== session)
+            throw new UserError(
+              'This session is not running. Continue the thread to interact with this app.',
+              409
+            );
+          t.lastActive = Date.now();
+          return providers.hide(
+            await session.mcpAppCallTool(server, tool, req.arguments ?? {})
+          );
+        }
+        default:
+          throw new UserError('Unknown MCP App bridge action.');
+      }
+    },
     items: (id: string, after = 0) => {
       const t = get(id);
       for (const entry of t.texts.values()) flushText(entry);

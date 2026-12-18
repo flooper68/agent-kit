@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { AgentKind } from '@agent-kit/protocol';
 import {
+  Blocks,
   ChevronRight,
   CircleAlert,
   RefreshCw,
@@ -30,8 +31,10 @@ import {
   IconButton,
   Segments,
   Spin,
+  Toggle,
   WithCode,
 } from './ui.tsx';
+import { useMcpAppServers } from './mcpAppPrefs.ts';
 import { agentName, checkedText, dayAndTime } from './words.ts';
 import { computer } from './computer.ts';
 
@@ -267,6 +270,69 @@ function List({
   );
 }
 
+/** Per-MCP-server toggle for hiding interactive MCP Apps and falling back to tool output. */
+function McpAppsSection({ clients }: { clients: Client[] }) {
+  const discovered = clients.flatMap((c) =>
+    [...c.threads.values()].flatMap(
+      (t) => t.setup?.servers.map((s) => s.name) ?? []
+    )
+  );
+  const { servers, isHidden, setHidden } = useMcpAppServers(discovered);
+
+  return (
+    <section className="mt-6" aria-label="Interactive MCP apps">
+      <div className="mb-2 flex items-baseline justify-between gap-2 px-0.5">
+        <h3 className="text-xs font-medium text-muted-foreground">
+          Interactive MCP apps
+        </h3>
+        {servers.length > 0 && (
+          <span className="text-xs text-muted-foreground">
+            Hide interactive apps
+          </span>
+        )}
+      </div>
+      {servers.length === 0 ? (
+        <div className="card px-3.5 py-3 text-xs text-muted-foreground">
+          No MCP servers with interactive apps seen yet. When an MCP tool opens
+          an interactive widget, you can hide apps per server here or from the
+          widget header.
+        </div>
+      ) : (
+        <ul className="card">
+          {servers.map((server) => {
+            const hidden = isHidden(server);
+            return (
+              <li
+                key={server}
+                className="flex items-center gap-2.5 border-t px-3.5 py-2.5 first:border-t-0"
+              >
+                <Blocks
+                  size={15}
+                  strokeWidth={1.75}
+                  className="shrink-0 text-muted-foreground"
+                />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium">{server}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {hidden
+                      ? 'Hidden — showing normal tool output'
+                      : 'Showing interactive apps'}
+                  </span>
+                </div>
+                <Toggle
+                  on={hidden}
+                  label={`Hide interactive apps from ${server}`}
+                  onClick={() => setHidden(server, !hidden)}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function Providers({
   clients,
   place,
@@ -309,7 +375,10 @@ export function Providers({
       )}
       {note}
       {client.state !== 'online' || tooOld(client) ? (
-        <Away client={client} />
+        <>
+          <Away client={client} />
+          <McpAppsSection clients={clients} />
+        </>
       ) : set ? (
         <ProviderPage
           // What was typed for one machine never moves to another.
@@ -320,12 +389,15 @@ export function Providers({
           onLeave={onLeave}
         />
       ) : (
-        <List
-          key={id}
-          clients={clients}
-          client={client}
-          onOpen={(kind, page) => onPlace({ machine: id, kind, page })}
-        />
+        <>
+          <List
+            key={id}
+            clients={clients}
+            client={client}
+            onOpen={(kind, page) => onPlace({ machine: id, kind, page })}
+          />
+          <McpAppsSection clients={clients} />
+        </>
       )}
     </>
   );
