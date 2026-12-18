@@ -6,12 +6,25 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Added
+
+- **What's new** full changelog inside **Settings → What's new** (and the
+  command palette and app menu), rendering the full release history with release
+  badges and an unseen-update indicator after upgrades.
+- Visible app version (`vX.Y.Z`) inside Settings.
+
+### Changed
+
+- Default shortcut for **Toggle Terminal** changed to `⌘J` (`Ctrl+J` on
+  Linux/Windows), and **Next thread that needs you** moved to `⌘⇧J`
+  (`Ctrl+Shift+J`).
+
 ## [0.4.0] - 2026-12-18
 
 ### Added
 
 - Integrated terminal drawer in threads, agent pages, and project channels
-  (`Ctrl+\`` or the header terminal button): runs real interactive shells on the
+  (``Ctrl+` `` or the header terminal button): runs real interactive shells on the
   thread's or agent's machine (local or remote) with multiple tabs, side-by-side
   split view, clear, restart, and a resizable height.
 - Project channels: Slack-like topical channels (`#channel`) inside a project

@@ -25,6 +25,7 @@ import {
   Moon,
   PenLine,
   Plus,
+  Sparkles,
   Stethoscope,
   Trash2,
   X,
@@ -58,8 +59,10 @@ import {
   Toggle,
   WithCode,
 } from './ui.tsx';
+import { Dot } from './When.tsx';
 import { ResetAll, ShortcutsSection } from './Shortcuts.tsx';
 import { useSync } from './Sync.tsx';
+import { WhatsNewSection } from './WhatsNew.tsx';
 import { agentName, capital, count, dayAndTime, listOf } from './words.ts';
 import { useWorld } from './world.ts';
 import { computer } from './computer.ts';
@@ -417,6 +420,7 @@ const SECTIONS = {
   alone: { title: 'Working alone', icon: Moon },
   shortcuts: { title: 'Shortcuts', icon: Keyboard },
   diagnostics: { title: 'Diagnostics', icon: Stethoscope },
+  whatsNew: { title: "What's new", icon: Sparkles },
 };
 export type Section = keyof typeof SECTIONS;
 /** Where it opens. `add` is the page that adds a machine. */
@@ -431,6 +435,10 @@ const VIEWS = [
 export function Settings({
   clients,
   start,
+  startKey,
+  version,
+  unseenWhatsNew,
+  onSeenWhatsNew,
   onSection,
   onChanged,
   onOverview,
@@ -438,6 +446,10 @@ export function Settings({
 }: {
   clients: Client[];
   start: Start;
+  startKey?: number;
+  version: string;
+  unseenWhatsNew?: boolean;
+  onSeenWhatsNew: () => void;
   /** Closes Settings and opens the overview of all machines. */
   onOverview: () => void;
   /** Says which section is open, to begin there the next time. */
@@ -468,6 +480,26 @@ export function Settings({
   const [place, setPlace] = useState<Place>(
     typeof start === 'object' ? start : { machine: null, kind: null }
   );
+  // Keep section/page in sync when a menu command targets another section while Settings is open.
+  const prevStart = useRef({ start, startKey });
+  useEffect(() => {
+    if (
+      prevStart.current.start === start &&
+      prevStart.current.startKey === startKey
+    )
+      return;
+    prevStart.current = { start, startKey };
+    setSection(
+      start === 'add'
+        ? 'machines'
+        : typeof start === 'object'
+          ? 'providers'
+          : start
+    );
+    setPage(start === 'add' ? 'add' : null);
+    setDiagnosis(null);
+    if (typeof start === 'object') setPlace(start);
+  }, [start, startKey]);
   const shown = clientOf(clients, place);
   const sync = useSync(clients, shown, place.kind);
   const openProvider = (client: Client, kind: AgentKind) => {
@@ -572,9 +604,20 @@ export function Settings({
                   className={key === section ? '' : 'text-muted-foreground'}
                 />
                 {title}
+                {key === 'whatsNew' && unseenWhatsNew && (
+                  <span className="ml-auto flex items-center">
+                    <Dot kind="unread" text="Unread release notes" />
+                  </span>
+                )}
               </button>
             );
           })}
+          <span
+            className="panel-version"
+            aria-label={`Agent Kit version ${version}`}
+          >
+            v{version}
+          </span>
         </nav>
         <div className="panel-head">
           {pageTitle ? (
@@ -698,6 +741,8 @@ export function Settings({
             )
           ) : section === 'shortcuts' ? (
             <ShortcutsSection clients={clients} />
+          ) : section === 'whatsNew' ? (
+            <WhatsNewSection version={version} onSeen={onSeenWhatsNew} />
           ) : section === 'providers' ? (
             <Providers
               clients={clients}

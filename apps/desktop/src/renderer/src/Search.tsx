@@ -27,6 +27,7 @@ import {
   Plus,
   Search as Glass,
   Settings,
+  Sparkles,
   SquarePen,
   SquareTerminal,
   TextCursorInput,
@@ -73,6 +74,7 @@ const ICONS: Partial<Record<CommandId, LucideIcon>> = {
   'settings-threads': MessageSquare,
   'settings-alone': Moon,
   'settings-shortcuts': Keyboard,
+  'settings-whats-new': Sparkles,
   'add-machine': Plus,
 };
 const QUICK: CommandId[] = ['new-thread', 'next-waiting', 'overview'];

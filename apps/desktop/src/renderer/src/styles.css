@@ -231,6 +231,9 @@ input:focus-visible,
     @apply overflow-y-auto px-6 pb-6 pt-2;
     grid-area: body;
   }
+  .panel-version {
+    @apply mt-auto px-2.5 pt-2 text-[11px] tabular-nums text-muted-foreground max-[759px]:hidden;
+  }
   @media (max-width: 759px) {
     .panel {
       grid-template: 48px auto minmax(0, 1fr) / auto minmax(0, 1fr);
@@ -241,10 +244,10 @@ input:focus-visible,
       @apply border-r-0 bg-transparent;
     }
     .panel-nav {
-      @apply flex-row;
+      @apply flex-row overflow-x-auto;
     }
     .panel-nav .nav {
-      @apply w-auto;
+      @apply w-auto shrink-0 whitespace-nowrap;
     }
     .panel-head {
       @apply pl-0;

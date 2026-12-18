@@ -77,8 +77,9 @@ export interface DesktopApi {
   pathOf(file: File): string;
   /** Opens it in its own program. Gives back why not, or null. */
   openFile(what: ToOpen): Promise<string | null>;
-  /** Why a machine does not answer at this address. */
+  /** The running desktop app version from package.json. */
   appVersion(): Promise<string>;
+  /** Why a machine does not answer at this address. */
   reasonOf(
     address: string
   ): Promise<'name' | 'silent' | 'refused' | 'other' | 'answers'>;
