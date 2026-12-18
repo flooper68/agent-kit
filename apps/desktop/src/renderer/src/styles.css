@@ -1032,6 +1032,30 @@ input:focus-visible,
   .member-row .row-elsewhere {
     @apply ml-auto;
   }
+  .channel-row {
+    @apply cursor-default;
+  }
+  .project-group {
+    @apply flex h-6 items-center gap-1 pl-2 pr-1 pt-1 text-[11px] font-medium uppercase tracking-[0.04em] text-muted-foreground/80;
+  }
+  .project-group:not(:first-child) {
+    @apply mt-1.5;
+  }
+  .channel-pill {
+    @apply inline-flex max-w-full shrink-0 items-center gap-0.5 rounded-md bg-accent/80 px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground;
+  }
+  .channel-agent-badge {
+    @apply inline-flex shrink-0 items-center gap-1.5 rounded-md bg-accent/70 py-0.5 pl-0.5 pr-1.5 text-xs text-foreground;
+  }
+  .channel-filter {
+    @apply mx-auto mb-2.5 flex w-full max-w-[680px] items-center gap-1;
+  }
+  .channel-filter > button {
+    @apply rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground;
+  }
+  .channel-filter > button[aria-selected='true'] {
+    @apply bg-accent text-foreground;
+  }
   .page-label {
     @apply flex min-h-7 items-center gap-1 pb-1.5 text-[13px] font-medium text-muted-foreground;
   }
@@ -1045,7 +1069,10 @@ input:focus-visible,
     @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-accent text-sm font-semibold;
   }
   .member-line {
-    @apply relative flex items-start gap-2.5 px-3 py-2.5;
+    @apply relative flex items-start;
+  }
+  .member-open {
+    @apply flex min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 text-left transition-colors;
   }
   .member-state {
     @apply shrink-0 pt-0.5;
@@ -1056,6 +1083,11 @@ input:focus-visible,
   .member-line:hover .member-more,
   .member-more:is(:focus-visible, [data-state='open']) {
     @apply opacity-100;
+  }
+  .member-line:hover .member-state,
+  .member-line:has(.member-more:is(:focus-visible, [data-state='open']))
+    .member-state {
+    @apply invisible;
   }
   .agent-page {
     @apply grid min-h-0 flex-1;
@@ -1168,7 +1200,7 @@ input:focus-visible,
   .all-threads td {
     @apply max-w-0 border-b px-2 py-1.5 align-middle;
   }
-  .all-threads td > button {
+  .all-threads td > button:not(.channel-pill) {
     @apply block w-full;
   }
   .all-threads tbody tr {

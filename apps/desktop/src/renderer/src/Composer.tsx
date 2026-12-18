@@ -68,6 +68,7 @@ export function Composer({
   clients = [client],
   draftKey,
   self,
+  agents,
   folder = null,
   side = 'top',
   commands,
@@ -94,6 +95,8 @@ export function Composer({
   draftKey: string;
   /** The open thread, which cannot be mentioned in itself. */
   self?: string;
+  /** Channel agents suggested on `@` instead of unrelated threads. */
+  agents?: { id: string; name: string; sub?: string }[];
   /** Where the agent works. Looking for another folder begins beside it. */
   folder?: string | null;
   /** Where its menu opens. */
@@ -243,52 +246,87 @@ export function Composer({
               take: () => place(`/${name} `, name.length + 2),
             }))
         : asked !== undefined
-          ? all
-              .filter(
-                ({ key, thread }) =>
-                  key !== self &&
-                  !thread.archived &&
-                  ` ${thread.title.toLowerCase()}`.includes(` ${asked}`)
-              )
-              .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt)
-              .slice(0, 30)
-              .map((entry) => {
-                const { client, thread, key } = entry;
-                return {
-                  key,
+          ? agents
+            ? agents
+                .filter((a) => a.name.toLowerCase().includes(asked))
+                .sort(
+                  (a, b) =>
+                    Number(b.name.toLowerCase().startsWith(asked)) -
+                    Number(a.name.toLowerCase().startsWith(asked))
+                )
+                .map((a) => ({
+                  key: a.name,
                   view: (
                     <>
-                      <MessageSquare
-                        size={15}
-                        strokeWidth={1.75}
-                        className="text-muted-foreground"
-                      />
-                      <span className="min-w-0 flex-1 truncate">
-                        {thread.title}
+                      <span className="tile h-5 w-5 rounded-[6px] text-[10px]">
+                        {a.name.slice(0, 1)}
                       </span>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {twins(entry)
-                          ? [
-                              threadFolder(thread),
-                              client.name,
-                              ago(thread.updatedAt, Date.now()),
-                            ].join(' · ')
-                          : `${threadFolder(thread)} · ${agentName(thread.agent)}`}
+                      <span className="min-w-0 flex-1 truncate font-medium">
+                        @{a.name}
                       </span>
+                      {a.sub && (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {a.sub}
+                        </span>
+                      )}
                     </>
                   ),
                   take: () => {
                     const from = caret - asked.length;
-                    const title = mentionTitle(thread.title);
-                    const next = `${text.slice(0, from)}${title} ${text.slice(caret)}`;
-                    const at = from + title.length + 1;
-                    const mention = { title, ref: refOf(entry), at: from - 1 };
-                    place(next, at, {
-                      mentions: [...moved(mentions, text, next, at), mention],
-                    });
+                    const next = `${text.slice(0, from)}${a.name} ${text.slice(caret)}`;
+                    place(next, from + a.name.length + 1);
                   },
-                };
-              })
+                }))
+            : all
+                .filter(
+                  ({ key, thread }) =>
+                    key !== self &&
+                    !thread.archived &&
+                    ` ${thread.title.toLowerCase()}`.includes(` ${asked}`)
+                )
+                .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt)
+                .slice(0, 30)
+                .map((entry) => {
+                  const { client, thread, key } = entry;
+                  return {
+                    key,
+                    view: (
+                      <>
+                        <MessageSquare
+                          size={15}
+                          strokeWidth={1.75}
+                          className="text-muted-foreground"
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {thread.title}
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {twins(entry)
+                            ? [
+                                threadFolder(thread),
+                                client.name,
+                                ago(thread.updatedAt, Date.now()),
+                              ].join(' · ')
+                            : `${threadFolder(thread)} · ${agentName(thread.agent)}`}
+                        </span>
+                      </>
+                    ),
+                    take: () => {
+                      const from = caret - asked.length;
+                      const title = mentionTitle(thread.title);
+                      const next = `${text.slice(0, from)}${title} ${text.slice(caret)}`;
+                      const at = from + title.length + 1;
+                      const mention = {
+                        title,
+                        ref: refOf(entry),
+                        at: from - 1,
+                      };
+                      place(next, at, {
+                        mentions: [...moved(mentions, text, next, at), mention],
+                      });
+                    },
+                  };
+                })
           : [];
   const suggestions = useSuggestions(suggested);
 
@@ -579,10 +617,15 @@ export function Composer({
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             const plain = !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
-            // A command typed in full is sent, not completed.
+            // A command or agent @mention typed in full is sent, not completed.
             const whole =
               e.key === 'Enter' &&
-              suggestions.list[suggestions.chosen]?.key.toLowerCase() === typed;
+              (suggestions.list[suggestions.chosen]?.key.toLowerCase() ===
+                typed ||
+                (asked !== undefined &&
+                  Boolean(
+                    agents?.some((a) => a.name.toLowerCase() === asked)
+                  )));
             if (plain && !whole && suggestions.onKey(e.key))
               return e.preventDefault();
             if (e.key === 'Escape' && suggested.length) {

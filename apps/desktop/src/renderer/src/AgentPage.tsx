@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from 'react';
 import type {
+  Channel,
   Feed,
   FeedEntry,
   Member,
@@ -24,6 +25,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   CircleAlert,
+  Hash,
   History,
   Layers,
   MessagesSquare,
@@ -40,6 +42,7 @@ import { AGAIN, type Client } from './client.ts';
 import { Composer, ENTER, NEW, QUEUE } from './Composer.tsx';
 import { Asked, historyOf, Versions, type Ask } from './Projects.tsx';
 import {
+  channelById,
   clientOf,
   pausedOf,
   saveProject,
@@ -68,23 +71,23 @@ import { keyOf, useWorld, type Entry } from './world.ts';
 // beside them, and a message box that goes on in the newest topic.
 
 /** How a topic card shows: its head only, its last messages, or all. */
-type Fold = 'folded' | 'last' | 'all';
+export type Fold = 'folded' | 'last' | 'all';
 
 /** An open card shows this many of its latest messages. */
-const LAST = 3;
+export const LAST = 3;
 
 /** The width of the topic panel: at first, at least, and what the feed keeps. */
-const PANEL = { usual: 430, least: 360, feed: 400 };
+export const PANEL = { usual: 430, least: 360, feed: 400 };
 
 /** The topic open in the panel, per agent, while the app runs. */
 const openTopics = new Map<string, string>();
 
 /** A click that asks for the thread's own page instead of the panel. */
-const toPage = (e: { ctrlKey: boolean; metaKey: boolean }) =>
+export const toPage = (e: { ctrlKey: boolean; metaKey: boolean }) =>
   e.ctrlKey || e.metaKey;
 
 /** Escape closes the panel, unless a menu, a dialog or a list has it. */
-const escapes = (e: KeyboardEvent) =>
+export const escapes = (e: KeyboardEvent) =>
   e.key === 'Escape' &&
   !e.defaultPrevented &&
   !document.querySelector(
@@ -95,7 +98,7 @@ const escapes = (e: KeyboardEvent) =>
 const READ_MS = 1000;
 
 /** Read means: an open card on screen for a moment, the window in front. */
-function useReadOnScreen(
+export function useReadOnScreen(
   card: RefObject<HTMLElement | null>,
   client: Client,
   thread: Thread,
@@ -143,14 +146,20 @@ function useReadOnScreen(
   }, [reads, client, thread.id]);
 }
 
-const isMessage = (e: FeedEntry) =>
+export const isMessage = (e: FeedEntry) =>
   e.kind === 'in' || e.kind === 'out' || e.kind === 'ask' || e.kind === 'send';
 
 const Tile = ({ children }: { children: ReactNode }) => (
   <span className="tile h-6 w-6 rounded-[7px] text-[11px]">{children}</span>
 );
 
-function EntryLine({ entry, member }: { entry: FeedEntry; member: Member }) {
+export function EntryLine({
+  entry,
+  member,
+}: {
+  entry: FeedEntry;
+  member: Pick<Member, 'name'>;
+}) {
   switch (entry.kind) {
     case 'in':
       return (
@@ -252,6 +261,8 @@ function TopicCard({
   onFold,
   shown,
   onShow,
+  channel,
+  onChannel,
 }: {
   topic: Topic;
   member: Member;
@@ -263,6 +274,8 @@ function TopicCard({
   shown: boolean;
   /** Opens it in the panel, or closes the panel when it is open there. */
   onShow: () => void;
+  channel?: Channel;
+  onChannel?: () => void;
 }) {
   const { open } = useWorld();
   // The thread as the app knows it now, else as the feed brought it.
@@ -329,6 +342,17 @@ function TopicCard({
             className="shrink-0 text-muted-foreground"
           />
         </button>
+        {channel && onChannel && (
+          <button
+            type="button"
+            className="channel-pill"
+            data-tip={`Open #${channel.name}`}
+            onClick={onChannel}
+          >
+            <Hash size={11} strokeWidth={2} />
+            <span className="max-w-[110px] truncate">{channel.name}</span>
+          </button>
+        )}
       </div>
       {!folded && (
         <>
@@ -803,7 +827,10 @@ export function AgentPage({
   // that works, or one of the five latest others.
   // A topic that waits for your answer comes first among the others.
   const asked = (e: Entry) => Boolean(e.thread.ask?.wanted);
-  const latest = mine.reduce<Entry | undefined>(
+  // Default to the newest 1:1 topic so writing on an agent's page never
+  // accidentally posts into a shared project channel.
+  const direct = mine.filter((e) => !e.thread.channel);
+  const latest = direct.reduce<Entry | undefined>(
     (a, e) => (a && a.thread.createdAt >= e.thread.createdAt ? a : e),
     undefined
   );
@@ -820,14 +847,20 @@ export function AgentPage({
           (mine.find((e) => e.thread.id === target) ?? latest);
   /** A message sent into a topic, or starting one, opens it in the panel. */
   const follow = (e: Entry) => show(e.thread.id);
-  const about = (e: Entry) =>
-    e === busy
-      ? `The topic ${member.name} works on. It reads this after its current step.`
-      : asked(e)
-        ? 'Answers its question to you.'
-        : working
-          ? 'Waits in the queue.'
-          : undefined;
+  const about = (e: Entry) => {
+    const ch = channelById(project, e.thread.channel);
+    const status =
+      e === busy
+        ? `The topic ${member.name} works on. It reads this after its current step.`
+        : asked(e)
+          ? 'Answers its question to you.'
+          : working
+            ? 'Waits in the queue.'
+            : undefined;
+    return (
+      [ch && `#${ch.name}`, status].filter(Boolean).join(' · ') || undefined
+    );
+  };
   const topicItem = (e: Entry) => (
     <MenuItem
       key={e.thread.id}
@@ -968,6 +1001,16 @@ export function AgentPage({
       </DropdownMenu.Content>
     </DropdownMenu>
   );
+  const [scope, setScope] = useState<'all' | 'direct' | 'channels'>('all');
+  const hasChannelTopics = mine.some((e) => Boolean(e.thread.channel));
+  const effectiveScope = hasChannelTopics ? scope : 'all';
+  const visibleTopics =
+    effectiveScope === 'direct'
+      ? topics.filter((t) => !t.thread.channel)
+      : effectiveScope === 'channels'
+        ? topics.filter((t) => Boolean(t.thread.channel))
+        : topics;
+  const visibleNewest = visibleTopics[0]?.thread.id;
   const [terminalOpen, setTerminalOpen] = useState(false);
   useEffect(() => {
     const onToggle = () => setTerminalOpen((v) => !v);
@@ -1017,6 +1060,31 @@ export function AgentPage({
                 words={words}
                 onWords={setWords}
               />
+              {hasChannelTopics && !searching && (
+                <div
+                  role="tablist"
+                  aria-label="Topic filter"
+                  className="channel-filter"
+                >
+                  {(
+                    [
+                      ['all', 'All'],
+                      ['direct', '1:1'],
+                      ['channels', 'Channels'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveScope === key}
+                      onClick={() => setScope(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           <div
@@ -1057,15 +1125,19 @@ export function AgentPage({
                     {problem}
                   </p>
                 )}
-                {!topics.length && !problem && (
+                {!visibleTopics.length && !problem && (
                   <p className="pt-16 text-center text-muted-foreground">
-                    No topic yet. A message to {member.name} opens one: a fresh
-                    thread that starts with its role and summary.
+                    {topics.length > 0
+                      ? effectiveScope === 'direct'
+                        ? `No 1:1 topic with ${member.name} yet.`
+                        : `No channel topic for ${member.name} yet.`
+                      : `No topic yet. A message to ${member.name} opens one: a fresh thread that starts with its role and summary.`}
                   </p>
                 )}
                 {client &&
-                  [...topics].reverse().map((topic) => {
+                  [...visibleTopics].reverse().map((topic) => {
                     const id = topic.thread.id;
+                    const ch = channelById(project, topic.thread.channel);
                     return (
                       <TopicCard
                         key={id}
@@ -1073,12 +1145,26 @@ export function AgentPage({
                         member={member}
                         client={client}
                         now={now}
-                        // The newest is open, the older ones folded.
-                        fold={folds[id] ?? (id === newest ? 'last' : 'folded')}
+                        // The newest visible topic starts open, older ones folded.
+                        fold={
+                          folds[id] ??
+                          (id === visibleNewest ? 'last' : 'folded')
+                        }
                         onFold={(fold) => setFolds({ ...folds, [id]: fold })}
                         shown={id === shown?.thread.id}
                         onShow={() =>
                           show(id === shown?.thread.id ? undefined : id)
+                        }
+                        channel={ch}
+                        onChannel={
+                          ch
+                            ? () =>
+                                showPage({
+                                  kind: 'channel',
+                                  project: project.id,
+                                  id: ch.id,
+                                })
+                            : undefined
                         }
                       />
                     );
@@ -1278,7 +1364,7 @@ export function AgentPage({
 }
 
 /** The waiting messages of all topics of an agent, with what may be done. */
-function QueuePart({
+export function QueuePart({
   queue,
   why,
   client,

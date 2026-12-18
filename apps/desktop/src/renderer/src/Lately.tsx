@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Lately, LatelyEntry, Project } from '@agent-kit/protocol';
-import { MessageSquare, Pencil } from 'lucide-react';
+import { Hash, MessageSquare, Pencil } from 'lucide-react';
 import type { Client } from './client.ts';
-import { clientOf, threadsOf, useProjects } from './projects.ts';
+import { channelById, clientOf, threadsOf, useProjects } from './projects.ts';
 import { ago } from './words.ts';
 import { keyOf, useWorld } from './world.ts';
 
@@ -120,6 +120,10 @@ export function LatelyPart({
           {shown.map(({ client, entry }) => {
             const Icon = entry.kind === 'change' ? Pencil : MessageSquare;
             const head = headOf(entry);
+            const ch =
+              entry.kind === 'message'
+                ? channelById(project, entry.channel)
+                : undefined;
             const line = (
               <>
                 <Icon
@@ -128,7 +132,15 @@ export function LatelyPart({
                   className="mt-0.5 shrink-0 text-muted-foreground"
                 />
                 <span className="min-w-0 flex-1">
-                  <b className="font-medium">{head}</b>
+                  <span className="flex items-center gap-1.5">
+                    <b className="truncate font-medium">{head}</b>
+                    {ch && (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground">
+                        <Hash size={10} strokeWidth={2} />
+                        {ch.name}
+                      </span>
+                    )}
+                  </span>
                   {entry.kind === 'message' && (
                     <span className="block truncate text-muted-foreground">
                       {entry.text.split('\n')[0]}

@@ -15,9 +15,11 @@ import { Overview } from './Overview.tsx';
 import { choosePlace } from './places.tsx';
 import { Previews } from './Preview.tsx';
 import { AgentPage } from './AgentPage.tsx';
+import { ChannelPage } from './ChannelPage.tsx';
 import { Home, ProjectPage } from './Projects.tsx';
 import { InboxPage } from './Inbox.tsx';
 import {
+  channelOf,
   memberOf,
   outbox,
   ProjectContext,
@@ -198,6 +200,10 @@ export function App() {
     page?.kind === 'project'
       ? projects.find((p) => p.id === page.id)
       : undefined;
+  const shownChannel =
+    page?.kind === 'channel'
+      ? channelOf(projects, page.project, page.id)
+      : undefined;
   const shownMember =
     page?.kind === 'member' ? memberOf(projects, page.id) : undefined;
   // Drawn again with every change of a machine, so always current.
@@ -335,7 +341,7 @@ export function App() {
     'toggle-activity': () => current && activity.toggle(),
     'toggle-terminal': () => {
       if (settings || usage || overview) return;
-      if (current || shownMember)
+      if (current || shownMember || shownChannel)
         window.dispatchEvent(new CustomEvent(TERMINAL_TOGGLE));
     },
     'next-thread': () => {
@@ -404,7 +410,7 @@ export function App() {
       all.length > 1 && 'previous-thread',
       'toggle-sidebar',
       Boolean(current) && 'toggle-activity',
-      Boolean(current || shownMember) && 'toggle-terminal',
+      Boolean(current || shownMember || shownChannel) && 'toggle-terminal',
       'usage',
       'settings',
       'settings-machines',
@@ -542,6 +548,16 @@ export function App() {
                     moreThanOne={clients.length > 1}
                   />
                 </Safe>
+              ) : shownChannel ? (
+                <ChannelPage
+                  key={shownChannel.channel.id}
+                  project={shownChannel.project}
+                  channel={shownChannel.channel}
+                  before={before}
+                  now={now}
+                  sidebar={hidden ? 0 : width}
+                  moreThanOne={clients.length > 1}
+                />
               ) : shownMember ? (
                 <AgentPage
                   key={shownMember.member.id}
