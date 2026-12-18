@@ -27,6 +27,8 @@ export interface ProjectOptions {
   restore?: boolean;
   off?: boolean;
   'notes-budget'?: string;
+  color?: string;
+  icon?: string;
 }
 
 const tool = (name: string, input: object) =>
@@ -41,7 +43,12 @@ const tool = (name: string, input: object) =>
 export const projectList = () => tool('project_list', {});
 
 export const projectCreate = ([name]: string[], o: ProjectOptions) =>
-  tool('project_create', { name, description: o.description });
+  tool('project_create', {
+    name,
+    description: o.description,
+    color: o.color,
+    icon: o.icon,
+  });
 
 const intOpt = (raw: string | undefined, flag: string) => {
   if (raw === undefined) return undefined;
@@ -60,6 +67,8 @@ export const projectUpdate = ([project]: string[], o: ProjectOptions) =>
     name: o.name,
     description: o.description,
     notes_budget: intOpt(o['notes-budget'], 'notes-budget'),
+    color: o.color,
+    icon: o.icon,
   });
 
 export const projectPause =
@@ -91,6 +100,7 @@ export const agentAdd = ([project, name]: string[], o: ProjectOptions) =>
     effort: o.effort,
     permission: o.permission,
     head: o.head || undefined,
+    color: o.color,
   });
 
 export const agentUpdate = ([agent]: string[], o: ProjectOptions) =>
@@ -104,6 +114,7 @@ export const agentUpdate = ([agent]: string[], o: ProjectOptions) =>
     effort: o.effort,
     permission: o.permission,
     head: o.head || undefined,
+    color: o.color,
   });
 
 export const agentRemove = ([agent]: string[]) =>

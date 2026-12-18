@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import {
@@ -7,6 +8,7 @@ import {
   type AgentInfo,
   type AgentKind,
   type Machine,
+  type MachineKind,
   type Settings,
   type Shortcuts,
   type TitleModel,
@@ -43,6 +45,41 @@ import { createFeed } from './feed.ts';
 import { createProjects } from './projects.ts';
 
 const PROBE_MS = 60 * 60_000;
+
+function detectMachineKind(): MachineKind {
+  try {
+    if (process.platform === 'darwin') {
+      const model = execFileSync('sysctl', ['-n', 'hw.model'], {
+        encoding: 'utf8',
+        timeout: 1_000,
+      }).trim();
+      return /MacBook/i.test(model) ? 'laptop' : 'desktop';
+    }
+    if (process.platform === 'linux') {
+      if (
+        existsSync('/sys/class/power_supply/BAT0') ||
+        existsSync('/sys/class/power_supply/BAT1')
+      ) {
+        return 'laptop';
+      }
+      return 'server';
+    }
+  } catch {
+    /* fall back to platform default */
+  }
+  return process.platform === 'linux' ? 'server' : 'desktop';
+}
+let cachedMachineKind: MachineKind | undefined;
+function getMachineKind(): MachineKind {
+  cachedMachineKind ??= detectMachineKind();
+  return cachedMachineKind;
+}
+const MACHINE_PLATFORM: Machine['platform'] =
+  process.platform === 'darwin' ||
+  process.platform === 'linux' ||
+  process.platform === 'win32'
+    ? process.platform
+    : undefined;
 const MAX_TURNS_ALONE = 200;
 
 export interface ServiceOptions {
@@ -222,6 +259,9 @@ export async function startService(options: ServiceOptions) {
     portForwards: true,
     mcpApps: true,
     projectNotes: true,
+    projectAppearance: true,
+    kind: getMachineKind(),
+    platform: MACHINE_PLATFORM,
   });
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({

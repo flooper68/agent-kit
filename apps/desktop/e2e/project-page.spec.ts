@@ -222,6 +222,8 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
   await expect(notesRegion).toContainText('of 1,500 tokens, estimated');
 
   // Board 5.3: Switch to Setup tab.
+  // Sidebar shows project badge, channels, and agents directly with no group labels.
+  await expect(side.locator('.project-group')).toHaveCount(0);
   await page.getByRole('tab', { name: 'Setup' }).click();
   await expect(page.getByRole('heading', { name: 'Setup' })).toBeVisible();
   await expect(
@@ -234,6 +236,15 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
     'unit-8'
   );
   await shot('project-setup');
+
+  // Change project colour & icon inline from Setup -> "Colour and icon".
+  const appearanceRow = page.getByRole('region', { name: 'Colour and icon' });
+  await appearanceRow.getByRole('button', { name: 'Change' }).click();
+  await appearanceRow.getByRole('radio', { name: 'Emerald' }).click();
+  await appearanceRow.getByRole('radio', { name: 'terminal' }).click();
+  await shot('project-setup-appearance');
+  await expect(appearanceRow).toContainText('Emerald · terminal');
+  await appearanceRow.getByRole('button', { name: 'Done' }).click();
 
   // Board 5.4: Open Instructions for agents subview.
   await page

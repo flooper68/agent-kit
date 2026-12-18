@@ -628,7 +628,7 @@ test('reorders projects by drag and menu, and archives and restores them', async
   const side = page.getByRole('navigation', { name: 'Threads' });
   const activeList = side.getByRole('list', { name: 'Projects', exact: true });
   const activeNames = () =>
-    activeList.locator('.project-open > span').allTextContents();
+    activeList.locator('.project-open').allTextContents();
   const projectRow = (name: string) =>
     activeList.locator('.project-row').filter({
       has: page.getByRole('button', { name, exact: true }),
@@ -695,7 +695,7 @@ test('reorders projects by drag and menu, and archives and restores them', async
     .poll(() =>
       sideAfter
         .getByRole('list', { name: 'Projects', exact: true })
-        .locator('.project-open > span')
+        .locator('.project-open')
         .allTextContents()
     )
     .toEqual(['Gamma', 'Alpha']);
@@ -709,7 +709,7 @@ test('reorders projects by drag and menu, and archives and restores them', async
     .poll(() =>
       sideAfter
         .getByRole('list', { name: 'Projects', exact: true })
-        .locator('.project-open > span')
+        .locator('.project-open')
         .allTextContents()
     )
     .toEqual(['Gamma', 'Beta', 'Alpha']);

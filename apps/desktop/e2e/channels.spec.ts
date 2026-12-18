@@ -82,24 +82,12 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
     side.getByRole('button', { name: 'Parser 3', exact: true })
   ).toBeVisible();
 
-  // Open Project Home and verify centered max-width container (T-4).
+  // Open Project page, switch to Setup tab, and create #parser-rewrite.
   await side.getByRole('button', { name: 'Parser 3', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Parser 3' })).toBeVisible();
-  const shell = page.locator('.project-shell');
-  const main = page.locator('main');
-  const [shellBox, mainBox] = await Promise.all([
-    shell.boundingBox(),
-    main.boundingBox(),
-  ]);
-  expect(shellBox).not.toBeNull();
-  expect(mainBox).not.toBeNull();
-  expect(shellBox!.width).toBeLessThanOrEqual(1041);
-  const leftMargin = shellBox!.x - mainBox!.x;
-  const rightMargin =
-    mainBox!.x + mainBox!.width - (shellBox!.x + shellBox!.width);
-  expect(Math.abs(leftMargin - rightMargin)).toBeLessThan(8);
+  await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Setup' }).click();
 
-  // Create #parser-rewrite from Project Home.
+  // Create #parser-rewrite from Project Setup.
   const channelsSection = page.getByRole('region', { name: 'Channels' });
   await expect(channelsSection).toContainText('general');
   await channelsSection.getByRole('button', { name: 'New channel' }).click();

@@ -1,6 +1,9 @@
 import {
+  AGENT_COLORS,
   DEFAULT_NOTES_BUDGET,
   NOTE_LONGEST,
+  PROJECT_COLORS,
+  PROJECT_ICONS,
   estimateTokens,
   fold,
   formatProjectNoteLine,
@@ -8,6 +11,7 @@ import {
   selectNotesForBudget,
   type ActivityEntry,
   type ActivityFilter,
+  type AgentColor,
   type AgentKind,
   type Channel,
   type HistorySearch,
@@ -17,8 +21,10 @@ import {
   type PermissionLevel,
   type Project,
   type ProjectActivity,
+  type ProjectColor,
   type ProjectContextBudget,
   type ProjectHistory,
+  type ProjectIcon,
   type ProjectNote,
   type ProjectNotesList,
   type ProjectSearchHit,
@@ -77,6 +83,17 @@ const readMember = (input: unknown): Member => {
   const permission = m.permission as Member['permission'];
   if (!LEVELS.includes(permission))
     throw new UserError(`"permission" must be one of: ${LEVELS.join(', ')}.`);
+  let color: AgentColor | undefined;
+  if (m.color !== undefined) {
+    if (
+      typeof m.color !== 'string' ||
+      !(AGENT_COLORS as readonly string[]).includes(m.color)
+    )
+      throw new UserError(
+        `"color" of an agent must be one of: ${AGENT_COLORS.join(', ')}.`
+      );
+    color = m.color as AgentColor;
+  }
   return {
     id: id(m.id, 'The id of an agent'),
     name: name(m.name, 'The name of an agent'),
@@ -88,6 +105,7 @@ const readMember = (input: unknown): Member => {
     effort: textOrNull(m.effort, '"effort"'),
     permission,
     ...(m.paused === true && { paused: true }),
+    ...(color !== undefined && { color }),
   };
 };
 
@@ -180,6 +198,28 @@ export const readProject = (input: unknown, at: string): Project => {
       );
     notesBudget = p.notesBudget;
   }
+  let color: ProjectColor | undefined;
+  if (p.color !== undefined) {
+    if (
+      typeof p.color !== 'string' ||
+      !(PROJECT_COLORS as readonly string[]).includes(p.color)
+    )
+      throw new UserError(
+        `"color" of a project must be one of: ${PROJECT_COLORS.join(', ')}.`
+      );
+    color = p.color as ProjectColor;
+  }
+  let icon: ProjectIcon | undefined;
+  if (p.icon !== undefined) {
+    if (
+      typeof p.icon !== 'string' ||
+      !(PROJECT_ICONS as readonly string[]).includes(p.icon)
+    )
+      throw new UserError(
+        `"icon" of a project must be one of: ${PROJECT_ICONS.join(', ')}.`
+      );
+    icon = p.icon as ProjectIcon;
+  }
   return {
     id: id(p.id, 'The id of a project'),
     name: name(p.name, 'The name of a project'),
@@ -191,6 +231,8 @@ export const readProject = (input: unknown, at: string): Project => {
     ...(p.paused === true && { paused: true }),
     ...(p.archived === true && { archived: true }),
     ...(notesBudget !== undefined && { notesBudget }),
+    ...(color !== undefined && { color }),
+    ...(icon !== undefined && { icon }),
   };
 };
 

@@ -3,8 +3,11 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import {
+  AGENT_COLORS,
   AGENT_REACTIONS,
   NOTE_LONGEST,
+  PROJECT_COLORS,
+  PROJECT_ICONS,
   agentProblem,
   estimateTokens,
   formatProjectNoteLine,
@@ -712,6 +715,14 @@ const projectCreate = z.object({
     .describe(
       'What the project is, where things are, and its rules. Every thread of its agents starts with it'
     ),
+  color: z
+    .enum(PROJECT_COLORS)
+    .optional()
+    .describe(`Curated colour: ${PROJECT_COLORS.join(', ')}`),
+  icon: z
+    .enum(PROJECT_ICONS)
+    .optional()
+    .describe(`Curated icon: ${PROJECT_ICONS.join(', ')}`),
 });
 const projectRef = z.string().describe('The project, by its name or id');
 const pause = z
@@ -740,6 +751,14 @@ const projectUpdate = z.object({
     .describe(
       'Token budget for project notes injected into every new session (default 1500)'
     ),
+  color: z
+    .enum(PROJECT_COLORS)
+    .optional()
+    .describe(`Curated colour: ${PROJECT_COLORS.join(', ')}`),
+  icon: z
+    .enum(PROJECT_ICONS)
+    .optional()
+    .describe(`Curated icon: ${PROJECT_ICONS.join(', ')}`),
 });
 const agentAdd = z.object({
   project: projectRef,
@@ -764,6 +783,10 @@ const agentAdd = z.object({
     .describe(
       'Make it the head of staff: it gets what the person writes to the project'
     ),
+  color: z
+    .enum(AGENT_COLORS)
+    .optional()
+    .describe(`Curated avatar colour: ${AGENT_COLORS.join(', ')}`),
 });
 const agentRef = z
   .string()
@@ -1747,7 +1770,10 @@ export function createTools({
       schema: projectCreate,
       run: async (me: Caller, input: z.infer<typeof projectCreate>) => {
         const project = await projects.put(
-          newProject(input.name, input.description ?? ''),
+          newProject(input.name, input.description ?? '', Date.now(), {
+            color: input.color,
+            icon: input.icon,
+          }),
           byOf(me)
         );
         tell(me, `created the project “${project.name}”.`);
@@ -1777,12 +1803,14 @@ export function createTools({
             paused: input.paused,
             archived: input.archived,
             notesBudget: input.notes_budget,
+            color: input.color,
+            icon: input.icon,
           }),
           byOf(me)
         );
         tell(
           me,
-          `changed the project “${project.name}”: ${changed(input, ['name', 'description', 'paused', 'archived', 'notes_budget'])}.`
+          `changed the project “${project.name}”: ${changed(input, ['name', 'description', 'paused', 'archived', 'notes_budget', 'color', 'icon'])}.`
         );
         return {
           text: `Changed ${project.name}.${input.paused === undefined ? '' : project.paused ? ' Its agents finish their turns and start nothing until it goes on.' : ' Its agents go on.'}${input.archived === undefined ? '' : project.archived ? ' Moved to Archived.' : ' Restored from Archived.'}${input.paused !== undefined && project.members.some((m) => !isHere(m.machine)) ? ' Agents on other machines hear of it when the app passes the record on.' : ''}`,
@@ -1824,6 +1852,7 @@ export function createTools({
           name: input.name,
           role: input.role,
           machine: machine().name,
+          ...(input.color !== undefined && { color: input.color }),
           ...fields,
         });
         const next = input.head
@@ -1843,7 +1872,16 @@ export function createTools({
       schema: agentUpdate,
       run: async (me: Caller, input: z.infer<typeof agentUpdate>) => {
         const { project, member } = findMember(projects.list(), input.agent);
-        const { agent: _, program, name, role, head, paused, ...rest } = input;
+        const {
+          agent: _,
+          program,
+          name,
+          role,
+          head,
+          paused,
+          color,
+          ...rest
+        } = input;
         const where =
           Object.keys(rest).length > 0 ||
           program !== undefined ||
@@ -1873,6 +1911,7 @@ export function createTools({
           name,
           role,
           paused,
+          color,
           ...fields,
         });
         const next = await projects.put(
@@ -1884,7 +1923,7 @@ export function createTools({
         const now = next.members.find((m) => m.id === member.id)!;
         tell(
           me,
-          `changed the agent “${now.name}”: ${changed(input, ['name', 'role', 'folder', 'program', 'model', 'effort', 'permission', 'paused', 'head'])}.`.replace(
+          `changed the agent “${now.name}”: ${changed(input, ['name', 'role', 'folder', 'program', 'model', 'effort', 'permission', 'paused', 'head', 'color'])}.`.replace(
             /head\.$/,
             'now head of staff.'
           )
