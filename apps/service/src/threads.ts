@@ -95,7 +95,7 @@ export interface Deps {
   /** A topic of an agent of a project gets the agent's choices. */
   forStart?: (input: StartThread) => StartThread & { of?: Found };
   /** What a thread of this agent starts again with, while the agent is here. */
-  freshText?: (member: string) => string | null;
+  freshText?: (member: string, channel?: string) => string | null;
   db: Db;
   home: string;
   files: Files;
@@ -661,7 +661,7 @@ export function createThreads(deps: Deps) {
       t.thread.member &&
       command &&
       item.content.text.trim() === '/clear' &&
-      deps.freshText?.(t.thread.member);
+      deps.freshText?.(t.thread.member, t.thread.channel);
     if (fresh) {
       startFresh(t, item, fresh);
       return startNext(t);
@@ -1518,7 +1518,11 @@ export function createThreads(deps: Deps) {
         updatedAt: now,
         seq: 0,
         ...(of
-          ? { project: of.project.id, member: of.member.id }
+          ? {
+              project: of.project.id,
+              member: of.member.id,
+              ...(input.channel && { channel: input.channel }),
+            }
           : // A helper of a topic works for the same project, as no agent.
             projectOf(parent)),
       },

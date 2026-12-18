@@ -10,12 +10,19 @@ globalThis.localStorage = {
   removeItem: (key: string) => void stored.delete(key),
 } as unknown as Storage;
 const {
+  addChannel,
+  changeChannel,
+  channelMembersOf,
+  channelsOf,
   membersOf,
+  mentionedMembers,
   mergeProjects,
   moveMember,
   ofAgent,
   outbox,
   projectsOf,
+  removeChannel,
+  removeMember,
   syncProjects,
 } = await import('./projects.ts');
 
@@ -142,4 +149,89 @@ it('keeps the agents in the order given, the head of staff first', () => {
     'm_c',
     'm_a',
   ]);
+});
+
+it('manages project channels and resolves @mentions cleanly', () => {
+  const [builder] = project().members;
+  const lead = { ...builder!, id: 'm_lead', name: 'Lead' };
+  const leadDev = { ...builder!, id: 'm_lead_dev', name: 'Lead Dev' };
+  const reviewer = { ...builder!, id: 'm_rev', name: 'Reviewer' };
+  const base = project({
+    head: 'm_lead',
+    members: [builder!, lead, leadDev, reviewer],
+  });
+
+  // Adding strips leading # and sorts active channels by name.
+  const first = addChannel(base, {
+    name: '#release-0-4',
+    description: 'Release prep',
+  });
+  const second = addChannel(first.project, {
+    name: 'design',
+    members: ['m_lead', 'm_rev'],
+  });
+  expect(channelsOf(second.project).map((c) => c.name)).toEqual([
+    'design',
+    'release-0-4',
+  ]);
+  expect(
+    channelMembersOf(second.project, first.channel).map((m) => m.id)
+  ).toEqual(['m_lead', 'm_builder', 'm_lead_dev', 'm_rev']);
+  expect(
+    channelMembersOf(second.project, second.channel).map((m) => m.id)
+  ).toEqual(['m_lead', 'm_rev']);
+
+  // Removing a member prunes it from channel member lists; removing the last
+  // member of a scoped channel keeps it scoped (empty), not "all agents".
+  const withoutRev = removeMember(second.project, 'm_rev');
+  expect(
+    withoutRev.channels!.find((c) => c.id === second.channel.id)?.members
+  ).toEqual(['m_lead']);
+  const withoutLead = removeMember(withoutRev, 'm_lead');
+  const emptied = withoutLead.channels!.find(
+    (c) => c.id === second.channel.id
+  )!;
+  expect(emptied.members).toEqual([]);
+  expect(channelMembersOf(withoutLead, emptied)).toEqual([]);
+
+  // Editing and removing a channel updates the list cleanly.
+  const edited = changeChannel(withoutRev, first.channel.id, {
+    name: '#ship-0-4',
+    description: 'Final checks',
+  });
+  expect(edited.channels!.find((c) => c.id === first.channel.id)).toMatchObject(
+    { name: 'ship-0-4', description: 'Final checks' }
+  );
+  const removed = removeChannel(edited, first.channel.id);
+  expect(channelsOf(removed).map((c) => c.name)).toEqual(['design']);
+
+  // @mention parsing prefers longest names, ignores emails/URLs/code, preserves order.
+  expect(
+    mentionedMembers(
+      'Hey @Reviewer and @Lead Dev, email user@lead.dev, https://example.com/@Builder, `@Builder`, ```\n@Builder\n``` and @Lead!',
+      [builder!, lead, leadDev, reviewer]
+    ).map((m) => m.id)
+  ).toEqual(['m_rev', 'm_lead_dev', 'm_lead']);
+});
+
+it('preserves channels when syncing alongside an older service without channel support', () => {
+  const ch = {
+    id: 'c_gen',
+    name: 'general',
+    createdAt: 1_000,
+  };
+  const withChannels = project({ updated: 2_000, channels: [ch] });
+  const strippedOlderEdit = project({
+    name: 'Parser Edited',
+    updated: 3_000,
+  });
+  const oldBox = machine('old-box', [strippedOlderEdit]);
+  const newMac = machine('new-mac', [withChannels]);
+  newMac.client.machine!.channels = true;
+  const merged = projectsOf([oldBox.client, newMac.client]);
+  expect(merged[0]).toMatchObject({
+    name: 'Parser Edited',
+    updated: 3_000,
+    channels: [ch],
+  });
 });

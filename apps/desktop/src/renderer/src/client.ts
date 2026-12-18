@@ -250,8 +250,8 @@ export class Client {
    * a new message: the service keeps the numbers it has seen for long, and
    * would drop it without a word (QA-63).
    */
-  async once<T>(path: string, body: object): Promise<T> {
-    const key = `unanswered/${this.connection.id}/${path}`;
+  async once<T>(path: string, body: object, slot?: string): Promise<T> {
+    const key = `unanswered/${this.connection.id}/${slot ?? path}`;
     const what = JSON.stringify(body, (k, v: unknown) =>
       k === 'how' ? undefined : v
     );
@@ -271,8 +271,8 @@ export class Client {
     return answer;
   }
 
-  start = async (body: StartThread) => {
-    const thread = await this.once<Thread>('threads', body);
+  start = async (body: StartThread, slot?: string) => {
+    const thread = await this.once<Thread>('threads', body, slot);
     this.putThread(thread);
     return thread;
   };

@@ -1,5 +1,6 @@
 import type {
   AgentKind,
+  Channel,
   HistorySearch,
   Lately,
   LatelyEntry,
@@ -23,7 +24,14 @@ const KINDS: AgentKind[] = ['claude', 'codex', 'antigravity', 'fake'];
 const ID = /^[\w-]{1,64}$/;
 /** Earlier texts of a description or a role that are kept, beside the current one. */
 export const KEPT_VERSIONS = 20;
-const LONGEST = { name: 100, text: 20_000, members: 50 };
+const LONGEST = {
+  name: 100,
+  text: 20_000,
+  members: 50,
+  channels: 50,
+  channelName: 60,
+  channelDescription: 1_000,
+};
 
 const text = (value: unknown, what: string, longest = LONGEST.text) => {
   if (typeof value !== 'string') throw new UserError(`${what} must be a text.`);
@@ -66,6 +74,49 @@ const readMember = (input: unknown): Member => {
   };
 };
 
+const readChannel = (input: unknown, memberIds: Set<string>): Channel => {
+  const c = (input ?? {}) as Record<string, unknown>;
+  const rawName = text(c.name, 'The name of a channel', LONGEST.channelName)
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .replace(/^#+/, '')
+    .trim();
+  if (!rawName) throw new UserError('The name of a channel is empty.');
+  const description =
+    c.description === undefined
+      ? undefined
+      : text(
+          c.description,
+          'The description of a channel',
+          LONGEST.channelDescription
+        ).trim();
+  let members: string[] | undefined;
+  if (c.members !== undefined) {
+    if (!Array.isArray(c.members))
+      throw new UserError('"members" of a channel must be a list.');
+    const seen = new Set<string>();
+    const kept: string[] = [];
+    for (const entry of c.members) {
+      const mid = id(entry, 'The id of a channel member');
+      if (memberIds.has(mid) && !seen.has(mid)) {
+        seen.add(mid);
+        kept.push(mid);
+      }
+    }
+    members = kept;
+  }
+  if (typeof c.createdAt !== 'number' || !Number.isFinite(c.createdAt))
+    throw new UserError('"createdAt" of a channel must be a time.');
+  return {
+    id: id(c.id, 'The id of a channel'),
+    name: rawName,
+    ...(description ? { description } : {}),
+    ...(members !== undefined ? { members } : {}),
+    createdAt: c.createdAt,
+    ...(c.archived === true && { archived: true }),
+  };
+};
+
 /** What an app may send as a project. Anything else is refused with a reason. */
 export const readProject = (input: unknown, at: string): Project => {
   const p = (input ?? {}) as Record<string, unknown>;
@@ -76,8 +127,24 @@ export const readProject = (input: unknown, at: string): Project => {
   if (p.members.length > LONGEST.members)
     throw new UserError(`A project can have ${LONGEST.members} agents.`);
   const members = p.members.map(readMember);
-  if (new Set(members.map((m) => m.id)).size < members.length)
+  const memberIds = new Set(members.map((m) => m.id));
+  if (memberIds.size < members.length)
     throw new UserError('Two agents have the same id.');
+  let channels: Channel[] | undefined;
+  if (p.channels !== undefined) {
+    if (!Array.isArray(p.channels))
+      throw new UserError('"channels" must be a list.');
+    if (p.channels.length > LONGEST.channels)
+      throw new UserError(`A project can have ${LONGEST.channels} channels.`);
+    channels = p.channels.map((c) => readChannel(c, memberIds));
+    if (new Set(channels.map((c) => c.id)).size < channels.length)
+      throw new UserError('Two channels have the same id.');
+    const activeNames = channels
+      .filter((c) => !c.archived)
+      .map((c) => c.name.toLowerCase());
+    if (new Set(activeNames).size < activeNames.length)
+      throw new UserError('Two channels have the same name.');
+  }
   const head = p.head ?? null;
   if (head !== null && !members.some((m) => m.id === head))
     throw new UserError('The head of staff is not an agent of the project.');
@@ -89,6 +156,7 @@ export const readProject = (input: unknown, at: string): Project => {
     description: text(p.description ?? '', 'A description'),
     head: head as string | null,
     members,
+    ...(channels !== undefined && { channels }),
     updated: p.updated,
     ...(p.paused === true && { paused: true }),
   };
@@ -125,12 +193,24 @@ export function startText({
   member,
   summary,
   entries = [],
-}: Found & { summary: string | null; entries?: string[] }) {
+  channel,
+}: Found & { summary: string | null; entries?: string[]; channel?: Channel }) {
   const others = project.members.filter((m) => m.id !== member.id);
   const latest = entries.slice(-ENTRIES);
   return [
     `# The project: ${project.name}`,
     project.description.trim() || 'The project has no description yet.',
+    ...(channel
+      ? [
+          `# Channel: #${channel.name}`,
+          [
+            channel.description?.trim(),
+            `This topic is in the shared project channel #${channel.name}. Messages you send with \`agent_send\` stay in #${channel.name} automatically.`,
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+        ]
+      : []),
     `# Your role: you are ${member.name}`,
     [
       project.head === member.id &&
@@ -359,9 +439,10 @@ export function createProjects(deps: {
   };
 
   /** Built once, when a thread starts or starts fresh. */
-  const textFor = (found: Found) =>
+  const textFor = (found: Found, channel?: Channel) =>
     startText({
       ...found,
+      channel,
       summary: current(found.member.id)?.text ?? null,
       entries:
         deps.life?.().latest(found.member.id, found.member.name, ENTRIES) ?? [],
@@ -412,6 +493,24 @@ export function createProjects(deps: {
     return deps.life?.().feed(memberId, before) ?? { topics: [], more: false };
   };
 
+  /** The topics of a project channel on this machine, the newest first. */
+  const channelFeed = (
+    projectId: string,
+    channelId: string,
+    before?: number
+  ) => {
+    const project = get(projectId);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    if (!project.channels?.some((c) => c.id === channelId))
+      throw new UserError('This project has no such channel.', 404);
+    return (
+      deps.life?.().channelFeed(projectId, channelId, before) ?? {
+        topics: [],
+        more: false,
+      }
+    );
+  };
+
   /** The lines of the topics of an agent here that have the words. */
   const search = (
     memberId: string,
@@ -433,10 +532,16 @@ export function createProjects(deps: {
     const found = member(input.member);
     if (!found)
       throw new UserError('This machine does not know the agent.', 404);
+    let channel: Channel | undefined;
+    if (input.channel !== undefined) {
+      channel = found.project.channels?.find((c) => c.id === input.channel);
+      if (!channel)
+        throw new UserError('This project has no such channel.', 404);
+    }
     const { agent, model, effort, permission, folder } = found.member;
     return {
       ...input,
-      instructions: textFor(found),
+      instructions: textFor(found, channel),
       agent,
       model,
       effort,
@@ -448,9 +553,13 @@ export function createProjects(deps: {
   };
 
   /** The text for a fresh start of a thread of this agent, while it is here. */
-  const freshText = (memberId: string) => {
+  const freshText = (memberId: string, channelId?: string) => {
     const found = member(memberId);
-    return found && textFor(found);
+    if (!found) return null;
+    const channel = channelId
+      ? found.project.channels?.find((c) => c.id === channelId)
+      : undefined;
+    return textFor(found, channel);
   };
 
   return {
@@ -467,6 +576,7 @@ export function createProjects(deps: {
     summaries,
     removed,
     feed,
+    channelFeed,
     search,
     paused,
     lately,

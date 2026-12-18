@@ -214,6 +214,7 @@ export async function startService(options: ServiceOptions) {
     projects: projects.list(),
     summaries: projects.summaries(),
     removedProjects: projects.removed(),
+    channels: true,
   });
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({

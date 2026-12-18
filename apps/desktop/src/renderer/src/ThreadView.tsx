@@ -63,7 +63,7 @@ import {
   threadFolder,
 } from './words.ts';
 import { Dot, dotOf } from './When.tsx';
-import { memberOf, threadsOf, useProjects } from './projects.ts';
+import { channelById, memberOf, threadsOf, useProjects } from './projects.ts';
 import { findEntry, threadsBelow, useWorld, type Entry } from './world.ts';
 import type { Choices } from './choices.ts';
 
@@ -223,6 +223,7 @@ export function ThreadView({
   useReading(panel ? entry : undefined);
   const { projects, showPage } = useProjects();
   const of = memberOf(projects, thread.member);
+  const channel = of ? channelById(of.project, thread.channel) : undefined;
   const { all, open } = useWorld();
   /** Another topic of the same agent works: this one waits for it. */
   const worksOn =
@@ -597,6 +598,24 @@ export function ThreadView({
                       >
                         {of.project.name}
                       </button>
+                      {channel && (
+                        <>
+                          <span className="text-muted-foreground">/</span>
+                          <button
+                            type="button"
+                            className="min-w-10 shrink-[99] truncate text-muted-foreground hover:text-foreground"
+                            onClick={() =>
+                              showPage({
+                                kind: 'channel',
+                                project: of.project.id,
+                                id: channel.id,
+                              })
+                            }
+                          >
+                            #{channel.name}
+                          </button>
+                        </>
+                      )}
                       <span className="text-muted-foreground">/</span>
                       <button
                         type="button"

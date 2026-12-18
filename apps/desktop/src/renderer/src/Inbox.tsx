@@ -145,9 +145,17 @@ async function startAgain({ client, thread }: Entry) {
   const path = `threads/${thread.id}`;
   await client.call('PATCH', path, { archived: true });
   try {
+    const channel =
+      thread.channel &&
+      client.machine?.projects
+        ?.find((p) => p.id === thread.project)
+        ?.channels?.some((c) => c.id === thread.channel)
+        ? thread.channel
+        : undefined;
     await client.start({
       agent: thread.agent,
       member: thread.member,
+      ...(channel && { channel }),
       message: {
         text: first.text,
         attachments: first.attachments.map((a) => a.id),

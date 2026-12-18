@@ -574,3 +574,114 @@ it('takes an effort alone, and "default" as the model of the program', async () 
   const lexer = (await projects()).find((p) => p.name === 'Lexer')!;
   expect(lexer.members[0]).toMatchObject({ model: null, effort: 'low' });
 });
+
+it('keeps channels, feeds channel topics, and propagates channel across agent_send', async () => {
+  const lead = builder({ id: 'm_lead', name: 'Lead', permission: 'auto' });
+  const worker = builder({
+    id: 'm_worker',
+    name: 'Worker',
+    permission: 'auto',
+  });
+  await put(
+    project({
+      head: 'm_lead',
+      members: [lead, worker],
+      channels: [
+        {
+          id: 'c_rewrite',
+          name: '#parser-rewrite',
+          description: 'Rewrite the expression parser.',
+          members: ['m_lead', 'm_worker', 'm_gone'],
+          createdAt: 1_000,
+        },
+      ],
+    })
+  );
+  // Leading # stripped and unknown member id pruned on readProject.
+  const saved = (await projects())[0]!;
+  expect(saved.channels).toEqual([
+    {
+      id: 'c_rewrite',
+      name: 'parser-rewrite',
+      description: 'Rewrite the expression parser.',
+      members: ['m_lead', 'm_worker'],
+      createdAt: 1_000,
+    },
+  ]);
+
+  // Refuses invalid channel payloads cleanly.
+  expect(
+    (
+      await status(
+        'PUT',
+        'projects/p_parser',
+        project({
+          updated: 2_000,
+          channels: [
+            { id: 'c_dup', name: 'one', createdAt: 1 },
+            { id: 'c_dup', name: 'two', createdAt: 2 },
+          ],
+        })
+      )
+    ).error
+  ).toBe('Two channels have the same id.');
+
+  // Unknown channel fails on start.
+  expect(
+    await status('POST', 'threads', {
+      agent: 'fake',
+      member: 'm_lead',
+      channel: 'c_missing',
+      message: { text: 'hello' },
+    })
+  ).toEqual({
+    status: 404,
+    error: 'This project has no such channel.',
+  });
+
+  // Topic started in a channel gets channel context and propagates via agent_send.
+  const leadTopic = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    member: 'm_lead',
+    channel: 'c_rewrite',
+    message: { text: 'Plan the AST changes.' },
+  });
+  await until(leadTopic.id, 'idle');
+  expect(leadTopic.channel).toBe('c_rewrite');
+  expect(leadTopic.instructions).toContain('# Channel: #parser-rewrite');
+  expect(leadTopic.instructions).toContain('Rewrite the expression parser.');
+
+  // agent_send from inside the channel automatically tags Worker's topic with the same channel.
+  const sent = await tool(leadTopic.id, 'agent_send', {
+    agent: 'Worker',
+    message: 'Check the lexer spans.',
+  });
+  expect(sent).toContain('Worker got it');
+  const allThreads = (await call<{ threads: Thread[] }>('GET', 'threads'))
+    .threads;
+  const workerTopic = allThreads.find((t) => t.member === 'm_worker')!;
+  await until(workerTopic.id, 'idle');
+  expect(workerTopic.channel).toBe('c_rewrite');
+  expect(workerTopic.instructions).toContain('# Channel: #parser-rewrite');
+
+  // Channel feed returns both Lead's and Worker's topics together.
+  const feed = await call<Feed>('GET', 'projects/p_parser/channels/c_rewrite');
+  expect(feed.topics.map((t) => t.thread.id).sort()).toEqual(
+    [leadTopic.id, workerTopic.id].sort()
+  );
+
+  // project_list includes active channels.
+  expect(await tool(leadTopic.id, 'project_list')).toContain(
+    'Channels: #parser-rewrite (c_rewrite)'
+  );
+
+  // /clear keeps channel context on fresh start.
+  await say(leadTopic.id, '/clear');
+  await until(leadTopic.id, 'idle');
+  const freshNotice = (await items(leadTopic.id))
+    .filter((i) => i.content.kind === 'notice' && i.content.start)
+    .at(-1);
+  expect(
+    freshNotice?.content.kind === 'notice' ? freshNotice.content.text : ''
+  ).toContain('# Channel: #parser-rewrite');
+});

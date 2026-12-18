@@ -83,6 +83,8 @@ export interface Thread {
    */
   project?: string;
   member?: string;
+  /** The channel of the project this topic belongs to. Missing for 1:1 sessions. */
+  channel?: string;
   /**
    * What the program said it has, at the start of its session. Missing until
    * a session started, and for an agent that does not say it.
@@ -497,6 +499,8 @@ export interface Machine {
   summaries?: Record<string, Summary>;
   /** Projects removed here. The app removes them on the other machines too. */
   removedProjects?: string[];
+  /** Supports project channels (`Project.channels`, `Thread.channel`). Missing on older services. */
+  channels?: true;
 }
 
 /**
@@ -511,10 +515,23 @@ export interface Project {
   /** The member that gets what is written to the project. */
   head: string | null;
   members: Member[];
+  /** Shared topical channels of the project. Missing from older apps and services. */
+  channels?: Channel[];
   /** When it was last changed, in milliseconds since 1970. */
   updated: number;
   /** Its agents finish their turns and start nothing until it goes on. */
   paused?: boolean;
+}
+
+/** A shared topical discussion channel inside a project, spanning its agents. */
+export interface Channel {
+  id: string;
+  name: string;
+  description?: string;
+  /** Explicitly scoped member ids. Missing means all project agents. */
+  members?: string[];
+  createdAt: number;
+  archived?: boolean;
 }
 
 /**
@@ -601,6 +618,8 @@ export type LatelyEntry =
       to: string | null;
       text: string;
       at: number;
+      /** Channel id when the topic belongs to a project channel. */
+      channel?: string;
     }
   /** An agent changed the description, or the role of an agent. */
   | {
@@ -824,6 +843,8 @@ export interface StartThread {
    * permission are then the agent's, whatever else is sent.
    */
   member?: string;
+  /** A channel of the member's project that this topic belongs to. */
+  channel?: string;
 }
 
 export interface SendMessage {
