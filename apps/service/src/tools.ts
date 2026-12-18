@@ -3,7 +3,10 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import {
+  AGENT_REACTIONS,
+  NOTE_LONGEST,
   agentProblem,
+  formatProjectNoteLine,
   tokensText,
   COMMANDS,
   commandOf,
@@ -53,7 +56,7 @@ import {
   newProject,
   removeMember,
 } from './project-changes.ts';
-import { isPaused, SUMMARY_LONGEST, type Projects } from './projects.ts';
+import { isPaused, type Projects } from './projects.ts';
 import type { Threads } from './threads.ts';
 import type { Updates } from './updates.ts';
 
@@ -81,13 +84,17 @@ const VERSION_SIZE = 300;
 const HISTORY_MOST = 10;
 /** Only for a thread of an agent of a project, or from outside. */
 const MEMBERS_ONLY = [
-  'summary_write',
+  'note_list',
+  'note_add',
+  'note_remove',
   'ask_owner',
   'agent_send',
   'history_search',
   'channel_post',
   'channel_react',
 ];
+/** Among project agents, only the head of staff (or outside owner) gets these. */
+const HEAD_ONLY = ['note_remove'];
 
 /** In seconds. Many MCP clients give up on a call after a minute. */
 const MAX_WAIT = 50;
@@ -339,7 +346,7 @@ const channelReact = z.object({
     .trim()
     .min(1)
     .max(32)
-    .describe('Emoji reaction such as "👀", "✅", "👍", or "🎉"'),
+    .describe('Emoji reaction: "👍" (working on it) or "✅" (done)'),
   on: z
     .boolean()
     .optional()
@@ -412,16 +419,41 @@ const shortcut = z.object({
     .describe('Like CmdOrCtrl+9 or Shift+CmdOrCtrl+U. null takes the key away'),
 });
 
-const summary = z.object({
-  agent: z
+const noteList = z.object({
+  project: z
     .string()
     .optional()
-    .describe('Only from outside Agent Kit: whose summary'),
+    .describe(
+      'Project name or id. Required from outside Agent Kit; optional for a project agent (defaults to your project)'
+    ),
+  include_removed: z
+    .boolean()
+    .optional()
+    .describe('Include removed notes in the output'),
+});
+
+const noteAdd = z.object({
+  project: z
+    .string()
+    .optional()
+    .describe(
+      'Project name or id. Required from outside Agent Kit; optional for a project agent (defaults to your project)'
+    ),
   text: z
     .string()
     .describe(
-      `Your whole summary, at most ${SUMMARY_LONGEST.toLocaleString('en')} characters. It replaces the one before`
+      `Short durable fact or decision for future sessions of the project, at most ${NOTE_LONGEST} characters`
     ),
+});
+
+const noteRemove = z.object({
+  project: z
+    .string()
+    .optional()
+    .describe(
+      'Project name or id. Required from outside Agent Kit; optional for the head of staff (defaults to your project)'
+    ),
+  note: z.string().trim().min(1).max(64).describe('Project note id (pn_...)'),
 });
 
 const level = z
@@ -586,11 +618,14 @@ export interface ToolDeps {
   shortcuts: { get(): Shortcuts | null; set(next: Shortcuts): void };
   projects: Pick<
     Projects,
-    | 'writeSummary'
     | 'list'
     | 'put'
     | 'remove'
+    | 'member'
     | 'summary'
+    | 'notes'
+    | 'addNote'
+    | 'removeNote'
     | 'feed'
     | 'lately'
     | 'search'
@@ -1334,7 +1369,7 @@ export function createTools({
 
     project_list: {
       about: () =>
-        'Lists the projects and their agents: an agent of a project has a role and a summary, and every message to it opens a fresh thread. Removing a project or an agent is for the person, in the app.',
+        'Lists the projects and their agents: an agent of a project has a role and shared project notes, and each topic runs in its own session. Removing a project or an agent is for the person, in the app.',
       schema: z.object({}),
       run: async () => ({ text: describeProjects(projects.list()) }),
     },
@@ -1478,24 +1513,156 @@ export function createTools({
       },
     },
 
-    summary_write: {
+    note_list: {
       about: (outside: boolean) =>
         outside
-          ? 'Writes the summary of an agent of a project again. Its next thread starts with it.'
-          : 'Writes your summary again, as an agent of a project. Your next thread starts with it and with nothing else from this one, so write all you need: what you know, what is done, what is open. It replaces the old one, which is kept for the person.',
-      schema: summary,
-      run: async (me: Caller, input: z.infer<typeof summary>) => {
+          ? 'Lists the append-only notes of a project (newest first, with note IDs and token-budget status).'
+          : 'Lists all append-only notes of your project (newest first, including older notes outside the start-context token budget, with note IDs).',
+      schema: noteList,
+      run: async (me: Caller, input: z.infer<typeof noteList>) => {
+        let projectId: string;
+        let projectName: string;
         if (me.outside) {
-          if (!input.agent) throw new UserError('Which agent? Give "agent".');
-          const { member } = findMember(projects.list(), input.agent);
-          projects.writeSummary(member.id, input.text, 'owner');
-          return { text: `${member.name} gets it with its next thread.` };
+          if (!input.project)
+            throw new UserError('Which project? Give "project".');
+          const project = findProject(projects.list(), input.project);
+          projectId = project.id;
+          projectName = project.name;
+        } else {
+          if (!me.member || !isHere(machineOf(me.ref)))
+            throw new UserError(
+              'Only an agent of a project can read project notes.',
+              403
+            );
+          const found = projects.member(me.member);
+          if (!found)
+            throw new UserError(
+              'This thread does not belong to a project.',
+              404
+            );
+          if (input.project) {
+            const requested = findProject(projects.list(), input.project);
+            if (requested.id !== found.project.id)
+              throw new UserError(
+                'You can only read notes of your own project.',
+                403
+              );
+          }
+          projectId = found.project.id;
+          projectName = found.project.name;
+        }
+        const list = projects.notes(projectId, {
+          includeRemoved: input.include_removed === true,
+        });
+        if (!list.notes.length)
+          return { text: `${projectName} has no project notes yet.` };
+        const includedSet = new Set(list.includedIds);
+        const lines = list.notes.map((n) => {
+          const tag = n.removed
+            ? ' [removed]'
+            : includedSet.has(n.id)
+              ? ''
+              : ' [older, outside budget]';
+          return `${formatProjectNoteLine(n)}${tag}`;
+        });
+        return {
+          text: `${projectName} notes (${list.usedTokens}/${list.budgetTokens} tokens in start context; ${list.omittedCount} older):\n${lines.join('\n')}`,
+        };
+      },
+    },
+
+    note_add: {
+      about: (outside: boolean) =>
+        outside
+          ? 'Appends a short durable note to a project. Future sessions of its agents receive the newest notes within the project token budget.'
+          : 'Appends a short durable note (at most 500 characters) to your project. Notes are shared across the project and append-only — never rewritten — so future topics start with them.',
+      schema: noteAdd,
+      run: async (me: Caller, input: z.infer<typeof noteAdd>) => {
+        if (me.outside) {
+          if (!input.project)
+            throw new UserError('Which project? Give "project".');
+          const project = findProject(projects.list(), input.project);
+          const note = projects.addNote(project.id, {
+            text: input.text,
+            by: 'owner',
+            byName: 'Owner',
+          });
+          return {
+            text: `Added project note (${note.id}) to ${project.name}.`,
+          };
         }
         if (!me.member || !isHere(machineOf(me.ref)))
-          throw new UserError('Only a thread of an agent has a summary.', 403);
-        projects.writeSummary(me.member, input.text, 'agent', idOf(me.ref));
+          throw new UserError(
+            'Only an agent of a project can add project notes.',
+            403
+          );
+        const found = projects.member(me.member);
+        if (!found)
+          throw new UserError('This thread does not belong to a project.', 404);
+        if (input.project) {
+          const requested = findProject(projects.list(), input.project);
+          if (requested.id !== found.project.id)
+            throw new UserError(
+              'You can only add notes to your own project.',
+              403
+            );
+        }
+        const note = projects.addNote(found.project.id, {
+          text: input.text,
+          by: found.member.id,
+          byName: found.member.name,
+          thread: me.ref,
+        });
         return {
-          text: 'Saved. Your next thread starts with it.',
+          text: `Added project note (${note.id}). Future sessions of ${found.project.name} will include it.`,
+        };
+      },
+    },
+
+    note_remove: {
+      about: (outside: boolean) =>
+        outside
+          ? 'Removes an outdated note from a project (recorded in project history).'
+          : 'Removes an outdated note from your project. Only the head of staff (or the person) can remove notes.',
+      schema: noteRemove,
+      run: async (me: Caller, input: z.infer<typeof noteRemove>) => {
+        if (me.outside) {
+          if (!input.project)
+            throw new UserError('Which project? Give "project".');
+          const project = findProject(projects.list(), input.project);
+          const note = projects.removeNote(project.id, input.note, 'owner');
+          return {
+            text: `Removed project note ${note.id} from ${project.name}.`,
+          };
+        }
+        if (!me.member || !isHere(machineOf(me.ref)))
+          throw new UserError(
+            'Only the person or the head of staff can remove a project note.',
+            403
+          );
+        const found = projects.member(me.member);
+        if (!found)
+          throw new UserError('This thread does not belong to a project.', 404);
+        if (found.project.head !== found.member.id)
+          throw new UserError(
+            'Only the person or the head of staff can remove a project note.',
+            403
+          );
+        if (input.project) {
+          const requested = findProject(projects.list(), input.project);
+          if (requested.id !== found.project.id)
+            throw new UserError(
+              'You can only remove notes in your own project.',
+              403
+            );
+        }
+        const note = projects.removeNote(
+          found.project.id,
+          input.note,
+          found.member.id
+        );
+        return {
+          text: `Removed project note ${note.id}.`,
         };
       },
     },
@@ -1657,7 +1824,7 @@ export function createTools({
 
     channel_react: {
       about: () =>
-        'Adds or removes an emoji reaction (e.g. "👀", "✅", "👍") on a project channel message.',
+        'Adds or removes an agent reaction ("👍" working on it, or "✅" done) on a project channel message.',
       schema: channelReact,
       run: async (me: Caller, input: z.infer<typeof channelReact>) => {
         if (!channels)
@@ -1666,6 +1833,13 @@ export function createTools({
           throw new UserError(
             'Only an agent of a project can react to a channel message.',
             403
+          );
+        if (
+          !(AGENT_REACTIONS as readonly string[]).includes(input.emoji.trim())
+        )
+          throw new UserError(
+            `Agents can only react with ${AGENT_REACTIONS.join(' or ')}.`,
+            400
           );
         const project = projects
           .list()
@@ -1900,8 +2074,8 @@ export function createTools({
     agent_send: {
       about: (outside: boolean) =>
         outside
-          ? 'Writes to an agent of a project. Each message opens a new topic: a fresh thread that starts with its role and summary. While the agent works on another topic, it waits in its queue. To write into a topic that exists, use thread_send.'
-          : `Writes to another agent of your project, by name. Without topic it opens a new topic there: a fresh thread with that agent's role and summary, which waits in its queue while it works on another topic. With topic it writes into a topic of that agent that your agent opened. Its last reply comes back into this thread. ${WAKES_YOU}`,
+          ? 'Writes to an agent of a project. Each message opens a new topic: a fresh session that starts with its role and shared project notes. While the agent works on another topic, it waits in its queue. To write into a topic that exists, use thread_send.'
+          : `Writes to another agent of your project, by name. Without topic it opens a new topic there: a fresh session with that agent's role and shared project notes, which waits in its queue while it works on another topic. With topic it writes into a topic of that agent that your agent opened. Its last reply comes back into this thread. ${WAKES_YOU}`,
       schema: z.object({
         agent: agentRef,
         message: z.string(),
@@ -2439,7 +2613,11 @@ export function createTools({
         });
       case 'ping':
         return reply({ result: {} });
-      case 'tools/list':
+      case 'tools/list': {
+        const isHead =
+          !outside &&
+          Boolean(me.member) &&
+          projects.member(me.member!)?.project.head === me.member;
         return reply({
           result: {
             tools: Object.entries(tools)
@@ -2448,6 +2626,7 @@ export function createTools({
                   (!MEMBERS_ONLY.includes(name) ||
                     outside ||
                     Boolean(me.member)) &&
+                  (!HEAD_ONLY.includes(name) || outside || isHead) &&
                   (outside
                     ? !THREADS_ONLY.includes(name)
                     : !OUTSIDE_ONLY.includes(name))
@@ -2459,6 +2638,7 @@ export function createTools({
               })),
           },
         });
+      }
       case 'tools/call': {
         const result = ({ text, about }: Answer, isError = false) =>
           reply({
