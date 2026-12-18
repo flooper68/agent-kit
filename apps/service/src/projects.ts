@@ -2,9 +2,12 @@ import {
   DEFAULT_NOTES_BUDGET,
   NOTE_LONGEST,
   estimateTokens,
+  fold,
   formatProjectNoteLine,
   mergeProjectNote,
   selectNotesForBudget,
+  type ActivityEntry,
+  type ActivityFilter,
   type AgentKind,
   type Channel,
   type HistorySearch,
@@ -13,14 +16,18 @@ import {
   type Member,
   type PermissionLevel,
   type Project,
+  type ProjectActivity,
   type ProjectContextBudget,
   type ProjectHistory,
   type ProjectNote,
   type ProjectNotesList,
+  type ProjectSearchHit,
+  type ProjectSearchResult,
   type ServerEvent,
   type StartThread,
   type Summary,
   type SummaryVersions,
+  type Thread,
   type Version,
 } from '@agent-kit/protocol';
 import { LEVELS, newId, UserError } from './common.ts';
@@ -324,6 +331,8 @@ export function createProjects(deps: {
   ) => Promise<void> | void;
   /** The threads of the agents, told as a feed. Asked only after the start. */
   life?: () => Life;
+  /** Lists threads on this machine for unified project activity and search. */
+  threads?: () => Thread[];
 }) {
   const { db } = deps;
   const key = (id: string) => `project/${id}`;
@@ -769,6 +778,286 @@ export function createProjects(deps: {
     return { entries: all.slice(0, end), more: all.length > end };
   };
 
+  /** Unified project activity log: messages, work sessions, notes, and changes, newest first. */
+  const activity = (
+    projectId: string,
+    opts?: {
+      kind?: ActivityFilter;
+      before?: number;
+      limit?: number;
+      allowedChannels?: Set<string>;
+    }
+  ): ProjectActivity => {
+    const project = get(projectId);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    const kind: ActivityFilter = opts?.kind ?? 'all';
+    const rawLimit = opts?.limit;
+    const limit =
+      typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(100, Math.floor(rawLimit)))
+        : LATELY;
+    const before =
+      typeof opts?.before === 'number' && Number.isFinite(opts.before)
+        ? opts.before
+        : undefined;
+    const names = deps.names();
+    const here = project.members.filter((m) => names.includes(m.machine));
+    const memberName = (mid: string) =>
+      project.members.find((m) => m.id === mid)?.name;
+    const channelName = (cid: string) =>
+      project.channels?.find((c) => c.id === cid)?.name ?? cid;
+    const all: ActivityEntry[] = [];
+
+    if (kind === 'all' || kind === 'messages') {
+      for (const m of db.projectChannelMessages(projectId)) {
+        if (opts?.allowedChannels && !opts.allowedChannels.has(m.channelId))
+          continue;
+        all.push({
+          kind: 'message',
+          at: m.createdAt,
+          channel: m.channelId,
+          channelName: channelName(m.channelId),
+          topicId: m.replyTo ?? m.id,
+          messageId: m.id,
+          from: m.author.kind === 'person' ? null : m.author.name,
+          text: cut(m.text.replace(/\s+/g, ' ').trim(), 240),
+        });
+      }
+      for (const e of deps.life?.().messages(here, before, limit + 1, true) ??
+        []) {
+        if (e.kind !== 'message' || e.channel) continue;
+        all.push({
+          kind: 'message',
+          at: e.at,
+          thread: e.thread,
+          from: e.from,
+          to: e.to,
+          text: e.text,
+        });
+      }
+    }
+
+    if (kind === 'all' || kind === 'work') {
+      for (const t of deps.threads?.() ?? []) {
+        if (t.project !== projectId || !t.member) continue;
+        if (
+          t.channel &&
+          opts?.allowedChannels &&
+          !opts.allowedChannels.has(t.channel)
+        )
+          continue;
+        all.push({
+          kind: 'work',
+          at: t.updatedAt,
+          thread: t.id,
+          member: t.member,
+          memberName: memberName(t.member) ?? t.member,
+          title: t.title,
+          status: t.status,
+          ...(t.channel ? { channel: t.channel } : {}),
+          ...(t.channelReplyTo ? { topicId: t.channelReplyTo } : {}),
+        });
+      }
+    }
+
+    if (kind === 'all' || kind === 'notes') {
+      for (const n of db.projectNotes(projectId)) {
+        all.push({
+          kind: 'note',
+          at: n.at,
+          action: 'added',
+          noteId: n.id,
+          by: n.by,
+          ...(n.byName ? { byName: n.byName } : {}),
+          text: n.text,
+        });
+        if (n.removed) {
+          const remover = n.removedBy ?? 'owner';
+          const removerName =
+            remover === 'owner' ? 'Owner' : (memberName(remover) ?? remover);
+          all.push({
+            kind: 'note',
+            at: n.removedAt ?? n.at + 1,
+            action: 'removed',
+            noteId: n.id,
+            by: remover,
+            byName: removerName,
+            text: n.text,
+          });
+        }
+      }
+    }
+
+    if (kind === 'all' || kind === 'changes') {
+      const addChanges = (
+        k: string,
+        what: 'instructions' | 'role',
+        member?: string
+      ) => {
+        const list = versions(k);
+        list.forEach((v, i) => {
+          if (i === list.length - 1 && list.length <= KEPT_VERSIONS) return;
+          const by = v.by === 'owner' ? 'Owner' : (memberName(v.by) ?? v.by);
+          all.push({
+            kind: 'change',
+            at: v.at,
+            by,
+            what,
+            ...(member ? { member } : {}),
+          });
+        });
+      };
+      addChanges(descriptionKey(projectId), 'instructions');
+      for (const m of project.members)
+        addChanges(roleKey(m.id), 'role', m.name);
+    }
+
+    const filtered = all
+      .filter((e) => before === undefined || e.at < before)
+      .sort((a, b) => b.at - a.at);
+    let end = Math.min(filtered.length, limit);
+    while (
+      end > 0 &&
+      end < filtered.length &&
+      filtered[end]!.at === filtered[end - 1]!.at
+    )
+      end++;
+    return { entries: filtered.slice(0, end), more: filtered.length > end };
+  };
+
+  /** Unified search across project channels, notes, and local agent threads, newest first. */
+  const searchProject = (
+    projectId: string,
+    query: string,
+    opts?: {
+      channel?: string;
+      limit?: number;
+      allowedChannels?: Set<string>;
+    }
+  ): ProjectSearchResult => {
+    const project = get(projectId);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    const trimmed = query.trim();
+    const wanted = fold(trimmed);
+    if (!wanted) throw new UserError('Give words to search.');
+    const rawLimit = opts?.limit;
+    const limit =
+      typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(50, Math.floor(rawLimit)))
+        : 20;
+    const channelNames = new Map(
+      (project.channels ?? []).map((c) => [c.id, c.name])
+    );
+    const snippetOf = (raw: string) => {
+      const text = raw.replace(/\s+/g, ' ').trim();
+      const idx = fold(text).indexOf(wanted);
+      if (idx < 0 || text.length <= 200) return cut(text, 200);
+      const start = Math.max(0, idx - 60);
+      const end = Math.min(text.length, start + 200);
+      return `${start > 0 ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`;
+    };
+
+    const hits: ProjectSearchHit[] = [];
+
+    // 1. Channel messages
+    for (const m of db.projectChannelMessages(projectId)) {
+      if (opts?.channel && m.channelId !== opts.channel) continue;
+      if (opts?.allowedChannels && !opts.allowedChannels.has(m.channelId))
+        continue;
+      if (!fold(m.text).includes(wanted)) continue;
+      hits.push({
+        kind: 'message',
+        at: m.createdAt,
+        id: m.id,
+        snippet: snippetOf(m.text),
+        channel: m.channelId,
+        channelName: channelNames.get(m.channelId) ?? m.channelId,
+        topicId: m.replyTo ?? m.id,
+        by: m.author.kind === 'person' ? null : m.author.name,
+      });
+    }
+
+    // 2. Active project notes (unless scoped strictly to one channel)
+    if (!opts?.channel) {
+      for (const n of db.projectNotes(projectId)) {
+        if (n.removed) continue;
+        if (!fold(n.text).includes(wanted)) continue;
+        hits.push({
+          kind: 'note',
+          at: n.at,
+          id: n.id,
+          snippet: snippetOf(n.text),
+          by: n.byName ?? (n.by === 'owner' ? 'Owner' : n.by),
+        });
+      }
+    }
+
+    // 3. Local agent threads of the project (messages & titles)
+    const projectThreads = (deps.threads?.() ?? []).filter((t) => {
+      if (t.project !== projectId || !t.member) return false;
+      if (opts?.channel && t.channel !== opts.channel) return false;
+      if (
+        t.channel &&
+        opts?.allowedChannels &&
+        !opts.allowedChannels.has(t.channel)
+      )
+        return false;
+      return true;
+    });
+    if (projectThreads.length) {
+      const byId = new Map(projectThreads.map((t) => [t.id, t]));
+      const { lines } = db.searchIn(
+        projectThreads.map((t) => t.id),
+        trimmed,
+        limit + 1,
+        200
+      );
+      const seenThreads = new Set<string>();
+      for (const line of lines) {
+        const t = byId.get(line.threadId);
+        if (!t) continue;
+        seenThreads.add(t.id);
+        hits.push({
+          kind: 'thread',
+          at: line.createdAt,
+          id: line.itemId,
+          snippet: line.text,
+          thread: t.id,
+          title: t.title,
+          ...(t.channel
+            ? {
+                channel: t.channel,
+                channelName: channelNames.get(t.channel) ?? t.channel,
+              }
+            : {}),
+          ...(t.channelReplyTo ? { topicId: t.channelReplyTo } : {}),
+        });
+      }
+      for (const t of projectThreads) {
+        if (seenThreads.has(t.id)) continue;
+        if (!fold(t.title).includes(wanted)) continue;
+        hits.push({
+          kind: 'thread',
+          at: t.updatedAt,
+          id: t.id,
+          snippet: t.title,
+          thread: t.id,
+          title: t.title,
+          ...(t.channel
+            ? {
+                channel: t.channel,
+                channelName: channelNames.get(t.channel) ?? t.channel,
+              }
+            : {}),
+          ...(t.channelReplyTo ? { topicId: t.channelReplyTo } : {}),
+        });
+      }
+    }
+
+    hits.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+    return { hits: hits.slice(0, limit), more: hits.length > limit };
+  };
+
   /** The topics of an agent here, the newest first. */
   const feed = (memberId: string, before?: number) => {
     known(memberId);
@@ -865,6 +1154,8 @@ export function createProjects(deps: {
     feed,
     channelFeed,
     search,
+    searchProject,
+    activity,
     paused,
     lately,
   };

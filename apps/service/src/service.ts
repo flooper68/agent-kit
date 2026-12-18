@@ -389,6 +389,7 @@ export async function startService(options: ServiceOptions) {
         .syncPermission(project.id, changed)
         .catch((error) => log(`permission sync failed: ${message(error)}`)),
     life: () => life,
+    threads: () => threads.list(),
   });
 
   let waited = false;
@@ -470,6 +471,7 @@ export async function startService(options: ServiceOptions) {
     projects,
     threads,
     peers,
+    files,
     machine,
     refOf,
     publish: (ev) => api.publish(ev),
@@ -496,6 +498,7 @@ export async function startService(options: ServiceOptions) {
     },
     projects,
     channels,
+    files,
     forwards,
     search: (words) => {
       threads.flush();

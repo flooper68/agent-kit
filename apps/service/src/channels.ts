@@ -2,9 +2,13 @@ import {
   mentionedMembers,
   mergeReactions,
   mergeSeenBy,
+  type Attachment,
   type Channel,
   type ChannelAuthor,
+  type ChannelHistory,
   type ChannelMessage,
+  type ChannelTopicRead,
+  type ChannelTopicSummary,
   type Member,
   type Outcome,
   type PostChannelMessage,
@@ -17,6 +21,7 @@ import {
 } from '@agent-kit/protocol';
 import { less, newId, UserError } from './common.ts';
 import type { Db } from './db.ts';
+import type { Files } from './files.ts';
 import type { Peers } from './peers.ts';
 import { isPaused, type Projects } from './projects.ts';
 import type { Threads } from './threads.ts';
@@ -36,6 +41,14 @@ const MAX_WOKEN_PAIRS = 2_000;
 const MAX_ALONE_KEYS = 2_000;
 const TRANSCRIPT_LIMIT = 50;
 const MAX_SEEN_BY = 200;
+const MAX_DATE_MS = 8.64e15;
+const validTimestamp = (raw: unknown, fallback: number) =>
+  typeof raw === 'number' &&
+  Number.isFinite(raw) &&
+  raw >= 0 &&
+  raw <= MAX_DATE_MS
+    ? Math.floor(raw)
+    : fallback;
 const PENDING_DELIVERIES_KEY = 'channel-pending-deliveries';
 const ACTIVE_TURNS_KEY = 'channel-active-turns';
 
@@ -103,8 +116,9 @@ export function mergeChannelMessage(
     if (!normSeenBy.length) delete message.seenBy;
     return { message, changed: true };
   }
-  // Message body text is immutable once posted; only reactions, seenBy, threadRef, and updatedAt converge.
+  // Message body text is immutable once posted; reactions, seenBy, threadRef, attachments, and updatedAt converge.
   const threadRef = existing.threadRef ?? incoming.threadRef;
+  const attachments = existing.attachments ?? incoming.attachments;
   const latestReactionAt = normReactions.reduce(
     (max, r) => Math.max(max, r.at),
     0
@@ -118,6 +132,7 @@ export function mergeChannelMessage(
   );
   const changed =
     threadRef !== existing.threadRef ||
+    (!existing.attachments && Boolean(attachments)) ||
     updatedAt !== existing.updatedAt ||
     !sameReactions(existing.reactions, normReactions) ||
     !sameSeenBy(existing.seenBy, normSeenBy);
@@ -125,6 +140,7 @@ export function mergeChannelMessage(
     ...existing,
     updatedAt,
     ...(threadRef ? { threadRef } : {}),
+    ...(attachments?.length ? { attachments } : {}),
     ...(normReactions.length ? { reactions: normReactions } : {}),
     ...(normSeenBy.length ? { seenBy: normSeenBy } : {}),
   };
@@ -222,6 +238,34 @@ const checkSeenBy = (raw: unknown): SeenReceipt[] | undefined => {
   return out.length ? mergeSeenBy(out) : undefined;
 };
 
+const MAX_ATTACHMENTS = 20;
+
+const checkAttachmentsMeta = (raw: unknown): Attachment[] | undefined => {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new UserError('Attachments must be a list.');
+  const out: Attachment[] = [];
+  for (const entry of raw.slice(0, MAX_ATTACHMENTS)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const a = entry as Record<string, unknown>;
+    const id = typeof a.id === 'string' && ID.test(a.id) ? a.id : '';
+    const name =
+      typeof a.name === 'string' && a.name.trim()
+        ? a.name.trim().slice(0, 200)
+        : '';
+    const mimeType =
+      typeof a.mimeType === 'string' && a.mimeType.trim()
+        ? a.mimeType.trim().slice(0, 120)
+        : 'application/octet-stream';
+    const size =
+      typeof a.size === 'number' && Number.isFinite(a.size) && a.size >= 0
+        ? Math.floor(a.size)
+        : 0;
+    if (!id || !name) continue;
+    out.push({ id, name, mimeType, size });
+  }
+  return out.length ? out : undefined;
+};
+
 export type Channels = ReturnType<typeof createChannels>;
 
 export function createChannels(deps: {
@@ -229,6 +273,7 @@ export function createChannels(deps: {
   projects: Projects;
   threads: Threads;
   peers: Peers;
+  files?: Files;
   machine: () => { name: string; formerNames?: string[] };
   refOf: (threadId: string) => string;
   publish: (event: ServerEvent) => void;
@@ -350,7 +395,10 @@ export function createChannels(deps: {
       m.text.length > MAX_TRANSCRIPT_MSG
         ? `${m.text.slice(0, MAX_TRANSCRIPT_MSG)}…`
         : m.text;
-    return `[${m.id}] ${formatAuthor(m.author)}: ${clipped}`;
+    const filesNote = m.attachments?.length
+      ? ` [attachments: ${m.attachments.map((a) => a.name).join(', ')}]`
+      : '';
+    return `[${m.id}] ${formatAuthor(m.author)}: ${clipped}${filesNote}`;
   };
 
   /** Messages belonging to a channel topic (root + replies), oldest first. */
@@ -429,7 +477,7 @@ export function createChannels(deps: {
     const by = formatAuthor(trigger.author);
     const omittedLine =
       omitted > 0
-        ? `(${omitted} earlier ${omitted === 1 ? 'reply' : 'replies'} omitted.)\n`
+        ? `(${omitted} earlier ${omitted === 1 ? 'reply' : 'replies'} omitted — use topic_read if you need the full topic.)\n`
         : '';
     if (isFirstWake) {
       return [
@@ -582,15 +630,27 @@ export function createChannels(deps: {
         if (!removed.held) dropInFlight(member.id, topicId, messageIds);
       }
     };
+    // Collect any locally available attachment file IDs from messages delivered in this wake.
+    const wakeAttachments: string[] = [];
+    if (deps.files) {
+      const seenAtt = new Set<string>();
+      for (const m of toDeliver) {
+        for (const att of m.attachments ?? []) {
+          if (!seenAtt.has(att.id) && deps.files.find(att.id)) {
+            seenAtt.add(att.id);
+            wakeAttachments.push(att.id);
+          }
+        }
+      }
+    }
+    const wakeMessage = {
+      text: prompt,
+      id: deliveryId,
+      ...(wakeAttachments.length ? { attachments: wakeAttachments } : {}),
+    };
     try {
       const pending = existing
-        ? threads.send(
-            existing.id,
-            { text: prompt, id: deliveryId },
-            sender,
-            held,
-            heldFrom
-          )
+        ? threads.send(existing.id, wakeMessage, sender, held, heldFrom)
         : threads.start(
             {
               agent: member.agent,
@@ -598,7 +658,7 @@ export function createChannels(deps: {
               channel: channel.id,
               channelReplyTo: topicId,
               title: topicTitle(channel, topicId, trigger.text),
-              message: { text: prompt, id: deliveryId },
+              message: wakeMessage,
             },
             sender,
             null,
@@ -670,6 +730,9 @@ export function createChannels(deps: {
               author: trigger.author,
               createdAt: trigger.createdAt,
               ...(trigger.threadRef ? { threadRef: trigger.threadRef } : {}),
+              ...(trigger.attachments?.length
+                ? { attachmentMeta: trigger.attachments }
+                : {}),
               targets: [member.id],
               wake: true,
               localOnly: true,
@@ -684,7 +747,7 @@ export function createChannels(deps: {
 
   const post = (
     channelId: string,
-    input: PostChannelMessage,
+    input: PostChannelMessage & { attachmentMeta?: unknown },
     opts?: { fromPeer?: string }
   ): { message: ChannelMessage; woken: string[] } => {
     const cid = checkId(channelId, 'The channel id');
@@ -692,10 +755,7 @@ export function createChannels(deps: {
     const text = checkText(input.text);
     const author = checkAuthor(input.author);
     const now = Date.now();
-    const createdAt =
-      typeof input.createdAt === 'number' && Number.isFinite(input.createdAt)
-        ? input.createdAt
-        : now;
+    const createdAt = validTimestamp(input.createdAt, now);
     let replyTo: string | undefined;
     if (input.replyTo !== undefined) {
       const parentId = checkId(input.replyTo, 'The replyTo message id');
@@ -720,6 +780,27 @@ export function createChannels(deps: {
       throw new UserError('Message id belongs to another channel.', 409);
     }
     const threadRef = checkThreadRef(input.threadRef);
+    let resolvedAttachments: Attachment[] | undefined;
+    if (opts?.fromPeer) {
+      // Peer relays carry validated attachment metadata only; never resolve local file IDs on the receiver.
+      resolvedAttachments = checkAttachmentsMeta(input.attachmentMeta);
+    } else if (input.attachments !== undefined) {
+      if (!Array.isArray(input.attachments))
+        throw new UserError('"attachments" must be a list of file ids.');
+      if (input.attachments.length > MAX_ATTACHMENTS)
+        throw new UserError(
+          `A message can have at most ${MAX_ATTACHMENTS} attachments.`
+        );
+      const list: Attachment[] = [];
+      for (const rawId of input.attachments) {
+        const fid = checkId(rawId, 'An attachment id');
+        const found = deps.files?.find(fid);
+        if (!found)
+          throw new UserError(`Attachment "${fid}" was not found.`, 404);
+        list.push(found);
+      }
+      if (list.length) resolvedAttachments = list;
+    }
     const incoming: ChannelMessage = {
       id,
       projectId,
@@ -730,6 +811,7 @@ export function createChannels(deps: {
       createdAt,
       updatedAt: createdAt,
       ...(threadRef ? { threadRef } : {}),
+      ...(resolvedAttachments ? { attachments: resolvedAttachments } : {}),
     };
     const { message, changed } = mergeChannelMessage(existing, incoming);
     if (changed) saveAndBroadcast(message);
@@ -871,20 +953,15 @@ export function createChannels(deps: {
       const projectId = checkId(m.projectId, 'The project id');
       const text = checkText(m.text);
       const author = checkAuthor(m.author);
-      const createdAt =
-        typeof m.createdAt === 'number' && Number.isFinite(m.createdAt)
-          ? m.createdAt
-          : Date.now();
-      const updatedAt =
-        typeof m.updatedAt === 'number' && Number.isFinite(m.updatedAt)
-          ? m.updatedAt
-          : createdAt;
+      const createdAt = validTimestamp(m.createdAt, Date.now());
+      const updatedAt = validTimestamp(m.updatedAt, createdAt);
       const replyTo =
         typeof m.replyTo === 'string' && m.replyTo
           ? checkId(m.replyTo, 'The replyTo id')
           : undefined;
       const reactions = checkReactions(m.reactions);
       const seenBy = checkSeenBy(m.seenBy);
+      const attachments = checkAttachmentsMeta(m.attachments);
       const threadRef = checkThreadRef(m.threadRef);
       candidates.push({
         id,
@@ -898,6 +975,7 @@ export function createChannels(deps: {
         ...(threadRef ? { threadRef } : {}),
         ...(reactions ? { reactions } : {}),
         ...(seenBy ? { seenBy } : {}),
+        ...(attachments ? { attachments } : {}),
       });
     }
     const published: { seq: number; message: ChannelMessage }[] = [];
@@ -1108,6 +1186,153 @@ export function createChannels(deps: {
     }
   };
 
+  /** Reads a topic root + replies (with seenBy and reactions) for topic_read. */
+  const topicRead = (
+    channelId: string,
+    topicId: string,
+    opts?: { limit?: number }
+  ): ChannelTopicRead => {
+    const cid = checkId(channelId, 'The channel id');
+    const tid = checkId(topicId, 'The topic id');
+    const rawLimit = opts?.limit;
+    const limit =
+      typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(200, Math.floor(rawLimit)))
+        : 100;
+    const all = db.channelMessages(cid);
+    const hit = all.find((m) => m.id === tid);
+    const rootId = hit?.replyTo ?? tid;
+    const root = all.find((m) => m.id === rootId && !m.replyTo);
+    if (!root)
+      throw new UserError('There is no such topic in this channel.', 404);
+    const allReplies = all.filter((m) => m.replyTo === rootId);
+    const omitted = Math.max(0, allReplies.length - limit);
+    const replies = omitted > 0 ? allReplies.slice(-limit) : allReplies;
+    return {
+      channelId: cid,
+      topicId: rootId,
+      root,
+      replies,
+      totalReplies: allReplies.length,
+      omitted,
+    };
+  };
+
+  /** Paginated top-level messages of a channel, newest first, with reply counts. */
+  const history = (
+    channelId: string,
+    opts?: { before?: number; limit?: number }
+  ): ChannelHistory => {
+    const cid = checkId(channelId, 'The channel id');
+    const rawLimit = opts?.limit;
+    const limit =
+      typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(100, Math.floor(rawLimit)))
+        : 30;
+    const before =
+      typeof opts?.before === 'number' && Number.isFinite(opts.before)
+        ? opts.before
+        : undefined;
+    const all = db.channelMessages(cid);
+    const replyStats = new Map<string, { count: number; lastAt: number }>();
+    for (const m of all) {
+      if (!m.replyTo) continue;
+      const cur = replyStats.get(m.replyTo);
+      if (!cur) replyStats.set(m.replyTo, { count: 1, lastAt: m.createdAt });
+      else {
+        cur.count++;
+        if (m.createdAt > cur.lastAt) cur.lastAt = m.createdAt;
+      }
+    }
+    const roots = all
+      .filter(
+        (m) => !m.replyTo && (before === undefined || m.createdAt < before)
+      )
+      .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+    let end = Math.min(roots.length, limit);
+    while (
+      end > 0 &&
+      end < roots.length &&
+      roots[end]!.createdAt === roots[end - 1]!.createdAt
+    )
+      end++;
+    const slice = roots.slice(0, end).map((message) => {
+      const stats = replyStats.get(message.id);
+      return {
+        message,
+        replyCount: stats?.count ?? 0,
+        ...(stats ? { lastReplyAt: stats.lastAt } : {}),
+      };
+    });
+    return { items: slice, more: roots.length > end };
+  };
+
+  /** Lists topics across a project (or one channel), newest activity first. */
+  const topicList = (
+    projectId: string,
+    channelId?: string,
+    opts?: { limit?: number; allowedChannels?: Set<string> }
+  ): ChannelTopicSummary[] => {
+    const pid = checkId(projectId, 'The project id');
+    const project = projects.get(pid);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    const rawLimit = opts?.limit;
+    const limit =
+      typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(100, Math.floor(rawLimit)))
+        : 30;
+    const channelNames = new Map(
+      (project.channels ?? []).map((c) => [c.id, c.name])
+    );
+    const all = channelId
+      ? db.channelMessages(checkId(channelId, 'The channel id'))
+      : db.projectChannelMessages(pid);
+    const roots = new Map<string, ChannelMessage>();
+    const repliesByRoot = new Map<string, ChannelMessage[]>();
+    for (const m of all) {
+      if (m.projectId !== pid) continue;
+      if (opts?.allowedChannels && !opts.allowedChannels.has(m.channelId))
+        continue;
+      if (!m.replyTo) {
+        roots.set(m.id, m);
+      } else {
+        let list = repliesByRoot.get(m.replyTo);
+        if (!list) {
+          list = [];
+          repliesByRoot.set(m.replyTo, list);
+        }
+        list.push(m);
+      }
+    }
+    const topics: ChannelTopicSummary[] = [];
+    for (const [id, root] of roots) {
+      const replies = repliesByRoot.get(id) ?? [];
+      const lastAt = replies.reduce(
+        (max, r) => Math.max(max, r.createdAt),
+        root.createdAt
+      );
+      const participants = [
+        ...new Set(
+          [root, ...replies].map((m) =>
+            m.author.kind === 'person' ? 'You' : m.author.name
+          )
+        ),
+      ];
+      topics.push({
+        id,
+        channelId: root.channelId,
+        channelName: channelNames.get(root.channelId) ?? root.channelId,
+        root,
+        replyCount: replies.length,
+        lastAt,
+        participants,
+      });
+    }
+    return topics
+      .sort((a, b) => b.lastAt - a.lastAt || b.id.localeCompare(a.id))
+      .slice(0, limit);
+  };
+
   return {
     list: (channelId: string) =>
       db.channelMessages(checkId(channelId, 'The channel id')),
@@ -1119,6 +1344,9 @@ export function createChannels(deps: {
     react,
     sync,
     transcript,
+    topicRead,
+    history,
+    topicList,
     markTurnPosted,
     onAgentTurnStarted,
     onAgentTurnCompleted,
@@ -1126,15 +1354,23 @@ export function createChannels(deps: {
     onAgentQueuedRemoved,
     recover,
     removeProject: (projectId: string) => {
+      const attIds = db
+        .projectChannelMessages(projectId)
+        .flatMap((m) => (m.attachments ?? []).map((a) => a.id));
       cleanupScope((pid) => pid === projectId);
       db.deleteProjectChannelMessages(projectId);
+      if (attIds.length) void deps.files?.release(attIds).catch(() => {});
     },
     removeChannel: (channelId: string) => {
+      const attIds = db
+        .channelMessages(channelId)
+        .flatMap((m) => (m.attachments ?? []).map((a) => a.id));
       cleanupScope((_pid, cid) => cid === channelId);
       for (const key of aloneTurns.keys()) {
         if (key.startsWith(`${channelId}:`)) aloneTurns.delete(key);
       }
       db.deleteChannelMessages(channelId);
+      if (attIds.length) void deps.files?.release(attIds).catch(() => {});
     },
   };
 }

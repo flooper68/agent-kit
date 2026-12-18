@@ -803,6 +803,8 @@ export interface ChannelMessage {
   reactions?: ReactionOp[];
   /** Agents that have actually received this message in a turn. */
   seenBy?: SeenReceipt[];
+  /** Files or images attached to this channel message. */
+  attachments?: Attachment[];
 }
 
 export interface PostChannelMessage {
@@ -813,12 +815,110 @@ export interface PostChannelMessage {
   author?: ChannelAuthor;
   createdAt?: number;
   threadRef?: string;
+  /** File IDs stored on this machine (from `POST /api/v1/files`) to attach. */
+  attachments?: string[];
   /** Member ids to wake immediately on this machine (besides @mentions). */
   targets?: string[];
   /** Set to false during pure replication/posting without waking agents. */
   wake?: boolean;
   /** When true, only wake local members and do not relay to peer machines. */
   localOnly?: boolean;
+}
+
+export type ActivityFilter = 'all' | 'messages' | 'work' | 'notes' | 'changes';
+
+export type ActivityEntry =
+  | {
+      kind: 'message';
+      at: number;
+      channel?: string;
+      channelName?: string;
+      topicId?: string;
+      messageId?: string;
+      thread?: string;
+      from: string | null;
+      to?: string | null;
+      text: string;
+    }
+  | {
+      kind: 'work';
+      at: number;
+      thread: string;
+      member: string;
+      memberName: string;
+      title: string;
+      status: Thread['status'];
+      channel?: string;
+      topicId?: string;
+    }
+  | {
+      kind: 'note';
+      at: number;
+      action: 'added' | 'removed';
+      noteId: string;
+      by: string;
+      byName?: string;
+      text: string;
+    }
+  | {
+      kind: 'change';
+      at: number;
+      by: string;
+      what: 'instructions' | 'role';
+      member?: string;
+    };
+
+export interface ProjectActivity {
+  entries: ActivityEntry[];
+  more: boolean;
+}
+
+export interface ProjectSearchHit {
+  kind: 'message' | 'note' | 'thread';
+  at: number;
+  id: string;
+  snippet: string;
+  channel?: string;
+  channelName?: string;
+  topicId?: string;
+  thread?: string;
+  title?: string;
+  by?: string | null;
+}
+
+export interface ProjectSearchResult {
+  hits: ProjectSearchHit[];
+  more: boolean;
+}
+
+export interface ChannelTopicSummary {
+  id: string;
+  channelId: string;
+  channelName: string;
+  root: ChannelMessage;
+  replyCount: number;
+  lastAt: number;
+  participants: string[];
+}
+
+export interface ChannelHistoryItem {
+  message: ChannelMessage;
+  replyCount: number;
+  lastReplyAt?: number;
+}
+
+export interface ChannelHistory {
+  items: ChannelHistoryItem[];
+  more: boolean;
+}
+
+export interface ChannelTopicRead {
+  channelId: string;
+  topicId: string;
+  root: ChannelMessage;
+  replies: ChannelMessage[];
+  totalReplies: number;
+  omitted: number;
 }
 
 /** Merges two reaction LWW lists per `(emoji, by)`, keeping the newest `at`. */
