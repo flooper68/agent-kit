@@ -118,12 +118,15 @@ describe('toRows', () => {
       'text',
       'tool',
       'text',
-      'end',
     ]);
-    expect(rows.at(-1)).toMatchObject({ text: 'last', at: 99_000 });
+    expect(rows.at(-1)).toMatchObject({
+      kind: 'text',
+      item: { content: { text: 'last' } },
+      at: 99_000,
+    });
   });
 
-  it('ends a turn once, also when more messages stand in it', () => {
+  it('stamps the turn end time on the final reply once, also when more messages stand in it', () => {
     const rows = toRows([
       user('one'),
       turn(),
@@ -136,24 +139,32 @@ describe('toRows', () => {
       'user',
       'turn',
       'text',
-      'end',
       'user',
       'text',
       'user',
     ]);
+    expect(rows[2]).toMatchObject({ kind: 'text', at: 99_000 });
+    expect(rows[4]).not.toHaveProperty('at');
     expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
   });
 
-  it('has no copy button while the turn runs, also after a steered message', () => {
-    expect(
-      kinds([
-        user('x'),
-        turn(null, null),
-        text('a'),
-        user('left', undefined, true),
-        text('b'),
-      ])
-    ).toEqual(['user', 'turn', 'text', 'user', 'text']);
+  it('has no turn-end timestamp while the turn runs, also after a steered message', () => {
+    const rows = toRows([
+      user('x'),
+      turn(null, null),
+      text('a'),
+      user('left', undefined, true),
+      text('b'),
+    ]);
+    expect(rows.map((r) => r.kind)).toEqual([
+      'user',
+      'turn',
+      'text',
+      'user',
+      'text',
+    ]);
+    expect(rows[2]).not.toHaveProperty('at');
+    expect(rows[4]).not.toHaveProperty('at');
   });
 
   it('says when the model changed, but not for the first turn', () => {
@@ -210,7 +221,6 @@ describe('toRows', () => {
       'ask',
       'tool',
       'text',
-      'end',
     ]);
     expect(rows.find((r) => r.kind === 'ask')).not.toHaveProperty('answeredAt');
     const compact = user('/compact');
@@ -399,7 +409,7 @@ describe('toLines', () => {
         tool('c'),
         text('Done.'),
       ])
-    ).toEqual(['user', 'turn', 'steps:3', 'text', 'tool', 'text', 'end']);
+    ).toEqual(['user', 'turn', 'steps:3', 'text', 'tool', 'text']);
   });
 
   it('keeps the key of its first step while it grows', () => {
