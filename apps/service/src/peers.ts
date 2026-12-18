@@ -461,6 +461,10 @@ export function createPeers(deps: PeerDeps) {
     call: async <T>(name: string, body: object): Promise<T> =>
       request<T>(find(name)!, 'POST', 'peer/tool', body),
 
+    /** Replicates a channel message and optionally wakes a remote agent there. */
+    sendChannelMessage: async <T>(name: string, body: object): Promise<T> =>
+      request<T>(find(name)!, 'POST', 'peer/channel-message', body),
+
     newMessageId: () => newId('m', 20),
     /** It called, so it is there: what waits for it can go now. */
     awake(name: string) {

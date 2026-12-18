@@ -109,6 +109,8 @@ export interface Deps {
   event: Events['event'];
   /** The one event: a thread stopped, and the thread `to` has to know. */
   onStopped?: (thread: Thread, outcome: Outcome, to: string) => void;
+  /** Fired whenever a turn finishes cleanly, with its final assistant text. */
+  onTurnCompleted?: (thread: Thread, turn: number, reply: string) => void;
   /** A person did not let a message of `to` through to this thread. */
   onRemoved?: (thread: Thread, to: string) => void;
   onWorking?: (count: number) => void;
@@ -502,7 +504,8 @@ export function createThreads(deps: Deps) {
   const askerAfter = (t: Live, from: Sender) => {
     if (from.kind === 'report' || from.kind === 'restart')
       return t.secret.asker ?? null;
-    if (from.kind !== 'thread' || from.ref === parentRef(t)) return null;
+    if (from.kind !== 'thread' || from.noReport || from.ref === parentRef(t))
+      return null;
     const fromChild =
       from.child ||
       childrenOf(t.thread.id).some((c) => deps.refOf(c.thread.id) === from.ref);
@@ -844,6 +847,20 @@ export function createThreads(deps: Deps) {
     t.lastActive = Date.now();
     reportWorking();
     if (outcome === 'completed') {
+      const lastText = db.lastItem(t.thread.id, 'text', t.turn);
+      const reply =
+        lastText && lastText.content.kind === 'text'
+          ? lastText.content.text.trim()
+          : '';
+      if (reply) {
+        try {
+          deps.onTurnCompleted?.(structuredClone(t.thread), t.turn, reply);
+        } catch (error) {
+          deps.log?.(
+            `onTurnCompleted failed for ${t.thread.id}: ${error instanceof Error ? error.message : String(error)}`
+          );
+        }
+      }
       // The next message may be for someone else, who waits for another reply.
       const [next] = waiting(t);
       if (next) {
@@ -1565,6 +1582,9 @@ export function createThreads(deps: Deps) {
               project: of.project.id,
               member: of.member.id,
               ...(input.channel && { channel: input.channel }),
+              ...(input.channelReplyTo && {
+                channelReplyTo: input.channelReplyTo,
+              }),
             }
           : // A helper of a topic works for the same project, as no agent.
             projectOf(parent)),
@@ -2633,6 +2653,7 @@ export function createThreads(deps: Deps) {
       const item = db.lastItem(id, 'text', get(id).turn);
       return item ? textOf(item).text.trim() : '';
     },
+    turnOf: (id: string) => live.get(id)?.turn ?? 0,
     /** Lets go on what the last restart interrupted, or says it. Once. */
     afterRestart,
     list: () => [...live.values()].map((t) => structuredClone(t.thread)),

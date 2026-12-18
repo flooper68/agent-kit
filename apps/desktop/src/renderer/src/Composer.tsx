@@ -87,6 +87,7 @@ export function Composer({
   onNew,
   onStop = () => {},
   who,
+  noAttach = false,
 }: {
   client: Client;
   /** Where the message could go before. Its files may still be there. */
@@ -126,6 +127,8 @@ export function Composer({
   onStop?: () => void;
   /** The name of the agent of a project that reads a steered message. */
   who?: string;
+  /** Hides file/folder attachment controls and keeps long pastes inline. */
+  noAttach?: boolean;
 }) {
   const here = client.connection.id;
   const draft = useDraft(draftKey);
@@ -144,6 +147,7 @@ export function Composer({
   const files = useRef<HTMLInputElement>(null);
   // Asked from the palette.
   useEffect(() => {
+    if (noAttach) return;
     const onAttach = (e: Event) => {
       // With two boxes on the page, only the one that commands go to.
       if (input.current !== messageField()) return;
@@ -152,7 +156,7 @@ export function Composer({
     };
     window.addEventListener(ATTACH, onAttach);
     return () => window.removeEventListener(ATTACH, onAttach);
-  }, []);
+  }, [noAttach]);
   const [browsing, setBrowsing] = useState(false);
   const browse = useRef(false);
   const { text, attachments, mentions = [] } = draft;
@@ -461,14 +465,17 @@ export function Composer({
       className="composer"
       data-drop={dragging || undefined}
       onDragOver={(e) => {
+        if (noAttach) return;
         e.preventDefault();
         if (!off && !closed) setDragging(true);
       }}
       onDragLeave={(e) => {
+        if (noAttach) return;
         if (!e.currentTarget.contains(e.relatedTarget as Node | null))
           setDragging(false);
       }}
       onDrop={(e) => {
+        if (noAttach) return;
         e.preventDefault();
         setDragging(false);
         const { files, folders } = given(e.dataTransfer);
@@ -607,6 +614,7 @@ export function Composer({
           }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onPaste={(e) => {
+            if (noAttach) return;
             const { files, folders } = given(e.clipboardData);
             const text = e.clipboardData.getData('text/plain');
             if (files.length || folders.length) attach(files, folders);
@@ -648,56 +656,64 @@ export function Composer({
         />
       </div>
       <div className="flex items-center gap-0.5 px-2 pb-2 pt-1">
-        <DropdownMenu>
-          <DropdownMenu.Trigger asChild>
-            <IconButton icon={Plus} label="Attach" disabled={off || closed} />
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Content
-            align="start"
-            side={side}
-            className={client.local ? 'w-[170px]' : 'w-[250px]'}
-            // The dialog gives the focus back to where it was: to the message.
-            onCloseAutoFocus={(e) => {
-              e.preventDefault();
-              input.current?.focus();
-              if (browse.current) setBrowsing(true);
-              browse.current = false;
-            }}
-          >
-            <MenuItem
-              icon={Paperclip}
-              note={client.local ? undefined : `from this ${computer()}`}
-              onSelect={() => files.current?.click()}
-            >
-              Files…
-            </MenuItem>
-            <MenuItem
-              icon={Folder}
-              note={client.local ? undefined : `on ${client.name}`}
-              onSelect={() => (browse.current = true)}
-            >
-              Folder…
-            </MenuItem>
-          </DropdownMenu.Content>
-        </DropdownMenu>
-        {browsing && (
-          <FolderDialog
-            client={client}
-            from={folder}
-            onChoose={(path) => insert(pathText(path))}
-            onClose={() => setBrowsing(false)}
-          />
+        {!noAttach && (
+          <>
+            <DropdownMenu>
+              <DropdownMenu.Trigger asChild>
+                <IconButton
+                  icon={Plus}
+                  label="Attach"
+                  disabled={off || closed}
+                />
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content
+                align="start"
+                side={side}
+                className={client.local ? 'w-[170px]' : 'w-[250px]'}
+                // The dialog gives the focus back to where it was: to the message.
+                onCloseAutoFocus={(e) => {
+                  e.preventDefault();
+                  input.current?.focus();
+                  if (browse.current) setBrowsing(true);
+                  browse.current = false;
+                }}
+              >
+                <MenuItem
+                  icon={Paperclip}
+                  note={client.local ? undefined : `from this ${computer()}`}
+                  onSelect={() => files.current?.click()}
+                >
+                  Files…
+                </MenuItem>
+                <MenuItem
+                  icon={Folder}
+                  note={client.local ? undefined : `on ${client.name}`}
+                  onSelect={() => (browse.current = true)}
+                >
+                  Folder…
+                </MenuItem>
+              </DropdownMenu.Content>
+            </DropdownMenu>
+            {browsing && (
+              <FolderDialog
+                client={client}
+                from={folder}
+                onChoose={(path) => insert(pathText(path))}
+                onClose={() => setBrowsing(false)}
+              />
+            )}
+            <input
+              ref={files}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                attach([...(e.target.files ?? [])]);
+                e.target.value = '';
+              }}
+            />
+          </>
         )}
-        <input
-          ref={files}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => {
-            attach([...(e.target.files ?? [])]);
-            e.target.value = '';
-          }}
-        />
         {left}
         <span className="min-w-0 flex-1" />
         {right}

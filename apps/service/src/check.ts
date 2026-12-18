@@ -72,6 +72,7 @@ export const readStart = (input: StartThread): StartThread => {
     message: OBJECT,
     member: TEXT,
     channel: TEXT,
+    channelReplyTo: TEXT,
   });
   // An agent of a project brings its own program.
   if (!start.agent && start.member === undefined)

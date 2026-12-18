@@ -85,6 +85,8 @@ export interface Thread {
   member?: string;
   /** The channel of the project this topic belongs to. Missing for 1:1 sessions. */
   channel?: string;
+  /** Root channel message id when this thread is replying inside a Slack-style thread. */
+  channelReplyTo?: string;
   /**
    * What the program said it has, at the start of its session. Missing until
    * a session started, and for an agent that does not say it.
@@ -213,6 +215,8 @@ export type Sender =
       agent?: string;
       /** The id of that agent: its name may change. */
       member?: string;
+      /** True when waking a channel member: do not report back to the mentioning thread. */
+      noReport?: true;
     }
   /** The service tells a parent that a thread it started has stopped. */
   | {
@@ -503,6 +507,8 @@ export interface Machine {
   removedProjects?: string[];
   /** Supports project channels (`Project.channels`, `Thread.channel`). Missing on older services. */
   channels?: true;
+  /** Supports Slack-like channel messages, threads, and reactions. Missing on older services. */
+  channelChat?: true;
 }
 
 /**
@@ -534,6 +540,134 @@ export interface Channel {
   members?: string[];
   createdAt: number;
   archived?: boolean;
+}
+
+export type ChannelAuthor =
+  | { kind: 'person' }
+  | { kind: 'member'; id: string; name: string };
+
+/** One LWW reaction toggle by an actor (`'person'` or member id) for an emoji. */
+export interface ReactionOp {
+  emoji: string;
+  by: string;
+  byName?: string;
+  on: boolean;
+  at: number;
+}
+
+/** One message in a project channel, or a reply in a Slack-style thread (`replyTo`). */
+export interface ChannelMessage {
+  id: string;
+  projectId: string;
+  channelId: string;
+  /** Root message id when this message is a reply inside a Slack-style thread. */
+  replyTo?: string;
+  author: ChannelAuthor;
+  text: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Underlying agent work thread reference (`machine/t_...` or `t_...`) for inspecting steps. */
+  threadRef?: string;
+  /** LWW reaction ops per `(emoji, by)` for conflict-free cross-machine sync. */
+  reactions?: ReactionOp[];
+}
+
+export interface PostChannelMessage {
+  id?: string;
+  projectId: string;
+  text: string;
+  replyTo?: string;
+  author?: ChannelAuthor;
+  createdAt?: number;
+  threadRef?: string;
+  /** Member ids to wake immediately on this machine (besides @mentions). */
+  targets?: string[];
+  /** Set to false during pure replication/posting without waking agents. */
+  wake?: boolean;
+  /** When true, only wake local members and do not relay to peer machines. */
+  localOnly?: boolean;
+}
+
+/** Merges two reaction LWW lists per `(emoji, by)`, keeping the newest `at`. */
+export function mergeReactions(
+  a?: ReactionOp[],
+  b?: ReactionOp[],
+  limit = 500
+): ReactionOp[] {
+  const byKey = new Map<string, ReactionOp>();
+  for (const list of [a ?? [], b ?? []]) {
+    for (const op of list) {
+      const key = `${op.emoji}\0${op.by}`;
+      const prev = byKey.get(key);
+      if (
+        !prev ||
+        op.at > prev.at ||
+        (op.at === prev.at && op.on && !prev.on)
+      ) {
+        byKey.set(key, {
+          emoji: op.emoji,
+          by: op.by,
+          ...(op.byName ? { byName: op.byName } : {}),
+          on: Boolean(op.on),
+          at: op.at,
+        });
+      }
+    }
+  }
+  const merged = [...byKey.values()];
+  if (merged.length > limit) {
+    merged.sort((x, y) => y.at - x.at);
+    merged.length = limit;
+  }
+  return merged.sort(
+    (x, y) => x.emoji.localeCompare(y.emoji) || x.by.localeCompare(y.by)
+  );
+}
+
+/** Agents explicitly `@mentioned` in `text`, ignoring code spans and URLs. */
+export function mentionedMembers<T extends { id: string; name: string }>(
+  text: string,
+  members: T[]
+): T[] {
+  if (!text.includes('@') || !members.length) return [];
+  // Mask fenced and inline code spans so `@Agent` inside code does not route.
+  const masked = text
+    .replace(/```[\s\S]*?```/g, (m) => ' '.repeat(m.length))
+    .replace(/`[^`\n]*`/g, (m) => ' '.repeat(m.length));
+  // Longest names first so "@Lead Dev" matches before "@Lead".
+  const sorted = [...members].sort((a, b) => b.name.length - a.name.length);
+  const found: { at: number; member: T }[] = [];
+  const lower = masked.toLowerCase();
+  const seen = new Set<string>();
+  const isWord = (ch: string | undefined) =>
+    Boolean(ch && /[\p{L}\p{N}_-]/u.test(ch));
+  const isBeforeBlocked = (ch: string | undefined) =>
+    Boolean(ch && /[\p{L}\p{N}_\-/:]/u.test(ch));
+  for (let i = 0; i < lower.length; i++) {
+    if (lower[i] !== '@') continue;
+    if (i > 0 && isBeforeBlocked(lower[i - 1])) continue;
+    for (const member of sorted) {
+      const name = member.name.toLowerCase();
+      if (!lower.startsWith(name, i + 1)) continue;
+      const after = lower[i + 1 + name.length];
+      if (isWord(after)) continue;
+      if (!seen.has(member.id)) {
+        seen.add(member.id);
+        found.push({ at: i, member });
+      }
+      i += name.length;
+      break;
+    }
+  }
+  return found.sort((a, b) => a.at - b.at).map((f) => f.member);
+}
+
+export interface ToggleReaction {
+  emoji: string;
+  by?: string;
+  byName?: string;
+  on?: boolean;
+  at?: number;
 }
 
 /**
@@ -847,6 +981,8 @@ export interface StartThread {
   member?: string;
   /** A channel of the member's project that this topic belongs to. */
   channel?: string;
+  /** Root channel message id when replying inside a Slack-style channel thread. */
+  channelReplyTo?: string;
 }
 
 export interface SendMessage {
@@ -950,6 +1086,7 @@ export type ServerEvent =
   | { type: 'thread'; seq: number; thread: Thread }
   | { type: 'thread_deleted'; seq: number; id: string }
   | { type: 'item'; seq: number; item: Item }
+  | { type: 'channel_message'; seq: number; message: ChannelMessage }
   | { type: 'machine'; machine: Machine }
   /** Sent every few seconds. Without it the machine is asleep or unreachable. */
   | { type: 'alive' }
