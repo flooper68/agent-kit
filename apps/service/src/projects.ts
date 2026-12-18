@@ -4,6 +4,7 @@ import type {
   Lately,
   LatelyEntry,
   Member,
+  PermissionLevel,
   Project,
   ProjectHistory,
   StartThread,
@@ -179,6 +180,11 @@ export function createProjects(deps: {
   onChange: () => void;
   /** Agents that were paused and may start again. */
   onGoOn?: (members: string[]) => void;
+  /** Agents whose permission changed in an updated project record. */
+  onPermission?: (
+    project: Project,
+    changed: { id: string; before: PermissionLevel; after: PermissionLevel }[]
+  ) => Promise<void> | void;
   /** The threads of the agents, told as a feed. Asked only after the start. */
   life?: () => Life;
 }) {
@@ -212,7 +218,7 @@ export function createProjects(deps: {
     JSON.parse(db.getMeta('removed-projects') ?? '[]') as string[];
 
   /** A newer record replaces the one here. An older one changes nothing. */
-  const put = (project: Project, by = 'owner') => {
+  const put = async (project: Project, by = 'owner') => {
     if (removed().includes(project.id))
       throw new UserError('This project was removed.', 410);
     const now = get(project.id);
@@ -225,6 +231,13 @@ export function createProjects(deps: {
     });
     deps.onChange();
     if (now) {
+      const perm = project.members.flatMap((m) => {
+        const was = now.members.find((w) => w.id === m.id);
+        return was && was.permission !== m.permission
+          ? [{ id: m.id, before: was.permission, after: m.permission }]
+          : [];
+      });
+      if (perm.length) await deps.onPermission?.(project, perm);
       const goOn = project.members.filter((m) => {
         const was = now.members.find((w) => w.id === m.id);
         return was && isPaused(now, was) && !isPaused(project, m);

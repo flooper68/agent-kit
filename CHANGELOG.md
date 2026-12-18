@@ -6,6 +6,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Fixed
+
+- Changing a project agent's permission now updates its existing open topics and
+  automatically releases held same-project messages whose sender is no longer
+  below the receiver, including across machines.
+
 ## [0.3.1] - 2026-12-17
 
 ### Added

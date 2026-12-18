@@ -10,6 +10,7 @@ import type {
   NewSchedule,
   Outcome,
   PermissionLevel,
+  Project,
   RequestAnswer,
   Sender,
   Schedule,
@@ -130,6 +131,8 @@ export interface Deps {
   signedIn?: (agent: AgentKind) => boolean;
   /** A paused agent starts nothing: its messages wait. */
   paused?: (member: string) => boolean;
+  /** The latest stored record of a project, for serialized permission sync. */
+  project?: (id: string) => Project | null;
   cacheMs?: number;
   /** Gives a session its access to the agent tools, and takes it away again. */
   grantTools?: (threadId: string) => SessionConfig['tools'];
@@ -1205,7 +1208,9 @@ export function createThreads(deps: Deps) {
     input: SendMessage,
     from: Sender,
     /** A person has to let it through. */
-    held = false
+    held = false,
+    /** Sender permission at send time, to re-evaluate held messages safely. */
+    heldFrom?: PermissionLevel
   ): Promise<'started' | 'steered' | 'queued'> => {
     const t = get(id);
     const text = input.text.trim();
@@ -1276,6 +1281,8 @@ export function createThreads(deps: Deps) {
     };
     t.thread.queued++;
     t.secret.stands = false;
+    if (held && heldFrom)
+      t.secret.heldFrom = { ...t.secret.heldFrom, [item.id]: heldFrom };
     // Rule 6: any message brings a settled thread back.
     t.thread.archived = false;
     if (t.busy) {
@@ -1340,6 +1347,11 @@ export function createThreads(deps: Deps) {
       (by.kind === 'thread' && t.secret.asker === by.ref);
     return { taken, still };
   };
+  const clearHeldFrom = (t: Live, itemId: string) => {
+    if (!t.secret.heldFrom || !(itemId in t.secret.heldFrom)) return;
+    delete t.secret.heldFrom[itemId];
+    if (!Object.keys(t.secret.heldFrom).length) delete t.secret.heldFrom;
+  };
   const takeBack = (t: Live, item: Message, tell: boolean) => {
     const { from, held } = item.content;
     const before = structuredClone(item);
@@ -1349,6 +1361,7 @@ export function createThreads(deps: Deps) {
     item.turn = t.turn;
     item.order = ++t.order;
     t.thread.queued--;
+    clearHeldFrom(t, item.id);
     saveItem(item);
     if (held && t.thread.status === 'needs_you') showStatus(t);
     save(t, false);
@@ -1370,6 +1383,7 @@ export function createThreads(deps: Deps) {
       throw new UserError(offText(t.thread.agent), 409);
     if (content.held) {
       delete content.held;
+      clearHeldFrom(t, item.id);
       if (t.busy) {
         personIsHere(t);
         saveItem(item);
@@ -1447,7 +1461,8 @@ export function createThreads(deps: Deps) {
     from: Sender = { kind: 'person' },
     parent: string | null = null,
     /** Its first message waits until a person lets it through. */
-    held = false
+    held = false,
+    heldFrom?: PermissionLevel
   ): Promise<Thread> => {
     const input: StartThread & { of?: Found } = deps.forStart?.(asked) ?? asked;
     const of = input.of;
@@ -1540,7 +1555,7 @@ export function createThreads(deps: Deps) {
         },
         'done'
       );
-    if (input.message) await send(id, input.message, from, held);
+    if (input.message) await send(id, input.message, from, held, heldFrom);
     // A person or a program says little in the first line; agents name it.
     if (
       input.message &&
@@ -1715,6 +1730,188 @@ export function createThreads(deps: Deps) {
     if (level)
       await Promise.all(treeOf(t).map((each) => lowerOne(each, level)));
     return structuredClone(t.thread);
+  };
+
+  /** Raises a topic's permission to match its agent's updated setting. */
+  const raiseOne = async (t: Live, level: PermissionLevel) => {
+    const { thread, session } = t;
+    const isLess = () =>
+      live.get(thread.id) === t &&
+      less(thread.permissionNext ?? thread.permission, level);
+    if (!isLess()) return;
+    // A busy turn whose lowering was deferred still executes with t.allowed:
+    // keep thread.permission honest about the running turn.
+    if (t.busy && thread.permissionNext) {
+      if (less(level, t.allowed)) {
+        thread.permissionNext = level;
+        save(t, false);
+        return;
+      }
+      delete thread.permissionNext;
+      if (less(thread.permission, level)) thread.permission = level;
+      save(t, false);
+      if (session && less(t.allowed, level)) {
+        const taken = await session
+          .update({ permission: level })
+          .catch(() => false);
+        if (
+          live.get(thread.id) === t &&
+          t.session === session &&
+          thread.permission === level &&
+          !thread.permissionNext
+        ) {
+          if (taken) t.allowed = level;
+          else t.stale = true;
+        }
+      }
+      return;
+    }
+    thread.permission = level;
+    delete thread.permissionNext;
+    save(t, false);
+    if (session) {
+      const taken = await session
+        .update({ permission: level })
+        .catch(() => false);
+      if (
+        live.get(thread.id) === t &&
+        t.session === session &&
+        thread.permission === level &&
+        !thread.permissionNext
+      ) {
+        if (taken) t.allowed = level;
+        else t.stale = true;
+      }
+    }
+  };
+
+  /** Serializes overlapping project permission updates so none read stale state. */
+  let permSync: Promise<void> = Promise.resolve();
+
+  /**
+   * Brings topics in line when an agent's permission changes, and releases
+   * held same-project messages whose sender is no longer below the receiver.
+   */
+  const syncPermission = (
+    projectId: string,
+    changed: { id: string; before: PermissionLevel; after: PermissionLevel }[]
+  ): Promise<void> => {
+    const run = async () => {
+      const project = deps.project?.(projectId);
+      if (!project) return;
+      const levels = new Map(project.members.map((m) => [m.id, m.permission]));
+      const changedMap = new Map(changed.map((c) => [c.id, c]));
+      for (const { id: memberId, before, after } of changed) {
+        const currentAfter = levels.get(memberId) ?? after;
+        if (less(currentAfter, before)) {
+          // Lowering caps all topics (including archived so reopening cannot regain access).
+          const all = [...live.values()].filter(
+            (t) => t.thread.member === memberId
+          );
+          await Promise.all(
+            all.map((t) => {
+              const current = t.thread.permissionNext ?? t.thread.permission;
+              return less(currentAfter, current)
+                ? lower(t.thread.id, currentAfter)
+                : Promise.resolve();
+            })
+          );
+        } else if (less(before, currentAfter)) {
+          // Raising lifts open topics that were not manually restricted below `before`.
+          const open = [...live.values()].filter(
+            (t) => t.thread.member === memberId && !t.thread.archived
+          );
+          await Promise.all(
+            open.map((t) => {
+              const current = t.thread.permissionNext ?? t.thread.permission;
+              return !less(current, before) && less(current, currentAfter)
+                ? raiseOne(t, currentAfter)
+                : Promise.resolve();
+            })
+          );
+        }
+      }
+      // Re-read the latest project after awaiting session updates.
+      const latest = deps.project?.(projectId);
+      if (!latest) return;
+      const latestLevels = new Map(
+        latest.members.map((m) => [m.id, m.permission])
+      );
+      const ready = new Set<string>();
+      const touched: Live[] = [];
+      for (const t of live.values()) {
+        const memberId = t.thread.member;
+        if (!memberId || !latestLevels.has(memberId) || !t.thread.queued)
+          continue;
+        const receiverPerm = t.thread.permissionNext ?? t.thread.permission;
+        const receiverMemberPerm = latestLevels.get(memberId)!;
+        let released = false;
+        let secretDirty = false;
+        for (const item of queue(t)) {
+          if (!item.content.held) continue;
+          const { from } = item.content;
+          if (from.kind !== 'thread' || !from.member) continue;
+          const senderMemberPerm = latestLevels.get(from.member);
+          if (!senderMemberPerm) continue;
+          const senderChange = changedMap.get(from.member);
+          if (!senderChange && !changedMap.has(memberId)) continue;
+          const localSender = [...live.values()].find(
+            (o) => deps.refOf(o.thread.id) === from.ref
+          );
+          const sentAt = t.secret.heldFrom?.[item.id];
+          let senderPerm: PermissionLevel | null = null;
+          if (localSender) {
+            senderPerm =
+              localSender.thread.permissionNext ??
+              localSender.thread.permission;
+          } else if (sentAt) {
+            if (
+              senderChange &&
+              less(senderChange.before, senderMemberPerm) &&
+              !less(sentAt, senderChange.before)
+            ) {
+              senderPerm = senderMemberPerm;
+            } else {
+              senderPerm = sentAt;
+            }
+          }
+          if (!senderPerm) continue;
+          if (
+            less(senderPerm, receiverPerm) ||
+            less(senderPerm, receiverMemberPerm)
+          ) {
+            // Keep stored remote sender permission in sync when raised partway.
+            if (!localSender && sentAt && less(sentAt, senderPerm)) {
+              t.secret.heldFrom = {
+                ...t.secret.heldFrom,
+                [item.id]: senderPerm,
+              };
+              secretDirty = true;
+            }
+            continue;
+          }
+          delete item.content.held;
+          clearHeldFrom(t, item.id);
+          saveItem(item);
+          released = true;
+        }
+        if (released) {
+          touched.push(t);
+          ready.add(memberId);
+        } else if (secretDirty) {
+          db.saveThread(t.thread, t.secret);
+        }
+      }
+      for (const memberId of ready) startMember(memberId);
+      for (const t of touched) {
+        if (t.busy) continue;
+        if (t.thread.status === 'needs_you') showStatus(t);
+        save(t, false);
+      }
+    };
+    const next = permSync.then(run, run);
+    permSync = next.catch(() => {});
+    return next;
   };
 
   const change = async (id: string, input: ThreadChange) => {
@@ -2371,6 +2568,7 @@ export function createThreads(deps: Deps) {
     goOn: (members: string[]) => {
       for (const member of members) startMember(member);
     },
+    syncPermission,
     /** A person lets a paused tree go on. */
     continue: (id: string) => personIsHere(get(id)),
     startedBy,
