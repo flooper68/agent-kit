@@ -52,9 +52,11 @@ import {
   AgentAvatar,
   dayLabel,
   elapsedOf,
+  MachineBadge,
   markChannelTopicRead,
   markChannelTopicsRead,
   PersonAvatar,
+  ProjectBadge,
   SlackBody,
 } from './slack.tsx';
 import {
@@ -164,11 +166,13 @@ function ChannelMessageRow({
   onInspect?: () => void;
   canInspect?: boolean;
 }) {
+  const { clients } = useProjects();
   const isPerson = message.author.kind === 'person';
   const member =
     message.author.kind === 'member'
       ? membersById.get(message.author.id)
       : undefined;
+  const memberClient = member ? clientOf(clients, member) : undefined;
   const isHead = Boolean(member && headId === member.id);
   const authorName =
     message.author.kind === 'person'
@@ -184,7 +188,12 @@ function ChannelMessageRow({
   const replyParticipants = useMemo(() => {
     if (!replies?.length) return [];
     const seen = new Set<string>();
-    const out: { key: string; label: string; isPerson: boolean }[] = [];
+    const out: {
+      key: string;
+      label: string;
+      isPerson: boolean;
+      color?: Member['color'];
+    }[] = [];
     for (const r of replies) {
       const k = r.author.kind === 'person' ? 'person' : r.author.id;
       if (seen.has(k)) continue;
@@ -195,10 +204,19 @@ function ChannelMessageRow({
         key: k,
         label: r.author.kind === 'person' ? 'You' : (m?.name ?? r.author.name),
         isPerson: r.author.kind === 'person',
+        color: m?.color,
       });
     }
     return out;
   }, [replies, membersById]);
+
+  const colorByName = useMemo(() => {
+    const map = new Map<string, Member['color']>();
+    for (const m of membersById.values()) {
+      if (m.color) map.set(m.name.toLowerCase(), m.color);
+    }
+    return map;
+  }, [membersById]);
 
   const lastReply = replies?.at(-1);
 
@@ -210,14 +228,15 @@ function ChannelMessageRow({
         aria-label={`Seen by ${seenBy.map((s) => membersById.get(s.id)?.name ?? s.name).join(', ')}`}
       >
         {seenBy.map((s) => {
-          const name = membersById.get(s.id)?.name ?? s.name;
+          const seenMember = membersById.get(s.id);
+          const name = seenMember?.name ?? s.name;
           return (
             <span
               key={s.id}
               data-tip={`Seen by ${name} · ${clock(s.at)}`}
               className="inline-flex"
             >
-              <AgentAvatar name={name} size="xs" />
+              <AgentAvatar name={name} color={seenMember?.color} size="xs" />
             </span>
           );
         })}
@@ -245,7 +264,7 @@ function ChannelMessageRow({
         ) : isPerson ? (
           <PersonAvatar />
         ) : (
-          <AgentAvatar name={authorName} />
+          <AgentAvatar name={authorName} color={member?.color} />
         )}
       </div>
       <div className="min-w-0 flex-1">
@@ -265,10 +284,15 @@ function ChannelMessageRow({
               </span>
             )}
             {!isPerson && <span className="agent-badge">AGENT</span>}
+            {!isPerson && member && (
+              <MachineBadge
+                machine={member.machine}
+                client={memberClient}
+                folder={member.folder}
+              />
+            )}
             {!isPerson && member && moreThanOne && (
-              <span className="text-[11.5px] text-muted-foreground">
-                · {member.machine}
-              </span>
+              <span className="sr-only">{member.machine}</span>
             )}
             <time
               className="text-[11.5px] tabular-nums text-muted-foreground"
@@ -380,7 +404,12 @@ function ChannelMessageRow({
                           you
                         </span>
                       ) : (
-                        <AgentAvatar key={who} name={who} size="xs" />
+                        <AgentAvatar
+                          key={who}
+                          name={who}
+                          color={colorByName.get(who.toLowerCase())}
+                          size="xs"
+                        />
                       )
                     )}
                     {r.count > 3 && (
@@ -411,7 +440,12 @@ function ChannelMessageRow({
                         you
                       </span>
                     ) : (
-                      <AgentAvatar key={p.key} name={p.label} size="xs" />
+                      <AgentAvatar
+                        key={p.key}
+                        name={p.label}
+                        color={p.color}
+                        size="xs"
+                      />
                     )
                   )}
                 </span>
@@ -856,6 +890,7 @@ export function ChannelPage({
           aria-label="Way back"
           className="flex min-w-0 flex-1 items-center gap-1.5"
         >
+          <ProjectBadge project={project} size="sm" />
           <button
             type="button"
             className="truncate text-muted-foreground hover:text-foreground"
@@ -888,7 +923,7 @@ export function ChannelPage({
               .join(', ')}
           >
             {participating.slice(0, 4).map((m) => (
-              <AgentAvatar key={m.id} name={m.name} size="xs" />
+              <AgentAvatar key={m.id} name={m.name} color={m.color} size="xs" />
             ))}
             <span className="px-0.5 text-[11.5px] font-medium tabular-nums text-muted-foreground">
               {participating.length + 1}

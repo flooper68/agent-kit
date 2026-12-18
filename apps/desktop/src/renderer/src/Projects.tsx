@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type {
+  AgentColor,
   Channel,
   ChannelMessage,
   Member,
@@ -11,7 +12,6 @@ import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   Archive,
   ArchiveRestore,
-  Boxes,
   CheckCheck,
   ChevronDown,
   ChevronRight,
@@ -77,13 +77,15 @@ import {
   TextArea,
 } from './ui.tsx';
 import { Dot, isUnread, strongestOf, When } from './When.tsx';
-import { agentName, ago, count, dayAndTime, folderName } from './words.ts';
+import { ago, count, dayAndTime, folderName } from './words.ts';
 import {
   AgentAvatar,
+  AgentColorPicker,
   elapsedOf,
   getChannelReadAt,
   hasYouMention,
-  projectAccent,
+  MachineBadge,
+  projectAppearance,
   ProjectBadge,
   subscribeChannelRead,
 } from './slack.tsx';
@@ -94,7 +96,6 @@ import { inbox, useWorld, waits, type Entry } from './world.ts';
 // the dialogs that change them. Each change has its tool for the agents and its
 // `agent-kit` command, which use the same records.
 
-const icon = { size: 15, strokeWidth: 1.75 } as const;
 export const by = (author: string, project: Project) =>
   author === 'owner'
     ? 'you'
@@ -196,7 +197,7 @@ export function ProjectMenu({
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
       <DropdownMenu.Content align="start" className="min-w-[232px]">
         <MenuItem
-          icon={Boxes}
+          icon={projectAppearance(project).icon}
           onSelect={() => showPage({ kind: 'project', id: project.id })}
         >
           Open the project
@@ -592,7 +593,7 @@ export function ProjectsSection({
                   className="project-open"
                   onClick={() => showPage({ kind: 'project', id: project.id })}
                 >
-                  <Boxes {...icon} className="shrink-0 text-muted-foreground" />
+                  <ProjectBadge project={project} size="xs" />
                   <span className="truncate font-medium">{project.name}</span>
                 </button>
                 {project.paused && <PausedMark />}
@@ -637,53 +638,32 @@ export function ProjectsSection({
               </div>
               {open && hasChildren && (
                 <ul className="kids">
-                  {channels.length > 0 && (
-                    <>
-                      <li className="project-group">
-                        <span>Channels</span>
-                        <IconButton
-                          icon={Plus}
-                          size={13}
-                          label={`New channel in ${project.name}`}
-                          className="ml-auto h-5 w-5"
-                          onClick={() =>
-                            onAsk({ kind: 'new-channel', project })
+                  {channels.map((channel) => {
+                    const mine = threadsOfChannel(all, project, channel);
+                    const newest = priorityThread(mine);
+                    return (
+                      <li key={channel.id}>
+                        <ChannelRow
+                          project={project}
+                          channel={channel}
+                          selected={
+                            page?.kind === 'channel' &&
+                            page.project === project.id &&
+                            page.id === channel.id
                           }
+                          newest={newest}
+                          unread={mine.some((e) => isUnread(e.thread))}
+                          now={now}
+                          onMenuOpen={() =>
+                            onMoves(`channel/${project.id}/${channel.id}`)
+                          }
+                          onMenuClosed={onMenuClosed}
+                          onAsk={onAsk}
+                          onOpen={() => openChannel(project, channel)}
                         />
                       </li>
-                      {channels.map((channel) => {
-                        const mine = threadsOfChannel(all, project, channel);
-                        const newest = priorityThread(mine);
-                        return (
-                          <li key={channel.id}>
-                            <ChannelRow
-                              project={project}
-                              channel={channel}
-                              selected={
-                                page?.kind === 'channel' &&
-                                page.project === project.id &&
-                                page.id === channel.id
-                              }
-                              newest={newest}
-                              unread={mine.some((e) => isUnread(e.thread))}
-                              now={now}
-                              onMenuOpen={() =>
-                                onMoves(`channel/${project.id}/${channel.id}`)
-                              }
-                              onMenuClosed={onMenuClosed}
-                              onAsk={onAsk}
-                              onOpen={() => openChannel(project, channel)}
-                            />
-                          </li>
-                        );
-                      })}
-                      {project.members.length > 0 && (
-                        <li className="project-group">
-                          <span>Agents</span>
-                        </li>
-                      )}
-                    </>
-                  )}
+                    );
+                  })}
                   {membersOf(project).map((member) => {
                     // When a project has channels, agent rows highlight 1:1 unread
                     // separately from channel unread; status still surfaces urgent work.
@@ -914,7 +894,10 @@ function MemberRow({
   onAsk: (ask: Ask) => void;
   onOpen: () => void;
 }) {
+  const { clients } = useProjects();
   const [menu, setMenu] = useState(false);
+  const memberClient = clientOf(clients, member);
+  const online = memberClient?.state === 'online';
   return (
     <div
       className="row member-row"
@@ -932,12 +915,13 @@ function MemberRow({
       }}
     >
       <div className="row-first">
-        <span
-          role="img"
-          aria-label={agentName(member.agent)}
-          className="row-mark"
-        >
-          <AgentIcon kind={member.agent} size={13} />
+        <span className="row-mark">
+          <AgentAvatar
+            name={member.name}
+            color={member.color}
+            size="xs"
+            online={online}
+          />
         </span>
         <button type="button" tabIndex={-1} className="row-open">
           {member.name}
@@ -952,10 +936,12 @@ function MemberRow({
             <Crown size={12} strokeWidth={2} />
           </span>
         )}
+        <MachineBadge
+          machine={member.machine}
+          client={memberClient}
+          folder={member.folder}
+        />
         {pausedOf(project, member) && <PausedMark />}
-        <span className="row-elsewhere max-w-[45%] truncate">
-          {member.machine}
-        </span>
         <span className="row-end">
           {newest && <When thread={newest.thread} now={now} unread={unread} />}
           <span className="row-buttons">
@@ -1200,7 +1186,7 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
                 aria-label="Projects"
               >
                 {activeProjects.map((project) => {
-                  const accent = projectAccent(project.name);
+                  const accent = projectAppearance(project);
                   const channels = channelsOf(project);
                   const ordered = membersOf(project);
                   const working = ordered.filter((m) =>
@@ -1250,7 +1236,7 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
                               showPage({ kind: 'project', id: project.id })
                             }
                           >
-                            <ProjectBadge name={project.name} />
+                            <ProjectBadge project={project} />
                             <span className="min-w-0 flex-1">
                               <b className="block truncate text-[15px] font-semibold leading-5 text-foreground group-hover:underline">
                                 {project.name}
@@ -1325,8 +1311,8 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
                         {ordered.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
                             {ordered.map((m) => {
-                              const online =
-                                clientOf(clients, m)?.state === 'online';
+                              const mClient = clientOf(clients, m);
+                              const online = mClient?.state === 'online';
                               const busy = online
                                 ? threadsOf(all, m).find(
                                     (e) =>
@@ -1354,12 +1340,18 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
                                 >
                                   <AgentAvatar
                                     name={m.name}
+                                    color={m.color}
                                     size="xs"
                                     online={online}
                                   />
                                   <span className="font-medium text-foreground">
                                     {m.name}
                                   </span>
+                                  <MachineBadge
+                                    machine={m.machine}
+                                    client={mClient}
+                                    folder={m.folder}
+                                  />
                                   <span className="truncate text-muted-foreground">
                                     {stateText}
                                   </span>
@@ -1665,6 +1657,7 @@ function AgentDialog({
   const { client, agent, agents, place, change, chooseAgent } = chosen;
   const [name, setName] = useState(member?.name ?? '');
   const [role, setRole] = useState(member?.role ?? '');
+  const [color, setColor] = useState<AgentColor | undefined>(member?.color);
   const [head, setHead] = useState(!project.head);
   const { problem, busy, run } = useSave(onClose);
   const picker = {
@@ -1687,6 +1680,7 @@ function AgentDialog({
         model: place.model,
         effort: place.effort,
         permission: place.permission,
+        ...(color !== undefined && { color }),
       };
       const taken = project.members.some(
         (m) =>
@@ -1722,12 +1716,27 @@ function AgentDialog({
     >
       <div className="flex flex-col gap-4">
         <Field label="Name">
-          <Input
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
+          <div className="flex items-center gap-2.5">
+            <AgentAvatar
+              name={name.trim() || 'Agent'}
+              color={color}
+              size="sm"
+            />
+            <Input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
         </Field>
+        <div className="flex items-center justify-between gap-3">
+          <span className="font-medium">Colour</span>
+          <AgentColorPicker
+            name={name.trim() || 'Agent'}
+            color={color}
+            onChange={setColor}
+          />
+        </div>
         <Field label="Role" help="Goes into every thread of this agent, whole.">
           <TextArea
             rows={3}

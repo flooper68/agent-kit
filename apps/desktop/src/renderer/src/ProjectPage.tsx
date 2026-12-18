@@ -30,7 +30,6 @@ import {
   Folder,
   Hash,
   History,
-  Monitor,
   Pencil,
   Plus,
   StickyNote,
@@ -56,6 +55,7 @@ import {
   changeProject,
   channelMembersOf,
   channelsOf,
+  clientOf,
   membersOf,
   saveProject,
   useProjects,
@@ -64,8 +64,10 @@ import {
   AgentAvatar,
   dayLabel,
   hasYouMention,
+  MachineBadge,
   PersonAvatar,
-  projectAccent,
+  projectAppearance,
+  ProjectAppearancePicker,
   ProjectBadge,
 } from './slack.tsx';
 import { Header } from './ThreadView.tsx';
@@ -330,7 +332,12 @@ function ProjectNotesView({
           {isOwner ? (
             <PersonAvatar size="xs" className="h-5 w-5" />
           ) : (
-            <AgentAvatar name={authorName} size="xs" className="h-5 w-5" />
+            <AgentAvatar
+              name={authorName}
+              color={member?.color}
+              size="xs"
+              className="h-5 w-5"
+            />
           )}
         </div>
         <div className="min-w-0 flex-1">
@@ -889,9 +896,12 @@ function ProjectActivityTab({
                         );
                       } else if (entry.kind === 'change') {
                         const isOwner = isOwnerAuthor(entry.by);
+                        const actorMember = !isOwner
+                          ? membersById.get(entry.by)
+                          : undefined;
                         const who = isOwner
                           ? 'You'
-                          : (membersById.get(entry.by)?.name ?? entry.by);
+                          : (actorMember?.name ?? entry.by);
                         const targetMember = entry.member
                           ? (membersById.get(entry.member)?.name ??
                             entry.member)
@@ -901,6 +911,7 @@ function ProjectActivityTab({
                         ) : (
                           <AgentAvatar
                             name={who}
+                            color={actorMember?.color}
                             size="xs"
                             className="h-5 w-5"
                           />
@@ -932,6 +943,7 @@ function ProjectActivityTab({
                         iconNode = (
                           <AgentAvatar
                             name={entry.memberName}
+                            color={membersById.get(entry.member)?.color}
                             size="xs"
                             className="h-5 w-5"
                           />
@@ -955,11 +967,15 @@ function ProjectActivityTab({
                             entry.messageId &&
                             entry.topicId !== entry.messageId
                         );
+                        const authorColor = !isPerson
+                          ? project.members.find((m) => m.name === who)?.color
+                          : undefined;
                         iconNode = isPerson ? (
                           <PersonAvatar size="xs" className="h-5 w-5" />
                         ) : (
                           <AgentAvatar
                             name={who}
+                            color={authorColor}
                             size="xs"
                             className="h-5 w-5"
                           />
@@ -1409,6 +1425,83 @@ function ProjectSetupTab({
   const attempt = useAttempt();
   const { addToast } = useToast();
   const [renaming, setRenaming] = useState(false);
+  const [editingAppearance, setEditingAppearance] = useState(false);
+  const [appearanceDraft, setAppearanceDraft] = useState<{
+    color?: Project['color'];
+    icon?: Project['icon'];
+  }>({});
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const clientsRef = useRef(clients);
+  clientsRef.current = clients;
+  const setupGenRef = useRef(0);
+  const appearanceDraftRef = useRef<{
+    color?: Project['color'];
+    icon?: Project['icon'];
+  }>({});
+  const appearancePendingRef = useRef(0);
+  const setupUpdatedRef = useRef(0);
+  const setupQueue = useRef(Promise.resolve());
+
+  useEffect(() => {
+    setupGenRef.current += 1;
+    setRenaming(false);
+    setEditingAppearance(false);
+    setAppearanceDraft({});
+    appearanceDraftRef.current = {};
+    appearancePendingRef.current = 0;
+    setupUpdatedRef.current = 0;
+  }, [project.id]);
+
+  const effectiveProject = useMemo(
+    () => ({
+      ...project,
+      color: appearanceDraft.color ?? project.color,
+      icon: appearanceDraft.icon ?? project.icon,
+    }),
+    [project, appearanceDraft.color, appearanceDraft.icon]
+  );
+
+  const changeAppearance = (next: {
+    color?: Project['color'];
+    icon?: Project['icon'];
+  }) => {
+    const gen = setupGenRef.current;
+    const merged = { ...appearanceDraftRef.current, ...next };
+    appearanceDraftRef.current = merged;
+    setAppearanceDraft(merged);
+    appearancePendingRef.current += 1;
+    setupQueue.current = setupQueue.current
+      .then(async () => {
+        if (setupGenRef.current !== gen) return;
+        const latest = projectRef.current;
+        const base = {
+          ...latest,
+          updated: Math.max(latest.updated, setupUpdatedRef.current),
+        };
+        const delta = {
+          color: appearanceDraftRef.current.color ?? latest.color,
+          icon: appearanceDraftRef.current.icon ?? latest.icon,
+        };
+        const updated = changeProject(base, delta);
+        setupUpdatedRef.current = updated.updated;
+        await saveProject(clientsRef.current, updated);
+      })
+      .catch((e: Error) => {
+        if (setupGenRef.current === gen) addToast({ message: e.message });
+      })
+      .finally(() => {
+        if (setupGenRef.current !== gen) return;
+        appearancePendingRef.current = Math.max(
+          0,
+          appearancePendingRef.current - 1
+        );
+        if (appearancePendingRef.current === 0) {
+          appearanceDraftRef.current = {};
+          setAppearanceDraft({});
+        }
+      });
+  };
   const [nameDraft, setNameDraft] = useState(project.name);
   const [renameBusy, setRenameBusy] = useState(false);
   const [lastVersion, setLastVersion] = useState<{
@@ -1450,10 +1543,13 @@ function ProjectSetupTab({
     ? `changed by ${by(lastVersion.by, project)}, ${formatNoteTime(lastVersion.at, now)}`
     : null;
 
-  const accent = projectAccent(project.name);
+  const accent = projectAppearance(effectiveProject);
   const orderedMembers = membersOf(project);
   const channels = channelsOf(project);
   const firstWithFolder = orderedMembers.find((m) => m.folder);
+  const firstClient = firstWithFolder
+    ? clientOf(clients, firstWithFolder)
+    : undefined;
 
   const saveName = async () => {
     const clean = nameDraft.trim();
@@ -1462,14 +1558,36 @@ function ProjectSetupTab({
       setNameDraft(project.name);
       return;
     }
+    const gen = setupGenRef.current;
     setRenameBusy(true);
+    const run = setupQueue.current.then(async () => {
+      if (setupGenRef.current !== gen) return;
+      const latest = projectRef.current;
+      const base = {
+        ...latest,
+        updated: Math.max(latest.updated, setupUpdatedRef.current),
+      };
+      const updated = changeProject(base, {
+        name: clean,
+        ...(appearanceDraftRef.current.color !== undefined
+          ? { color: appearanceDraftRef.current.color }
+          : {}),
+        ...(appearanceDraftRef.current.icon !== undefined
+          ? { icon: appearanceDraftRef.current.icon }
+          : {}),
+      });
+      setupUpdatedRef.current = updated.updated;
+      await saveProject(clientsRef.current, updated);
+    });
+    setupQueue.current = run.catch(() => {});
     try {
-      await saveProject(clients, changeProject(project, { name: clean }));
-      setRenaming(false);
+      await run;
+      if (setupGenRef.current === gen) setRenaming(false);
     } catch (e) {
-      addToast({ message: (e as Error).message });
+      if (setupGenRef.current === gen)
+        addToast({ message: (e as Error).message });
     } finally {
-      setRenameBusy(false);
+      if (setupGenRef.current === gen) setRenameBusy(false);
     }
   };
 
@@ -1533,24 +1651,35 @@ function ProjectSetupTab({
           )}
         </div>
 
-        <div className="grid grid-cols-[150px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
-          <span className="text-[13px] text-muted-foreground">
-            Colour and icon
-          </span>
-          <span className="flex items-center gap-2 text-foreground">
-            <ProjectBadge name={project.name} size="sm" />
-            <span className="truncate text-[13px]">
-              {accent.name} · {accent.iconName}
+        <div role="region" aria-label="Colour and icon" className="px-4 py-3">
+          <div className="grid grid-cols-[150px_minmax(0,1fr)_auto] items-center gap-3">
+            <span className="text-[13px] text-muted-foreground">
+              Colour and icon
             </span>
-          </span>
-          <Button
-            small
-            kind="second"
-            disabled
-            title="Custom project colours and icons are coming in the next update"
-          >
-            Change
-          </Button>
+            <span className="flex items-center gap-2 text-foreground">
+              <ProjectBadge project={effectiveProject} size="sm" />
+              <span className="truncate text-[13px]">
+                {accent.name} · {accent.iconName}
+              </span>
+            </span>
+            <Button
+              small
+              kind="second"
+              onClick={() => setEditingAppearance((v) => !v)}
+            >
+              {editingAppearance ? 'Done' : 'Change'}
+            </Button>
+          </div>
+          {editingAppearance && (
+            <div className="mt-3 border-t pt-3 pl-[162px] max-[640px]:pl-0">
+              <ProjectAppearancePicker
+                name={effectiveProject.name}
+                color={effectiveProject.color}
+                icon={effectiveProject.icon}
+                onChange={changeAppearance}
+              />
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-[150px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
@@ -1566,8 +1695,12 @@ function ProjectSetupTab({
                   />
                   <span className="truncate">{firstWithFolder.folder}</span>
                 </span>
-                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                  <Monitor size={12} strokeWidth={1.75} />
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <MachineBadge
+                    machine={firstWithFolder.machine}
+                    client={firstClient}
+                    folder={firstWithFolder.folder}
+                  />
                   {firstWithFolder.machine}
                 </span>
               </>
@@ -1648,62 +1781,71 @@ function ProjectSetupTab({
           </div>
         ) : (
           <ul className="card divide-y overflow-hidden">
-            {orderedMembers.map((member) => (
-              <li
-                key={member.id}
-                className="flex items-center gap-2 px-3.5 py-2.5 transition-colors hover:bg-accent/40"
-              >
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                  onClick={() => openMember(member)}
+            {orderedMembers.map((member) => {
+              const memberClient = clientOf(clients, member);
+              return (
+                <li
+                  key={member.id}
+                  className="flex items-center gap-2 px-3.5 py-2.5 transition-colors hover:bg-accent/40"
                 >
-                  <AgentAvatar name={member.name} size="sm" />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5">
-                      <b className="truncate text-[13.5px] font-semibold text-foreground">
-                        {member.name}
-                      </b>
-                      {project.head === member.id && (
-                        <span
-                          className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
-                          title="Head of staff"
-                        >
-                          <Crown size={12} strokeWidth={2} />
-                          <span className="sr-only">Head of staff</span>
-                        </span>
-                      )}
-                      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                        <Monitor size={11} strokeWidth={1.75} />
-                        {member.machine}
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    onClick={() => openMember(member)}
+                  >
+                    <AgentAvatar
+                      name={member.name}
+                      color={member.color}
+                      size="sm"
+                      online={memberClient?.state === 'online'}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <b className="truncate text-[13.5px] font-semibold text-foreground">
+                          {member.name}
+                        </b>
+                        {project.head === member.id && (
+                          <span
+                            className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+                            title="Head of staff"
+                          >
+                            <Crown size={12} strokeWidth={2} />
+                            <span className="sr-only">Head of staff</span>
+                          </span>
+                        )}
+                        <MachineBadge
+                          machine={member.machine}
+                          client={memberClient}
+                          folder={member.folder}
+                        />
+                      </span>
+                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                        {member.role ? firstLine(member.role) : 'No role yet'}
                       </span>
                     </span>
-                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                      {member.role ? firstLine(member.role) : 'No role yet'}
+                    <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                      {agentName(member.agent)}
+                      {member.model ? ` · ${member.model}` : ''}
                     </span>
-                  </span>
-                  <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-                    {agentName(member.agent)}
-                    {member.model ? ` · ${member.model}` : ''}
-                  </span>
-                </button>
-                <MemberMenu
-                  project={project}
-                  member={member}
-                  onAsk={onAsk}
-                  onOpen={() => openMember(member)}
-                  trigger={
-                    <IconButton
-                      icon={Ellipsis}
-                      size={15}
-                      label={`Actions for ${member.name}`}
-                      tip="More"
-                      className="h-7 w-7 shrink-0"
-                    />
-                  }
-                />
-              </li>
-            ))}
+                  </button>
+                  <MemberMenu
+                    project={project}
+                    member={member}
+                    onAsk={onAsk}
+                    onOpen={() => openMember(member)}
+                    trigger={
+                      <IconButton
+                        icon={Ellipsis}
+                        size={15}
+                        label={`Actions for ${member.name}`}
+                        tip="More"
+                        className="h-7 w-7 shrink-0"
+                      />
+                    }
+                  />
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -1763,7 +1905,12 @@ function ProjectSetupTab({
                         aria-label={`${participating.length} agents`}
                       >
                         {participating.slice(0, 5).map((m) => (
-                          <AgentAvatar key={m.id} name={m.name} size="xs" />
+                          <AgentAvatar
+                            key={m.id}
+                            name={m.name}
+                            color={m.color}
+                            size="xs"
+                          />
                         ))}
                       </span>
                     )}
@@ -2078,7 +2225,7 @@ export function ProjectPage({
           aria-label="Way back"
           className="flex min-w-0 flex-1 items-center gap-1.5"
         >
-          <ProjectBadge name={project.name} size="sm" />
+          <ProjectBadge project={project} size="sm" />
           {tab === 'setup' && instructionsOpen ? (
             <button
               type="button"

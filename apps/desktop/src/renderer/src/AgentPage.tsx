@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import type {
+  AgentColor,
   Channel,
   Feed,
   FeedEntry,
@@ -79,9 +80,12 @@ import { Failed, Safe } from './Safe.tsx';
 import { readStored, useAttempt, useStored } from './hooks.ts';
 import {
   AgentAvatar,
+  AgentColorPicker,
   dayLabel,
   elapsedOf,
+  MachineBadge,
   PersonAvatar,
+  ProjectBadge,
   SlackBody,
 } from './slack.tsx';
 import {
@@ -347,7 +351,7 @@ function DirectMessageItem({
         aria-label={`${member.name} in #${channel.name}`}
       >
         <div className="channel-msg-gutter">
-          <AgentAvatar name={member.name} />
+          <AgentAvatar name={member.name} color={member.color} />
         </div>
         <div className="min-w-0 flex-1">
           <header className="mb-0.5 flex flex-wrap items-center gap-1.5">
@@ -355,6 +359,11 @@ function DirectMessageItem({
               {member.name}
             </span>
             <span className="agent-badge">AGENT</span>
+            <MachineBadge
+              machine={member.machine}
+              client={client}
+              folder={member.folder}
+            />
             <time className="text-[11.5px] tabular-nums text-muted-foreground">
               {clock(at)}
             </time>
@@ -376,7 +385,7 @@ function DirectMessageItem({
           </p>
           <div className="dm-quote">
             <div className="mb-1 flex items-center gap-1.5">
-              <AgentAvatar name={member.name} size="xs" />
+              <AgentAvatar name={member.name} color={member.color} size="xs" />
               <span className="text-xs font-semibold text-foreground">
                 {member.name}
               </span>
@@ -426,7 +435,7 @@ function DirectMessageItem({
         aria-label={`Topic from ${senderName}: ${thread.title}`}
       >
         <div className="channel-msg-gutter">
-          <AgentAvatar name={member.name} />
+          <AgentAvatar name={member.name} color={member.color} />
         </div>
         <div className="min-w-0 flex-1">
           <header className="mb-0.5 flex flex-wrap items-center gap-1.5">
@@ -434,6 +443,11 @@ function DirectMessageItem({
               {member.name}
             </span>
             <span className="agent-badge">AGENT</span>
+            <MachineBadge
+              machine={member.machine}
+              client={client}
+              folder={member.folder}
+            />
             <time className="text-[11.5px] tabular-nums text-muted-foreground">
               {clock(firstIn.at)}
             </time>
@@ -458,7 +472,7 @@ function DirectMessageItem({
               aria-expanded={shown}
               onClick={openTarget}
             >
-              <AgentAvatar name={member.name} size="xs" />
+              <AgentAvatar name={member.name} color={member.color} size="xs" />
               <span className="font-medium text-info-text">
                 {count(replies.length, 'reply', 'replies')}
               </span>
@@ -515,7 +529,7 @@ function DirectMessageItem({
               data-tip={`Seen by ${member.name}${thread.startedAt ? ` · ${clock(thread.startedAt)}` : ''}`}
               aria-label={`Seen by ${member.name}`}
             >
-              <AgentAvatar name={member.name} size="xs" />
+              <AgentAvatar name={member.name} color={member.color} size="xs" />
             </span>
           )}
         </header>
@@ -533,7 +547,7 @@ function DirectMessageItem({
               }
             >
               <span>{workingHere ? '👍' : '✅'}</span>
-              <AgentAvatar name={member.name} size="xs" />
+              <AgentAvatar name={member.name} color={member.color} size="xs" />
             </span>
           </div>
         )}
@@ -546,7 +560,7 @@ function DirectMessageItem({
             onClick={openTarget}
           >
             <span className="flex items-center gap-1" aria-hidden="true">
-              <AgentAvatar name={member.name} size="xs" />
+              <AgentAvatar name={member.name} color={member.color} size="xs" />
               {hasPersonReply && (
                 <span className="inline-flex h-4 items-center rounded bg-accent px-1 text-[10px] font-medium text-muted-foreground">
                   you
@@ -618,6 +632,7 @@ function AgentAbout({
 
   const [name, setName] = useState(member.name);
   const [role, setRole] = useState(member.role);
+  const [color, setColor] = useState<AgentColor | undefined>(member.color);
   const [head, setHead] = useState(isHead);
   const [placeState, setPlaceState] = useState<Partial<Place>>(initialPlace);
   const [placeTouched, setPlaceTouched] = useState(false);
@@ -631,6 +646,7 @@ function AgentAbout({
     id: member.id,
     name: member.name,
     role: member.role,
+    color: member.color,
     isHead,
   });
 
@@ -638,6 +654,7 @@ function AgentAbout({
     member.id,
     member.name,
     member.role,
+    member.color ?? '',
     member.machine,
     client?.connection.id ?? '',
     member.folder,
@@ -654,6 +671,7 @@ function AgentAbout({
     if (!sameMember) {
       setName(member.name);
       setRole(member.role);
+      setColor(member.color);
       setHead(isHead);
       setPlaceState(initialPlace());
       setPlaceTouched(false);
@@ -662,6 +680,7 @@ function AgentAbout({
     } else {
       setName((cur) => (cur === prev.name ? member.name : cur));
       setRole((cur) => (cur === prev.role ? member.role : cur));
+      setColor((cur) => (cur === prev.color ? member.color : cur));
       setHead((cur) => (cur === prev.isHead ? isHead : cur));
       if (!placeTouched) {
         setPlaceState(initialPlace());
@@ -671,6 +690,7 @@ function AgentAbout({
       id: member.id,
       name: member.name,
       role: member.role,
+      color: member.color,
       isHead,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync unchanged fields when stored member updates
@@ -710,12 +730,14 @@ function AgentAbout({
   const dirty =
     name.trim() !== member.name ||
     role !== member.role ||
+    color !== member.color ||
     head !== isHead ||
     placeDirty;
 
   const reset = () => {
     setName(member.name);
     setRole(member.role);
+    setColor(member.color);
     setHead(isHead);
     setPlaceState(initialPlace());
     setPlaceTouched(false);
@@ -760,6 +782,7 @@ function AgentAbout({
       let next = changeMember(project, member.id, {
         name: cleanName,
         role,
+        color,
         ...runtimeFields,
       });
       if (head && next.head !== member.id) {
@@ -811,6 +834,22 @@ function AgentAbout({
           <Field label="Name">
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="font-medium">Colour</span>
+            <div className="flex items-center gap-3">
+              <AgentAvatar
+                name={name.trim() || member.name}
+                color={color}
+                size="sm"
+              />
+              <AgentColorPicker
+                name={name.trim() || member.name}
+                color={color}
+                onChange={setColor}
+              />
+            </div>
+          </div>
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor={`role-${member.id}`} className="font-medium">
@@ -1361,13 +1400,19 @@ export function AgentPage({
         >
           <button
             type="button"
-            className="truncate text-muted-foreground hover:text-foreground"
+            className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground hover:text-foreground"
             onClick={() => showPage({ kind: 'project', id: project.id })}
           >
-            {project.name}
+            <ProjectBadge project={project} size="sm" />
+            <span className="truncate">{project.name}</span>
           </button>
           <span className="text-muted-foreground">/</span>
-          <AgentAvatar name={member.name} size="sm" online={online} />
+          <AgentAvatar
+            name={member.name}
+            color={member.color}
+            size="sm"
+            online={online}
+          />
           <h1 className="truncate font-medium">{member.name}</h1>
           {project.head === member.id && (
             <span
@@ -1379,6 +1424,11 @@ export function AgentPage({
               <Crown size={13} strokeWidth={1.75} />
             </span>
           )}
+          <MachineBadge
+            machine={member.machine}
+            client={client}
+            folder={member.folder}
+          />
           {busy ? (
             <span className="ml-1 hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground sm:inline-flex">
               <Spin size={11} />
@@ -1729,7 +1779,15 @@ export function AgentPage({
                                   {starter === 'You' ? (
                                     <PersonAvatar size="sm" />
                                   ) : (
-                                    <AgentAvatar name={starter} size="sm" />
+                                    <AgentAvatar
+                                      name={starter}
+                                      color={
+                                        project.members.find(
+                                          (m) => m.name === starter
+                                        )?.color
+                                      }
+                                      size="sm"
+                                    />
                                   )}
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground">

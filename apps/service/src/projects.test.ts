@@ -880,3 +880,65 @@ it('archives and restores a project via PUT and project_update', async () => {
   expect(notices).toContain('Fake changed the project “Parser”: archived it.');
   expect(notices).toContain('Fake changed the project “Parser”: restored it.');
 });
+
+it('persists and validates project colour, project icon, agent colour, and machine kind', async () => {
+  const info = await call<Machine>('GET', 'machine');
+  expect(info.projectAppearance).toBe(true);
+  expect(['desktop', 'laptop', 'server']).toContain(info.kind);
+
+  const refused = async (p: unknown) =>
+    (await status('PUT', 'projects/p_parser', p)).error;
+  expect(
+    await refused(project({ color: 'neon' as Project['color'] }))
+  ).toContain('"color" of a project must be one of:');
+  expect(
+    await refused(project({ icon: 'unicorn' as Project['icon'] }))
+  ).toContain('"icon" of a project must be one of:');
+  expect(
+    await refused(
+      project({ members: [builder({ color: 'gold' as Member['color'] })] })
+    )
+  ).toContain('"color" of an agent must be one of:');
+
+  const saved = await put(
+    project({
+      color: 'teal',
+      icon: 'terminal',
+      members: [builder({ color: 'violet' })],
+    })
+  );
+  expect(saved.color).toBe('teal');
+  expect(saved.icon).toBe('terminal');
+  expect(saved.members[0]?.color).toBe('violet');
+
+  const me = await start('Appearance check');
+  await until(me.id, 'idle');
+
+  const updatedProject = await tool(me.id, 'project_update', {
+    project: 'Parser',
+    color: 'rose',
+    icon: 'globe',
+  });
+  expect(updatedProject).toContain('Changed Parser');
+  const afterProject = (await projects())[0]!;
+  expect(afterProject.color).toBe('rose');
+  expect(afterProject.icon).toBe('globe');
+
+  const updatedAgent = await tool(me.id, 'agent_update', {
+    agent: 'Builder',
+    color: 'amber',
+  });
+  expect(updatedAgent).toContain('Builder');
+  expect((await projects())[0]?.members[0]?.color).toBe('amber');
+
+  const created = await tool(me.id, 'project_create', {
+    name: 'Widgets',
+    description: 'UI components',
+    color: 'indigo',
+    icon: 'rocket',
+  });
+  expect(created).toContain('Widgets');
+  const widgets = (await projects()).find((p) => p.name === 'Widgets')!;
+  expect(widgets.color).toBe('indigo');
+  expect(widgets.icon).toBe('rocket');
+});
