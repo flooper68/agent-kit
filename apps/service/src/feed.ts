@@ -204,9 +204,9 @@ export function createFeed(deps: {
     return entries;
   };
 
-  /** The waiting messages of all topics of an agent, the oldest first. */
-  const queueOf = (member: string): Waiting[] =>
-    of(member)
+  /** The waiting messages of these threads, the oldest first. */
+  const queueOfThreads = (list: Thread[]): Waiting[] =>
+    list
       .flatMap((thread) =>
         deps.items(thread.id).flatMap((item) => {
           const { content } = item;
@@ -225,6 +225,9 @@ export function createFeed(deps: {
         })
       )
       .sort((a, b) => a.at - b.at);
+
+  /** The waiting messages of all topics of an agent, the oldest first. */
+  const queueOf = (member: string): Waiting[] => queueOfThreads(of(member));
 
   /**
    * The lines of the topics of an agent that have the words, the newest first.
@@ -272,6 +275,36 @@ export function createFeed(deps: {
         .map((thread) => ({ thread, entries: told(thread, first) })),
       more: all.length > TOPICS,
       queue: queueOf(member),
+    };
+  };
+
+  /** Topics of a project channel here, newest first, older than `before` when given. */
+  const channelFeed = (
+    project: string,
+    channel: string,
+    before?: number
+  ): Feed => {
+    const inChannel = deps
+      .threads()
+      .filter((t) => t.project === project && t.channel === channel && t.member)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const all = inChannel.filter(
+      (t) => before === undefined || t.createdAt < before
+    );
+    // Include same-millisecond ties so `?before=` never skips concurrent topics.
+    let end = Math.min(all.length, TOPICS);
+    while (
+      end > 0 &&
+      end < all.length &&
+      all[end]!.createdAt === all[end - 1]!.createdAt
+    )
+      end++;
+    return {
+      topics: all
+        .slice(0, end)
+        .map((thread) => ({ thread, entries: told(thread, undefined) })),
+      more: all.length > end,
+      queue: queueOfThreads(inChannel),
     };
   };
 
@@ -324,6 +357,7 @@ export function createFeed(deps: {
                     to: name,
                     text: e.text,
                     at: e.at,
+                    ...(thread.channel && { channel: thread.channel }),
                   },
                 ]
               : e.kind === 'ask'
@@ -335,6 +369,7 @@ export function createFeed(deps: {
                       to: null,
                       text: e.text,
                       at: e.at,
+                      ...(thread.channel && { channel: thread.channel }),
                     },
                   ]
                 : []
@@ -345,5 +380,5 @@ export function createFeed(deps: {
     return rows;
   };
 
-  return { feed, latest, messages, history };
+  return { feed, channelFeed, latest, messages, history };
 }

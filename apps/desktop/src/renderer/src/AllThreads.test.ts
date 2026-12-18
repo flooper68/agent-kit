@@ -43,3 +43,27 @@ it('lists the topics and their helpers, the latest active first', () => {
     ['older', 'Lead', 'Helper', 'topic'],
   ]);
 });
+
+it('resolves the channel of a channel topic', () => {
+  const withChannel = {
+    ...project,
+    channels: [{ id: 'c_rewrite', name: 'parser-rewrite', createdAt: 1 }],
+  } as unknown as Project;
+  const rows = threadsOfProject(
+    [
+      entry('ch_topic', 20, {
+        project: 'p_parser',
+        member: 'm_lead',
+        channel: 'c_rewrite',
+      }),
+      entry('dm_topic', 10, { project: 'p_parser', member: 'm_lead' }),
+    ],
+    withChannel
+  );
+  expect(rows.map((r) => [r.entry.thread.id, r.channel?.name ?? null])).toEqual(
+    [
+      ['ch_topic', 'parser-rewrite'],
+      ['dm_topic', null],
+    ]
+  );
+});

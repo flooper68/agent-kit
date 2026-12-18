@@ -8,10 +8,23 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Added
 
-- Integrated terminal drawer in threads and on agent pages (`Ctrl+\`` or the
-  header terminal button): runs real interactive shells on the thread's or
-  agent's machine (local or remote) with multiple tabs, side-by-side split view,
-  clear, restart, and a resizable height.
+- Integrated terminal drawer in threads, agent pages, and project channels
+  (`Ctrl+\`` or the header terminal button): runs real interactive shells on the
+  thread's or agent's machine (local or remote) with multiple tabs, side-by-side
+  split view, clear, restart, and a resizable height.
+- Project channels: Slack-like topical channels (`#channel`) inside a project
+  spanning participating agents across machines, with a unified chronological
+  timeline, `@Agent` routing (including multi-agent mentions), a resizable
+  right-hand thread panel, automatic channel propagation on `agent_send`, and a
+  clear split between shared channels and 1:1 agent sessions.
+
+### Changed
+
+- Project Home now centers inside a readable max-width layout on wide and 4K
+  screens, lists project channels alongside agents, lets you click any agent row
+  to open its 1:1 page directly, and shows `#channel` tags in All threads,
+  Lately, thread breadcrumbs, and agent topic cards (with an All / 1:1 /
+  Channels filter on agent pages).
 
 ### Fixed
 

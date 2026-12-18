@@ -1,4 +1,6 @@
-import type { Project } from '@agent-kit/protocol';
+import type { Channel, Project } from '@agent-kit/protocol';
+import { Hash } from 'lucide-react';
+import { channelById, useProjects } from './projects.ts';
 import { findEntry, useWorld, type Entry } from './world.ts';
 import { When } from './When.tsx';
 
@@ -9,6 +11,8 @@ export interface ThreadRow {
   /** The agent whose topic it is, or whose topic it helps. */
   agent: string | null;
   kind: 'Topic' | 'Helper';
+  /** The project channel this topic belongs to, if any. */
+  channel: Channel | null;
   /** For a helper: the thread that started it. */
   by: string | null;
 }
@@ -44,6 +48,7 @@ export function threadsOfProject(all: Entry[], project: Project): ThreadRow[] {
         entry,
         agent: agentOf(entry),
         kind: topic ? 'Topic' : 'Helper',
+        channel: channelById(project, entry.thread.channel) ?? null,
         by: !topic && parent ? parent.thread.title : null,
       };
     });
@@ -57,6 +62,7 @@ export function AllThreads({
   now: number;
 }) {
   const { all, open } = useWorld();
+  const { showPage } = useProjects();
   const rows = threadsOfProject(all, project);
   if (!rows.length)
     return (
@@ -76,7 +82,7 @@ export function AllThreads({
         </tr>
       </thead>
       <tbody>
-        {rows.map(({ entry, agent, kind, by }) => (
+        {rows.map(({ entry, agent, kind, channel, by }) => (
           <tr key={entry.key} onClick={() => open(entry.key)}>
             <td>
               <button
@@ -91,7 +97,27 @@ export function AllThreads({
               </button>
             </td>
             <td>{agent ?? '—'}</td>
-            <td>{kind}</td>
+            <td>
+              {channel ? (
+                <button
+                  type="button"
+                  className="channel-pill"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    showPage({
+                      kind: 'channel',
+                      project: project.id,
+                      id: channel.id,
+                    });
+                  }}
+                >
+                  <Hash size={11} strokeWidth={2} />
+                  <span className="truncate">{channel.name}</span>
+                </button>
+              ) : (
+                kind
+              )}
+            </td>
             <td className="truncate">{by}</td>
             <td>
               <When thread={entry.thread} now={now} />

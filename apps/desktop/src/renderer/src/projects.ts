@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { Member, Project, Summary } from '@agent-kit/protocol';
+import type { Channel, Member, Project, Summary } from '@agent-kit/protocol';
 import { Signal, type Client } from './client.ts';
 import { readStored } from './hooks.ts';
 import type { Entry } from './world.ts';
@@ -55,7 +55,13 @@ export function mergeProjects(
     for (const project of list ?? []) {
       if (gone.has(project.id)) continue;
       const known = newest.get(project.id);
-      if (!known || project.updated > known.updated)
+      if (
+        !known ||
+        project.updated > known.updated ||
+        (project.updated === known.updated &&
+          project.channels !== undefined &&
+          known.channels === undefined)
+      )
         newest.set(project.id, project);
     }
   return [...newest.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -66,11 +72,44 @@ const removedOf = (clients: Client[]) => [
   ...clients.flatMap((c) => c.machine?.removedProjects ?? []),
 ];
 
-export const projectsOf = (clients: Client[]) =>
-  mergeProjects(
+export function projectsOf(clients: Client[]): Project[] {
+  const removed = removedOf(clients);
+  const merged = mergeProjects(
     [...clients.map((c) => c.machine?.projects), outbox.written],
-    removedOf(clients)
+    removed
   );
+  // Older services (without `machine.channels`) strip `channels` on save.
+  // Keep the newest channel list from channel-capable machines / outbox so an
+  // older machine's edit never wipes channels.
+  const channelCapable = mergeProjects(
+    [
+      ...clients
+        .filter((c) => c.machine?.channels)
+        .map((c) => c.machine?.projects),
+      outbox.written,
+    ],
+    removed
+  );
+  const knownChannels = new Map(
+    channelCapable
+      .filter((p) => p.channels !== undefined)
+      .map((p) => [p.id, p.channels!])
+  );
+  return merged.map((p) => {
+    if (p.channels !== undefined) return p;
+    const preserved = knownChannels.get(p.id);
+    if (!preserved) return p;
+    const memberIds = new Set(p.members.map((m) => m.id));
+    return {
+      ...p,
+      channels: preserved.map((c) =>
+        c.members === undefined
+          ? c
+          : { ...c, members: c.members.filter((id) => memberIds.has(id)) }
+      ),
+    };
+  });
+}
 
 /** Sent once each while the app runs. */
 const sent = new Set<string>();
@@ -93,9 +132,17 @@ export function syncProjects(clients: Client[]) {
     };
     for (const project of projects) {
       const there = machine.projects.find((p) => p.id === project.id);
-      if (there && there.updated >= project.updated) continue;
-      send(`${id}/${project.id}/${project.updated}`, () =>
-        client.call('PUT', `projects/${project.id}`, project)
+      const missingChannels =
+        Boolean(machine.channels) &&
+        project.channels !== undefined &&
+        there?.channels === undefined;
+      if (there && there.updated >= project.updated && !missingChannels)
+        continue;
+      const payload = missingChannels
+        ? { ...project, updated: Math.max(project.updated, there!.updated) + 1 }
+        : project;
+      send(`${id}/${payload.id}/${payload.updated}`, () =>
+        client.call('PUT', `projects/${payload.id}`, payload)
       );
     }
     for (const project of machine.projects)
@@ -107,10 +154,22 @@ export function syncProjects(clients: Client[]) {
   // Once every machine has them, nothing needs to be kept.
   if (clients.every((c) => c.state === 'online' && c.machine?.projects)) {
     const has = (c: Client, p: Project) =>
-      c.machine!.projects!.some((q) => q.id === p.id && q.updated >= p.updated);
+      c.machine!.projects!.some(
+        (q) =>
+          q.id === p.id &&
+          q.updated >= p.updated &&
+          (!c.machine!.channels ||
+            p.channels === undefined ||
+            q.channels !== undefined)
+      );
+    const anyChannelCapable = clients.some((c) => c.machine?.channels);
     outbox.forget({
       written: outbox.written
-        .filter((p) => clients.every((c) => has(c, p)))
+        .filter(
+          (p) =>
+            (p.channels === undefined || anyChannelCapable) &&
+            clients.every((c) => has(c, p))
+        )
         .map((p) => p.id),
       removed: outbox.removed.filter((id) =>
         clients.every((c) => !c.machine!.projects!.some((p) => p.id === id))
@@ -191,12 +250,166 @@ export const changeMember = (
 /** Its threads stay. A removed head of staff hands over to the next agent. */
 export function removeMember(project: Project, id: string): Project {
   const members = project.members.filter((m) => m.id !== id);
+  const channels = project.channels?.map((c) =>
+    c.members === undefined
+      ? c
+      : { ...c, members: c.members.filter((m) => m !== id) }
+  );
   return {
     ...project,
     members,
+    ...(channels !== undefined && { channels }),
     head: project.head === id ? (members[0]?.id ?? null) : project.head,
     updated: later(project),
   };
+}
+
+const cleanChannelName = (value: string) =>
+  value
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .replace(/^#+/, '')
+    .trim();
+
+/** Active channels of a project, sorted by name. */
+export const channelsOf = (project: Project): Channel[] =>
+  (project.channels ?? [])
+    .filter((c) => !c.archived)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+export const channelById = (project: Project, id: string | undefined) =>
+  id ? project.channels?.find((c) => c.id === id) : undefined;
+
+/** The project and channel for a channel page, when the app knows it. */
+export function channelOf(
+  projects: Project[],
+  projectId: string,
+  channelId: string
+) {
+  const project = projects.find((p) => p.id === projectId);
+  const channel = project?.channels?.find((c) => c.id === channelId);
+  return project && channel ? { project, channel } : undefined;
+}
+
+/** Agents participating in a channel, head of staff first. */
+export const channelMembersOf = (
+  project: Project,
+  channel: Channel
+): Member[] => {
+  const all = membersOf(project);
+  if (channel.members === undefined) return all;
+  const set = new Set(channel.members);
+  return all.filter((m) => set.has(m.id));
+};
+
+export function addChannel(
+  project: Project,
+  fields: { name: string; description?: string; members?: string[] }
+): { project: Project; channel: Channel } {
+  const description = fields.description?.trim();
+  const members =
+    fields.members !== undefined ? [...new Set(fields.members)] : undefined;
+  const channel: Channel = {
+    id: newId('c'),
+    name: cleanChannelName(fields.name),
+    ...(description ? { description } : {}),
+    ...(members !== undefined ? { members } : {}),
+    createdAt: Date.now(),
+  };
+  return {
+    channel,
+    project: {
+      ...project,
+      channels: [...(project.channels ?? []), channel],
+      updated: later(project),
+    },
+  };
+}
+
+export function changeChannel(
+  project: Project,
+  id: string,
+  fields: {
+    name?: string;
+    description?: string;
+    members?: string[] | undefined;
+    archived?: boolean;
+  }
+): Project {
+  return {
+    ...project,
+    channels: (project.channels ?? []).map((c) => {
+      if (c.id !== id) return c;
+      const next: Channel = {
+        id: c.id,
+        name:
+          fields.name !== undefined ? cleanChannelName(fields.name) : c.name,
+        createdAt: c.createdAt,
+      };
+      const description =
+        fields.description !== undefined
+          ? fields.description.trim()
+          : c.description;
+      if (description) next.description = description;
+      const members =
+        'members' in fields
+          ? fields.members !== undefined
+            ? [...new Set(fields.members)]
+            : undefined
+          : c.members;
+      if (members !== undefined) next.members = members;
+      const archived =
+        fields.archived !== undefined ? fields.archived : c.archived;
+      if (archived) next.archived = true;
+      return next;
+    }),
+    updated: later(project),
+  };
+}
+
+/** Its threads stay under their agents and All threads. */
+export function removeChannel(project: Project, id: string): Project {
+  const channels = (project.channels ?? []).filter((c) => c.id !== id);
+  return {
+    ...project,
+    channels,
+    updated: later(project),
+  };
+}
+
+/** Agents explicitly `@mentioned` in `text`, ignoring code spans and URLs. */
+export function mentionedMembers(text: string, members: Member[]): Member[] {
+  if (!text.includes('@') || !members.length) return [];
+  // Mask fenced and inline code spans so `@Agent` inside code does not route.
+  const masked = text
+    .replace(/```[\s\S]*?```/g, (m) => ' '.repeat(m.length))
+    .replace(/`[^`\n]*`/g, (m) => ' '.repeat(m.length));
+  // Longest names first so "@Lead Dev" matches before "@Lead".
+  const sorted = [...members].sort((a, b) => b.name.length - a.name.length);
+  const found: { at: number; member: Member }[] = [];
+  const lower = masked.toLowerCase();
+  const seen = new Set<string>();
+  const isWord = (ch: string | undefined) =>
+    Boolean(ch && /[\p{L}\p{N}_-]/u.test(ch));
+  const isBeforeBlocked = (ch: string | undefined) =>
+    Boolean(ch && /[\p{L}\p{N}_\-/:]/u.test(ch));
+  for (let i = 0; i < lower.length; i++) {
+    if (lower[i] !== '@') continue;
+    if (i > 0 && isBeforeBlocked(lower[i - 1])) continue;
+    for (const member of sorted) {
+      const name = member.name.toLowerCase();
+      if (!lower.startsWith(name, i + 1)) continue;
+      const after = lower[i + 1 + name.length];
+      if (isWord(after)) continue;
+      if (!seen.has(member.id)) {
+        seen.add(member.id);
+        found.push({ at: i, member });
+      }
+      i += name.length;
+      break;
+    }
+  }
+  return found.sort((a, b) => a.at - b.at).map((f) => f.member);
 }
 
 /** The agents in the order the person gave them, the head of staff first. */
@@ -258,6 +471,22 @@ export const threadsOf = (all: Entry[], member: Member) =>
     .filter((e) => e.thread.member === member.id)
     .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);
 
+/** The 1:1 threads of an agent (not part of any channel), newest first. */
+export const directThreadsOf = (all: Entry[], member: Member) =>
+  threadsOf(all, member).filter((e) => !e.thread.channel);
+
+/** The threads belonging to a project channel across all machines, newest first. */
+export const threadsOfChannel = (
+  all: Entry[],
+  project: Project,
+  channel: Channel
+) =>
+  all
+    .filter(
+      (e) => e.thread.project === project.id && e.thread.channel === channel.id
+    )
+    .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);
+
 /** A thread of an agent that the app knows lives under the agent. */
 export const ofAgent = (projects: Project[]) => {
   const ids = new Set(projects.flatMap((p) => p.members.map((m) => m.id)));
@@ -265,12 +494,13 @@ export const ofAgent = (projects: Project[]) => {
     entry.thread.member !== undefined && ids.has(entry.thread.member);
 };
 
-/** The project, the agent, or the projects as a whole. */
+/** The project, a channel, an agent, or the projects as a whole. */
 export type Page =
   | { kind: 'home' }
   /** With the key of the thread whose message is open beside the list. */
   | { kind: 'inbox'; key?: string }
   | { kind: 'project'; id: string }
+  | { kind: 'channel'; project: string; id: string }
   | { kind: 'member'; id: string };
 
 export interface ProjectWorld {

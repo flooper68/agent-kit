@@ -218,6 +218,7 @@ HTTP for commands, one WebSocket for everything that changes. All under `/api/v1
 | `POST pairing`, `GET devices`, `DELETE devices/:id`, `DELETE device`                  | Make a code, list and revoke devices, give up one's own access                                                                                                     |
 | `POST peers`, `DELETE peers/:id`                                                      | Connect and disconnect machines                                                                                                                                    |
 | `GET`, `POST terminals`, `POST terminals/:id/clear`, `DELETE terminals/:id`           | List, open, clear and close interactive shell terminals on this machine. Only for the app.                                                                         |
+| `GET projects/:id/channels/:channelId`                                                | Topics and queue of a project channel on this machine, newest first (`?before=ms` for older).                                                                      |
 | `WS events?after=N`, `WS terminals/:id`                                               | Stored changes after N, live changes and streaming text; interactive terminal I/O and resize                                                                       |
 
 Two more kinds of call are not for the app: `POST outside` serves `agent-kit mcp` and `agent-kit thread`, and the `peer` calls serve other machines, see [Between machines](#between-machines).

@@ -97,9 +97,15 @@ export const removeMember = (
   now = Date.now()
 ) => {
   const members = project.members.filter((m) => m.id !== id);
+  const channels = project.channels?.map((c) =>
+    c.members === undefined
+      ? c
+      : { ...c, members: c.members.filter((m) => m !== id) }
+  );
   return checked({
     ...project,
     members,
+    ...(channels !== undefined && { channels }),
     head: project.head === id ? (members[0]?.id ?? null) : project.head,
     updated: later(project, now),
   });
@@ -149,14 +155,20 @@ export const findMember = (projects: Project[], which: string) => {
 export const describe = (projects: Project[]) =>
   projects.length
     ? projects
-        .map((p) =>
-          [
+        .map((p) => {
+          const activeChannels = (p.channels ?? []).filter((c) => !c.archived);
+          return [
             `${p.name} (${p.id})${p.paused ? ', paused' : ''}${p.description.trim() ? `: ${p.description.trim().split('\n')[0]}` : ''}`,
+            ...(activeChannels.length
+              ? [
+                  `  Channels: ${activeChannels.map((c) => `#${c.name} (${c.id})`).join(', ')}`,
+                ]
+              : []),
             ...p.members.map(
               (m) =>
                 `  - ${m.name} (${m.id})${p.head === m.id ? ', head of staff' : ''}${m.paused ? ', paused' : ''}: ${m.agent}${m.model ? ` ${m.model}` : ''}, ${m.permission}, on ${m.machine} in ${m.folder}`
             ),
-          ].join('\n')
-        )
+          ].join('\n');
+        })
         .join('\n')
     : 'There is no project yet.';

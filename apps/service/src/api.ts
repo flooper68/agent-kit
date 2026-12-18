@@ -340,6 +340,14 @@ export function createApi(deps: ApiDeps) {
         const before = url.searchParams.get('before');
         return deps.projects.lately(id!, before ? Number(before) : undefined);
       }
+      case 'GET projects/:id/channels/:part': {
+        const before = url.searchParams.get('before');
+        return deps.projects.channelFeed(
+          id!,
+          part!,
+          before ? Number(before) : undefined
+        );
+      }
       case 'GET members/:id/feed': {
         const before = url.searchParams.get('before');
         return deps.projects.feed(id!, before ? Number(before) : undefined);

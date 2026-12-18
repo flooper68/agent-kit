@@ -414,6 +414,8 @@ export interface Caller {
   folder: string | null;
   /** The agent of a project that the thread is a topic of. */
   member?: string;
+  /** The project channel that the thread belongs to, if any. */
+  channel?: string;
 }
 
 export interface PeerCall {
@@ -533,6 +535,7 @@ export function createTools({
     parent: t.parent && (t.parent.includes('/') ? t.parent : refOf(t.parent)),
     folder: t.folder,
     ...(t.member && { member: t.member }),
+    ...(t.channel && { channel: t.channel }),
   });
   /** The name of an agent of a project, from its id. */
   const agentName = (member: string | undefined) =>
@@ -1631,10 +1634,21 @@ export function createTools({
           .string()
           .optional()
           .describe('A topic of that agent to write into, as machine/id'),
+        channel: z
+          .string()
+          .optional()
+          .describe(
+            'A channel of the project, by name or id. Defaults to your current channel when you are in one.'
+          ),
       }),
       run: async (
         me: Caller,
-        input: { agent: string; message: string; topic?: string },
+        input: {
+          agent: string;
+          message: string;
+          topic?: string;
+          channel?: string;
+        },
         id?: string
       ) => {
         if (!input.message.trim()) throw new UserError('The message is empty.');
@@ -1644,10 +1658,33 @@ export function createTools({
             `${machine().name} and the machine that wrote do not agree where ${member.name} works. Open the app: it writes the project to every machine again.`,
             409
           );
+        const resolveChannel = () => {
+          if (input.channel !== undefined) {
+            const wanted = input.channel.trim().replace(/^#+/, '').trim();
+            const found = project.channels?.find(
+              (c) => !c.archived && (c.id === wanted || same(c.name, wanted))
+            );
+            if (!found)
+              throw new UserError(
+                `${project.name} has no channel "${input.channel}".`,
+                404
+              );
+            return found.id;
+          }
+          if (
+            !me.outside &&
+            me.channel &&
+            project.channels?.some((c) => c.id === me.channel)
+          )
+            return me.channel;
+          return undefined;
+        };
+        const channel = input.topic ? undefined : resolveChannel();
         if (me.outside) {
           const t = await threads.start(
             {
               member: member.id,
+              ...(channel && { channel }),
               message: { text: input.message },
             } as StartThread,
             senderOf(me)
@@ -1702,6 +1739,7 @@ export function createTools({
           const t = await threads.start(
             {
               member: member.id,
+              ...(channel && { channel }),
               message: { text: input.message },
               id,
             } as StartThread,
