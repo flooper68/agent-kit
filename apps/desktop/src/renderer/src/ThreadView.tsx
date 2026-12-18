@@ -574,7 +574,7 @@ export function ThreadView({
                 <span className="ml-auto" />
                 <IconButton
                   icon={Maximize2}
-                  label="Open as page"
+                  label="Open full view"
                   className="shrink-0"
                   onClick={panel.onPage}
                 />

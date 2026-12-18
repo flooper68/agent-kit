@@ -9,8 +9,8 @@ import {
 import type { Thread, ThreadList } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
-// A topic opens in a panel beside the feed of its agent: the whole thread,
-// with its own box, in place of the details. Invented project and names.
+// A topic opens in a resizable panel beside the agent's Messages or Work list:
+// the whole thread, with its own box to steer it. Invented project and names.
 
 let h: Harness;
 let app: ElectronApplication;
@@ -53,8 +53,9 @@ const topic = (text: string) =>
     message: { text },
   });
 const panel = () => page.getByRole('complementary', { name: /^Topic: / });
-const rail = () => page.getByRole('complementary', { name: 'Details' });
-const cards = () => page.locator('section.topic');
+const msgs = () => page.locator('article.channel-msg');
+const triggerOf = (i: 'first' | 'last') =>
+  msgs()[i]().locator('[data-topic-trigger]');
 
 /** Builder, an agent of an invented project, with two ended topics. */
 const builder = async () => {
@@ -85,27 +86,21 @@ const builder = async () => {
   const second = await topic('faster tests');
   await ended(second);
   await side().getByRole('button', { name: 'Builder', exact: true }).click();
-  await expect(cards()).toHaveCount(2);
+  await expect(msgs()).toHaveCount(2);
   return { first, second };
 };
 
-test('opens a topic beside the feed, answers there, and closes it', async () => {
+test('opens a topic beside Messages, answers there, and closes it', async () => {
   await resize(1400);
   const { first } = await builder();
-  await expect(rail()).toBeVisible();
 
-  // A click on its head opens it in the panel, in place of the details.
-  await cards().first().locator('.topic-head').click();
+  // Clicking the reply bar opens it in the panel beside the feed and highlights it.
+  await triggerOf('first').click();
   await expect(panel()).toHaveAccessibleName('Topic: keep the last item');
-  await expect(rail()).toHaveCount(0);
-  await expect(cards().first()).toHaveAttribute('data-shown', 'true');
+  await expect(msgs().first()).toHaveAttribute('data-shown', 'true');
   await expect(panel().getByRole('heading')).toHaveText('keep the last item');
   await expect(panel()).toContainText('Ended');
   await expect(panel().locator('details.start-box')).toBeVisible();
-  // The page keeps its own box for the newest topic.
-  await expect(page.getByRole('button', { name: 'Where it goes' })).toHaveText(
-    /In faster tests/
-  );
   await shot('topic-panel');
 
   // Its own box answers this topic only.
@@ -122,25 +117,23 @@ test('opens a topic beside the feed, answers there, and closes it', async () => 
   });
   await ended(first);
 
-  // A second click on its head closes it, and the details come back.
-  await cards().first().locator('.topic-head').click();
+  // A second click closes it.
+  await triggerOf('first').click();
   await expect(panel()).toHaveCount(0);
-  await expect(rail()).toBeVisible();
-  await expect(cards().first()).not.toHaveAttribute('data-shown');
+  await expect(msgs().first()).not.toHaveAttribute('data-shown');
 
-  // Escape closes it too.
-  await cards().last().locator('.topic-head').click();
+  // Escape closes it too, returning focus to its trigger.
+  await triggerOf('last').click();
   await expect(panel()).toHaveAccessibleName('Topic: faster tests');
   await page.keyboard.press('Escape');
   await expect(panel()).toHaveCount(0);
-  // The focus goes back to the head of its card.
-  await expect(cards().last().locator('.topic-head')).toBeFocused();
+  await expect(triggerOf('last')).toBeFocused();
 });
 
-test('keeps the open topic per agent, and opens it as a page', async () => {
+test('keeps the open topic per agent, and opens it in full view', async () => {
   await resize(1400);
   await builder();
-  await cards().first().locator('.topic-head').click();
+  await triggerOf('first').click();
   await expect(panel()).toHaveAccessibleName('Topic: keep the last item');
 
   // Away and back, the same topic is open.
@@ -148,8 +141,8 @@ test('keeps the open topic per agent, and opens it as a page', async () => {
   await side().getByRole('button', { name: 'Builder', exact: true }).click();
   await expect(panel()).toHaveAccessibleName('Topic: keep the last item');
 
-  // Open as page leaves for the thread, and closes the panel.
-  await panel().getByRole('button', { name: 'Open as page' }).click();
+  // Open full view leaves for the thread, and closes the panel.
+  await panel().getByRole('button', { name: 'Open full view' }).click();
   await expect(
     page.getByRole('heading', { level: 1, name: 'keep the last item' })
   ).toBeVisible();
@@ -157,14 +150,10 @@ test('keeps the open topic per agent, and opens it as a page', async () => {
     .getByRole('main')
     .getByRole('button', { name: 'Builder', exact: true })
     .click();
-  await expect(rail()).toBeVisible();
   await expect(panel()).toHaveCount(0);
 
-  // Ctrl-click (⌘ on a Mac) on a head opens the page, as before.
-  await cards()
-    .last()
-    .locator('.topic-head')
-    .click({ modifiers: ['ControlOrMeta'] });
+  // Ctrl-click (⌘ on a Mac) opens the full thread page directly.
+  await triggerOf('last').click({ modifiers: ['ControlOrMeta'] });
   await expect(
     page.getByRole('heading', { level: 1, name: 'faster tests' })
   ).toBeVisible();
@@ -173,7 +162,7 @@ test('keeps the open topic per agent, and opens it as a page', async () => {
 test('changes the width of the panel, and covers the feed in a narrow window', async () => {
   await resize(1400);
   await builder();
-  await cards().first().locator('.topic-head').click();
+  await triggerOf('first').click();
   const edge = page.getByRole('separator', { name: 'Resize the topic' });
   const width = async () => (await panel().boundingBox())!.width;
   await expect.poll(width).toBe(430);
@@ -186,7 +175,7 @@ test('changes the width of the panel, and covers the feed in a narrow window', a
   await page.mouse.up();
   await expect.poll(width).toBeGreaterThan(500);
   await page.keyboard.press('Escape');
-  await cards().last().locator('.topic-head').click();
+  await triggerOf('last').click();
   await expect.poll(width).toBeGreaterThan(500);
   // ← widens by keys, a double click goes back to the first width.
   const before = await width();
@@ -206,30 +195,7 @@ test('changes the width of the panel, and covers the feed in a narrow window', a
   await expect(page.locator('.agent-feed')).toBeVisible();
 });
 
-test('reads a topic that opens in the panel, and sending opens it there', async () => {
-  await resize(1400);
-  const { first } = await builder();
-  // Folded, the older topic is not read on screen; open in the panel, it is.
-  await expect(cards().first()).toHaveAttribute('data-folded', 'true');
-  await page.waitForTimeout(1500);
-  expect((await thread(first.id)).unread).toBe(true);
-  await cards().first().locator('.topic-head').click();
-  await expect(panel()).toHaveAccessibleName('Topic: keep the last item');
-  await expect.poll(async () => (await thread(first.id)).unread).toBe(false);
-  await page.keyboard.press('Escape');
-
-  // The box below goes on in the newest topic, and opens it in the panel.
-  const message = page
-    .locator('.agent-feed')
-    .getByRole('textbox', { name: 'Message' });
-  await message.fill('more of the tests');
-  await message.press('Enter');
-  await expect(panel()).toHaveAccessibleName('Topic: faster tests');
-  await expect(panel()).toContainText('more of the tests');
-  await expect(cards().last()).toHaveAttribute('data-shown', 'true');
-});
-
-test('opens a topic that a message from the feed starts in the panel', async () => {
+test('each message in the agent DM starts a new topic open in the panel', async () => {
   await resize(1400);
   const work = join(h.folder, 'work');
   mkdirSync(work);
@@ -254,7 +220,7 @@ test('opens a topic that a message from the feed starts in the panel', async () 
     updated: 1_000,
   });
   await side().getByRole('button', { name: 'Builder', exact: true }).click();
-  await expect(page.getByText('No topic yet.')).toBeVisible();
+  await expect(page.getByText('No messages yet.')).toBeVisible();
   const message = page
     .locator('.agent-feed')
     .getByRole('textbox', { name: 'Message' });
@@ -263,17 +229,16 @@ test('opens a topic that a message from the feed starts in the panel', async () 
   await message.fill('read the grammar');
   await message.press('Enter');
   await expect(panel()).toHaveAccessibleName('Topic: read the grammar');
-  await expect(rail()).toHaveCount(0);
-  await expect(cards()).toHaveCount(1);
-  await expect(cards().first()).toHaveAttribute('data-shown', 'true');
+  await expect(msgs()).toHaveCount(1);
+  await expect(msgs().first()).toHaveAttribute('data-shown', 'true');
   await expect(panel()).toContainText('Ended');
 
-  // Alt+Enter starts another, which takes the panel's place.
+  // Another message in the DM composer starts a new topic, taking the panel's place.
   await message.fill('write the lexer');
-  await message.press('Alt+Enter');
+  await message.press('Enter');
   await expect(panel()).toHaveAccessibleName('Topic: write the lexer');
-  await expect(cards()).toHaveCount(2);
-  await expect(cards().last()).toHaveAttribute('data-shown', 'true');
+  await expect(msgs()).toHaveCount(2);
+  await expect(msgs().last()).toHaveAttribute('data-shown', 'true');
   await expect(panel()).toHaveCount(1);
   await shot('topic-panel-started');
 
@@ -281,11 +246,11 @@ test('opens a topic that a message from the feed starts in the panel', async () 
   await page.keyboard.press('Escape');
   await resize(860);
   await message.fill('test the lexer');
-  await message.press('Alt+Enter');
+  await message.press('Enter');
   await expect(panel()).toHaveAccessibleName('Topic: test the lexer');
   await expect(page.locator('.agent-feed')).toBeHidden();
   await panel().getByRole('button', { name: 'Topics' }).click();
   await expect(panel()).toHaveCount(0);
   await expect(page.locator('.agent-feed')).toBeVisible();
-  await expect(cards()).toHaveCount(3);
+  await expect(msgs()).toHaveCount(3);
 });
