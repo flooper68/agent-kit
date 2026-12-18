@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   mergeReactions,
+  mergeSeenBy,
   type Channel,
   type ChannelMessage,
   type Member,
@@ -9,7 +10,7 @@ import {
   type ReactionOp,
   type ToggleReaction,
 } from '@agent-kit/protocol';
-export { mergeReactions };
+export { mergeReactions, mergeSeenBy };
 import type { Client } from './client.ts';
 import { clientOf } from './projects.ts';
 
@@ -46,18 +47,26 @@ export function mergeChannelMessage(
 ): ChannelMessage {
   if (!existing) return incoming;
   const reactions = mergeReactions(existing.reactions, incoming.reactions);
+  const seenBy = mergeSeenBy(existing.seenBy, incoming.seenBy);
   const threadRef = existing.threadRef ?? incoming.threadRef;
+  const attachments = existing.attachments?.length
+    ? existing.attachments
+    : incoming.attachments;
   const latestReactionAt = reactions.reduce((m, r) => Math.max(m, r.at), 0);
+  const latestSeenAt = seenBy.reduce((m, s) => Math.max(m, s.at), 0);
   const updatedAt = Math.max(
     existing.updatedAt,
     incoming.updatedAt,
-    latestReactionAt
+    latestReactionAt,
+    latestSeenAt
   );
   return {
     ...existing,
     updatedAt,
     ...(threadRef ? { threadRef } : {}),
+    ...(attachments?.length ? { attachments } : {}),
     ...(reactions.length ? { reactions } : {}),
+    ...(seenBy.length ? { seenBy } : {}),
   };
 }
 
@@ -68,9 +77,14 @@ async function syncInChunks(
   channelId: string,
   messages: ChannelMessage[]
 ) {
-  for (let i = 0; i < messages.length; i += SYNC_CHUNK) {
+  // Services before 0.6 reject empty-text attachment-only messages on sync;
+  // skip those on older services so the rest of the chunk still converges.
+  const compatible = client.machine?.projectNotes
+    ? messages
+    : messages.filter((m) => m.text.trim().length > 0);
+  for (let i = 0; i < compatible.length; i += SYNC_CHUNK) {
     await client.call('POST', `channels/${channelId}/sync`, {
-      messages: messages.slice(i, i + SYNC_CHUNK),
+      messages: compatible.slice(i, i + SYNC_CHUNK),
     });
   }
 }
@@ -112,18 +126,28 @@ const sameMessage = (a: ChannelMessage, b: ChannelMessage): boolean => {
   if (
     a.text !== b.text ||
     a.updatedAt !== b.updatedAt ||
-    a.threadRef !== b.threadRef
+    a.threadRef !== b.threadRef ||
+    Boolean(a.attachments?.length) !== Boolean(b.attachments?.length)
   )
     return false;
   const ar = mergeReactions(a.reactions);
   const br = mergeReactions(b.reactions);
   if (ar.length !== br.length) return false;
-  return ar.every(
-    (x, i) =>
-      x.emoji === br[i]!.emoji &&
-      x.by === br[i]!.by &&
-      x.on === br[i]!.on &&
-      x.at === br[i]!.at
+  if (
+    !ar.every(
+      (x, i) =>
+        x.emoji === br[i]!.emoji &&
+        x.by === br[i]!.by &&
+        x.on === br[i]!.on &&
+        x.at === br[i]!.at
+    )
+  )
+    return false;
+  const as = mergeSeenBy(a.seenBy);
+  const bs = mergeSeenBy(b.seenBy);
+  if (as.length !== bs.length) return false;
+  return as.every(
+    (x, i) => x.id === bs[i]!.id && x.name === bs[i]!.name && x.at === bs[i]!.at
   );
 };
 
@@ -238,7 +262,12 @@ export function useChannelChat(
         return !local || !sameMessage(local, m);
       });
       if (!diff.length) continue;
-      const digest = diff.map((m) => `${m.id}:${m.updatedAt}`).join('|');
+      const digest = diff
+        .map(
+          (m) =>
+            `${m.id}:${m.updatedAt}:${m.reactions?.length ?? 0}:${m.seenBy?.length ?? 0}:${m.attachments?.length ?? 0}`
+        )
+        .join('|');
       const key = `${client.connection.id}:${channel.id}`;
       if (syncedDigest.current.get(key) === digest) continue;
       syncedDigest.current.set(key, digest);
@@ -252,7 +281,13 @@ export function useChannelChat(
   const postMessage = useCallback(
     async (
       text: string,
-      opts?: { replyTo?: string; targets?: Member[] }
+      opts?: {
+        replyTo?: string;
+        targets?: Member[];
+        attachments?: string[];
+        sourceClient?: Client;
+        onWarning?: (message: string) => void;
+      }
     ): Promise<ChannelMessage> => {
       if (!onlineChatClients.length) {
         throw new Error('No online machine supports channel chat yet.');
@@ -260,6 +295,9 @@ export function useChannelChat(
       const id = randomMessageId();
       const createdAt = Date.now();
       const targets = opts?.targets ?? [];
+      const attachmentIds = opts?.attachments?.length
+        ? opts.attachments
+        : undefined;
       // Group target members by their host client so every online machine wakes its own agents.
       const targetsByClient = new Map<Client, string[]>();
       for (const m of targets) {
@@ -270,7 +308,31 @@ export function useChannelChat(
           targetsByClient.set(host, list);
         }
       }
-      const primary = [...targetsByClient.keys()][0] ?? onlineChatClients[0]!;
+      // Prefer the client that already holds uploaded attachments as primary.
+      const sourceIsOnlineChat = Boolean(
+        opts?.sourceClient && onlineChatClients.includes(opts.sourceClient)
+      );
+      const primary =
+        (attachmentIds && sourceIsOnlineChat && opts?.sourceClient) ||
+        [...targetsByClient.keys()][0] ||
+        onlineChatClients[0]!;
+
+      let primaryAttachments = attachmentIds;
+      if (attachmentIds && !sourceIsOnlineChat) {
+        if (!opts?.sourceClient || opts.sourceClient.state !== 'online') {
+          throw new Error(
+            'The machine holding the attached files is offline. Attach them again.'
+          );
+        }
+        const reuploaded: string[] = [];
+        for (const attId of attachmentIds) {
+          const blob = await opts.sourceClient.file(attId);
+          const uploaded = await primary.upload(blob, attId);
+          reuploaded.push(uploaded.id);
+        }
+        primaryAttachments = reuploaded;
+      }
+
       const basePayload: PostChannelMessage = {
         id,
         projectId: project.id,
@@ -286,32 +348,97 @@ export function useChannelChat(
         woken: string[];
       }>('POST', `channels/${channel.id}/messages`, {
         ...basePayload,
+        ...(primaryAttachments ? { attachments: primaryAttachments } : {}),
         targets: primaryTargets,
         wake: primaryTargets.length > 0,
       });
       primary.putChannelMessage(message);
 
-      // Replicate to every other online machine (and wake any targeted agents hosted there).
+      // Replicate to every other online machine (copying attached files so remote mentioned agents receive them).
       const others = onlineChatClients.filter((c) => c !== primary);
-      await Promise.all(
-        others.map(async (client) => {
+      if (others.length) {
+        const hasAttachments = Boolean(
+          primaryAttachments && message.attachments?.length
+        );
+        const downloaded = hasAttachments
+          ? await Promise.all(
+              message.attachments!.map(async (att) => {
+                try {
+                  const blob = await primary.file(att.id);
+                  return { name: att.name, blob };
+                } catch {
+                  return null;
+                }
+              })
+            )
+          : [];
+        const blobs = downloaded.filter(
+          (x): x is { name: string; blob: Blob } => x !== null
+        );
+        const downloadMissed =
+          hasAttachments && blobs.length < (message.attachments?.length ?? 0);
+
+        const replicate = async (client: Client): Promise<string | null> => {
           const remoteTargets = targetsByClient.get(client) ?? [];
+          const machineLabel = client.machine?.name ?? client.name;
+          const remoteAttachments: string[] = [];
+          let uploadFailed = false;
+          for (const { blob, name } of blobs) {
+            try {
+              const uploaded = await client.upload(blob, name);
+              remoteAttachments.push(uploaded.id);
+            } catch {
+              uploadFailed = true;
+            }
+          }
+          if (!text.trim() && !remoteAttachments.length) {
+            return remoteTargets.length > 0
+              ? `Could not send attachments to ${machineLabel}; mentioned agents there were not woken.`
+              : null;
+          }
           try {
             const res = await client.call<{ message: ChannelMessage }>(
               'POST',
               `channels/${channel.id}/messages`,
               {
                 ...basePayload,
+                ...(remoteAttachments.length
+                  ? { attachments: remoteAttachments }
+                  : {}),
                 targets: remoteTargets,
                 wake: remoteTargets.length > 0,
               }
             );
             client.putChannelMessage(res.message);
+            if (remoteTargets.length > 0 && (downloadMissed || uploadFailed)) {
+              return `Message sent to ${machineLabel}, but one or more attachments could not be copied there.`;
+            }
+            return null;
           } catch {
-            /* catch-up sync handles transient failures */
+            return remoteTargets.length > 0
+              ? `Could not wake mentioned agents on ${machineLabel}.`
+              : null;
           }
-        })
-      );
+        };
+
+        const targetedOthers = others.filter(
+          (c) => (targetsByClient.get(c)?.length ?? 0) > 0
+        );
+        const passiveOthers = others.filter(
+          (c) => (targetsByClient.get(c)?.length ?? 0) === 0
+        );
+        for (const client of passiveOthers) {
+          void replicate(client);
+        }
+        if (targetedOthers.length) {
+          const warnings = (
+            await Promise.all(targetedOthers.map(replicate))
+          ).filter((w): w is string => w !== null);
+          if (warnings.length) {
+            opts?.onWarning?.(warnings.join(' '));
+          }
+        }
+      }
       return message;
     },
     [onlineChatClients, project.id, channel.id]
@@ -365,6 +492,7 @@ export function useChannelChat(
     supported: onlineChatClients.length > 0,
     loaded,
     messages,
+    clients: onlineChatClients,
     postMessage,
     toggleReaction,
   };

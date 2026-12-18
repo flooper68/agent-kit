@@ -45,6 +45,41 @@ it('merges channel streams across machines chronologically with LWW reactions', 
   ]);
 });
 
+it('merges seenBy receipts (earliest timestamp) and preserves attachments across machines', () => {
+  const m1a: ChannelMessage = {
+    id: 'cm_att',
+    projectId: 'p_1',
+    channelId: 'c_1',
+    author: { kind: 'person' },
+    text: 'Attached spec',
+    createdAt: 1_000,
+    updatedAt: 1_000,
+    seenBy: [{ id: 'm_lead', name: 'Lead', at: 2_000 }],
+    attachments: [
+      { id: 'f_1', name: 'spec.txt', mimeType: 'text/plain', size: 42 },
+    ],
+  };
+  const m1b: ChannelMessage = {
+    id: 'cm_att',
+    projectId: 'p_1',
+    channelId: 'c_1',
+    author: { kind: 'person' },
+    text: 'Attached spec',
+    createdAt: 1_000,
+    updatedAt: 2_500,
+    seenBy: [
+      { id: 'm_lead', name: 'Lead', at: 1_500 },
+      { id: 'm_builder', name: 'Builder', at: 2_500 },
+    ],
+  };
+  const [merged] = mergeChannelStreams([[m1a], [m1b]]);
+  expect(merged!.seenBy).toEqual([
+    { id: 'm_lead', name: 'Lead', at: 1_500 },
+    { id: 'm_builder', name: 'Builder', at: 2_500 },
+  ]);
+  expect(merged!.attachments).toEqual(m1a.attachments);
+});
+
 it('aggregates multiple reactions per emoji and flags mine', () => {
   const ops = mergeReactions(
     [{ emoji: '👍', by: 'person', byName: 'You', on: true, at: 100 }],

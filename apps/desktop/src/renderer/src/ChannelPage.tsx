@@ -6,10 +6,9 @@ import type {
   Project,
   SendMessage,
 } from '@agent-kit/protocol';
-import { DropdownMenu, MarkdownRenderer, Popover } from '@agent-kit/ui';
+import { MarkdownRenderer, Popover } from '@agent-kit/ui';
 import {
   ArrowLeft,
-  ChevronDown,
   ChevronRight,
   CircleAlert,
   Ellipsis,
@@ -19,7 +18,7 @@ import {
   SmilePlus,
   X,
 } from 'lucide-react';
-import { AgentIcon } from './AgentIcon.tsx';
+import { isPicture } from './attached.ts';
 import { escapes, PANEL } from './AgentPage.tsx';
 import { useRoom, useWindowWidth } from './Activity.tsx';
 import {
@@ -28,7 +27,9 @@ import {
   reactionSummary,
   useChannelChat,
 } from './channels.ts';
+import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
+import { FileChip, ShotButton } from './FileChip.tsx';
 import { useStored } from './hooks.ts';
 import { FILES } from './opening.tsx';
 import { Asked, ChannelMenu, type Ask } from './Projects.tsx';
@@ -36,32 +37,27 @@ import {
   channelMembersOf,
   clientOf,
   mentionedMembers,
-  pausedOf,
   threadsOfChannel,
   useProjects,
 } from './projects.ts';
 import { Failed, Safe } from './Safe.tsx';
-import { ConnectionBanner } from './Service.tsx';
 import {
   TERMINAL_TOGGLE,
   TerminalButton,
   TerminalDrawer,
 } from './TerminalDrawer.tsx';
 import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
-import { Banner, CopyButton, IconButton, MenuItem, Spin } from './ui.tsx';
+import { Banner, CopyButton, IconButton, Spin } from './ui.tsx';
 import { ago, clock, count } from './words.ts';
 import { useWorld, type Entry } from './world.ts';
 
 // Slack-like shared channel inside a project: linear multi-agent discussion
-// stream, right-hand Slack Thread Panel, @Agent mentions, emoji reactions, and
-// live cross-machine history sync.
+// stream, right-hand Topic panel, mention-only routing, seen-by receipts,
+// file/image attachments, emoji reactions, and live cross-machine sync.
 
-/** The open Slack thread root per channel, while the app runs. */
+/** The open topic root per channel, while the app runs. */
 const openChannelThreads = new Map<string, string>();
-/** The default agent (or '__none__' for note-only) per channel. */
-const lastChannelMembers = new Map<string, string>();
 
-const NONE = '__none__';
 const GROUP_WINDOW_MS = 5 * 60_000;
 
 function EmojiPickerButton({
@@ -123,8 +119,11 @@ function ChannelMessageRow({
   membersById,
   moreThanOne,
   replies,
+  workingNames,
   now,
   inThreadPanel = false,
+  attachmentClient,
+  onAttachmentProblem,
   onReply,
   onReact,
   onInspect,
@@ -135,8 +134,11 @@ function ChannelMessageRow({
   membersById: Map<string, Member>;
   moreThanOne: boolean;
   replies?: ChannelMessage[];
+  workingNames?: string[];
   now: number;
   inThreadPanel?: boolean;
+  attachmentClient?: (attId: string) => Client | undefined;
+  onAttachmentProblem?: (text: string) => void;
   onReply?: () => void;
   onReact: (emoji: string) => void;
   onInspect?: () => void;
@@ -152,6 +154,10 @@ function ChannelMessageRow({
       ? 'You'
       : (member?.name ?? message.author.name);
   const reactions = reactionSummary(message.reactions);
+  const seenBy = message.seenBy ?? [];
+  const attachments = message.attachments ?? [];
+  const pictures = attachments.filter((a) => isPicture(a.mimeType));
+  const files = attachments.filter((a) => !isPicture(a.mimeType));
 
   // Unique participants in the Slack thread for the inline summary bar.
   const replyParticipants = useMemo(() => {
@@ -233,62 +239,168 @@ function ChannelMessageRow({
             )}
           </header>
         )}
-        <div className="channel-msg-body">
-          <MarkdownRenderer
-            className="md"
-            content={message.text}
-            parts={FILES}
-            math
-          />
-        </div>
-        {reactions.length > 0 && (
-          <div className="reaction-bar" role="group" aria-label="Reactions">
-            {reactions.map((r) => (
-              <button
-                key={r.emoji}
-                type="button"
-                className="reaction-pill"
-                data-mine={r.mine || undefined}
-                aria-pressed={r.mine}
-                aria-label={`${r.emoji} ${r.count}, reacted by ${r.names.join(', ')}`}
-                data-tip={r.names.join(', ')}
-                onClick={() => onReact(r.emoji)}
-              >
-                <span className="emoji">{r.emoji}</span>
-                <span className="tabular-nums">{r.count}</span>
-              </button>
-            ))}
-            <EmojiPickerButton compact onPick={onReact} />
+        {message.text && (
+          <div className="channel-msg-body">
+            <MarkdownRenderer
+              className="md"
+              content={message.text}
+              parts={FILES}
+              math
+            />
           </div>
         )}
-        {!inThreadPanel && replies && replies.length > 0 && onReply && (
-          <button type="button" className="thread-bar" onClick={onReply}>
-            <span className="flex items-center -space-x-1" aria-hidden="true">
-              {replyParticipants.slice(0, 3).map((p) => (
-                <span
-                  key={p.key}
-                  className="thread-bar-avatar"
-                  data-person={p.isPerson || undefined}
-                >
-                  {p.isPerson ? 'Y' : p.label.slice(0, 1).toUpperCase()}
-                </span>
-              ))}
-            </span>
-            <span className="font-medium text-info-text">
-              {count(replies.length, 'reply', 'replies')}
-            </span>
-            {lastReply && (
-              <span className="text-muted-foreground">
-                Last reply {ago(lastReply.createdAt, now)}
-              </span>
+        {attachments.length > 0 && (
+          <div className="channel-attachments" data-pictures="">
+            {pictures.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {pictures.map((att) => {
+                  const host = attachmentClient?.(att.id);
+                  return host ? (
+                    <ShotButton
+                      key={att.id}
+                      client={host}
+                      id={att.id}
+                      name={att.name}
+                      className="cursor-zoom-in overflow-hidden rounded-lg border bg-card transition-opacity hover:opacity-90"
+                      image="max-h-[220px] max-w-[320px] object-contain"
+                    />
+                  ) : (
+                    <FileChip
+                      key={att.id}
+                      name={att.name}
+                      size={att.size}
+                      mimeType={att.mimeType}
+                    />
+                  );
+                })}
+              </div>
             )}
-            <ChevronRight
-              size={13}
-              strokeWidth={1.75}
-              className="ml-auto shrink-0 text-muted-foreground"
-            />
-          </button>
+            {files.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {files.map((att) => {
+                  const host = attachmentClient?.(att.id);
+                  return (
+                    <FileChip
+                      key={att.id}
+                      name={att.name}
+                      size={att.size}
+                      mimeType={att.mimeType}
+                      opens={
+                        host
+                          ? {
+                              client: host,
+                              id: att.id,
+                              onProblem: onAttachmentProblem,
+                            }
+                          : undefined
+                      }
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
         )}
+        {(reactions.length > 0 || seenBy.length > 0) && (
+          <div className="channel-msg-meta">
+            {reactions.length > 0 && (
+              <div className="reaction-bar" role="group" aria-label="Reactions">
+                {reactions.map((r) => (
+                  <button
+                    key={r.emoji}
+                    type="button"
+                    className="reaction-pill"
+                    data-mine={r.mine || undefined}
+                    aria-pressed={r.mine}
+                    aria-label={`${r.emoji} ${r.count}, reacted by ${r.names.join(', ')}`}
+                    data-tip={r.names.join(', ')}
+                    onClick={() => onReact(r.emoji)}
+                  >
+                    <span className="emoji">{r.emoji}</span>
+                    <span className="tabular-nums">{r.count}</span>
+                  </button>
+                ))}
+                <EmojiPickerButton compact onPick={onReact} />
+              </div>
+            )}
+            {seenBy.length > 0 && (
+              <div
+                className="seen-by"
+                role="group"
+                aria-label={`Seen by ${seenBy.map((s) => membersById.get(s.id)?.name ?? s.name).join(', ')}`}
+              >
+                <span
+                  className="text-[11px] text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  Seen
+                </span>
+                <span
+                  className="flex items-center -space-x-1"
+                  aria-hidden="true"
+                >
+                  {seenBy.map((s) => {
+                    const name = membersById.get(s.id)?.name ?? s.name;
+                    return (
+                      <span
+                        key={s.id}
+                        className="seen-by-avatar"
+                        data-tip={`Seen by ${name} at ${clock(s.at)}`}
+                      >
+                        {name.slice(0, 1).toUpperCase()}
+                      </span>
+                    );
+                  })}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+        {!inThreadPanel &&
+          ((replies && replies.length > 0) ||
+            (workingNames && workingNames.length > 0)) &&
+          onReply && (
+            <button type="button" className="thread-bar" onClick={onReply}>
+              {replyParticipants.length > 0 && (
+                <span
+                  className="flex items-center -space-x-1"
+                  aria-hidden="true"
+                >
+                  {replyParticipants.slice(0, 3).map((p) => (
+                    <span
+                      key={p.key}
+                      className="thread-bar-avatar"
+                      data-person={p.isPerson || undefined}
+                    >
+                      {p.isPerson ? 'Y' : p.label.slice(0, 1).toUpperCase()}
+                    </span>
+                  ))}
+                </span>
+              )}
+              {replies && replies.length > 0 && (
+                <span className="font-medium text-info-text">
+                  {count(replies.length, 'reply', 'replies')}
+                </span>
+              )}
+              {workingNames && workingNames.length > 0 ? (
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <Spin size={11} />
+                  {workingNames.join(', ')} working…
+                </span>
+              ) : (
+                lastReply && (
+                  <span className="text-muted-foreground">
+                    Last reply {ago(lastReply.createdAt, now)}
+                  </span>
+                )
+              )}
+              <ChevronRight
+                size={13}
+                strokeWidth={1.75}
+                className="ml-auto shrink-0 text-muted-foreground"
+              />
+            </button>
+          )}
       </div>
       <div
         className="channel-msg-actions"
@@ -308,17 +420,19 @@ function ChannelMessageRow({
           </button>
         ))}
         <EmojiPickerButton onPick={onReact} />
-        <CopyButton
-          text={message.text}
-          label="Copy message"
-          className="channel-action-btn h-6 w-auto"
-        />
+        {message.text && (
+          <CopyButton
+            text={message.text}
+            label="Copy message"
+            className="channel-action-btn h-6 w-auto"
+          />
+        )}
         {!inThreadPanel && onReply && (
           <button
             type="button"
             className="channel-action-btn"
-            aria-label="Reply in thread"
-            data-tip="Reply in thread"
+            aria-label="Reply in topic"
+            data-tip="Reply in topic"
             onClick={onReply}
           >
             <MessageSquare size={14} strokeWidth={1.75} />
@@ -369,45 +483,22 @@ export function ChannelPage({
   const isMemberOnline = (m: Member) =>
     clientOf(clients, m)?.state === 'online';
   const onlineParticipating = participating.filter(isMemberOnline);
-  const defaultMember =
-    participating.find((m) => m.id === project.head && isMemberOnline(m)) ??
+  const terminalMember =
+    onlineParticipating.find((m) => m.id === project.head) ??
     onlineParticipating[0] ??
     participating.find((m) => m.id === project.head) ??
     participating[0];
+  const terminalClient = terminalMember
+    ? clientOf(clients, terminalMember)
+    : undefined;
+  const terminalOnline = terminalClient?.state === 'online';
 
-  const [pickedMemberId, setPickedMemberId] = useState<string>(
-    () => lastChannelMembers.get(channel.id) ?? defaultMember?.id ?? NONE
-  );
-
-  // Keep open thread state in sync when navigating between channels.
+  // Keep open topic state in sync when navigating between channels.
   useEffect(() => {
     setOpenRootId(openChannelThreads.get(channel.id));
     setInspectRef(null);
     setProblem(null);
-    setPickedMemberId(
-      lastChannelMembers.get(channel.id) ?? defaultMember?.id ?? NONE
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on channel switch
   }, [channel.id]);
-
-  const targetMember =
-    pickedMemberId === NONE
-      ? undefined
-      : (participating.find((m) => m.id === pickedMemberId) ?? defaultMember);
-  const targetClient = targetMember
-    ? clientOf(clients, targetMember)
-    : undefined;
-  const targetOnline = targetClient?.state === 'online';
-
-  const fallbackOnlineMember = onlineParticipating[0];
-  const fallbackOnlineClient = fallbackOnlineMember
-    ? clientOf(clients, fallbackOnlineMember)
-    : undefined;
-
-  const selectMember = (id: string) => {
-    setPickedMemberId(id);
-    lastChannelMembers.set(channel.id, id);
-  };
 
   const chat = useChannelChat(clients, project, channel);
 
@@ -485,7 +576,7 @@ export function ChannelPage({
           `[data-message-id="${closing}"]`
         );
         const btn = row?.querySelector<HTMLButtonElement>(
-          '.thread-bar, [aria-label="Reply in thread"]'
+          '.thread-bar, [aria-label="Reply in topic"]'
         );
         btn?.focus();
       });
@@ -521,8 +612,8 @@ export function ChannelPage({
     };
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers read current panel state
-  }, [panelOpen, inspectEntry]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openThread closes over current channel/openRootId
+  }, [panelOpen, inspectEntry, openRootId, channel.id]);
 
   useEffect(() => {
     const onToggle = () => setTerminalOpen((v) => !v);
@@ -530,49 +621,73 @@ export function ChannelPage({
     return () => window.removeEventListener(TERMINAL_TOGGLE, onToggle);
   }, []);
 
-  // Active agent threads working on this channel (for live "Lead is replying..." indicators).
-  const channelEntries = threadsOfChannel(all, project, channel);
-  const mainWorking = [
-    ...new Set(
-      channelEntries
-        .filter(
-          (e) => e.thread.status === 'working' && !e.thread.channelReplyTo
-        )
-        .map((e) => membersById.get(e.thread.member ?? '')?.name)
-        .filter((n): n is string => Boolean(n))
-    ),
-  ];
-  const threadWorking = openRoot
-    ? [
-        ...new Set(
-          channelEntries
-            .filter(
-              (e) =>
-                e.thread.status === 'working' &&
-                e.thread.channelReplyTo === openRoot.id
-            )
-            .map((e) => membersById.get(e.thread.member ?? '')?.name)
-            .filter((n): n is string => Boolean(n))
-        ),
-      ]
-    : [];
+  // Active agent threads working on topics of this channel, grouped by topic root id.
+  const channelEntries = useMemo(
+    () => threadsOfChannel(all, project, channel),
+    [all, project, channel]
+  );
+  const workingByTopic = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const e of channelEntries) {
+      if (e.thread.status !== 'working' || !e.thread.channelReplyTo) continue;
+      const name = membersById.get(e.thread.member ?? '')?.name;
+      if (!name) continue;
+      const list = map.get(e.thread.channelReplyTo) ?? [];
+      if (!list.includes(name)) list.push(name);
+      map.set(e.thread.channelReplyTo, list);
+    }
+    return map;
+  }, [channelEntries, membersById]);
+  const topicWorking = openRoot ? (workingByTopic.get(openRoot.id) ?? []) : [];
 
+  const terminalChatReady =
+    terminalOnline && Boolean(terminalClient?.machine?.channelChat);
   const composerClient =
-    (targetOnline ? targetClient : undefined) ??
-    fallbackOnlineClient ??
-    clients.find((c) => c.state === 'online' && c.machine?.channelChat) ??
-    targetClient ??
+    (terminalChatReady ? terminalClient : undefined) ??
+    chat.clients[0] ??
+    terminalClient ??
     clients[0];
   const composerFolder =
-    (targetOnline ? targetMember?.folder : undefined) ??
-    fallbackOnlineMember?.folder ??
-    targetMember?.folder ??
+    (composerClient === terminalClient ? terminalMember?.folder : undefined) ??
+    participating.find(
+      (m) =>
+        composerClient && clientOf(clients, m) === composerClient && m.folder
+    )?.folder ??
+    terminalMember?.folder ??
     '';
 
-  const resolveTargets = (
-    text: string,
-    defaultForContext?: Member
-  ): Member[] => {
+  const hasOnlineMachine = clients.some((c) => c.state === 'online');
+
+  const attachmentClientFor = (
+    msg: ChannelMessage,
+    attId: string
+  ): Client | undefined => {
+    const hasAtt = (c: Client) =>
+      c.state === 'online' &&
+      c
+        .channelMessagesOf(channel.id)
+        .some(
+          (m) => m.id === msg.id && m.attachments?.some((a) => a.id === attId)
+        );
+    // Prefer the authoring member's host machine so we fetch the original file
+    // bytes instead of hitting a synced copy that only holds attachment metadata.
+    if (msg.author.kind === 'member') {
+      const authorMember = membersById.get(msg.author.id);
+      const authorHost = authorMember
+        ? clientOf(chat.clients, authorMember)
+        : undefined;
+      if (authorHost && hasAtt(authorHost)) return authorHost;
+    } else if (composerClient && hasAtt(composerClient)) {
+      return composerClient;
+    }
+    return (
+      chat.clients.find(hasAtt) ??
+      (composerClient?.state === 'online' ? composerClient : undefined)
+    );
+  };
+
+  // Mention-only routing: only explicitly @mentioned channel members are woken.
+  const resolveTargets = (text: string): Member[] => {
     const allMentioned = mentionedMembers(text, project.members);
     const participatingIds = new Set(participating.map((m) => m.id));
     const excluded = allMentioned.filter((m) => !participatingIds.has(m.id));
@@ -581,56 +696,50 @@ export function ChannelPage({
         `${excluded.map((m) => m.name).join(', ')} ${excluded.length === 1 ? 'is' : 'are'} not in #${channel.name}. Edit the channel to add them.`
       );
     }
-    if (allMentioned.length > 0) {
-      const offline = allMentioned.filter(
-        (m) => clientOf(clients, m)?.state !== 'online'
+    if (!allMentioned.length) return [];
+    const offline = allMentioned.filter(
+      (m) => clientOf(clients, m)?.state !== 'online'
+    );
+    if (offline.length) {
+      throw new Error(
+        `${offline.map((m) => `${m.name} (${m.machine})`).join(', ')} ${offline.length === 1 ? 'is' : 'are'} offline.`
       );
-      if (offline.length) {
-        throw new Error(
-          `${offline.map((m) => `${m.name} (${m.machine})`).join(', ')} ${offline.length === 1 ? 'is' : 'are'} offline.`
-        );
-      }
-      const outdated = allMentioned.filter(
-        (m) => !clientOf(clients, m)?.machine?.channelChat
-      );
-      if (outdated.length) {
-        throw new Error(
-          `Update Agent Kit on ${[...new Set(outdated.map((m) => m.machine))].join(', ')} to use channel chat.`
-        );
-      }
-      return allMentioned;
     }
-    if (!defaultForContext) return [];
-    const c = clientOf(clients, defaultForContext);
-    if (c?.state !== 'online' || !c.machine?.channelChat) return [];
-    return [defaultForContext];
+    const outdated = allMentioned.filter(
+      (m) => !clientOf(clients, m)?.machine?.channelChat
+    );
+    if (outdated.length) {
+      throw new Error(
+        `Update Agent Kit on ${[...new Set(outdated.map((m) => m.machine))].join(', ')} to use channel chat.`
+      );
+    }
+    return allMentioned;
   };
 
   const sendMain = async (message: SendMessage) => {
     setProblem(null);
-    const targets = resolveTargets(message.text, targetMember);
+    const targets = resolveTargets(message.text);
     forceFeedScroll.current = true;
-    await chat.postMessage(message.text, { targets });
+    await chat.postMessage(message.text, {
+      targets,
+      attachments: message.attachments,
+      sourceClient: composerClient,
+      onWarning: setProblem,
+    });
   };
 
   const sendReply = async (message: SendMessage) => {
     if (!openRoot) return;
     setProblem(null);
-    // Default thread recipient: last participating agent in the thread, else channel default agent.
-    const lastAgentMsg = [...openReplies, openRoot]
-      .reverse()
-      .find((m) => m.author.kind === 'member');
-    const lastAgentId =
-      lastAgentMsg?.author.kind === 'member'
-        ? lastAgentMsg.author.id
-        : undefined;
-    const threadDefault =
-      (lastAgentId
-        ? participating.find((m) => m.id === lastAgentId)
-        : undefined) ?? targetMember;
-    const targets = resolveTargets(message.text, threadDefault);
+    const targets = resolveTargets(message.text);
     forceThreadScroll.current = true;
-    await chat.postMessage(message.text, { replyTo: openRoot.id, targets });
+    await chat.postMessage(message.text, {
+      replyTo: openRoot.id,
+      targets,
+      attachments: message.attachments,
+      sourceClient: composerClient,
+      onWarning: setProblem,
+    });
   };
 
   const onReact = (messageId: string, emoji: string) => {
@@ -651,68 +760,6 @@ export function ChannelPage({
         .filter(Boolean)
         .join(' · ') || undefined,
   }));
-
-  const targetPicker = (
-    <DropdownMenu>
-      <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          className="flex min-w-0 max-w-[230px] items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label="Default responder"
-        >
-          {targetMember ? (
-            <>
-              <AgentIcon kind={targetMember.agent} size={13} />
-              <span className="truncate">Default: @{targetMember.name}</span>
-            </>
-          ) : (
-            <span className="truncate text-muted-foreground">
-              Mentions only
-            </span>
-          )}
-          <ChevronDown size={12} strokeWidth={2} className="shrink-0" />
-        </button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content side="top" align="start" className="w-[280px]">
-        {participating.map((m) => {
-          const c = clientOf(clients, m);
-          const isOnline = c?.state === 'online';
-          const isHead = project.head === m.id;
-          return (
-            <MenuItem
-              key={m.id}
-              chosen={pickedMemberId === m.id}
-              about={
-                [
-                  isHead && 'Head of staff',
-                  moreThanOne && m.machine,
-                  !isOnline && (c ? 'offline' : 'not connected'),
-                  pausedOf(project, m) && 'paused',
-                ]
-                  .filter(Boolean)
-                  .join(' · ') || undefined
-              }
-              onSelect={() => selectMember(m.id)}
-            >
-              @{m.name}
-            </MenuItem>
-          );
-        })}
-        <DropdownMenu.Separator />
-        <MenuItem
-          chosen={pickedMemberId === NONE}
-          about="Post without waking an agent unless @mentioned"
-          onSelect={() => selectMember(NONE)}
-        >
-          Mentions only (note)
-        </MenuItem>
-      </DropdownMenu.Content>
-    </DropdownMenu>
-  );
-
-  const terminalClient = targetClient ?? fallbackOnlineClient;
-  const terminalMember = targetMember ?? fallbackOnlineMember;
-  const terminalOnline = terminalClient?.state === 'online';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -810,9 +857,9 @@ export function ChannelPage({
               {!chat.supported && chat.loaded && (
                 <div className="mb-4">
                   <Banner icon={CircleAlert} tone="problem">
-                    Update Agent Kit on your connected machines to use shared
-                    channel discussions, threads, and reactions in #
-                    {channel.name}.
+                    {hasOnlineMachine
+                      ? `Update Agent Kit on your connected machines to use shared channel discussions, topics, and reactions in #${channel.name}.`
+                      : `Connect a machine to view and send messages in #${channel.name}.`}
                   </Banner>
                 </div>
               )}
@@ -829,7 +876,7 @@ export function ChannelPage({
                   )}
                   <p className="mt-2 text-[13px] text-muted-foreground">
                     {participating.length > 0
-                      ? `Shared room for ${participating.map((m) => m.name).join(', ')}. Mention @Agent to start a discussion, reply in threads, or react to messages.`
+                      ? `Shared room for ${participating.map((m) => m.name).join(', ')}. Mention @Agent to start a topic, reply in topics, or react to messages.`
                       : 'Add agents to this channel to start discussing here.'}
                   </p>
                 </div>
@@ -851,7 +898,8 @@ export function ChannelPage({
                   const compact = Boolean(
                     sameAuthor &&
                       msg.createdAt - prev!.createdAt < GROUP_WINDOW_MS &&
-                      !repliesByRoot.get(prev!.id)?.length
+                      !repliesByRoot.get(prev!.id)?.length &&
+                      !workingByTopic.get(prev!.id)?.length
                   );
                   const canInspect = Boolean(
                     msg.threadRef && entryByRef.has(msg.threadRef)
@@ -864,7 +912,12 @@ export function ChannelPage({
                       membersById={membersById}
                       moreThanOne={moreThanOne}
                       replies={repliesByRoot.get(msg.id)}
+                      workingNames={workingByTopic.get(msg.id)}
                       now={now}
+                      attachmentClient={(attId) =>
+                        attachmentClientFor(msg, attId)
+                      }
+                      onAttachmentProblem={setProblem}
                       onReply={() => openThread(msg.id)}
                       onReact={(emoji) => onReact(msg.id, emoji)}
                       canInspect={canInspect}
@@ -877,24 +930,11 @@ export function ChannelPage({
                   );
                 })}
               </div>
-
-              {mainWorking.length > 0 && (
-                <div className="channel-typing" role="status">
-                  <Spin size={12} />
-                  <span>
-                    {mainWorking.join(', ')}{' '}
-                    {mainWorking.length === 1 ? 'is' : 'are'} replying…
-                  </span>
-                </div>
-              )}
             </div>
           </div>
 
           {composerClient && (
             <div className="mx-auto w-full max-w-[780px] px-4 pb-4">
-              <div className="mb-2 flex flex-col gap-2 empty:hidden">
-                {targetClient && <ConnectionBanner client={targetClient} />}
-              </div>
               <Composer
                 key={`channel:${channel.id}`}
                 client={composerClient}
@@ -902,12 +942,10 @@ export function ChannelPage({
                 folder={composerFolder}
                 draftKey={`channel/${project.id}/${channel.id}`}
                 commands={[]}
-                placeholder={`Message #${channel.name} (type @ to mention an agent)`}
+                placeholder={`Message #${channel.name}`}
                 working={false}
                 off={!chat.supported}
-                noAttach
                 agents={agentSuggestions}
-                left={targetPicker}
                 onSend={sendMain}
                 onStop={() => {}}
               />
@@ -931,14 +969,14 @@ export function ChannelPage({
             aria-label={
               inspectEntry
                 ? `Run: ${inspectEntry.thread.title}`
-                : `Thread in #${channel.name}`
+                : `Topic in #${channel.name}`
             }
           >
             {room && (
               <div
                 role="separator"
                 aria-orientation="vertical"
-                aria-label="Resize the thread panel"
+                aria-label="Resize the topic panel"
                 aria-valuenow={wide}
                 aria-valuemin={PANEL.least}
                 aria-valuemax={most}
@@ -985,7 +1023,7 @@ export function ChannelPage({
                       onClick={() => setInspectRef(null)}
                     >
                       <ArrowLeft size={13} strokeWidth={1.75} />
-                      Back to thread
+                      Back to topic
                     </button>
                   </div>
                 )}
@@ -1013,14 +1051,14 @@ export function ChannelPage({
                     strokeWidth={1.75}
                     className="shrink-0 text-muted-foreground"
                   />
-                  <h2 className="text-[14px] font-semibold">Thread</h2>
+                  <h2 className="text-[14px] font-semibold">Topic</h2>
                   <span className="truncate text-[12.5px] text-muted-foreground">
                     #{channel.name}
                   </span>
                   <span className="ml-auto" />
                   <IconButton
                     icon={X}
-                    label="Close thread"
+                    label="Close topic"
                     keys="Esc"
                     onClick={() => openThread(undefined)}
                   />
@@ -1036,6 +1074,10 @@ export function ChannelPage({
                     moreThanOne={moreThanOne}
                     now={now}
                     inThreadPanel
+                    attachmentClient={(attId) =>
+                      attachmentClientFor(openRoot, attId)
+                    }
+                    onAttachmentProblem={setProblem}
                     onReact={(emoji) => onReact(openRoot.id, emoji)}
                     canInspect={Boolean(
                       openRoot.threadRef && entryByRef.has(openRoot.threadRef)
@@ -1076,6 +1118,10 @@ export function ChannelPage({
                           moreThanOne={moreThanOne}
                           now={now}
                           inThreadPanel
+                          attachmentClient={(attId) =>
+                            attachmentClientFor(reply, attId)
+                          }
+                          onAttachmentProblem={setProblem}
                           onReact={(emoji) => onReact(reply.id, emoji)}
                           canInspect={Boolean(
                             reply.threadRef && entryByRef.has(reply.threadRef)
@@ -1089,12 +1135,12 @@ export function ChannelPage({
                       );
                     })}
                   </div>
-                  {threadWorking.length > 0 && (
+                  {topicWorking.length > 0 && (
                     <div className="channel-typing" role="status">
                       <Spin size={12} />
                       <span>
-                        {threadWorking.join(', ')}{' '}
-                        {threadWorking.length === 1 ? 'is' : 'are'} replying…
+                        {topicWorking.join(', ')}{' '}
+                        {topicWorking.length === 1 ? 'is' : 'are'} replying…
                       </span>
                     </div>
                   )}
@@ -1108,10 +1154,9 @@ export function ChannelPage({
                       folder={composerFolder}
                       draftKey={`channel-thread/${project.id}/${channel.id}/${openRoot.id}`}
                       commands={[]}
-                      placeholder="Reply in thread (type @ to mention an agent)"
+                      placeholder="Reply in topic"
                       working={false}
                       off={!chat.supported}
-                      noAttach
                       agents={agentSuggestions}
                       onSend={sendReply}
                       onStop={() => {}}
