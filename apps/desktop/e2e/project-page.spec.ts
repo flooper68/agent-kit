@@ -101,8 +101,13 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
         createdAt: 1_100,
       },
     ],
-    updated: 1_000,
+    updated: Date.now() - 3_600_000,
   };
+  await h.call('PUT', `projects/${project.id}`, {
+    ...project,
+    description: 'Initial draft instructions.',
+    updated: Date.now() - 7_200_000,
+  });
   await h.call('PUT', `projects/${project.id}`, project);
 
   // Seed channel messages, work session, and notes spanning across the budget cutoff.
