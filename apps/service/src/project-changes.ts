@@ -1,4 +1,4 @@
-import type { Member, Project } from '@agent-kit/protocol';
+import type { Channel, Member, Project } from '@agent-kit/protocol';
 import { newId, UserError } from './common.ts';
 import { readProject } from './projects.ts';
 
@@ -34,6 +34,7 @@ export const changeProject = (
     head?: string;
     paused?: boolean;
     archived?: boolean;
+    notesBudget?: number;
   },
   now = Date.now()
 ) =>
@@ -46,6 +47,99 @@ export const changeProject = (
     ...(change.head !== undefined && { head: change.head }),
     ...(change.paused !== undefined && { paused: change.paused }),
     ...(change.archived !== undefined && { archived: change.archived }),
+    ...(change.notesBudget !== undefined && {
+      notesBudget: change.notesBudget,
+    }),
+    updated: later(project, now),
+  });
+
+/** Finds a channel in a project by id or name (preferring active over archived). */
+export const findChannel = (project: Project, which: string): Channel => {
+  const clean = which.trim().replace(/^#+/, '').trim();
+  const list = project.channels ?? [];
+  const found =
+    list.find((c) => c.id === clean) ??
+    list.find((c) => !c.archived && same(c.name, clean)) ??
+    list.find((c) => same(c.name, clean));
+  if (!found)
+    throw new UserError(
+      `Channel "${clean || '(none)'}" was not found in ${project.name}.`,
+      404
+    );
+  return found;
+};
+
+export const addChannel = (
+  project: Project,
+  fields: { name: string; description?: string; members?: string[] },
+  now = Date.now()
+) => {
+  const channel: Channel = {
+    id: newId('c'),
+    name: fields.name,
+    ...(fields.description !== undefined
+      ? { description: fields.description }
+      : {}),
+    ...(fields.members !== undefined ? { members: fields.members } : {}),
+    createdAt: now,
+  };
+  const next = checked({
+    ...project,
+    channels: [...(project.channels ?? []), channel],
+    updated: later(project, now),
+  });
+  return { project: next, channel: next.channels!.at(-1)! };
+};
+
+export const changeChannel = (
+  project: Project,
+  channelId: string,
+  fields: {
+    name?: string;
+    description?: string;
+    members?: string[] | null;
+    archived?: boolean;
+  },
+  now = Date.now()
+) => {
+  const channels = (project.channels ?? []).map((c) => {
+    if (c.id !== channelId) return c;
+    const next: Channel = {
+      ...c,
+      ...(fields.name !== undefined ? { name: fields.name } : {}),
+      ...(fields.description !== undefined
+        ? { description: fields.description }
+        : {}),
+      ...(fields.archived !== undefined
+        ? fields.archived
+          ? { archived: true }
+          : { archived: false }
+        : {}),
+    };
+    if (fields.members === null) delete next.members;
+    else if (fields.members !== undefined) next.members = fields.members;
+    if (!next.archived) delete next.archived;
+    return next;
+  });
+  const next = checked({
+    ...project,
+    channels,
+    updated: later(project, now),
+  });
+  return {
+    project: next,
+    channel: next.channels!.find((c) => c.id === channelId)!,
+  };
+};
+
+export const removeChannel = (
+  project: Project,
+  channelId: string,
+  now = Date.now()
+) =>
+  checked({
+    ...project,
+    channels: (project.channels ?? []).filter((c) => c.id !== channelId),
     updated: later(project, now),
   });
 

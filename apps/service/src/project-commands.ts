@@ -15,6 +15,18 @@ export interface ProjectOptions {
   effort?: string;
   permission?: string;
   head?: boolean;
+  channel?: string;
+  project?: string;
+  kind?: string;
+  limit?: string;
+  before?: string;
+  'reply-to'?: string;
+  file?: string[];
+  members?: string;
+  archive?: boolean;
+  restore?: boolean;
+  off?: boolean;
+  'notes-budget'?: string;
 }
 
 const tool = (name: string, input: object) =>
@@ -31,11 +43,23 @@ export const projectList = () => tool('project_list', {});
 export const projectCreate = ([name]: string[], o: ProjectOptions) =>
   tool('project_create', { name, description: o.description });
 
+const intOpt = (raw: string | undefined, flag: string) => {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed))
+    throw new Error(`Write --${flag} as a whole number.`);
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n))
+    throw new Error(`Write --${flag} as a valid integer.`);
+  return n;
+};
+
 export const projectUpdate = ([project]: string[], o: ProjectOptions) =>
   tool('project_update', {
     project,
     name: o.name,
     description: o.description,
+    notes_budget: intOpt(o['notes-budget'], 'notes-budget'),
   });
 
 export const projectPause =
@@ -109,3 +133,108 @@ export const noteAdd = ([project, text]: string[]) =>
 
 export const noteRemove = ([project, note]: string[]) =>
   tool('note_remove', { project, note });
+
+export const projectSearch = ([project, query]: string[], o: ProjectOptions) =>
+  tool('search', {
+    project,
+    query,
+    channel: o.channel,
+    limit: intOpt(o.limit, 'limit'),
+  });
+
+export const topicRead = ([topicId]: string[], o: ProjectOptions) =>
+  tool('topic_read', {
+    topic_id: topicId,
+    project: o.project,
+    channel: o.channel,
+    limit: intOpt(o.limit, 'limit'),
+  });
+
+export const topicList = ([project]: string[], o: ProjectOptions) =>
+  tool('topic_list', {
+    project,
+    channel: o.channel,
+    limit: intOpt(o.limit, 'limit'),
+  });
+
+export const channelHistory = (
+  [project, channel]: string[],
+  o: ProjectOptions
+) =>
+  tool('channel_history', {
+    project,
+    channel,
+    before: intOpt(o.before, 'before'),
+    limit: intOpt(o.limit, 'limit'),
+  });
+
+export const channelCreate = ([project, name]: string[], o: ProjectOptions) =>
+  tool('channel_create', {
+    project,
+    name,
+    description: o.description,
+    members:
+      o.members !== undefined
+        ? o.members
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined,
+  });
+
+export const channelUpdate = (
+  [project, channel]: string[],
+  o: ProjectOptions
+) =>
+  tool('channel_update', {
+    project,
+    channel,
+    name: o.name,
+    description: o.description,
+    members:
+      o.members === ''
+        ? null
+        : o.members !== undefined
+          ? o.members
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined,
+    archived: o.archive ? true : o.restore ? false : undefined,
+  });
+
+export const channelRemove = ([project, channel]: string[]) =>
+  tool('channel_remove', { project, channel });
+
+export const messagePost = (
+  [project, channel, message]: string[],
+  o: ProjectOptions
+) =>
+  tool('message_post', {
+    project,
+    channel,
+    message,
+    reply_to: o['reply-to'],
+    files: o.file?.length ? o.file : undefined,
+  });
+
+export const messageReact = ([messageId, emoji]: string[], o: ProjectOptions) =>
+  tool('message_react', {
+    message_id: messageId,
+    emoji,
+    on: o.off ? false : true,
+  });
+
+export const activityList = ([project]: string[], o: ProjectOptions) =>
+  tool('activity_list', {
+    project,
+    kind: o.kind,
+    before: intOpt(o.before, 'before'),
+    limit: intOpt(o.limit, 'limit'),
+  });
+
+export const instructionsRead = ([project]: string[]) =>
+  tool('instructions_read', { project });
+
+export const instructionsWrite = ([project, text]: string[]) =>
+  tool('instructions_write', { project, text });

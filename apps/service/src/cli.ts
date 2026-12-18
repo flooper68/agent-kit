@@ -77,6 +77,24 @@ const USAGE = `Agent Kit
                                     Append a short shared project note
   agent-kit note remove <project> <note>
                                     Remove an outdated project note
+  agent-kit search <project> <query> [--channel <ch>] [--limit <n>]
+                                    Search messages, notes, and topics
+  agent-kit topic list <project> [--channel <ch>] [--limit <n>]
+                                    Recent topics in a project or channel
+  agent-kit topic read <topic-id> [--project <p>] [--channel <ch>] [--limit <n>]
+                                    Read a channel topic with seen-by & reactions
+  agent-kit channel history <project> <channel> [--before <ms>] [--limit <n>]
+                                    Recent top-level messages of a channel
+  agent-kit channel create <project> <name> [--description <text>] [--members <a,b>]
+  agent-kit channel update <project> <channel> [--name <text>] [--description <text>]
+                                    [--members <a,b>] [--archive | --restore]
+  agent-kit channel remove <project> <channel>
+  agent-kit message post <project> <channel> <text> [--reply-to <id>] [--file <path>]
+  agent-kit message react <message-id> <emoji> [--off]
+  agent-kit activity <project> [--kind <all|messages|work|notes|changes>] [--before <ms>] [--limit <n>]
+  agent-kit instructions <project>  Read project instructions
+  agent-kit instructions write <project> <text>
+                                    Update project instructions
                                     An agent is its id, its name or
                                     "Project/Name"
   agent-kit mcp                     The same for programs that speak MCP, such as
@@ -319,6 +337,18 @@ const commands: [
   ['note list', 1, 1, project.noteList],
   ['note add', 2, 2, project.noteAdd],
   ['note remove', 2, 2, project.noteRemove],
+  ['search', 2, 2, (a, _, o) => project.projectSearch(a, o)],
+  ['topic list', 1, 1, (a, _, o) => project.topicList(a, o)],
+  ['topic read', 1, 1, (a, _, o) => project.topicRead(a, o)],
+  ['channel history', 2, 2, (a, _, o) => project.channelHistory(a, o)],
+  ['channel create', 2, 2, (a, _, o) => project.channelCreate(a, o)],
+  ['channel update', 2, 2, (a, _, o) => project.channelUpdate(a, o)],
+  ['channel remove', 2, 2, project.channelRemove],
+  ['message post', 3, 3, (a, _, o) => project.messagePost(a, o)],
+  ['message react', 2, 2, (a, _, o) => project.messageReact(a, o)],
+  ['activity', 1, 1, (a, _, o) => project.activityList(a, o)],
+  ['instructions', 1, 1, project.instructionsRead],
+  ['instructions write', 2, 2, project.instructionsWrite],
   ['version', 0, 0, version],
   ['pair', 0, 0, pair],
   ['devices', 0, 0, devices],
@@ -461,6 +491,17 @@ const main = async () => {
       every: { type: 'string' },
       days: { type: 'string' },
       time: { type: 'string' },
+      channel: { type: 'string' },
+      kind: { type: 'string' },
+      limit: { type: 'string' },
+      before: { type: 'string' },
+      'reply-to': { type: 'string' },
+      file: { type: 'string', multiple: true },
+      members: { type: 'string' },
+      archive: { type: 'boolean' },
+      restore: { type: 'boolean' },
+      off: { type: 'boolean' },
+      'notes-budget': { type: 'string' },
     },
   });
   // The longest match: `service install` before `service`.

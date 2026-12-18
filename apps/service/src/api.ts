@@ -153,6 +153,17 @@ const partsOf = (url: URL) =>
 const keyOf = (method: string, [resource, id, action, part]: string[]) =>
   `${method} ${[resource, id && ':id', action, part && ':part'].filter(Boolean).join('/')}`;
 
+const parseIntQuery = (raw: string | null, what: string) => {
+  if (raw === null) return undefined;
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed))
+    throw new UserError(`"${what}" must be a whole number.`, 400);
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n))
+    throw new UserError(`"${what}" must be a valid integer.`, 400);
+  return n;
+};
+
 const bearer = (req: IncomingMessage) =>
   req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1] ?? null;
 
@@ -378,6 +389,17 @@ export function createApi(deps: ApiDeps) {
         return {};
       case 'GET channels/:id/messages':
         return { messages: deps.channels.list(id!) };
+      case 'GET channels/:id/history': {
+        return deps.channels.history(id!, {
+          before: parseIntQuery(url.searchParams.get('before'), 'before'),
+          limit: parseIntQuery(url.searchParams.get('limit'), 'limit'),
+        });
+      }
+      case 'GET channels/:id/topics/:part': {
+        return deps.channels.topicRead(id!, part!, {
+          limit: parseIntQuery(url.searchParams.get('limit'), 'limit'),
+        });
+      }
       case 'POST channels/:id/messages':
         return deps.channels.post(id!, await readJson(req));
       case 'POST channels/:id/sync': {
@@ -420,6 +442,40 @@ export function createApi(deps: ApiDeps) {
           url.searchParams.get('member') ?? undefined,
           url.searchParams.get('channel') ?? undefined
         );
+      case 'GET projects/:id/activity': {
+        threads.flush();
+        const kindRaw = url.searchParams.get('kind') ?? 'all';
+        const kind = (
+          ['all', 'messages', 'work', 'notes', 'changes'].includes(kindRaw)
+            ? kindRaw
+            : 'all'
+        ) as 'all' | 'messages' | 'work' | 'notes' | 'changes';
+        return deps.projects.activity(id!, {
+          kind,
+          before: parseIntQuery(url.searchParams.get('before'), 'before'),
+          limit: parseIntQuery(url.searchParams.get('limit'), 'limit'),
+        });
+      }
+      case 'GET projects/:id/search': {
+        threads.flush();
+        return deps.projects.searchProject(
+          id!,
+          url.searchParams.get('q') ?? '',
+          {
+            channel: url.searchParams.get('channel') ?? undefined,
+            limit: parseIntQuery(url.searchParams.get('limit'), 'limit'),
+          }
+        );
+      }
+      case 'GET projects/:id/topics': {
+        return {
+          topics: deps.channels.topicList(
+            id!,
+            url.searchParams.get('channel') ?? undefined,
+            { limit: parseIntQuery(url.searchParams.get('limit'), 'limit') }
+          ),
+        };
+      }
       case 'GET projects/:id/lately': {
         const before = url.searchParams.get('before');
         return deps.projects.lately(id!, before ? Number(before) : undefined);

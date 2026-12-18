@@ -329,12 +329,15 @@ export function createFeed(deps: {
   const messages = (
     members: { id: string; name: string }[],
     before = Infinity,
-    count = Infinity
+    count = Infinity,
+    skipChannels = false
   ) => {
     const names = new Map(members.map((m) => [m.id, m.name]));
     const topics = deps
       .threads()
-      .filter((t) => t.member && names.has(t.member))
+      .filter(
+        (t) => t.member && names.has(t.member) && (!skipChannels || !t.channel)
+      )
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const rows: LatelyEntry[] = [];
     for (const thread of topics) {
