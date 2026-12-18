@@ -307,11 +307,12 @@ function useMoveMember() {
   };
 }
 
-function MemberMenu({
+export function MemberMenu({
   project,
   member,
   onAsk,
   onOpen,
+  trigger,
   inRow = false,
   onOpenChange,
   onClosed,
@@ -319,7 +320,8 @@ function MemberMenu({
   project: Project;
   member: Member;
   onAsk: (ask: Ask) => void;
-  onOpen: () => void;
+  onOpen?: () => void;
+  trigger?: ReactNode;
   /** In a row of the sidebar, whose keys lead here. */
   inRow?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -333,14 +335,16 @@ function MemberMenu({
   return (
     <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
-        <IconButton
-          icon={Ellipsis}
-          size={15}
-          label={`Actions for ${member.name}`}
-          tip="More"
-          tabIndex={inRow ? -1 : undefined}
-          className={inRow ? undefined : 'member-more'}
-        />
+        {trigger ?? (
+          <IconButton
+            icon={Ellipsis}
+            size={15}
+            label={`Actions for ${member.name}`}
+            tip="More"
+            tabIndex={inRow ? -1 : undefined}
+            className={inRow ? undefined : 'member-more'}
+          />
+        )}
       </DropdownMenu.Trigger>
       <DropdownMenu.Content
         align={inRow ? 'start' : 'end'}
@@ -353,9 +357,11 @@ function MemberMenu({
           })
         }
       >
-        <MenuItem icon={MessagesSquare} onSelect={onOpen}>
-          Open its life
-        </MenuItem>
+        {onOpen && (
+          <MenuItem icon={MessagesSquare} onSelect={onOpen}>
+            Open its life
+          </MenuItem>
+        )}
         <ReadItem entries={unreadOf(all, [member])} />
         <MenuItem
           icon={Pencil}

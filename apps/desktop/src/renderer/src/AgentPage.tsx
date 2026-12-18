@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -13,40 +14,56 @@ import type {
   Member,
   Project,
   SendMessage,
-  SummaryVersions,
   Thread,
   Topic,
   Waiting,
 } from '@agent-kit/protocol';
-import { Dialog, DropdownMenu } from '@agent-kit/ui';
+import { cn, Popover } from '@agent-kit/ui';
 import {
   ArrowUp,
-  ChevronDown,
-  ChevronRight,
-  ChevronsUpDown,
   CircleAlert,
+  Crown,
+  Ellipsis,
   Hash,
   History,
   Layers,
-  MessagesSquare,
+  MessageSquare,
+  Paperclip,
   Pencil,
+  Plus,
   User,
   X,
 } from 'lucide-react';
 import { addToDraft } from './drafts.ts';
-import { newIndex, type Message } from './messages.ts';
+import { type Message } from './messages.ts';
 import { writtenOf } from './Queue.tsx';
-import { AgentIcon } from './AgentIcon.tsx';
-import { SearchField, SearchHits } from './AgentSearch.tsx';
 import { AGAIN, type Client } from './client.ts';
-import { Composer, ENTER, NEW, QUEUE } from './Composer.tsx';
-import { Asked, historyOf, Versions, type Ask } from './Projects.tsx';
+import { Composer } from './Composer.tsx';
+import { ModelPicker } from './ModelPicker.tsx';
+import { PermissionPicker } from './Pickers.tsx';
 import {
+  FolderPicker,
+  MachinePicker,
+  usePlace,
+  type Place,
+} from './places.tsx';
+import {
+  Asked,
+  historyOf,
+  MemberMenu,
+  Versions,
+  type Ask,
+} from './Projects.tsx';
+import {
+  changeChannel,
+  changeMember,
+  changeProject,
   channelById,
+  channelMembersOf,
+  channelsOf,
   clientOf,
   pausedOf,
   saveProject,
-  summaryOf,
   threadsOf,
   useProjects,
 } from './projects.ts';
@@ -60,17 +77,36 @@ import {
 import { useRoom, useWindowWidth } from './Activity.tsx';
 import { Failed, Safe } from './Safe.tsx';
 import { readStored, useAttempt, useStored } from './hooks.ts';
-import { Banner, Button, IconButton, MenuItem, TextArea } from './ui.tsx';
-import { isUnread, When } from './When.tsx';
+import {
+  AgentAvatar,
+  dayLabel,
+  elapsedOf,
+  PersonAvatar,
+  SlackBody,
+} from './slack.tsx';
+import {
+  Banner,
+  Button,
+  Field,
+  IconButton,
+  Input,
+  Option,
+  Spin,
+  TextArea,
+} from './ui.tsx';
+import { isUnread } from './When.tsx';
 import { NewLine } from './Timeline.tsx';
 import { agentName, brief, clock, count, dayAndTime } from './words.ts';
 import { canSignIn, setsOf } from './standing.ts';
 import { keyOf, useWorld, type Entry } from './world.ts';
 
-// The life of an agent: its topics, oldest on top, the role and the summary
-// beside them, and a message box that goes on in the newest topic.
+// An agent's page (T-11 Row 3): three tabs — Messages (Slack-like direct
+// message stream where each piece of work is a topic and channel work posts
+// appear as shared messages), Work (all topics newest-first grouped by day
+// with the full session opening in the side panel), and About (reusing the
+// exact fields and pickers of "Add an agent").
 
-/** How a topic card shows: its head only, its last messages, or all. */
+/** How a topic card shows: kept for compatibility. */
 export type Fold = 'folded' | 'last' | 'all';
 
 /** An open card shows this many of its latest messages. */
@@ -78,6 +114,11 @@ export const LAST = 3;
 
 /** The width of the topic panel: at first, at least, and what the feed keeps. */
 export const PANEL = { usual: 430, least: 360, feed: 400 };
+
+/** Initial number of rows shown in the Work tab before "Show older topics". */
+const WORK_PAGE = 20;
+
+type AgentTab = 'messages' | 'work' | 'about';
 
 /** The topic open in the panel, per agent, while the app runs. */
 const openTopics = new Map<string, string>();
@@ -94,10 +135,10 @@ export const escapes = (e: KeyboardEvent) =>
     '[role="menu"], [role="dialog"], [role="listbox"], [role="alertdialog"]'
   );
 
-/** How long an open card is on screen, with the window in front, to be read. */
+/** How long a message is on screen, with the window in front, to be read. */
 const READ_MS = 1000;
 
-/** Read means: an open card on screen for a moment, the window in front. */
+/** Read means: visible on screen for a moment, the window in front. */
 export function useReadOnScreen(
   card: RefObject<HTMLElement | null>,
   client: Client,
@@ -110,16 +151,14 @@ export function useReadOnScreen(
     if (!box) return;
     const watch = new IntersectionObserver(
       ([e]) =>
-        // A tall card counts once a good part of it shows.
         setSeen(
           Boolean(
             e?.isIntersecting &&
               e.intersectionRect.height >=
-                Math.min(80, e.boundingClientRect.height)
+                Math.min(40, e.boundingClientRect.height)
           )
         ),
-      // Fine steps, so that a card many screens tall reports as it comes in.
-      { threshold: Array.from({ length: 101 }, (_, i) => i / 100) }
+      { threshold: [0, 0.5, 1] }
     );
     watch.observe(box);
     return () => watch.disconnect();
@@ -252,13 +291,12 @@ export function EntryLine({
   }
 }
 
-function TopicCard({
+/** One Slack-like DM item on the Messages tab (Board 3.1). */
+function DirectMessageItem({
   topic,
   member,
+  memberNames,
   client,
-  now,
-  fold,
-  onFold,
   shown,
   onShow,
   channel,
@@ -266,126 +304,297 @@ function TopicCard({
 }: {
   topic: Topic;
   member: Member;
+  memberNames: string[];
   client: Client;
-  now: number;
-  fold: Fold;
-  onFold: (fold: Fold) => void;
-  /** Open in the panel beside the feed. */
   shown: boolean;
-  /** Opens it in the panel, or closes the panel when it is open there. */
   onShow: () => void;
   channel?: Channel;
   onChannel?: () => void;
 }) {
   const { open } = useWorld();
-  // The thread as the app knows it now, else as the feed brought it.
   const thread = client.threads.get(topic.thread.id) ?? topic.thread;
-  const first = topic.entries.find((e) => e.kind === 'in');
-  // Nothing of it ran yet: its opening message waits for another topic.
+  const rowRef = useRef<HTMLElement>(null);
+  useReadOnScreen(rowRef, client, thread, true);
+
+  const messageEntries = topic.entries.filter(isMessage);
+  const firstIn = topic.entries.find((e) => e.kind === 'in');
+  const firstMsg = firstIn ?? messageEntries[0];
   const waits =
     topic.entries.length > 0 &&
     topic.entries.every((e) => e.kind === 'in' && e.queued);
-  // Open, it shows from its third last message on, and says what is above.
-  const starts = topic.entries.flatMap((e, i) => (isMessage(e) ? [i] : []));
-  const from = fold === 'last' && starts.length > LAST ? starts.at(-LAST)! : 0;
-  const hidden = topic.entries.slice(0, from).filter(isMessage).length;
-  const folded = fold === 'folded';
-  const card = useRef<HTMLElement>(null);
-  useReadOnScreen(card, client, thread, !folded);
-  // Unread when the page opened: its "New" line stays while the page does.
-  const [since] = useState(() =>
-    isUnread(thread) ? (thread.readAt ?? null) : undefined
+  const replies = firstMsg ? messageEntries.filter((e) => e !== firstMsg) : [];
+  const lastReply = replies.at(-1);
+  const lastOut = [...topic.entries]
+    .reverse()
+    .find((e) => e.kind === 'out' || e.kind === 'ask');
+
+  const openTarget = (e: { ctrlKey: boolean; metaKey: boolean }) =>
+    toPage(e) ? open(keyOf(client, thread)) : onShow();
+
+  // 1. Work done in a channel: rendered as a shared message ("I answered in #channel").
+  if (channel) {
+    const quoteText =
+      (lastOut && 'text' in lastOut ? lastOut.text : null) ??
+      (firstIn?.kind === 'in' ? firstIn.text : null) ??
+      thread.title;
+    const at = lastOut?.at ?? thread.updatedAt;
+    return (
+      <article
+        ref={rowRef}
+        className="channel-msg"
+        data-shown={shown || undefined}
+        data-thread={thread.id}
+        aria-label={`${member.name} in #${channel.name}`}
+      >
+        <div className="channel-msg-gutter">
+          <AgentAvatar name={member.name} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <header className="mb-0.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-[13.5px] font-semibold text-foreground">
+              {member.name}
+            </span>
+            <span className="agent-badge">AGENT</span>
+            <time className="text-[11.5px] tabular-nums text-muted-foreground">
+              {clock(at)}
+            </time>
+          </header>
+          <p className="text-[13.5px] text-foreground">
+            I answered in{' '}
+            {onChannel ? (
+              <button
+                type="button"
+                className="font-medium text-info-text hover:underline"
+                onClick={onChannel}
+              >
+                #{channel.name}
+              </button>
+            ) : (
+              `#${channel.name}`
+            )}
+            :
+          </p>
+          <div className="dm-quote">
+            <div className="mb-1 flex items-center gap-1.5">
+              <AgentAvatar name={member.name} size="xs" />
+              <span className="text-xs font-semibold text-foreground">
+                {member.name}
+              </span>
+              <time className="text-[11px] tabular-nums text-muted-foreground">
+                {clock(at)}
+              </time>
+            </div>
+            <div className="line-clamp-4 text-[13px] leading-[19px] text-foreground">
+              <SlackBody content={quoteText} memberNames={memberNames} />
+            </div>
+            <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+              {onChannel ? (
+                <button
+                  type="button"
+                  className="hover:text-foreground hover:underline"
+                  onClick={onChannel}
+                >
+                  In #{channel.name}
+                </button>
+              ) : (
+                <span>In #{channel.name}</span>
+              )}
+              <span>·</span>
+              <button
+                type="button"
+                className="font-medium text-info-text hover:underline"
+                onClick={openTarget}
+              >
+                View topic
+              </button>
+            </div>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  // 2. Direct work given by another agent ("Lead gave me Unit 10...").
+  if (firstIn?.kind === 'in' && firstIn.from !== null) {
+    const senderName = firstIn.from;
+    return (
+      <article
+        ref={rowRef}
+        className="channel-msg"
+        data-shown={shown || undefined}
+        data-thread={thread.id}
+        aria-label={`Topic from ${senderName}: ${thread.title}`}
+      >
+        <div className="channel-msg-gutter">
+          <AgentAvatar name={member.name} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <header className="mb-0.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-[13.5px] font-semibold text-foreground">
+              {member.name}
+            </span>
+            <span className="agent-badge">AGENT</span>
+            <time className="text-[11.5px] tabular-nums text-muted-foreground">
+              {clock(firstIn.at)}
+            </time>
+          </header>
+          <p className="text-[13.5px] leading-[20px] text-foreground">
+            {senderName} gave me{' '}
+            <button
+              type="button"
+              data-topic-trigger={thread.id}
+              aria-expanded={shown}
+              className="font-medium text-info-text hover:underline"
+              onClick={openTarget}
+            >
+              {thread.title}
+            </button>
+            .{waits ? ' Waiting in the queue.' : ''}
+          </p>
+          {replies.length > 0 && (
+            <button
+              type="button"
+              className="thread-bar"
+              aria-expanded={shown}
+              onClick={openTarget}
+            >
+              <AgentAvatar name={member.name} size="xs" />
+              <span className="font-medium text-info-text">
+                {count(replies.length, 'reply', 'replies')}
+              </span>
+              {lastReply && (
+                <span className="text-muted-foreground">
+                  Last reply {dayAndTime(lastReply.at)}
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+      </article>
+    );
+  }
+
+  // 3. Direct message from You (every piece of work is a topic).
+  const openingText =
+    (firstIn?.kind === 'in' ? firstIn.text : null) ?? thread.title;
+  const createdAt = firstIn?.at ?? thread.createdAt;
+  const agentSeen =
+    !waits && (thread.startedAt !== undefined || replies.length > 0);
+  const workingHere = thread.status === 'working';
+  const doneHere =
+    !waits && !workingHere && thread.status === 'idle' && agentSeen;
+  const hasPersonReply = replies.some(
+    (r) => r.kind === 'in' && r.from === null
   );
-  const fresh = since === undefined ? -1 : newIndex(topic.entries, since);
-  // New ones above the shown: the line stands at the top of what shows.
-  const lineAt = fresh < 0 ? -1 : Math.max(fresh, from);
+
   return (
-    <section
-      ref={card}
-      className="card topic"
-      data-folded={folded || undefined}
+    <article
+      ref={rowRef}
+      className="channel-msg"
       data-shown={shown || undefined}
       data-thread={thread.id}
-      aria-label={thread.title}
+      aria-label={`Topic: ${thread.title}`}
     >
-      <div className="flex items-center gap-1">
-        <IconButton
-          icon={folded ? ChevronRight : ChevronDown}
-          size={14}
-          label={folded ? 'Unfold' : 'Fold'}
-          aria-expanded={!folded}
-          className="-ml-1.5 h-[22px] w-[22px] shrink-0"
-          onClick={() => onFold(folded ? 'last' : 'folded')}
-        />
-        <button
-          type="button"
-          className="topic-head"
-          aria-expanded={shown}
-          onClick={(e) => (toPage(e) ? open(keyOf(client, thread)) : onShow())}
-        >
-          <b className="truncate font-medium">{thread.title}</b>
-          <span className="shrink-0 text-muted-foreground">
-            {first?.kind === 'in' && `from ${first.from ?? 'you'} · `}
-            {clock(thread.createdAt)}
+      <div className="channel-msg-gutter">
+        <PersonAvatar />
+      </div>
+      <div className="min-w-0 flex-1">
+        <header className="mb-0.5 flex items-center gap-1.5">
+          <span className="text-[13.5px] font-semibold text-foreground">
+            You
           </span>
-          <span className="ml-auto" />
-          {waits ? (
-            <span className="shrink-0 text-xs text-muted-foreground">
-              Waits in the queue
+          <time
+            className="text-[11.5px] tabular-nums text-muted-foreground"
+            data-tip={new Date(createdAt).toLocaleString(window.desktop.locale)}
+          >
+            {clock(createdAt)}
+          </time>
+          {agentSeen && (
+            <span
+              className="ml-auto inline-flex items-center"
+              data-tip={`Seen by ${member.name}${thread.startedAt ? ` · ${clock(thread.startedAt)}` : ''}`}
+              aria-label={`Seen by ${member.name}`}
+            >
+              <AgentAvatar name={member.name} size="xs" />
             </span>
-          ) : (
-            <When thread={thread} now={now} />
           )}
-          <ChevronRight
-            size={14}
-            strokeWidth={1.75}
-            className="shrink-0 text-muted-foreground"
-          />
-        </button>
-        {channel && onChannel && (
+        </header>
+        <div className="channel-msg-body">
+          <SlackBody content={openingText} memberNames={memberNames} math />
+        </div>
+        {(workingHere || doneHere) && (
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <span
+              className="inline-flex h-[24px] items-center gap-1.5 rounded-full border bg-card px-2 text-[12px]"
+              data-tip={
+                workingHere
+                  ? `${member.name} is working on it`
+                  : `${member.name} finished`
+              }
+            >
+              <span>{workingHere ? '👍' : '✅'}</span>
+              <AgentAvatar name={member.name} size="xs" />
+            </span>
+          </div>
+        )}
+        {replies.length > 0 ? (
           <button
             type="button"
-            className="channel-pill"
-            data-tip={`Open #${channel.name}`}
-            onClick={onChannel}
+            data-topic-trigger={thread.id}
+            aria-expanded={shown}
+            className="thread-bar"
+            onClick={openTarget}
           >
-            <Hash size={11} strokeWidth={2} />
-            <span className="max-w-[110px] truncate">{channel.name}</span>
+            <span className="flex items-center gap-1" aria-hidden="true">
+              <AgentAvatar name={member.name} size="xs" />
+              {hasPersonReply && (
+                <span className="inline-flex h-4 items-center rounded bg-accent px-1 text-[10px] font-medium text-muted-foreground">
+                  you
+                </span>
+              )}
+            </span>
+            <span className="font-medium text-info-text">
+              {count(replies.length, 'reply', 'replies')}
+            </span>
+            {lastReply && (
+              <span className="text-muted-foreground">
+                Last reply {dayAndTime(lastReply.at)}
+              </span>
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-topic-trigger={thread.id}
+            aria-expanded={shown}
+            className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
+            onClick={openTarget}
+          >
+            {waits ? 'Waits in the queue · View topic' : 'Open topic'}
           </button>
         )}
       </div>
-      {!folded && (
-        <>
-          {hidden > 0 && (
-            <button
-              type="button"
-              className="feed-line hover:text-foreground"
-              onClick={() => (shown ? onFold('all') : onShow())}
-            >
-              <ChevronsUpDown size={13} strokeWidth={1.75} />
-              {count(hidden, 'earlier message')}
-            </button>
-          )}
-          <ul>
-            {topic.entries.slice(from).map((entry, i) => (
-              <Fragment key={from + i}>
-                {from + i === lineAt && (
-                  <li>
-                    <NewLine />
-                  </li>
-                )}
-                <EntryLine entry={entry} member={member} />
-              </Fragment>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
+      <div
+        className="channel-msg-actions"
+        role="toolbar"
+        aria-label="Topic actions"
+      >
+        <button
+          type="button"
+          className="channel-action-btn"
+          aria-label="Reply in topic"
+          data-tip="Reply in topic"
+          onClick={openTarget}
+        >
+          <MessageSquare size={14} strokeWidth={1.75} />
+        </button>
+      </div>
+    </article>
   );
 }
 
-/** About 12 lines of the summary show in the panel; the rest fades. */
-function SummaryPart({
+/** About tab (Board 3.4): reuses the exact fields and pickers of "Add an agent". */
+function AgentAbout({
   project,
   member,
   client,
@@ -394,287 +603,467 @@ function SummaryPart({
   member: Member;
   client: Client | undefined;
 }) {
-  const { clients } = useProjects();
-  const summary = summaryOf(clients, member);
-  /** The dialog with the whole summary, and how it opens. */
-  const [shown, setShown] = useState<Shown | null>(null);
-  const [capped, setCapped] = useState(false);
-  const text = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    const box = text.current;
-    if (!box) return;
-    const measure = () => setCapped(box.scrollHeight > box.clientHeight + 1);
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(box);
-    return () => watch.disconnect();
-  }, [summary?.text]);
-  const online = client?.state === 'online';
-  return (
-    <section aria-label="Summary">
-      <div className="page-label">
-        Summary
-        {summary && (
-          <span className="ml-auto font-normal">
-            by {summary.by === 'owner' ? 'you' : member.name},{' '}
-            {dayAndTime(summary.at).replace(/^today at /, '')}
-          </span>
-        )}
-        <IconButton
-          icon={History}
-          size={14}
-          label="Earlier summaries"
-          className={summary ? 'h-6 w-6' : 'ml-auto h-6 w-6'}
-          disabled={!online}
-          onClick={() => setShown('versions')}
-        />
-        <IconButton
-          icon={Pencil}
-          size={14}
-          label="Edit the summary"
-          className="h-6 w-6"
-          disabled={!online}
-          onClick={() => setShown('editing')}
-        />
-      </div>
-      {summary ? (
-        <>
-          <p
-            ref={text}
-            className="summary-cap"
-            data-capped={capped || undefined}
-          >
-            {summary.text}
-          </p>
-          {capped && client && (
-            <button
-              type="button"
-              className="mt-1 text-[13px] text-info-text hover:underline"
-              onClick={() => setShown('text')}
-            >
-              Show all
-            </button>
-          )}
-        </>
-      ) : (
-        <p className="text-[13px] text-muted-foreground">
-          No summary yet. {member.name} writes it, in its own words.
-        </p>
-      )}
-      {shown && client && (
-        <SummaryDialog
-          project={project}
-          member={member}
-          client={client}
-          from={shown}
-          onClose={() => setShown(null)}
-        />
-      )}
-    </section>
-  );
-}
+  const { clients, showPage } = useProjects();
+  const attempt = useAttempt();
+  const isHead = project.head === member.id;
+  const headMember = project.members.find((m) => m.id === project.head);
+  const initialPlace = (): Partial<Place> => ({
+    machine: client?.connection.id ?? null,
+    folder: member.folder,
+    agent: member.agent,
+    model: member.model,
+    effort: member.effort,
+    permission: member.permission,
+  });
 
-/** What the summary dialog shows first. */
-type Shown = 'text' | 'editing' | 'versions';
-
-/** The whole summary, in the frame of Settings: where it is changed. */
-function SummaryDialog({
-  project,
-  member,
-  client,
-  from,
-  onClose,
-}: {
-  project: Project;
-  member: Member;
-  client: Client;
-  from: Shown;
-  onClose: () => void;
-}) {
-  const { clients } = useProjects();
-  const summary = summaryOf(clients, member);
-  const [editing, setEditing] = useState(from === 'editing');
-  const [versions, setVersions] = useState(from === 'versions');
-  const [text, setText] = useState(summary?.text ?? '');
+  const [name, setName] = useState(member.name);
+  const [role, setRole] = useState(member.role);
+  const [head, setHead] = useState(isHead);
+  const [placeState, setPlaceState] = useState<Partial<Place>>(initialPlace);
+  const [placeTouched, setPlaceTouched] = useState(false);
+  const [versions, setVersions] = useState(false);
+  const [channelsOpen, setChannelsOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [busyMeta, setBusyMeta] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const online = client.state === 'online';
-  const write = async (next: string) => {
-    try {
-      await client.call('PUT', `members/${member.id}/summary`, { text: next });
-      setEditing(false);
+
+  const prevBaseline = useRef({
+    id: member.id,
+    name: member.name,
+    role: member.role,
+    isHead,
+  });
+
+  const memberSig = [
+    member.id,
+    member.name,
+    member.role,
+    member.machine,
+    client?.connection.id ?? '',
+    member.folder,
+    member.agent,
+    member.model ?? '',
+    member.effort ?? '',
+    member.permission,
+    String(isHead),
+  ].join('\0');
+
+  useEffect(() => {
+    const prev = prevBaseline.current;
+    const sameMember = prev.id === member.id;
+    if (!sameMember) {
+      setName(member.name);
+      setRole(member.role);
+      setHead(isHead);
+      setPlaceState(initialPlace());
+      setPlaceTouched(false);
       setVersions(false);
       setProblem(null);
+    } else {
+      setName((cur) => (cur === prev.name ? member.name : cur));
+      setRole((cur) => (cur === prev.role ? member.role : cur));
+      setHead((cur) => (cur === prev.isHead ? isHead : cur));
+      if (!placeTouched) {
+        setPlaceState(initialPlace());
+      }
+    }
+    prevBaseline.current = {
+      id: member.id,
+      name: member.name,
+      role: member.role,
+      isHead,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync unchanged fields when stored member updates
+  }, [memberSig]);
+
+  const setPlaceTracked: typeof setPlaceState = (next) => {
+    setPlaceTouched(true);
+    setPlaceState(next);
+  };
+  const chosen = usePlace(clients, [placeState, setPlaceTracked]);
+  const {
+    client: pickedClient,
+    agent,
+    agents,
+    place,
+    change,
+    chooseAgent,
+  } = chosen;
+
+  const picker = {
+    agent,
+    value: place,
+    onChange: change,
+    side: 'bottom',
+    disabled: pickedClient?.state !== 'online',
+  } as const;
+
+  const placeDirty =
+    placeTouched &&
+    ((pickedClient ? pickedClient.name !== member.machine : false) ||
+      (place.folder ?? '') !== member.folder ||
+      (place.agent ?? member.agent) !== member.agent ||
+      place.model !== member.model ||
+      place.effort !== member.effort ||
+      place.permission !== member.permission);
+
+  const dirty =
+    name.trim() !== member.name ||
+    role !== member.role ||
+    head !== isHead ||
+    placeDirty;
+
+  const reset = () => {
+    setName(member.name);
+    setRole(member.role);
+    setHead(isHead);
+    setPlaceState(initialPlace());
+    setPlaceTouched(false);
+    setProblem(null);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setProblem(null);
+    try {
+      const cleanName = name.trim();
+      if (!cleanName) throw new Error('Give the agent a name.');
+      const taken = project.members.some(
+        (m) =>
+          m.id !== member.id && m.name.toLowerCase() === cleanName.toLowerCase()
+      );
+      if (taken) {
+        throw new Error(`${project.name} already has an agent ${cleanName}.`);
+      }
+      const runtimeFields = placeTouched
+        ? (() => {
+            if (!pickedClient || !place.agent)
+              throw new Error('Choose a machine.');
+            if (!place.folder) throw new Error('Choose a folder.');
+            return {
+              machine: pickedClient.name,
+              folder: place.folder,
+              agent: place.agent,
+              model: place.model,
+              effort: place.effort,
+              permission: place.permission,
+            };
+          })()
+        : {
+            machine: member.machine,
+            folder: member.folder,
+            agent: member.agent,
+            model: member.model,
+            effort: member.effort,
+            permission: member.permission,
+          };
+      let next = changeMember(project, member.id, {
+        name: cleanName,
+        role,
+        ...runtimeFields,
+      });
+      if (head && next.head !== member.id) {
+        next = changeProject(next, { head: member.id });
+      }
+      await saveProject(clients, next);
+      setPlaceTouched(false);
     } catch (e) {
       setProblem((e as Error).message);
+    } finally {
+      setSaving(false);
     }
   };
+
+  const channels = channelsOf(project);
+  const memberChannels = channels.filter(
+    (ch) => ch.members === undefined || ch.members.includes(member.id)
+  );
+  const explicitChannels = channels.filter((ch) => ch.members !== undefined);
+
+  const toggleChannel = (ch: Channel) => {
+    if (ch.members === undefined || busyMeta) return;
+    const inChannel = ch.members.includes(member.id);
+    if (inChannel && channelMembersOf(project, ch).length <= 1) return;
+    const nextMembers = inChannel
+      ? ch.members.filter((id) => id !== member.id)
+      : [...ch.members, member.id];
+    setBusyMeta(true);
+    void attempt(
+      saveProject(
+        clients,
+        changeChannel(project, ch.id, { members: nextMembers })
+      )
+    ).finally(() => setBusyMeta(false));
+  };
+
+  const box = 'flex h-[34px] items-center rounded-lg border px-1';
+
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Content
-        className="panel panel-alone h-[min(640px,100vh-96px)] w-[min(880px,100vw-64px)] max-w-none bg-background p-0 max-[759px]:h-[min(640px,100vh-64px)] max-[759px]:w-[calc(100vw-32px)]"
-        // What is typed is not lost by a click beside the dialog.
-        onPointerDownOutside={(e) => editing && e.preventDefault()}
-        // Escape first leaves the edit, then the dialog.
-        onEscapeKeyDown={(e) => {
-          if (!editing) return;
-          e.preventDefault();
-          setEditing(false);
-        }}
-      >
-        <div className="panel-head">
-          <Dialog.Title className="shrink-0 font-medium">
-            Summary · {member.name}
-          </Dialog.Title>
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            {summary &&
-              `by ${summary.by === 'owner' ? 'you' : member.name} · ${dayAndTime(summary.at)}`}
-          </span>
-          <Button
-            small
-            kind="second"
-            disabled={!online}
-            aria-pressed={versions}
-            onClick={() => setVersions(!versions)}
-          >
-            <History size={14} strokeWidth={1.75} />
-            Earlier versions
-          </Button>
-          <Button
-            small
-            kind="second"
-            disabled={!online || editing}
-            onClick={() => {
-              setText(summary?.text ?? '');
-              setEditing(true);
-            }}
-          >
-            <Pencil size={14} strokeWidth={1.75} />
-            Edit
-          </Button>
-          <IconButton icon={X} label="Close" onClick={onClose} />
-        </div>
-        <div className="panel-body text-[13px] leading-[19px]">
-          {editing ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void write(text);
-              }}
-            >
-              <TextArea
-                autoFocus
-                aria-label="Summary"
-                rows={16}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-              />
-              <p className="mt-1 text-xs text-muted-foreground">
-                {member.name} gets your text with its next thread. It can change
-                it again.
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="flex max-w-[680px] flex-col gap-5 pb-8">
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <Field label="Name">
+            <Input value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={`role-${member.id}`} className="font-medium">
+              Role
+            </label>
+            <TextArea
+              id={`role-${member.id}`}
+              rows={4}
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+            />
+            <div className="flex items-center gap-2">
+              <p className="text-xs text-muted-foreground">
+                Goes into every thread of this agent, whole.
               </p>
-              {problem && (
-                <p role="alert" className="mt-1 text-xs text-destructive-text">
-                  {problem}
-                </p>
-              )}
-              <div className="mt-2 flex justify-end gap-2">
-                <Button kind="second" onClick={() => setEditing(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit">Save</Button>
+              <IconButton
+                icon={History}
+                size={14}
+                label="Earlier roles"
+                className="ml-auto h-6 w-6"
+                onClick={() => setVersions((v) => !v)}
+              />
+            </div>
+            {versions && (
+              <Versions
+                project={project}
+                what="the role"
+                load={async (all) =>
+                  (await historyOf(all, project)).roles[member.id] ?? []
+                }
+                after={`${member.name} gets it with its next thread.`}
+                onUse={(old) => {
+                  setSaving(true);
+                  setProblem(null);
+                  void saveProject(
+                    clients,
+                    changeMember(project, member.id, { role: old })
+                  )
+                    .then(() => {
+                      setRole(old);
+                      setVersions(false);
+                    })
+                    .catch((err: unknown) => {
+                      setProblem(
+                        err instanceof Error
+                          ? err.message
+                          : 'Could not restore role.'
+                      );
+                    })
+                    .finally(() => setSaving(false));
+                }}
+                onClose={() => setVersions(false)}
+              />
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 max-[560px]:grid-cols-1">
+            <div className="flex flex-col gap-1.5">
+              <span className="font-medium">Machine</span>
+              <div className={box}>
+                {clients.length > 1 ? (
+                  <MachinePicker chosen={chosen} clients={clients} />
+                ) : (
+                  <span className="px-2">
+                    {!placeTouched && !client
+                      ? member.machine
+                      : (pickedClient?.name ?? member.machine)}
+                  </span>
+                )}
               </div>
-            </form>
-          ) : summary ? (
-            <p className="max-w-[640px] whitespace-pre-wrap">{summary.text}</p>
-          ) : (
-            <p className="text-muted-foreground">
-              No summary yet. {member.name} writes it, in its own words.
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="font-medium">Folder</span>
+              <div className={box}>
+                <FolderPicker chosen={chosen} />
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="font-medium">Model</span>
+              <div className={box}>
+                <ModelPicker
+                  {...picker}
+                  agents={agents}
+                  onAgent={chooseAgent}
+                  onOpen={() => pickedClient?.refresh()}
+                  done
+                />
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="font-medium">Permission</span>
+              <div className={box}>
+                <PermissionPicker {...picker} />
+              </div>
+            </div>
+          </div>
+
+          <Option
+            role="checkbox"
+            on={head}
+            disabled={isHead}
+            about={
+              isHead
+                ? `${member.name} is the head of staff now.`
+                : headMember
+                  ? `${headMember.name} is the head of staff now.`
+                  : 'Can update project instructions, channels, and notes.'
+            }
+            className="!border-transparent !bg-transparent !p-0"
+            onClick={() => !isHead && setHead(!head)}
+          >
+            Head of staff
+          </Option>
+
+          {problem && (
+            <p role="alert" className="text-xs text-destructive-text">
+              {problem}
             </p>
           )}
-          {versions && (
-            <Versions
-              project={project}
-              what="the summary"
-              load={async () => {
-                const { current, earlier } = await client.call<SummaryVersions>(
-                  'GET',
-                  `members/${member.id}/summary`
-                );
-                return [...(current ? [current] : []), ...earlier].map((s) => ({
-                  text: s.text,
-                  at: s.at,
-                  by: s.by === 'owner' ? 'owner' : member.id,
-                }));
-              }}
-              after={`${member.name} gets it with its next thread.`}
-              onUse={(old) => void write(old)}
-              onClose={() => setVersions(false)}
-            />
-          )}
-        </div>
-      </Dialog.Content>
-    </Dialog>
-  );
-}
 
-function RolePart({
-  project,
-  member,
-  onAsk,
-}: {
-  project: Project;
-  member: Member;
-  onAsk: (ask: Ask) => void;
-}) {
-  const { clients } = useProjects();
-  const [versions, setVersions] = useState(false);
-  return (
-    <section aria-label="Role">
-      <div className="page-label">
-        Role
-        <IconButton
-          icon={History}
-          size={14}
-          label="Earlier roles"
-          className="ml-auto h-6 w-6"
-          onClick={() => setVersions(!versions)}
-        />
-        <IconButton
-          icon={Pencil}
-          size={14}
-          label="Edit the role"
-          className="h-6 w-6"
-          onClick={() => onAsk({ kind: 'edit', project, member })}
-        />
-      </div>
-      <p className="whitespace-pre-wrap text-[13px] leading-[19px]">
-        {member.role || (
-          <span className="text-muted-foreground">No role yet.</span>
+          {dirty && (
+            <div className="flex items-center justify-end gap-2">
+              <Button kind="second" disabled={saving} onClick={reset}>
+                Reset
+              </Button>
+              <Button type="submit" disabled={!name.trim() || saving}>
+                {saving ? 'Saving…' : 'Save changes'}
+              </Button>
+            </div>
+          )}
+        </form>
+
+        <section
+          aria-label="Channels"
+          className="flex flex-col gap-2 border-t pt-4"
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-muted-foreground">
+              Channels · {memberChannels.length}
+            </span>
+            {explicitChannels.length > 0 && (
+              <Popover.Root open={channelsOpen} onOpenChange={setChannelsOpen}>
+                <Popover.Trigger asChild>
+                  <IconButton
+                    icon={Plus}
+                    size={14}
+                    label="Manage channel membership"
+                    className="ml-auto h-6 w-6"
+                  />
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="end"
+                    sideOffset={6}
+                    className="z-50 w-[240px] rounded-lg border bg-popover p-1.5 shadow-md"
+                  >
+                    <p className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                      Channels with chosen agents
+                    </p>
+                    <ul className="flex flex-col gap-0.5">
+                      {explicitChannels.map((ch) => {
+                        const inChannel = ch.members!.includes(member.id);
+                        const soleMember =
+                          inChannel &&
+                          channelMembersOf(project, ch).length <= 1;
+                        return (
+                          <li key={ch.id}>
+                            <span
+                              className="flex w-full"
+                              data-tip={
+                                soleMember
+                                  ? 'At least one agent must remain in this channel'
+                                  : undefined
+                              }
+                            >
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={inChannel}
+                                aria-label={`Member of #${ch.name}`}
+                                disabled={soleMember || busyMeta}
+                                className={cn(
+                                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-accent',
+                                  (soleMember || busyMeta) &&
+                                    'cursor-not-allowed opacity-50'
+                                )}
+                                onClick={() => toggleChannel(ch)}
+                              >
+                                <Hash
+                                  size={13}
+                                  strokeWidth={2}
+                                  className="shrink-0 text-muted-foreground"
+                                />
+                                <span className="min-w-0 flex-1 truncate">
+                                  {ch.name}
+                                </span>
+                                <span className="text-xs text-muted-foreground">
+                                  {inChannel ? 'In' : 'Add'}
+                                </span>
+                              </button>
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+            )}
+          </div>
+          {memberChannels.length === 0 ? (
+            <p className="text-[13px] text-muted-foreground">
+              No channels in {project.name} yet.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {memberChannels.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-md border bg-card px-2.5 py-1 text-[12.5px] font-medium text-foreground transition-colors hover:bg-accent"
+                  onClick={() =>
+                    showPage({
+                      kind: 'channel',
+                      project: project.id,
+                      id: ch.id,
+                    })
+                  }
+                >
+                  <Hash
+                    size={12}
+                    strokeWidth={2}
+                    className="text-muted-foreground"
+                  />
+                  {ch.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <p className="text-xs text-muted-foreground">
+          Changes apply from its next thread. Pause, Make head of staff and
+          Remove are in its menu (•••).
+        </p>
+
+        {!client && (
+          <p className="text-xs text-muted-foreground">
+            {member.machine} is not one of the machines of this app.
+          </p>
         )}
-      </p>
-      {versions && (
-        <Versions
-          project={project}
-          what="the role"
-          load={async (all) =>
-            (await historyOf(all, project)).roles[member.id] ?? []
-          }
-          after={`${member.name} gets it with its next thread.`}
-          onUse={(old) => {
-            // As the dialog would: the whole record, newer.
-            const next = {
-              ...project,
-              members: project.members.map((m) =>
-                m.id === member.id ? { ...m, role: old } : m
-              ),
-              updated: Math.max(Date.now(), project.updated + 1),
-            };
-            void saveProject(clients, next).then(() => setVersions(false));
-          }}
-          onClose={() => setVersions(false)}
-        />
-      )}
-    </section>
+      </div>
+    </div>
   );
 }
 
@@ -694,32 +1083,42 @@ export function AgentPage({
   sidebar: number;
   moreThanOne: boolean;
 }) {
-  const { all } = useWorld();
+  const { all, open, openSignIn } = useWorld();
   const { clients, showPage } = useProjects();
   const client = clientOf(clients, member);
+  const [tab, setTab] = useState<AgentTab>('messages');
   const [ask, setAsk] = useState<Ask | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [more, setMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [workLimit, setWorkLimit] = useState(WORK_PAGE);
   const [queue, setQueue] = useState<Waiting[]>([]);
-  /** The topic a message goes into; null: a new one; undefined: the newest. */
-  const [target, setTarget] = useState<string | null | undefined>(undefined);
-  /** How the person folded topic cards, while the page is open. */
-  const [folds, setFolds] = useState<Record<string, Fold>>({});
   const [problem, setProblem] = useState<string | null>(null);
-  /** What is searched for in its topics; empty: the feed. */
-  const [words, setWords] = useState('');
+  const [draggingPane, setDraggingPane] = useState(false);
   const feedBox = useRef<HTMLDivElement>(null);
-  const field = useRef<HTMLInputElement>(null);
-  const mine = threadsOf(all, member);
-  /** The topic open in the panel beside the feed. */
+  const mine = useMemo(() => threadsOf(all, member), [all, member]);
   const [shownId, setShownId] = useState(() => openTopics.get(member.id));
   const panelBox = useRef<HTMLElement>(null);
-  /** The card whose head gets the focus back when the panel closes. */
   const refocus = useRef<string | null>(null);
+  const feedGen = useRef(0);
+
+  useEffect(() => {
+    feedGen.current++;
+    setTab('messages');
+    setTopics([]);
+    setMore(false);
+    setLoadingOlder(false);
+    setQueue([]);
+    setWorkLimit(WORK_PAGE);
+    setProblem(null);
+    setAsk(null);
+    setTerminalOpen(false);
+    setShownId(openTopics.get(member.id));
+  }, [member.id]);
+
   const show = (id: string | undefined) => {
     if (id) openTopics.set(member.id, id);
     else openTopics.delete(member.id);
-    // The focus was in the panel, which goes: back to the topic's card.
     const at = document.activeElement;
     refocus.current =
       !id &&
@@ -733,23 +1132,25 @@ export function AgentPage({
     const id = refocus.current;
     if (shownId || !id) return;
     refocus.current = null;
+    const escaped = CSS.escape(id);
     document
       .querySelector<HTMLElement>(
-        `section.topic[data-thread="${CSS.escape(id)}"] .topic-head`
+        `[data-topic-trigger="${escaped}"], [data-work-thread="${escaped}"]`
       )
       ?.focus();
   }, [shownId]);
+
   const shown = shownId ? mine.find((e) => e.thread.id === shownId) : undefined;
+  const panelVisible = Boolean(shown && tab !== 'about');
   const room = useRoom(sidebar);
   const [panelWidth, setPanelWidth] = useStored('topic-panel', PANEL.usual);
-  // The feed keeps its room: a narrower window makes the panel narrower.
   const most = Math.max(PANEL.least, useWindowWidth() - sidebar - PANEL.feed);
   const wide = Math.min(most, Math.max(PANEL.least, panelWidth));
   const resize = (to: number) =>
     setPanelWidth(Math.min(most, Math.max(PANEL.least, Math.round(to))));
   const shownKey = shown?.key;
   useEffect(() => {
-    if (!shownKey) return;
+    if (!panelVisible || !shownKey) return;
     const close = (e: KeyboardEvent) => {
       if (!escapes(e)) return;
       e.preventDefault();
@@ -757,9 +1158,9 @@ export function AgentPage({
     };
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- show keeps its meaning
-  }, [shownKey]);
-  // Loaded again when a topic starts, or one of them changes its state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- show closes over current member/shownId
+  }, [panelVisible, shownKey, member.id, shownId]);
+
   const changes = mine
     .map(
       (e) =>
@@ -769,46 +1170,66 @@ export function AgentPage({
   const online = client?.state === 'online';
   useEffect(() => {
     if (!client || !online) return;
+    let cancelled = false;
+    const gen = ++feedGen.current;
     client
       .call<Feed>('GET', `members/${member.id}/feed`)
       .then((feed) => {
+        if (cancelled || gen !== feedGen.current) return;
         setTopics(feed.topics);
         setMore(feed.more);
         setQueue(feed.queue ?? []);
         setProblem(null);
       })
-      .catch((e: Error) => setProblem(e.message));
+      .catch((e: Error) => {
+        if (cancelled || gen !== feedGen.current) return;
+        setProblem(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- as it changes
   }, [member.id, changes, online]);
-  const searching = Boolean(words.trim());
-  // To the end when the feed opens and when a new topic comes, not when older
-  // ones load above or a topic changes while the person reads back.
+
   const newest = topics[0]?.thread.id;
   useEffect(() => {
-    // Only the feed's own box: scrollIntoView would move the app's frame too.
     const box = feedBox.current;
-    if (!searching && box) box.scrollTop = box.scrollHeight;
-  }, [newest, searching]);
+    if (tab === 'messages' && box) box.scrollTop = box.scrollHeight;
+  }, [newest, tab]);
+
   const older = async () => {
+    if (!client || !online || loadingOlder) return;
     const oldest = topics.at(-1)?.thread.createdAt;
-    const feed = await client!.call<Feed>(
-      'GET',
-      `members/${member.id}/feed?before=${oldest}`
-    );
-    setTopics([...topics, ...feed.topics]);
-    setMore(feed.more);
+    if (!oldest) return;
+    const gen = feedGen.current;
+    setLoadingOlder(true);
+    try {
+      const feed = await client.call<Feed>(
+        'GET',
+        `members/${member.id}/feed?before=${oldest}`
+      );
+      if (gen !== feedGen.current) return;
+      setTopics((prev) => {
+        const seen = new Set(prev.map((t) => t.thread.id));
+        const extra = feed.topics.filter((t) => !seen.has(t.thread.id));
+        return [...prev, ...extra];
+      });
+      setMore(feed.more);
+      setProblem(null);
+    } catch (e) {
+      if (gen !== feedGen.current) return;
+      setProblem((e as Error).message);
+    } finally {
+      if (gen === feedGen.current) setLoadingOlder(false);
+    }
   };
-  const today = new Date().setHours(0, 0, 0, 0);
+
   const busy = mine.find((e) => e.thread.status === 'working');
-  const working = Boolean(busy);
-  const { open, openSignIn } = useWorld();
   const info = client?.machine?.agents.find((a) => a.kind === member.agent);
   const program = agentName(member.agent);
-  // Its messages wait while the program is signed out (0.3 step 2).
   const signedOut = Boolean(info?.installed && !info.signedIn && !info.off);
   const set = client && setsOf(client).find((s) => s.kind === member.agent);
   const paused = pausedOf(project, member);
-  // Held messages wait for a person whatever else happens.
   const why =
     queue.length > 0 && queue.every((w) => w.held)
       ? 'An agent with less access wrote. Send it now, or remove it.'
@@ -823,206 +1244,120 @@ export function AgentPage({
             : signedOut
               ? `Next when ${program} is signed in.`
               : 'Next when its topic goes on.';
-  // The choice of where a message goes: the newest topic, a new one, the one
-  // that works, or one of the five latest others.
-  // A topic that waits for your answer comes first among the others.
-  const asked = (e: Entry) => Boolean(e.thread.ask?.wanted);
-  // Default to the newest 1:1 topic so writing on an agent's page never
-  // accidentally posts into a shared project channel.
-  const direct = mine.filter((e) => !e.thread.channel);
-  const latest = direct.reduce<Entry | undefined>(
-    (a, e) => (a && a.thread.createdAt >= e.thread.createdAt ? a : e),
-    undefined
-  );
-  const others = mine
-    .filter((e) => e !== busy && e !== latest)
-    .sort((a, b) => Number(asked(b)) - Number(asked(a)))
-    .slice(0, 5);
-  const into =
-    target === undefined
-      ? latest
-      : target === null
-        ? undefined
-        : // A chosen topic that is gone gives way to the newest.
-          (mine.find((e) => e.thread.id === target) ?? latest);
-  /** A message sent into a topic, or starting one, opens it in the panel. */
-  const follow = (e: Entry) => show(e.thread.id);
-  const about = (e: Entry) => {
-    const ch = channelById(project, e.thread.channel);
-    const status =
-      e === busy
-        ? `The topic ${member.name} works on. It reads this after its current step.`
-        : asked(e)
-          ? 'Answers its question to you.'
-          : working
-            ? 'Waits in the queue.'
-            : undefined;
-    return (
-      [ch && `#${ch.name}`, status].filter(Boolean).join(' · ') || undefined
-    );
-  };
-  const topicItem = (e: Entry) => (
-    <MenuItem
-      key={e.thread.id}
-      chosen={into === e}
-      about={about(e)}
-      onSelect={() => setTarget(e.thread.id)}
-    >
-      In {e.thread.title}
-    </MenuItem>
-  );
-  /** The message goes into the topic that works: Enter steers it. */
-  const steers = Boolean(into) && into === busy;
-  const enter = into
-    ? steers
-      ? `${ENTER} steers`
-      : `${ENTER} sends`
-    : `${ENTER} starts a new topic`;
-  const keysLine = [
-    enter,
-    steers && `${QUEUE} queues`,
-    into && `${NEW} starts a new topic`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  /**
-   * Sends into a topic, or starts one ('new'). A message without an answer may
-   * have arrived, so the same message sent again keeps its id where it went
-   * first, for a while (`AGAIN`): a retry comes soon, and a message with the
-   * same text much later is a new one. When the person picked nothing
-   * (`picked` false: "the newest"), it goes where it went first while that
-   * topic is still there, whatever topics came meanwhile and whatever "Where
-   * it goes" shows now (QA-56, QA-61). When they picked a place by hand, the
-   * place itself is compared (QA-58): the same topic, or the one topic that
-   * came since a start without an answer (starting again with the same id gets
-   * the topic it made). Another place, a topic picked among several that came,
-   * or a topic that is gone gets the message anew.
-   */
-  const send = async (
-    message: SendMessage,
-    chosen: string,
-    picked: boolean
-  ) => {
+
+  // Every message sent from the agent DM composer starts a new topic (Board 3.1).
+  const sendNewTopic = async (message: SendMessage) => {
     const key = `unanswered/member/${member.id}`;
     const what = JSON.stringify(message, (k, v: unknown) =>
       k === 'how' ? undefined : v
     );
     type Unanswered = {
       what: string;
-      to: string;
       known?: string[];
       at?: number;
     };
     const stored = readStored<Unanswered | null>(key, null);
     const before = stored?.at && Date.now() - stored.at < AGAIN ? stored : null;
-    const came = before?.known
-      ? mine.filter((e) => !before.known!.includes(e.thread.id))
-      : [];
-    const there =
-      before?.to === 'new' || mine.some((e) => e.thread.id === before?.to);
-    const same =
-      before?.what === what &&
-      (picked
-        ? chosen === before.to ||
-          (before.to === 'new' &&
-            came.length === 1 &&
-            came[0]!.thread.id === chosen)
-        : there);
-    const to = same ? before.to : chosen;
+    const same = before?.what === what;
     const known = (same && before.known) || mine.map((e) => e.thread.id);
     const at = (same && before.at) || Date.now();
-    localStorage.setItem(key, JSON.stringify({ what, to, known, at }));
+    localStorage.setItem(key, JSON.stringify({ what, known, at }));
     try {
-      await deliver(message, to);
+      const thread = await client!.start(
+        {
+          agent: member.agent,
+          member: member.id,
+          message,
+        },
+        `member-new/${member.id}`
+      );
+      show(thread.id);
     } catch (error) {
-      // The service answered: nothing was made, the next try is a new one.
       if ((error as { status?: number }).status) localStorage.removeItem(key);
       throw error;
     }
     localStorage.removeItem(key);
   };
-  const deliver = async (message: SendMessage, to: string) => {
-    if (to === 'new') {
-      const thread = await client!.start({
-        agent: member.agent,
-        member: member.id,
-        message,
-      });
-      // The next message goes on in that topic, now the newest, and it opens
-      // in the panel like a topic sent into. Sent again, the start gives the
-      // same topic, which is already open.
-      setTarget(undefined);
-      show(thread.id);
-    } else {
-      const e = mine.find((m) => m.thread.id === to);
-      // Into the topic that works it steers, or with Ctrl/⌘ waits for its
-      // turn to end; elsewhere it waits.
-      await client!.once(`threads/${to}/messages`, {
-        ...message,
-        how: e && e === busy ? message.how : 'queue',
-      });
-      if (e) follow(e);
+
+  // Chronological DM list (oldest first) with day dividers and initial unread divider.
+  const orderedTopics = useMemo(() => [...topics].reverse(), [topics]);
+  const [firstUnreadId] = useState<string | undefined>(
+    () =>
+      mine
+        .slice()
+        .reverse()
+        .find((e) => isUnread(e.thread))?.thread.id
+  );
+
+  // Index feed summaries by thread id for Work tab metadata.
+  const topicById = useMemo(
+    () => new Map(topics.map((t) => [t.thread.id, t])),
+    [topics]
+  );
+
+  // Work tab: all topics of this agent, newest first, grouped by day (Board 3.2).
+  const allWork = useMemo(() => {
+    const byId = new Map<string, { thread: Thread; entry?: Entry }>();
+    for (const entry of mine) {
+      byId.set(entry.thread.id, { thread: entry.thread, entry });
+    }
+    for (const t of topics) {
+      if (!byId.has(t.thread.id)) {
+        byId.set(t.thread.id, { thread: t.thread });
+      }
+    }
+    return [...byId.values()].sort(
+      (a, b) =>
+        b.thread.updatedAt - a.thread.updatedAt ||
+        b.thread.createdAt - a.thread.createdAt
+    );
+  }, [mine, topics]);
+
+  const visibleWork = allWork.slice(0, workLimit);
+  const hasMoreWork = allWork.length > workLimit;
+
+  const showOlderWork = () => {
+    const nextLimit = workLimit + WORK_PAGE;
+    setWorkLimit(nextLimit);
+    if (more && online && topics.length < Math.min(allWork.length, nextLimit)) {
+      void older();
     }
   };
-  const choose = (
-    <DropdownMenu>
-      <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label="Where it goes"
-        >
-          <MessagesSquare size={13} strokeWidth={1.75} className="shrink-0" />
-          <span className="truncate">
-            {into
-              ? `In ${into.thread.title}${asked(into) ? ' · Answers its question to you' : ''}`
-              : 'New topic'}
-          </span>
-          <ChevronDown size={13} strokeWidth={1.75} className="shrink-0" />
-        </button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content side="top" align="start" className="w-[340px]">
-        {latest && topicItem(latest)}
-        <MenuItem
-          icon={MessagesSquare}
-          chosen={!into}
-          about={
-            working
-              ? 'Waits in the queue and starts a fresh thread.'
-              : 'Starts a fresh thread.'
-          }
-          note={latest && NEW}
-          onSelect={() => setTarget(null)}
-        >
-          New topic
-        </MenuItem>
-        {busy && busy !== latest && topicItem(busy)}
-        {others.map(topicItem)}
-      </DropdownMenu.Content>
-    </DropdownMenu>
-  );
-  const [scope, setScope] = useState<'all' | 'direct' | 'channels'>('all');
-  const hasChannelTopics = mine.some((e) => Boolean(e.thread.channel));
-  const effectiveScope = hasChannelTopics ? scope : 'all';
-  const visibleTopics =
-    effectiveScope === 'direct'
-      ? topics.filter((t) => !t.thread.channel)
-      : effectiveScope === 'channels'
-        ? topics.filter((t) => Boolean(t.thread.channel))
-        : topics;
-  const visibleNewest = visibleTopics[0]?.thread.id;
+
+  const workGroups = useMemo(() => {
+    const groups: {
+      key: string;
+      label: string;
+      items: typeof visibleWork;
+    }[] = [];
+    for (const item of visibleWork) {
+      const { key, label } = dayLabel(item.thread.updatedAt, now);
+      const last = groups.at(-1);
+      if (last && last.key === key) last.items.push(item);
+      else groups.push({ key, label, items: [item] });
+    }
+    return groups;
+  }, [visibleWork, now]);
+
   const [terminalOpen, setTerminalOpen] = useState(false);
   useEffect(() => {
     const onToggle = () => setTerminalOpen((v) => !v);
     window.addEventListener(TERMINAL_TOGGLE, onToggle);
     return () => window.removeEventListener(TERMINAL_TOGGLE, onToggle);
   }, []);
+
+  const busyElapsed = elapsedOf(busy?.thread.startedAt, now);
+  const memberNames = useMemo(
+    () => project.members.map((m) => m.name),
+    [project.members]
+  );
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <Header before={before}>
         <nav
           aria-label="Way back"
-          className="flex min-w-0 flex-1 items-center gap-1.5"
+          className="flex min-w-0 flex-1 items-center gap-2"
         >
           <button
             type="button"
@@ -1032,7 +1367,31 @@ export function AgentPage({
             {project.name}
           </button>
           <span className="text-muted-foreground">/</span>
+          <AgentAvatar name={member.name} size="sm" online={online} />
           <h1 className="truncate font-medium">{member.name}</h1>
+          {project.head === member.id && (
+            <span
+              role="img"
+              aria-label="Head of staff"
+              data-tip="Head of staff"
+              className="shrink-0 text-muted-foreground"
+            >
+              <Crown size={13} strokeWidth={1.75} />
+            </span>
+          )}
+          {busy ? (
+            <span className="ml-1 hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground sm:inline-flex">
+              <Spin size={11} />
+              <span className="truncate">
+                Works on &ldquo;{busy.thread.title}&rdquo;
+                {busyElapsed ? ` · ${busyElapsed}` : ''}
+              </span>
+            </span>
+          ) : paused ? (
+            <span className="ml-1 hidden text-xs text-muted-foreground sm:inline">
+              Paused
+            </span>
+          ) : null}
         </nav>
         {client && (
           <TerminalButton
@@ -1041,196 +1400,418 @@ export function AgentPage({
             onClick={() => setTerminalOpen((v) => !v)}
           />
         )}
+        <MemberMenu
+          project={project}
+          member={member}
+          onAsk={setAsk}
+          trigger={
+            <IconButton icon={Ellipsis} label={`Actions for ${member.name}`} />
+          }
+        />
       </Header>
+
+      <div role="tablist" aria-label="Agent sections" className="page-tabs">
+        {(
+          [
+            ['messages', 'Messages'],
+            ['work', 'Work'],
+            ['about', 'About'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       <div
         className="agent-page"
-        data-panel={shown ? (room ? 'beside' : 'over') : undefined}
+        data-panel={panelVisible ? (room ? 'beside' : 'over') : undefined}
         style={
-          shown && room
+          panelVisible && room
             ? { gridTemplateColumns: `minmax(0, 1fr) ${wide}px` }
             : undefined
         }
       >
-        <div className="agent-feed flex min-h-0 min-w-0 flex-col">
-          {client && (
-            <div className="px-6">
-              <SearchField
-                inputRef={field}
-                member={member}
-                words={words}
-                onWords={setWords}
-              />
-              {hasChannelTopics && !searching && (
-                <div
-                  role="tablist"
-                  aria-label="Topic filter"
-                  className="channel-filter"
-                >
-                  {(
-                    [
-                      ['all', 'All'],
-                      ['direct', '1:1'],
-                      ['channels', 'Channels'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      role="tab"
-                      aria-selected={effectiveScope === key}
-                      onClick={() => setScope(key)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+        {tab === 'messages' && (
           <div
-            ref={feedBox}
-            className="min-h-0 flex-1 overflow-y-auto px-6 pb-4"
+            className="agent-feed relative flex min-h-0 min-w-0 flex-col"
+            onDragOver={(e) => {
+              if (!client || !online) return;
+              if (!e.dataTransfer.types.includes('Files')) return;
+              e.preventDefault();
+              setDraggingPane(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+                setDraggingPane(false);
+            }}
+            onDrop={() => setDraggingPane(false)}
           >
-            {client && searching ? (
-              <div className="mx-auto max-w-[680px]">
-                <SearchHits
-                  client={client}
-                  member={member}
-                  words={words}
-                  now={now}
-                  onOpen={(thread, item) => {
-                    const e = mine.find((m) => m.thread.id === thread);
-                    if (e) open(e.key, item);
-                  }}
-                  onBack={() => {
-                    setWords('');
-                    field.current?.focus();
-                  }}
+            {draggingPane && (
+              <div className="drop-overlay">
+                <Paperclip
+                  size={24}
+                  strokeWidth={1.75}
+                  className="text-foreground"
                 />
+                <div className="text-[14px] font-semibold">
+                  Drop files to send to {member.name}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  Pictures, documents, logs, any file
+                </div>
               </div>
-            ) : (
-              <div className="mx-auto flex max-w-[680px] flex-col gap-4">
+            )}
+            <div
+              ref={feedBox}
+              className="min-h-0 flex-1 overflow-y-auto px-6 pb-4 pt-3"
+            >
+              <div className="mx-auto flex max-w-[760px] flex-col">
                 {more && (
                   <Button
                     small
                     kind="quiet"
-                    className="self-center"
+                    className="mb-3 self-center"
+                    disabled={loadingOlder || !online}
                     onClick={() => void older()}
                   >
-                    Older topics
+                    {loadingOlder ? 'Loading…' : 'Show older topics'}
                   </Button>
                 )}
+                {problem && (
+                  <p role="alert" className="mb-3 text-destructive-text">
+                    {problem}
+                  </p>
+                )}
+                {!orderedTopics.length && !problem && (
+                  <p className="pt-16 text-center text-muted-foreground">
+                    {!client
+                      ? `${member.machine} is not one of the machines of this app.`
+                      : !online
+                        ? `${member.machine} is offline. Reconnect to load messages.`
+                        : `No messages yet. Message ${member.name} to start a topic.`}
+                  </p>
+                )}
+                {client && (
+                  <div
+                    className="flex flex-col gap-0.5"
+                    role="log"
+                    aria-label={`Messages with ${member.name}`}
+                  >
+                    {orderedTopics.map((topic, idx) => {
+                      const id = topic.thread.id;
+                      const ch = channelById(project, topic.thread.channel);
+                      const prev = orderedTopics[idx - 1];
+                      const day = dayLabel(topic.thread.createdAt, now);
+                      const prevDay = prev
+                        ? dayLabel(prev.thread.createdAt, now)
+                        : null;
+                      const showDay = !prevDay || prevDay.key !== day.key;
+                      const showNew = id === firstUnreadId;
+                      return (
+                        <Fragment key={id}>
+                          {showDay && (
+                            <div className="day-divider" role="separator">
+                              <span>{day.label}</span>
+                            </div>
+                          )}
+                          {showNew && <NewLine />}
+                          <DirectMessageItem
+                            topic={topic}
+                            member={member}
+                            memberNames={memberNames}
+                            client={client}
+                            shown={id === shown?.thread.id}
+                            onShow={() =>
+                              show(id === shown?.thread.id ? undefined : id)
+                            }
+                            channel={ch}
+                            onChannel={
+                              ch
+                                ? () =>
+                                    showPage({
+                                      kind: 'channel',
+                                      project: project.id,
+                                      id: ch.id,
+                                    })
+                                : undefined
+                            }
+                          />
+                        </Fragment>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {client && (
+              <div className="mx-auto w-full max-w-[780px] px-4 pb-4">
+                {busy && (
+                  <div
+                    className="mb-2 flex items-center gap-1.5 px-2 text-xs text-muted-foreground"
+                    role="status"
+                  >
+                    <Spin size={11} />
+                    <span className="truncate">
+                      {member.name} is working in the topic &ldquo;
+                      {busy.thread.title}&rdquo;
+                      {busyElapsed ? ` · ${busyElapsed}` : ''}
+                    </span>
+                  </div>
+                )}
+                {queue.length > 0 && (
+                  <div className="mb-2.5 rounded-lg border bg-card px-3.5 py-2.5">
+                    <QueuePart
+                      queue={queue}
+                      why={why}
+                      client={client}
+                      onOpen={(id) => {
+                        if (mine.some((m) => m.thread.id === id)) show(id);
+                      }}
+                      onEdit={(message) => {
+                        addToDraft(
+                          `member/${member.id}`,
+                          writtenOf(message, client)
+                        );
+                      }}
+                    />
+                  </div>
+                )}
+                <div className="mb-2 flex flex-col gap-2 empty:hidden">
+                  <ConnectionBanner client={client} />
+                  {online && signedOut && (
+                    <Banner
+                      icon={CircleAlert}
+                      tone="problem"
+                      action={
+                        set &&
+                        canSignIn(set) && (
+                          <Button
+                            small
+                            kind="quiet"
+                            onClick={() => openSignIn(client, member.agent)}
+                          >
+                            Sign in
+                          </Button>
+                        )
+                      }
+                    >
+                      {program} is not signed in on {client.name}. The messages
+                      to {member.name} wait until it is.
+                    </Banner>
+                  )}
+                </div>
+                <Composer
+                  client={client}
+                  clients={clients}
+                  draftKey={`member/${member.id}`}
+                  folder={member.folder}
+                  workspaceFolder={member.folder}
+                  commands={[]}
+                  placeholder={`Message ${member.name}`}
+                  off={!online}
+                  onSend={sendNewTopic}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'work' && (
+          <div className="agent-feed flex min-h-0 min-w-0 flex-col">
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+              <div className="mx-auto flex max-w-[760px] flex-col gap-2 pb-6">
+                {client && queue.length > 0 && (
+                  <div className="mb-2 rounded-lg border bg-card px-3.5 py-2.5">
+                    <QueuePart
+                      queue={queue}
+                      why={why}
+                      client={client}
+                      onOpen={(id) => {
+                        if (mine.some((m) => m.thread.id === id)) show(id);
+                      }}
+                      onEdit={(message) => {
+                        setTab('messages');
+                        addToDraft(
+                          `member/${member.id}`,
+                          writtenOf(message, client)
+                        );
+                      }}
+                    />
+                  </div>
+                )}
+
                 {problem && (
                   <p role="alert" className="text-destructive-text">
                     {problem}
                   </p>
                 )}
-                {!visibleTopics.length && !problem && (
-                  <p className="pt-16 text-center text-muted-foreground">
-                    {topics.length > 0
-                      ? effectiveScope === 'direct'
-                        ? `No 1:1 topic with ${member.name} yet.`
-                        : `No channel topic for ${member.name} yet.`
-                      : `No topic yet. A message to ${member.name} opens one: a fresh thread that starts with its role and summary.`}
+
+                {!visibleWork.length && !problem ? (
+                  <p className="pt-14 text-center text-muted-foreground">
+                    {!client
+                      ? `${member.machine} is not one of the machines of this app.`
+                      : `No work yet. Topics started in channels or Messages will appear here.`}
                   </p>
+                ) : (
+                  <div aria-label="Work">
+                    {workGroups.map((group) => (
+                      <section key={group.key} aria-label={group.label}>
+                        <h2 className="work-day">{group.label}</h2>
+                        <ul className="work-list">
+                          {group.items.map(({ thread, entry }) => {
+                            const ch = channelById(project, thread.channel);
+                            const isShown = thread.id === shown?.thread.id;
+                            const feedTopic = topicById.get(thread.id);
+                            const firstIn = feedTopic?.entries.find(
+                              (e) => e.kind === 'in'
+                            );
+                            const starter =
+                              firstIn?.kind === 'in' && firstIn.from
+                                ? firstIn.from
+                                : 'You';
+                            const msgEntries =
+                              feedTopic?.entries.filter(isMessage) ?? [];
+                            const replyCount = Math.max(
+                              0,
+                              msgEntries.length - (firstIn ? 1 : 0)
+                            );
+                            const lastMsg = msgEntries.at(-1);
+                            const lastActor =
+                              lastMsg?.kind === 'in'
+                                ? (lastMsg.from ?? 'You')
+                                : member.name;
+                            const waits =
+                              Boolean(feedTopic?.entries.length) &&
+                              feedTopic!.entries.every(
+                                (e) => e.kind === 'in' && e.queued
+                              );
+                            const asking = Boolean(thread.ask?.wanted);
+                            const isWorking = thread.status === 'working';
+                            const workElapsed = elapsedOf(
+                              thread.startedAt,
+                              now
+                            );
+                            const subtitle = asking
+                              ? `${member.name}: ${thread.ask!.question}`
+                              : replyCount > 0 && lastMsg
+                                ? `${count(replyCount, 'reply', 'replies')} · ${lastActor} ${clock(lastMsg.at)}`
+                                : null;
+
+                            return (
+                              <li key={thread.id}>
+                                <button
+                                  type="button"
+                                  data-work-thread={thread.id}
+                                  data-shown={isShown || undefined}
+                                  aria-expanded={isShown}
+                                  className="work-row w-full"
+                                  onClick={(e) => {
+                                    if (toPage(e)) {
+                                      if (entry) open(entry.key);
+                                      else if (client)
+                                        open(keyOf(client, thread));
+                                    } else if (entry) {
+                                      show(isShown ? undefined : thread.id);
+                                    } else if (client) {
+                                      open(keyOf(client, thread));
+                                    }
+                                  }}
+                                >
+                                  {starter === 'You' ? (
+                                    <PersonAvatar size="sm" />
+                                  ) : (
+                                    <AgentAvatar name={starter} size="sm" />
+                                  )}
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                      <span className="font-medium text-foreground">
+                                        {starter}
+                                      </span>
+                                      <span>·</span>
+                                      <span>
+                                        {ch ? `#${ch.name}` : 'direct message'}
+                                      </span>
+                                      <span>·</span>
+                                      <span className="tabular-nums">
+                                        {clock(thread.createdAt)}
+                                      </span>
+                                    </div>
+                                    <div className="truncate text-[13.5px] font-semibold text-foreground">
+                                      {thread.title}
+                                    </div>
+                                    {subtitle && (
+                                      <div className="truncate text-xs text-muted-foreground">
+                                        {subtitle}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="ml-2 flex shrink-0 items-center gap-1.5 text-xs">
+                                    {isWorking ? (
+                                      <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                        <Spin size={11} />
+                                        Works
+                                        {workElapsed ? ` · ${workElapsed}` : ''}
+                                      </span>
+                                    ) : asking ? (
+                                      <span className="inline-flex items-center gap-1 font-medium text-warning-text">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                                        Asks you
+                                      </span>
+                                    ) : waits ? (
+                                      <span className="text-muted-foreground">
+                                        Next
+                                      </span>
+                                    ) : thread.status === 'failed' ? (
+                                      <span className="font-medium text-destructive-text">
+                                        Failed
+                                      </span>
+                                    ) : (
+                                      <span className="text-muted-foreground">
+                                        {ch ? 'Answered' : 'Done'}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </section>
+                    ))}
+                  </div>
                 )}
-                {client &&
-                  [...visibleTopics].reverse().map((topic) => {
-                    const id = topic.thread.id;
-                    const ch = channelById(project, topic.thread.channel);
-                    return (
-                      <TopicCard
-                        key={id}
-                        topic={topic}
-                        member={member}
-                        client={client}
-                        now={now}
-                        // The newest visible topic starts open, older ones folded.
-                        fold={
-                          folds[id] ??
-                          (id === visibleNewest ? 'last' : 'folded')
-                        }
-                        onFold={(fold) => setFolds({ ...folds, [id]: fold })}
-                        shown={id === shown?.thread.id}
-                        onShow={() =>
-                          show(id === shown?.thread.id ? undefined : id)
-                        }
-                        channel={ch}
-                        onChannel={
-                          ch
-                            ? () =>
-                                showPage({
-                                  kind: 'channel',
-                                  project: project.id,
-                                  id: ch.id,
-                                })
-                            : undefined
-                        }
-                      />
-                    );
-                  })}
-              </div>
-            )}
-          </div>
-          {client && (
-            <div className="mx-auto w-full max-w-[720px] px-4 pb-4">
-              <div className="mb-2 flex flex-col gap-2 empty:hidden">
-                <ConnectionBanner client={client} />
-                {online && signedOut && (
-                  <Banner
-                    icon={CircleAlert}
-                    tone="problem"
-                    action={
-                      set &&
-                      canSignIn(set) && (
-                        <Button
-                          small
-                          kind="quiet"
-                          onClick={() => openSignIn(client, member.agent)}
-                        >
-                          Sign in
-                        </Button>
-                      )
-                    }
-                  >
-                    {program} is not signed in on {client.name}. The messages to{' '}
-                    {member.name} wait until it is.
-                  </Banner>
+
+                {hasMoreWork && (
+                  <div className="flex justify-center pt-3">
+                    <Button
+                      small
+                      kind="second"
+                      disabled={loadingOlder}
+                      onClick={showOlderWork}
+                    >
+                      {loadingOlder ? 'Loading…' : 'Show older topics'}
+                    </Button>
+                  </div>
                 )}
               </div>
-              <Composer
-                client={client}
-                draftKey={`member/${member.id}`}
-                folder={member.folder}
-                workspaceFolder={member.folder}
-                commands={[]}
-                placeholder={`Write to ${member.name}`}
-                off={!online}
-                left={choose}
-                steers={steers}
-                onSend={(message) =>
-                  send(
-                    message,
-                    into ? into.thread.id : 'new',
-                    target !== undefined
-                  )
-                }
-                onNew={(message) => send(message, 'new', true)}
-              />
-              {online && (
-                <p className="keys-line" role="note" aria-label="Keys">
-                  {keysLine}
-                </p>
-              )}
             </div>
-          )}
-          {!client && (
-            <p className="px-6 pb-6 text-muted-foreground">
-              {member.machine} is not one of the machines of this app.
-            </p>
-          )}
-        </div>
-        {shown && (
+          </div>
+        )}
+
+        {tab === 'about' && (
+          <AgentAbout project={project} member={member} client={client} />
+        )}
+
+        {panelVisible && shown && (
           <aside
             ref={panelBox}
             className="topic-panel"
@@ -1244,7 +1825,6 @@ export function AgentPage({
                 aria-valuenow={wide}
                 aria-valuemin={PANEL.least}
                 aria-valuemax={most}
-                // A stop for Tab: ← and → change the width.
                 tabIndex={0}
                 className="panel-edge"
                 onDoubleClick={() => setPanelWidth(PANEL.usual)}
@@ -1274,7 +1854,7 @@ export function AgentPage({
               instead={
                 <Failed
                   title="This topic could not be shown"
-                  about="It goes on by itself. Open it as a page instead."
+                  about="It goes on by itself. Open it in full view instead."
                   more={
                     <>
                       <Button
@@ -1284,7 +1864,7 @@ export function AgentPage({
                           open(shown.key);
                         }}
                       >
-                        Open as page
+                        Open full view
                       </Button>
                       <Button kind="second" onClick={() => show(undefined)}>
                         Close
@@ -1312,45 +1892,8 @@ export function AgentPage({
             </Safe>
           </aside>
         )}
-        {/* The topic takes the place of the details while it is open. */}
-        {!shown && (
-          <aside className="agent-rail" aria-label="Details">
-            <RolePart project={project} member={member} onAsk={setAsk} />
-            <section aria-label="Now" className="text-[13px]">
-              <div className="page-label">Now</div>
-              <p className="flex items-center gap-1.5">
-                <AgentIcon kind={member.agent} size={13} />
-                {working ? 'Works' : 'Idle'}
-                {paused &&
-                  (working ? ', paused after this turn' : ' · Paused')}{' '}
-                · {member.machine}
-              </p>
-              <p className="text-muted-foreground">
-                {count(
-                  mine.filter((e) => e.thread.createdAt >= today).length,
-                  'topic'
-                )}{' '}
-                today
-              </p>
-            </section>
-            {client && queue.length > 0 && (
-              <QueuePart
-                queue={queue}
-                why={why}
-                client={client}
-                onOpen={(id) => {
-                  if (mine.some((m) => m.thread.id === id)) show(id);
-                }}
-                onEdit={(message) => {
-                  setTarget(message.threadId);
-                  addToDraft(`member/${member.id}`, writtenOf(message, client));
-                }}
-              />
-            )}
-            <SummaryPart project={project} member={member} client={client} />
-          </aside>
-        )}
       </div>
+
       {client && (
         <TerminalDrawer
           client={client}

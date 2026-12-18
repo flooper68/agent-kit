@@ -264,7 +264,7 @@ test('is one project on two machines: the newer wins, and a change waits for a m
   }
 });
 
-test('shows the life of an agent: its topics, its summary, and what each thread started with', async () => {
+test('shows the life of an agent: its topics, role, and what each thread started with', async () => {
   const work = join(h.folder, 'work');
   mkdirSync(work);
   await h.call('PUT', 'projects/p_parser', {
@@ -290,29 +290,30 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   const side = page.getByRole('navigation', { name: 'Threads' });
   await side.getByRole('button', { name: 'Builder', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Builder' })).toBeVisible();
-  await expect(page.getByText('No topic yet.')).toBeVisible();
-  const rail = page.getByRole('complementary', { name: 'Details' });
-  await expect(rail).toContainText(
-    'No summary yet. Builder writes it, in its own words.'
+  await expect(page.getByText('No messages yet.')).toBeVisible();
+  // Role lives on the About tab alongside the reused pickers (no summary rail).
+  await page.getByRole('tab', { name: 'About' }).click();
+  await expect(page.getByRole('textbox', { name: 'Role' })).toHaveValue(
+    /Builds the parser/
   );
-  await expect(rail).toContainText('Builds the parser');
+  await page.getByRole('tab', { name: 'Messages' }).click();
 
   // The agent appends a shared project note in its first topic (T-11).
   const message = page.getByRole('textbox', { name: 'Message' });
-  await expect(message).toHaveAttribute('placeholder', 'Write to Builder');
+  await expect(message).toHaveAttribute('placeholder', 'Message Builder');
   await message.fill('use note_add {"text":"The lexer is done."}');
   await message.press('Enter');
-  // The new topic opens in the panel, in place of the details; Escape closes it.
+  // The new topic opens in the panel; Escape closes it.
   await expect(
     page.getByRole('complementary', { name: /^Topic: / })
   ).toHaveAccessibleName(/^Topic: use note_add/);
   await page.keyboard.press('Escape');
-  const topics = page.locator('section.topic');
+  const topics = page.locator('article.channel-msg');
   await expect(topics).toHaveCount(1);
   await shot('agent-page');
 
   // A topic is a thread, which shows what it started with, in the panel.
-  await topics.first().locator('.topic-head').click();
+  await topics.first().locator('[data-topic-trigger]').click();
   const topic = page.getByRole('complementary', { name: /^Topic: / });
   const box = topic.locator('details.start-box');
   await expect(box).toContainText('This thread started with');
@@ -321,13 +322,11 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   await shot('start-box');
   await topic.getByRole('button', { name: 'Close the topic' }).click();
   await expect(topic).toHaveCount(0);
-  await expect(rail).toBeVisible();
 
   // The next topic starts with the shared project note (and no feed dump).
   await message.fill('role');
-  await message.press('Alt+Enter');
+  await message.press('Enter');
   await expect(topics).toHaveCount(2);
-  // The new topic opens in the panel, in place of the details; Escape closes it.
   await expect(
     page.getByRole('complementary', { name: /^Topic: / })
   ).toHaveAccessibleName('Topic: role');
@@ -341,27 +340,6 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   expect(newest.instructions).not.toContain(
     '# The latest entries of your feed'
   );
-
-  // The person can write the summary too, in its dialog.
-  await rail.getByRole('button', { name: 'Edit the summary' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Summary · Builder' });
-  await dialog
-    .getByRole('textbox', { name: 'Summary' })
-    .fill('The parser next.');
-  await shot('summary-edit');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog).toContainText('by you');
-  await expect(dialog).toContainText('The parser next.');
-  await dialog.getByRole('button', { name: 'Close' }).click();
-  await expect(rail).toContainText('by you');
-  const summary = await h.call<{ current: { text: string; by: string } }>(
-    'GET',
-    'members/m_builder/summary'
-  );
-  expect(summary.current).toMatchObject({
-    text: 'The parser next.',
-    by: 'owner',
-  });
 });
 
 test('lets one topic work, and shows the queue of the agent', async () => {
@@ -389,64 +367,41 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   });
   const side = page.getByRole('navigation', { name: 'Threads' });
   await side.getByRole('button', { name: 'Builder', exact: true }).click();
-  const message = page.getByPlaceholder('Write to Builder');
-  const rail = page.getByRole('complementary', { name: 'Details' });
-  const topics = page.locator('.topic');
+  const message = page.getByPlaceholder('Message Builder');
+  const topics = page.locator('article.channel-msg');
 
   await message.fill('wait 4000\nfirst done');
   await message.press('Enter');
-  // The new topic opens in the panel, in place of the details; Escape closes it.
   await expect(
     page.getByRole('complementary', { name: /^Topic: / })
   ).toHaveAccessibleName('Topic: wait 4000');
   await page.keyboard.press('Escape');
-  await expect(rail).toContainText('Works');
+  await expect(page.getByRole('main')).toContainText('Works on');
+
   await message.fill('faster start of the tests');
-  await message.press('Alt+Enter');
+  await message.press('Enter');
   await expect(topics).toHaveCount(2);
-  // The new topic opens in the panel, in place of the details; Escape closes it.
   await expect(
     page.getByRole('complementary', { name: /^Topic: / })
   ).toHaveAccessibleName('Topic: faster start of the tests');
   await page.keyboard.press('Escape');
   await expect(topics.last()).toContainText('Waits in the queue');
-  const queue = rail.getByRole('region', { name: 'Queue' });
+  const queue = page.getByRole('region', { name: 'Queue' });
   await expect(queue).toContainText('Queue · 1');
   await expect(queue).toContainText('Next when this topic ends or waits.');
   await expect(queue).toContainText('faster start of the tests');
   await shot('agent-queue');
 
-  // Where the next message goes: the newest topic, a new one, or another.
-  const where = page.getByRole('button', { name: 'Where it goes' });
-  await expect(where).toHaveText(/In faster start of the tests/);
-  await where.click();
-  const menu = page.getByRole('menu');
-  await expect(menu.getByRole('menuitem')).toHaveText([
-    /^In faster start of the tests\s*Waits in the queue\./,
-    /^New topic\s*Waits in the queue and starts a fresh thread\.\s*(Alt\+Enter|⌥↩)/,
-    /^In wait 4000.*The topic Builder works on\. It reads this after its current step\./,
-  ]);
-  await shot('agent-where');
-  await menu.getByRole('menuitem', { name: /^In wait 4000/ }).click();
-  await expect(where).toHaveText(/In wait 4000/);
-  await expect(page.getByLabel('Keys')).toHaveText(
-    /^(Enter|↩) steers · (Ctrl\+Enter|⌘↩) queues · (Alt\+Enter|⌥↩) starts a new topic$/
-  );
-  // Sent into a topic, it opens that topic in the panel.
-  await message.fill('look left');
-  await expect(page.getByRole('button', { name: 'Steer' })).toBeVisible();
-  await page.getByRole('button', { name: 'More ways to send' }).click();
-  await expect(page.getByRole('menuitem')).toHaveText([
-    /^Steer/,
-    /^Queue as next turn/,
-  ]);
-  await page.keyboard.press('Escape');
-  await message.press('Enter');
+  // Steer the working topic from inside its side panel.
+  await topics.first().locator('[data-topic-trigger]').click();
   const topic = page.getByRole('complementary', { name: 'Topic: wait 4000' });
+  const panelBox = topic.getByRole('textbox', { name: 'Message' });
+  await panelBox.fill('look left');
+  await expect(topic.getByRole('button', { name: 'Steer' })).toBeVisible();
+  await panelBox.press('Enter');
   await expect(topic).toContainText('look left');
-  await expect(rail).toHaveCount(0);
   await topic.getByRole('button', { name: 'Close the topic' }).click();
-  await expect(rail.getByRole('region', { name: 'Queue' })).toContainText(
+  await expect(page.getByRole('region', { name: 'Queue' })).toContainText(
     'Queue · 1'
   );
 
@@ -454,28 +409,24 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   await expect(topics.last()).not.toContainText('Waits in the queue', {
     timeout: 15_000,
   });
-  await expect(rail.getByRole('region', { name: 'Queue' })).toHaveCount(0, {
+  await expect(page.getByRole('region', { name: 'Queue' })).toHaveCount(0, {
     timeout: 15_000,
   });
+
   // While the program is signed out, what you write waits for the sign-in.
   await h.call('DELETE', 'providers/fake/account');
   const banner = page.getByText(
     /is not signed in on test-mac\. The messages to Builder wait until it is\./
   );
   await expect(banner).toBeVisible();
-  await where.click();
-  await page.getByRole('menuitem', { name: /^New topic/ }).click();
   await message.fill('after the sign-in');
   await message.press('Enter');
-  // The new topic opens in the panel, in place of the details; Escape closes it.
   await expect(
     page.getByRole('complementary', { name: /^Topic: / })
   ).toHaveAccessibleName('Topic: after the sign-in');
   await page.keyboard.press('Escape');
   await expect(topics.last()).toContainText('Waits in the queue');
-  // The next message goes on in that new topic.
-  await expect(where).toHaveText(/In after the sign-in/);
-  const queue2 = rail.getByRole('region', { name: 'Queue' });
+  const queue2 = page.getByRole('region', { name: 'Queue' });
   await expect(queue2).toContainText('is signed in.');
   await shot('agent-signed-out');
   const open = await h.call<{ id: string }>('POST', 'providers/fake/signin');
@@ -488,96 +439,7 @@ test('lets one topic work, and shows the queue of the agent', async () => {
   });
 });
 
-for (const how of ['as the newest', 'in the menu'] as const)
-  test(`sends the first message to an agent once, also when the topic it started shows before it is sent again, picked ${how}`, async () => {
-    const work = join(h.folder, 'work');
-    mkdirSync(work);
-    await h.call('PUT', 'projects/p_parser', {
-      id: 'p_parser',
-      name: 'Parser',
-      description: 'A parser for invented files.',
-      head: 'm_builder',
-      members: [
-        {
-          id: 'm_builder',
-          name: 'Builder',
-          role: 'Builds the parser, one small change at a time.',
-          machine: 'test-mac',
-          folder: work,
-          agent: 'fake',
-          model: null,
-          effort: null,
-          permission: 'edits',
-        },
-      ],
-      updated: 1_000,
-    });
-    const side = page.getByRole('navigation', { name: 'Threads' });
-    await side.getByRole('button', { name: 'Builder', exact: true }).click();
-    const message = page.getByPlaceholder('Write to Builder');
-    const topics = page.locator('section.topic');
-    // The service starts the topic, but its answer is lost.
-    let lost = false;
-    await page.route(/\/threads$/, async (route) => {
-      if (lost || route.request().method() !== 'POST') return route.continue();
-      lost = true;
-      await route.fetch();
-      await route.abort();
-    });
-    await message.fill('wait 3000\nstarted once');
-    await message.press('Enter');
-    await expect(page.getByRole('alert')).toContainText('does not answer');
-    // The page learns of the topic, which works: Enter would steer into it.
-    await expect(topics).toHaveCount(1);
-    await expect(page.getByRole('note', { name: 'Keys' })).toContainText(
-      'steers'
-    );
-    if (how === 'in the menu') {
-      // The same place, picked by hand (QA-58).
-      await page.getByRole('button', { name: 'Where it goes' }).click();
-      await page.getByRole('menuitem', { name: /^In wait 3000/ }).click();
-    }
-    await message.press('Enter');
-    await expect(message).toHaveValue('');
-    await expect(page.getByRole('alert')).toBeHidden();
-    // The topic it started opens in the panel, once.
-    const panel = page.getByRole('complementary', { name: /^Topic: / });
-    await expect(panel).toHaveAccessibleName('Topic: wait 3000');
-    await expect(panel).toHaveCount(1);
-
-    const { threads } = await h.call<{ threads: { id: string }[] }>(
-      'GET',
-      'threads'
-    );
-    expect(threads).toHaveLength(1);
-    const { items } = await h.call<{
-      items: { content: { kind: string; text?: string } }[];
-    }>('GET', `threads/${threads[0]!.id}/items`);
-    expect(
-      items.flatMap(({ content }) =>
-        content.kind === 'user' ? content.text : []
-      )
-    ).toEqual(['wait 3000\nstarted once']);
-
-    // Sent again with another choice, it goes where the person chose now.
-    await page.route(
-      /\/messages$/,
-      async (route) => {
-        await route.fetch();
-        await route.abort();
-      },
-      { times: 1 }
-    );
-    await message.fill('go on');
-    await message.press('Enter');
-    await expect(page.getByRole('alert')).toContainText('does not answer');
-    await message.press('Alt+Enter');
-    await expect(topics).toHaveCount(2);
-    await expect(message).toHaveValue('');
-    await expect(panel).toHaveAccessibleName('Topic: go on');
-  });
-
-test('sends a message again into the topic picked, when another topic came besides the one a lost first message started', async () => {
+test('retries a lost new-topic message once without duplicating the topic', async () => {
   const work = join(h.folder, 'work');
   mkdirSync(work);
   await h.call('PUT', 'projects/p_parser', {
@@ -602,8 +464,8 @@ test('sends a message again into the topic picked, when another topic came besid
   });
   const side = page.getByRole('navigation', { name: 'Threads' });
   await side.getByRole('button', { name: 'Builder', exact: true }).click();
-  const message = page.getByPlaceholder('Write to Builder');
-  const topics = page.locator('section.topic');
+  const message = page.getByPlaceholder('Message Builder');
+  const topics = page.locator('article.channel-msg');
   let lost = false;
   await page.route(/\/threads$/, async (route) => {
     if (lost || route.request().method() !== 'POST') return route.continue();
@@ -611,271 +473,20 @@ test('sends a message again into the topic picked, when another topic came besid
     await route.fetch();
     await route.abort();
   });
-  await message.fill('started once');
+  await message.fill('wait 3000\nstarted once');
   await message.press('Enter');
   await expect(page.getByRole('alert')).toContainText('does not answer');
-  // Meanwhile another topic comes from elsewhere.
-  await h.call('POST', 'threads', {
-    agent: 'fake',
-    member: 'm_builder',
-    message: { text: 'from elsewhere' },
-  });
-  await expect(topics).toHaveCount(2);
-  // The page cannot tell which one the lost message started: the topic
-  // picked gets it.
-  await page.getByRole('button', { name: 'Where it goes' }).click();
-  await page.getByRole('menuitem', { name: /^In from elsewhere/ }).click();
+  await expect(topics).toHaveCount(1);
   await message.press('Enter');
   await expect(message).toHaveValue('');
-
-  const said = async () => {
-    const { threads } = await h.call<{
-      threads: { id: string; title: string }[];
-    }>('GET', 'threads');
-    const all: Record<string, string[]> = {};
-    for (const t of threads) {
-      const { items } = await h.call<{
-        items: { content: { kind: string; text?: string } }[];
-      }>('GET', `threads/${t.id}/items`);
-      all[t.title] = items.flatMap(({ content }) =>
-        content.kind === 'user' ? (content.text ?? []) : []
-      );
-    }
-    return all;
-  };
-  await expect.poll(said).toEqual({
-    'started once': ['started once'],
-    'from elsewhere': ['from elsewhere', 'started once'],
-  });
-});
-
-for (const first of [
-  'into a topic',
-  'as the first message',
-  'into a topic, much later',
-  'into the same topic, much later',
-] as const)
-  test(`sends a message again where it went, ${first}, ${first === 'into the same topic, much later' ? 'as a new message' : 'when another topic came and nothing was picked'}`, async () => {
-    const work = join(h.folder, 'work');
-    mkdirSync(work);
-    await h.call('PUT', 'projects/p_parser', {
-      id: 'p_parser',
-      name: 'Parser',
-      description: 'A parser for invented files.',
-      head: 'm_builder',
-      members: [
-        {
-          id: 'm_builder',
-          name: 'Builder',
-          role: 'Builds the parser, one small change at a time.',
-          machine: 'test-mac',
-          folder: work,
-          agent: 'fake',
-          model: null,
-          effort: null,
-          permission: 'edits',
-        },
-      ],
-      updated: 1_000,
-    });
-    const side = page.getByRole('navigation', { name: 'Threads' });
-    await side.getByRole('button', { name: 'Builder', exact: true }).click();
-    const message = page.getByPlaceholder('Write to Builder');
-    const topics = page.locator('section.topic');
-    const said = async () => {
-      const { threads } = await h.call<{
-        threads: { id: string; title: string }[];
-      }>('GET', 'threads');
-      const all: Record<string, string[]> = {};
-      for (const t of threads) {
-        const { items } = await h.call<{
-          items: { content: { kind: string; text?: string } }[];
-        }>('GET', `threads/${t.id}/items`);
-        all[t.title] = items.flatMap(({ content }) =>
-          content.kind === 'user' ? (content.text ?? []) : []
-        );
-      }
-      return all;
-    };
-    if (first !== 'as the first message') {
-      await message.fill('hello');
-      await message.press('Enter');
-      await expect.poll(said).toEqual({ hello: ['hello'] });
-      await expect(
-        page.getByRole('button', { name: 'Where it goes' })
-      ).toHaveText(/In hello/);
-    }
-    // The service gets the message, but its answer is lost.
-    const path =
-      first === 'as the first message' ? /\/threads$/ : /\/messages$/;
-    let lost = false;
-    await page.route(path, async (route) => {
-      if (lost || route.request().method() !== 'POST') return route.continue();
-      lost = true;
-      await route.fetch();
-      await route.abort();
-    });
-    await message.fill('sent once');
-    await message.press('Enter');
-    await expect(page.getByRole('alert')).toContainText('does not answer');
-    if (first.endsWith('much later'))
-      // The same text much later is a new message: for the newest topic, and
-      // with a new id, or the service drops it as one it has seen (QA-63).
-      await page.evaluate(() => {
-        for (const key of Object.keys(localStorage)) {
-          if (!key.startsWith('unanswered/')) continue;
-          const way = JSON.parse(localStorage.getItem(key)!) as { at?: number };
-          if (way.at) way.at -= 20 * 60_000;
-          localStorage.setItem(key, JSON.stringify(way));
-        }
-      });
-    if (first !== 'into the same topic, much later') {
-      // Meanwhile another topic comes from elsewhere, now the newest (QA-61).
-      await h.call('POST', 'threads', {
-        agent: 'fake',
-        member: 'm_builder',
-        message: { text: 'from elsewhere' },
-      });
-      await expect(topics).toHaveCount(2);
-    }
-    await message.press('Enter');
-    await expect(message).toHaveValue('');
-    await expect.poll(said).toEqual(
-      {
-        'into a topic': {
-          hello: ['hello', 'sent once'],
-          'from elsewhere': ['from elsewhere'],
-        },
-        'as the first message': {
-          'sent once': ['sent once'],
-          'from elsewhere': ['from elsewhere'],
-        },
-        'into a topic, much later': {
-          hello: ['hello', 'sent once'],
-          'from elsewhere': ['from elsewhere', 'sent once'],
-        },
-        'into the same topic, much later': {
-          hello: ['hello', 'sent once', 'sent once'],
-        },
-      }[first]
-    );
-  });
-
-test('folds older topics, goes on in the newest, and shows a long summary whole in a dialog', async () => {
-  const work = join(h.folder, 'work');
-  mkdirSync(work);
-  await h.call('PUT', 'projects/p_parser', {
-    id: 'p_parser',
-    name: 'Parser',
-    description: 'A parser for invented files.',
-    head: 'm_builder',
-    members: [
-      {
-        id: 'm_builder',
-        name: 'Builder',
-        role: 'Builds the parser, one small change at a time.',
-        machine: 'test-mac',
-        folder: work,
-        agent: 'fake',
-        model: null,
-        effort: null,
-        permission: 'edits',
-      },
-    ],
-    updated: 1_000,
-  });
-  const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Builder', exact: true }).click();
-  const message = page.getByRole('textbox', { name: 'Message' });
-  const rail = page.getByRole('complementary', { name: 'Details' });
-  const topics = page.locator('section.topic');
-  await expect(page.getByLabel('Keys')).toHaveText(
-    /^(Enter|↩) starts a new topic$/
+  await expect(page.getByRole('alert')).toBeHidden();
+  const panel = page.getByRole('complementary', { name: /^Topic: / });
+  await expect(panel).toHaveAccessibleName('Topic: wait 3000');
+  const { threads } = await h.call<{ threads: { id: string }[] }>(
+    'GET',
+    'threads'
   );
-
-  // The panel: the role first, then what it does now, the summary last.
-  const lines = Array.from({ length: 20 }, (_, i) => `Line ${i + 1}.`);
-  await h.call('PUT', 'members/m_builder/summary', {
-    text: lines.join('\n'),
-  });
-  await message.fill('first topic message\nwritten');
-  await message.press('Enter');
-  // The new topic opens in the panel, in place of the details; Escape closes it.
-  await expect(
-    page.getByRole('complementary', { name: /^Topic: / })
-  ).toHaveAccessibleName(/^Topic: first topic message/);
-  await page.keyboard.press('Escape');
-  await expect(rail).toContainText('Line 1.');
-  expect(
-    await rail
-      .locator(':scope > section')
-      .evaluateAll((all) => all.map((s) => s.getAttribute('aria-label')))
-  ).toEqual(['Role', 'Now', 'Summary']);
-
-  // A long summary stops at about 12 lines; Show all opens all of it.
-  const summary = rail.getByRole('region', { name: 'Summary' });
-  await expect(summary.locator('.summary-cap')).toHaveAttribute(
-    'data-capped',
-    'true'
-  );
-  await shot('agent-rail');
-  await summary.getByRole('button', { name: 'Show all' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Summary · Builder' });
-  await expect(dialog).toContainText('Line 20.');
-  await expect(dialog).toContainText('by you');
-  await expect(
-    dialog.getByRole('button', { name: 'Earlier versions' })
-  ).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Edit' })).toBeVisible();
-  await shot('summary-dialog');
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-
-  // The box goes on in the newest topic, and sending opens it in the panel.
-  await expect(page.getByLabel('Keys')).toHaveText(
-    /^(Enter|↩) sends · (Alt\+Enter|⌥↩) starts a new topic$/
-  );
-  await message.fill('first answer\nsecond answer');
-  await message.press('Enter');
-  const topic = page.getByRole('complementary', { name: /^Topic: / });
-  await expect(topic).toContainText('second answer');
-  // Escape closes it again.
-  await page.keyboard.press('Escape');
-  await expect(topic).toHaveCount(0);
-  await expect(topics).toHaveCount(1);
-
-  // Alt+Enter starts a new topic, and the older one folds to its head.
-  await message.fill('a new topic');
-  await message.press('Alt+Enter');
-  await expect(topics).toHaveCount(2);
-  await expect(topics.first()).toHaveAttribute('data-folded', 'true');
-  await expect(topics.first().locator('.feed-entry')).toHaveCount(0);
-  await expect(topics.last()).not.toHaveAttribute('data-folded');
-  await expect(page.getByRole('button', { name: 'Where it goes' })).toHaveText(
-    /In a new topic/
-  );
-  await expect(topic).toHaveAccessibleName('Topic: a new topic');
-  await page.keyboard.press('Escape');
-  await expect(topic).toHaveCount(0);
-  await shot('agent-folded');
-
-  // Unfolded, it shows its last 3 messages, and says how many are above.
-  await topics.first().getByRole('button', { name: 'Unfold' }).click();
-  await expect(topics.first().locator('.feed-entry')).toHaveCount(3);
-  const earlier = topics
-    .first()
-    .getByRole('button', { name: /^\d+ earlier messages?$/ });
-  await expect(earlier).toBeVisible();
-  // It opens the whole topic in the panel; clicked again, the card unfolds.
-  await earlier.click();
-  await expect(topic).toContainText('first topic message');
-  await earlier.click();
-  await expect(earlier).toHaveCount(0);
-  await expect(topics.first()).toContainText('first topic message');
-  await page.keyboard.press('Escape');
-  await expect(topic).toHaveCount(0);
-  await topics.first().getByRole('button', { name: 'Fold' }).click();
-  await expect(topics.first()).toHaveAttribute('data-folded', 'true');
+  expect(threads).toHaveLength(1);
 });
 
 test('keeps the agents in the order given, by dragging or by the menu, the head of staff first', async () => {
