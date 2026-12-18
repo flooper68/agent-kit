@@ -29,6 +29,7 @@ const api: DesktopApi = {
   installService: () => ipcRenderer.invoke('install-service'),
   addMachine: (machine) => ipcRenderer.invoke('add-machine', machine),
   removeMachine: (id) => ipcRenderer.invoke('remove-machine', id),
+  sshHosts: () => ipcRenderer.invoke('ssh-hosts'),
   showThreads: (threads) => ipcRenderer.send('show-threads', threads),
   notify: (notice) => ipcRenderer.send('notify', notice),
   pathOf: (file) => webUtils.getPathForFile(file),
@@ -40,6 +41,7 @@ const api: DesktopApi = {
   onCommand: (handle) => listen('command', handle),
   onOpenThread: (handle) => listen('open-thread', handle),
   onWindow: (handle) => listen('window', handle),
+  onSshReady: (handle) => listen('ssh-ready', handle),
 };
 
 contextBridge.exposeInMainWorld('desktop', api);

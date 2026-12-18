@@ -38,6 +38,8 @@ import {
 import { openFile, removeOldCopies } from './open.ts';
 import { reasonOf } from './reason.ts';
 import { installService, localConnection } from './service.ts';
+import { sshTunnels } from './ssh.ts';
+import { readSshConfigHosts } from './sshConfig.ts';
 
 // Tests and trials beside the installed app use their own folder.
 if (process.env.AGENT_KIT_APP_DATA)
@@ -310,6 +312,7 @@ else {
   app.on('activate', show);
   app.on('before-quit', () => {
     quitting = true;
+    sshTunnels.stopAll();
     // Drafts reach the disk late: without this the last words are lost. To hold
     // back the event instead would also hold back a Mac that is shutting down.
     session.defaultSession.flushStorageData();
@@ -317,6 +320,8 @@ else {
   });
   // Closing the window leaves the app in the menu bar.
   app.on('window-all-closed', () => {});
+
+  sshTunnels.onReady((id) => window?.webContents.send('ssh-ready', id));
 
   ipcMain.handle('connections', async () => {
     const local = await localConnection();
@@ -327,6 +332,7 @@ else {
     addMachine(machine)
   );
   ipcMain.handle('remove-machine', (_, id: string) => removeMachine(id));
+  ipcMain.handle('ssh-hosts', () => readSshConfigHosts());
   ipcMain.handle('open-file', (_, what: ToOpen) => openFile(what));
   ipcMain.handle('reason-of', (_, address: string) => reasonOf(address));
   ipcMain.handle('app-version', () => app.getVersion());

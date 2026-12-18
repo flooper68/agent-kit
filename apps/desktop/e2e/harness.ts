@@ -150,7 +150,7 @@ export class Harness {
   sleep = () => this.service?.kill('SIGSTOP');
   wake = () => this.service?.kill('SIGCONT');
 
-  async openApp() {
+  async openApp(extraEnv?: Record<string, string>) {
     this.app = await _electron.launch({
       // The tests leave the person's keychain alone.
       args:
@@ -162,7 +162,11 @@ export class Harness {
               root,
             ]
           : ['--use-mock-keychain', root],
-      env: this.shell ? { ...this.env, SHELL: this.shell } : this.env,
+      env: {
+        ...this.env,
+        ...(this.shell ? { SHELL: this.shell } : {}),
+        ...extraEnv,
+      },
     });
     const page = await this.app.firstWindow();
     return { app: this.app, page };
