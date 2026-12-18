@@ -31,7 +31,6 @@ import {
 import { AgentIcon } from './AgentIcon.tsx';
 import { mergeChannelStreams } from './channels.ts';
 import type { Client } from './client.ts';
-import { Composer } from './Composer.tsx';
 import type { Drag } from './drag.ts';
 import { useAttempt, useStored } from './hooks.ts';
 import { step } from './order.ts';
@@ -50,7 +49,6 @@ import {
   changeChannel,
   changeMember,
   changeProject,
-  channelMembersOf,
   channelsOf,
   clientOf,
   directThreadsOf,
@@ -62,7 +60,6 @@ import {
   removeMember,
   removeProject,
   saveProject,
-  summaryOf,
   threadsOf,
   threadsOfChannel,
   useProjects,
@@ -79,8 +76,6 @@ import {
   Option,
   TextArea,
 } from './ui.tsx';
-import { AllThreads } from './AllThreads.tsx';
-import { LatelyPart } from './Lately.tsx';
 import { Dot, isUnread, strongestOf, When } from './When.tsx';
 import { agentName, ago, count, dayAndTime, folderName } from './words.ts';
 import {
@@ -93,7 +88,7 @@ import {
   subscribeChannelRead,
 } from './slack.tsx';
 import { looked } from './looked.ts';
-import { inbox, keyOf, useWorld, waits, type Entry } from './world.ts';
+import { inbox, useWorld, waits, type Entry } from './world.ts';
 
 // Projects in the app: the sidebar section, Home, the page of a project and
 // the dialogs that change them. Each change has its tool for the agents and its
@@ -177,11 +172,6 @@ function PausedMark() {
       <Pause size={12} strokeWidth={2} />
     </span>
   );
-}
-
-export function useAsk() {
-  const [ask, setAsk] = useState<Ask | null>(null);
-  return { ask, setAsk };
 }
 
 export function ProjectMenu({
@@ -1142,7 +1132,11 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
 
   const handleAsk = (next: Ask) => {
     if (next.kind === 'description') {
-      showPage({ kind: 'project', id: next.project.id });
+      showPage({
+        kind: 'project',
+        id: next.project.id,
+        editInstructions: true,
+      });
       return;
     }
     setAsk(next);
@@ -1498,492 +1492,6 @@ export function Versions({
         </div>
       )}
     </section>
-  );
-}
-
-function Description({
-  project,
-  editing,
-  onEditing,
-}: {
-  project: Project;
-  editing: boolean;
-  onEditing: (on: boolean) => void;
-}) {
-  const { clients } = useProjects();
-  const [text, setText] = useState(project.description);
-  const [versions, setVersions] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    if (editing) setText(project.description);
-  }, [editing, project.description]);
-  const save = async (description: string) => {
-    try {
-      await saveProject(clients, changeProject(project, { description }));
-      setProblem(null);
-      onEditing(false);
-      setVersions(false);
-    } catch (e) {
-      setProblem((e as Error).message);
-    }
-  };
-  return (
-    <section aria-label="Description">
-      <div className="page-label">
-        Description
-        <span className="ml-auto font-normal">goes into every thread</span>
-        <IconButton
-          icon={History}
-          size={14}
-          label="Earlier versions"
-          className="h-6 w-6"
-          onClick={() => setVersions(!versions)}
-        />
-        <IconButton
-          icon={Pencil}
-          size={14}
-          label="Edit the description"
-          className="h-6 w-6"
-          onClick={() => onEditing(true)}
-        />
-      </div>
-      {editing ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save(text);
-          }}
-        >
-          <TextArea
-            autoFocus
-            aria-label="Description"
-            rows={8}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-          {problem && (
-            <p role="alert" className="mt-1 text-xs text-destructive-text">
-              {problem}
-            </p>
-          )}
-          <div className="mt-2 flex justify-end gap-2">
-            <Button kind="second" onClick={() => onEditing(false)}>
-              Cancel
-            </Button>
-            <Button type="submit">Save</Button>
-          </div>
-        </form>
-      ) : (
-        <div className="card whitespace-pre-wrap px-3.5 py-2.5 text-[13.5px] leading-5">
-          {project.description || (
-            <span className="text-muted-foreground">
-              No description yet. Say what the project is, where things are, and
-              your rules.
-            </span>
-          )}
-        </div>
-      )}
-      {versions && (
-        <Versions
-          project={project}
-          what="the description"
-          load={async (clients) =>
-            (await historyOf(clients, project)).description
-          }
-          after="Every new thread of the project gets it."
-          onUse={(old) => void save(old)}
-          onClose={() => setVersions(false)}
-        />
-      )}
-    </section>
-  );
-}
-
-function Channels({
-  project,
-  now,
-  onAsk,
-}: {
-  project: Project;
-  now: number;
-  onAsk: (ask: Ask) => void;
-}) {
-  const { all } = useWorld();
-  const openChannel = useOpenChannel();
-  const channels = channelsOf(project);
-  return (
-    <section aria-label="Channels">
-      <div className="page-label">
-        Channels{channels.length > 0 ? ` · ${channels.length}` : ''}
-        <IconButton
-          icon={Plus}
-          size={15}
-          label="New channel"
-          className="ml-auto h-6 w-6"
-          onClick={() => onAsk({ kind: 'new-channel', project })}
-        />
-      </div>
-      {channels.length === 0 ? (
-        <div className="card p-3.5 text-[13px] leading-[18px]">
-          <p className="text-muted-foreground">
-            Create a shared channel for a feature, release, or topic where
-            multiple agents collaborate in one timeline.
-          </p>
-          <Button
-            small
-            kind="second"
-            className="mt-2.5"
-            onClick={() => onAsk({ kind: 'new-channel', project })}
-          >
-            <Hash size={13} strokeWidth={2} />
-            New channel
-          </Button>
-        </div>
-      ) : (
-        <ul className="card overflow-hidden">
-          {channels.map((channel) => {
-            const mine = threadsOfChannel(all, project, channel);
-            const newest = priorityThread(mine);
-            const unread = mine.some((e) => isUnread(e.thread));
-            const participating = channelMembersOf(project, channel);
-            return (
-              <li key={channel.id} className="list-line member-line">
-                <button
-                  type="button"
-                  className="member-open"
-                  onClick={() => openChannel(project, channel)}
-                >
-                  <span className="tile">
-                    <Hash size={15} strokeWidth={2} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5">
-                      <b
-                        className={cn(
-                          'truncate',
-                          unread ? 'font-semibold' : 'font-medium'
-                        )}
-                      >
-                        {channel.name}
-                      </b>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {channel.members !== undefined
-                          ? count(participating.length, 'agent')
-                          : 'all agents'}
-                      </span>
-                    </span>
-                    {channel.description && (
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {channel.description}
-                      </span>
-                    )}
-                    {newest && (
-                      <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                        {newest.thread.title}
-                      </span>
-                    )}
-                  </span>
-                  <span className="member-state text-xs text-muted-foreground">
-                    {newest ? (
-                      <When thread={newest.thread} now={now} unread={unread} />
-                    ) : (
-                      'Quiet'
-                    )}
-                  </span>
-                </button>
-                <ChannelMenu
-                  project={project}
-                  channel={channel}
-                  onAsk={onAsk}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function Agents({
-  project,
-  now,
-  onAsk,
-}: {
-  project: Project;
-  now: number;
-  onAsk: (ask: Ask) => void;
-}) {
-  const { all } = useWorld();
-  const openMember = useOpenMember();
-  return (
-    <section aria-label="Agents">
-      <div className="page-label">
-        Agents · {project.members.length}
-        <IconButton
-          icon={Plus}
-          size={15}
-          label="Add an agent"
-          className="ml-auto h-6 w-6"
-          onClick={() => onAsk({ kind: 'add', project })}
-        />
-      </div>
-      {project.members.length === 0 ? (
-        <div className="card p-3.5 text-[13px] leading-[18px]">
-          <p>
-            <b className="font-semibold">Add the first agent.</b> It becomes the
-            head of staff: it gets what you write to the project, and its
-            summary is the summary of the project.
-          </p>
-          <Button
-            small
-            className="mt-3"
-            onClick={() => onAsk({ kind: 'add', project })}
-          >
-            <Plus size={14} strokeWidth={2} />
-            Add an agent
-          </Button>
-        </div>
-      ) : (
-        <ul className="card overflow-hidden">
-          {membersOf(project).map((member) => {
-            const newest = threadsOf(all, member)[0];
-            const waits = threadsOf(all, member).reduce(
-              (n, e) => n + e.thread.queued,
-              0
-            );
-            return (
-              <li key={member.id} className="list-line member-line">
-                <button
-                  type="button"
-                  className="member-open"
-                  onClick={() => openMember(member)}
-                >
-                  <span className="tile">{member.name.slice(0, 1)}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5">
-                      <b className="truncate font-medium">{member.name}</b>
-                      {project.head === member.id && (
-                        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                          <Crown size={12} strokeWidth={2} />
-                          Head of staff
-                        </span>
-                      )}
-                    </span>
-                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <AgentIcon kind={member.agent} size={12} />
-                      <span className="truncate">
-                        {folderName(member.folder)} · {member.machine}
-                      </span>
-                    </span>
-                    {newest && (
-                      <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                        {newest.thread.title}
-                      </span>
-                    )}
-                  </span>
-                  <span className="member-state text-xs text-muted-foreground">
-                    {pausedOf(project, member) && (
-                      <span className="block">Paused</span>
-                    )}
-                    {newest ? (
-                      <When thread={newest.thread} now={now} />
-                    ) : (
-                      'Idle'
-                    )}
-                    {waits > 0 && <span className="block">queue {waits}</span>}
-                  </span>
-                </button>
-                <MemberMenu
-                  project={project}
-                  member={member}
-                  onAsk={onAsk}
-                  onOpen={() => openMember(member)}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-export function ProjectPage({
-  project,
-  before,
-  now,
-}: {
-  project: Project;
-  before: ReactNode;
-  now: number;
-}) {
-  const { open } = useWorld();
-  const { clients } = useProjects();
-  const attempt = useAttempt();
-  const [ask, setAsk] = useState<Ask | null>(null);
-  const [editing, setEditing] = useState(false);
-  // Kept, so that it is still there after a row was opened.
-  const [tabs, setTabs] = useStored<Record<string, 'overview' | 'threads'>>(
-    'project-tabs',
-    {}
-  );
-  const tab = tabs[project.id] ?? 'overview';
-  const setTab = (next: 'overview' | 'threads') =>
-    setTabs({ ...tabs, [project.id]: next });
-  const head = project.members.find((m) => m.id === project.head);
-  const summary = head && summaryOf(clients, head);
-  const client = head && clientOf(clients, head);
-  const onAsk = (next: Ask) =>
-    next.kind === 'description' ? setEditing(true) : setAsk(next);
-  const description = (
-    <Description project={project} editing={editing} onEditing={setEditing} />
-  );
-  return (
-    <>
-      <Header before={before}>
-        <Boxes size={16} strokeWidth={1.75} className="text-muted-foreground" />
-        <h1 className="truncate font-medium">{project.name}</h1>
-        <span className="flex-1" />
-        <ProjectMenu
-          project={project}
-          onAsk={onAsk}
-          trigger={
-            <IconButton icon={Ellipsis} label={`Actions for ${project.name}`} />
-          }
-        />
-      </Header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1">
-        <div className="project-shell mx-auto w-full max-w-[1040px]">
-          {project.archived && (
-            <div
-              role="status"
-              className="card mb-4 flex items-center gap-3 px-3.5 py-2.5 text-[13px]"
-            >
-              <Archive
-                size={15}
-                strokeWidth={1.75}
-                className="shrink-0 text-muted-foreground"
-              />
-              <span className="min-w-0 flex-1 text-muted-foreground">
-                This project is archived. Its agents and threads stay intact.
-              </span>
-              <Button
-                small
-                kind="second"
-                onClick={() =>
-                  void attempt(
-                    saveProject(
-                      clients,
-                      changeProject(project, { archived: false })
-                    )
-                  ).then((ok) => {
-                    if (!ok) return;
-                    document
-                      .querySelector<HTMLElement>(
-                        '[role="tablist"][aria-label="Views"] [aria-selected="true"]'
-                      )
-                      ?.focus();
-                  })
-                }
-              >
-                <ArchiveRestore size={14} strokeWidth={1.75} />
-                Restore project
-              </Button>
-            </div>
-          )}
-          <div role="tablist" aria-label="Views" className="project-tabs">
-            {(
-              [
-                ['overview', 'Overview'],
-                ['threads', 'All threads'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={tab === key}
-                onClick={() => setTab(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {tab === 'threads' ? (
-            <AllThreads project={project} now={now} />
-          ) : (
-            <div className="project-columns">
-              <div className="flex min-w-0 flex-col gap-5">
-                {summary ? (
-                  <section aria-label="Summary">
-                    <div className="page-label">
-                      Summary
-                      <span className="ml-auto font-normal">
-                        by {summary.by === 'owner' ? 'you' : head.name}, head of
-                        staff · {ago(summary.at, now)}
-                      </span>
-                    </div>
-                    <p className="whitespace-pre-wrap text-[13.5px] leading-5">
-                      {summary.text}
-                    </p>
-                  </section>
-                ) : (
-                  description
-                )}
-                {!summary && (
-                  <section aria-label="Summary">
-                    <div className="page-label">Summary</div>
-                    <p className="text-[13px] text-muted-foreground">
-                      No summary yet. The head of staff writes it, in its own
-                      words.
-                    </p>
-                  </section>
-                )}
-                <LatelyPart project={project} now={now} />
-              </div>
-              <div className="flex min-w-0 flex-col gap-5">
-                <Channels project={project} now={now} onAsk={onAsk} />
-                <Agents project={project} now={now} onAsk={onAsk} />
-                {summary && description}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-      {head && client && (
-        <div className="mx-auto w-full max-w-[720px] px-4 pb-4">
-          <Composer
-            client={client}
-            draftKey={`project/${project.id}`}
-            folder={head.folder}
-            workspaceFolder={head.folder}
-            commands={[]}
-            placeholder={`Write to ${project.name}`}
-            off={client.state !== 'online'}
-            left={
-              <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-                <Crown size={13} strokeWidth={1.75} />
-                <span>
-                  Goes to{' '}
-                  <b className="font-medium text-foreground">{head.name}</b>,
-                  the head of staff
-                </span>
-              </span>
-            }
-            onSend={async (message) => {
-              const thread = await client.start({
-                agent: head.agent,
-                member: head.id,
-                message,
-              });
-              open(keyOf(client, thread));
-            }}
-          />
-        </div>
-      )}
-      <Asked ask={ask} onClose={() => setAsk(null)} />
-    </>
   );
 }
 

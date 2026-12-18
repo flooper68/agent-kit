@@ -1,6 +1,7 @@
 import {
   ALIVE_MS,
   findIn,
+  mergeProjectNote,
   mergeReactions,
   mergeSeenBy,
   PROTOCOL_VERSION,
@@ -12,6 +13,7 @@ import {
   type Item,
   type Machine,
   type PortForward,
+  type ProjectNote,
   type ServerEvent,
   type Settings,
   type StartThread,
@@ -96,7 +98,9 @@ export class Client {
   /** The thread list, the machine and the connection. */
   readonly changed = new Signal();
   readonly channelChanged = new Signal();
+  readonly noteChanged = new Signal();
   private channelMessages = new Map<string, Map<string, ChannelMessage>>();
+  private projectNotes = new Map<string, Map<string, ProjectNote>>();
   private forwardsList: PortForward[] = [];
   private forwardPorts = new Map<string, number>();
   private forwardSyncGen = 0;
@@ -524,6 +528,7 @@ export class Client {
           this.seq = 0;
           this.timelines.clear();
           this.channelMessages.clear();
+          this.projectNotes.clear();
           return socket.close();
         }
         for (const [id, timeline] of this.timelines)
@@ -565,6 +570,11 @@ export class Client {
       case 'channel_message': {
         this.seq = Math.max(this.seq, event.seq);
         this.putChannelMessage(event.message);
+        return;
+      }
+      case 'project_note': {
+        this.seq = Math.max(this.seq, event.seq);
+        this.putProjectNote(event.note);
         return;
       }
       case 'delta': {
@@ -626,6 +636,28 @@ export class Client {
       });
     }
     this.channelChanged.bump();
+  }
+
+  /** Cached project notes received from this machine (initial fetch + live WS). */
+  projectNotesOf(projectId: string): ProjectNote[] {
+    const map = this.projectNotes.get(projectId);
+    return map ? [...map.values()] : [];
+  }
+
+  /** Merges a project note into this client's local cache and notifies subscribers. */
+  putProjectNote(note: ProjectNote) {
+    let map = this.projectNotes.get(note.projectId);
+    if (!map) {
+      map = new Map();
+      this.projectNotes.set(note.projectId, map);
+    }
+    const { note: merged, changed } = mergeProjectNote(
+      map.get(note.id) ?? null,
+      note
+    );
+    if (!changed) return;
+    map.set(merged.id, merged);
+    this.noteChanged.bump();
   }
 
   /** Active port forwards for one thread, paired with their local loopback port. */
