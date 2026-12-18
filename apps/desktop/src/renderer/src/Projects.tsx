@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type {
   Channel,
+  ChannelMessage,
   Member,
   Project,
   ProjectHistory,
@@ -28,6 +29,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
+import { mergeChannelStreams } from './channels.ts';
 import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
 import type { Drag } from './drag.ts';
@@ -80,15 +82,16 @@ import {
 import { AllThreads } from './AllThreads.tsx';
 import { LatelyPart } from './Lately.tsx';
 import { Dot, isUnread, strongestOf, When } from './When.tsx';
+import { agentName, ago, count, dayAndTime, folderName } from './words.ts';
 import {
-  agentName,
-  ago,
-  count,
-  dayAndTime,
-  firstLine,
-  folderName,
-} from './words.ts';
-import { InboxLine, useOpenEntry } from './Inbox.tsx';
+  AgentAvatar,
+  elapsedOf,
+  getChannelReadAt,
+  hasYouMention,
+  projectAccent,
+  ProjectBadge,
+  subscribeChannelRead,
+} from './slack.tsx';
 import { looked } from './looked.ts';
 import { inbox, keyOf, useWorld, waits, type Entry } from './world.ts';
 
@@ -988,67 +991,176 @@ function MemberRow({
 export function Home({ before, now }: { before: ReactNode; now: number }) {
   const { all } = useWorld();
   const { projects, showPage, clients } = useProjects();
-  const activeProjects = projects.filter((p) => !p.archived);
+  const openMember = useOpenMember();
+  const openChannel = useOpenChannel();
+  const activeProjects = useMemo(
+    () => projects.filter((p) => !p.archived),
+    [projects]
+  );
   const archivedCount = projects.length - activeProjects.length;
   const [ask, setAsk] = useState<Ask | null>(null);
-  const openEntry = useOpenEntry();
-  const entries = inbox(all);
-  const waiting = entries.filter(waits);
-  const activeMembers = new Set(
-    activeProjects.flatMap((p) => p.members.map((m) => m.id))
+  const [channelTick, setChannelTick] = useState(0);
+
+  const onlineChatClients = useMemo(
+    () =>
+      clients.filter(
+        (c) => c.state === 'online' && Boolean(c.machine?.channelChat)
+      ),
+    [clients]
   );
+  const chatSig = onlineChatClients
+    .map((c) => c.connection.id)
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    const unsubs = [
+      subscribeChannelRead(() => setChannelTick((n) => n + 1)),
+      ...onlineChatClients.map((c) =>
+        c.channelChanged.subscribe(() => setChannelTick((n) => n + 1))
+      ),
+    ];
+    return () => unsubs.forEach((u) => u());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by chatSig
+  }, [chatSig]);
+
+  const channelIdsSig = activeProjects
+    .flatMap((p) => channelsOf(p).map((c) => c.id))
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!onlineChatClients.length || !channelIdsSig) return;
+    let cancelled = false;
+    const ids = channelIdsSig.split(',');
+    void Promise.all(
+      ids.flatMap((chId) =>
+        onlineChatClients.map(async (client) => {
+          try {
+            const { messages } = await client.call<{
+              messages: ChannelMessage[];
+            }>('GET', `channels/${chId}/messages`);
+            if (cancelled) return;
+            for (const m of messages) client.putChannelMessage(m);
+          } catch {
+            /* ignore unavailable channel */
+          }
+        })
+      )
+    ).then(() => {
+      if (!cancelled) setChannelTick((n) => n + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by channelIdsSig + chatSig
+  }, [channelIdsSig, chatSig]);
+
+  // Compute unread channel topic and `@you` mention counts per channel so Home
+  // KPIs agree with Inbox.
+  const channelStats = useMemo(() => {
+    void channelTick;
+    const byChannel = new Map<string, { unread: number; mentions: number }>();
+    for (const project of activeProjects) {
+      for (const ch of channelsOf(project)) {
+        const stream = mergeChannelStreams(
+          onlineChatClients.map((c) => c.channelMessagesOf(ch.id))
+        );
+        if (!stream.length) continue;
+        const roots: ChannelMessage[] = [];
+        const repliesByRoot = new Map<string, ChannelMessage[]>();
+        for (const msg of stream) {
+          if (msg.replyTo) {
+            const list = repliesByRoot.get(msg.replyTo) ?? [];
+            list.push(msg);
+            repliesByRoot.set(msg.replyTo, list);
+          } else {
+            roots.push(msg);
+          }
+        }
+        let unread = 0;
+        let mentions = 0;
+        for (const root of roots) {
+          const replies = repliesByRoot.get(root.id) ?? [];
+          const full = [root, ...replies];
+          const mentionsYou = full.some(
+            (m) => m.author.kind !== 'person' && hasYouMention(m.text)
+          );
+          const hasPerson = full.some((m) => m.author.kind === 'person');
+          if (!replies.length && !mentionsYou && !hasPerson) continue;
+          const updatedAt = Math.max(...full.map((m) => m.createdAt));
+          const lastMsg = full.at(-1)!;
+          if (
+            lastMsg.author.kind !== 'person' &&
+            updatedAt > getChannelReadAt(root.id)
+          ) {
+            unread += 1;
+            if (mentionsYou) mentions += 1;
+          }
+        }
+        byChannel.set(ch.id, { unread, mentions });
+      }
+    }
+    return byChannel;
+  }, [activeProjects, onlineChatClients, channelTick]);
+
+  const activeMembers = useMemo(
+    () => new Set(activeProjects.flatMap((p) => p.members.map((m) => m.id))),
+    [activeProjects]
+  );
+  const archivedMembers = useMemo(
+    () =>
+      new Set(
+        projects
+          .filter((p) => p.archived)
+          .flatMap((p) => p.members.map((m) => m.id))
+      ),
+    [projects]
+  );
+  const waiting = inbox(all)
+    .filter(waits)
+    .filter(
+      (i) =>
+        !i.entry.thread.member || !archivedMembers.has(i.entry.thread.member)
+    );
+  const totalChannelMentions = [...channelStats.values()].reduce(
+    (sum, s) => sum + s.mentions,
+    0
+  );
+  const totalMentions = waiting.length + totalChannelMentions;
   const agentsWorking = new Set(
     all
       .filter(
         (e) =>
+          e.client.state === 'online' &&
           e.thread.member &&
           activeMembers.has(e.thread.member) &&
           e.thread.status === 'working'
       )
       .map((e) => e.thread.member)
   ).size;
-  const top = [
-    waiting.length
-      ? `${count(waiting.length, 'message')} ${waiting.length === 1 ? 'waits' : 'wait'} for your answer, the oldest since ${dayAndTime(waiting[0]!.at, now)}.`
-      : 'Nothing waits for you.',
-    activeProjects.length > 0 &&
-      `${count(activeProjects.length, 'project')}, ${agentsWorking === 0 ? 'no agent works' : agentsWorking === 1 ? '1 agent works' : `${agentsWorking} agents work`}.`,
-  ]
-    .filter(Boolean)
-    .join(' ');
+
+  const handleAsk = (next: Ask) => {
+    if (next.kind === 'description') {
+      showPage({ kind: 'project', id: next.project.id });
+      return;
+    }
+    setAsk(next);
+  };
+
   return (
     <>
       <Header before={before}>
         <House size={16} strokeWidth={1.75} className="text-muted-foreground" />
         <h1 className="font-medium">Home</h1>
+        {looked.at && (
+          <span className="ml-auto hidden text-xs text-muted-foreground sm:inline">
+            You last looked {dayAndTime(looked.at, now)}
+          </span>
+        )}
       </Header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-2">
-        <div className="mx-auto max-w-[760px]">
-          <p className="mb-4 text-[15px]">{top}</p>
-          {entries.length > 0 && (
-            <>
-              <div className="page-label">
-                Waiting for you
-                <button
-                  type="button"
-                  className="ml-auto font-normal hover:text-foreground"
-                  onClick={() => showPage({ kind: 'inbox' })}
-                >
-                  Open the Inbox
-                </button>
-              </div>
-              <div className="card mb-5 p-1" aria-label="Waiting for you">
-                {entries.slice(0, 5).map((item) => (
-                  <InboxLine
-                    key={item.entry.key}
-                    item={item}
-                    now={now}
-                    onOpen={() => openEntry(item)}
-                  />
-                ))}
-              </div>
-            </>
-          )}
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-4">
+        <div className="mx-auto max-w-[1040px]">
           {activeProjects.length === 0 ? (
             <div className="mt-8 max-w-[440px]">
               <h2 className="text-xl font-semibold leading-7 tracking-[-0.01em]">
@@ -1057,7 +1169,7 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
               <p className="mt-3 text-muted-foreground">
                 {archivedCount > 0
                   ? `${count(archivedCount, 'project')} ${archivedCount === 1 ? 'is' : 'are'} archived in the sidebar. Restore one any time, or start a new one.`
-                  : 'A project is a description and a few agents that work on it. Each agent has a role and keeps its own summary. Your ordinary threads stay as they are.'}
+                  : 'A project brings together instructions, channels, and agents that work on it. Your ordinary threads stay as they are.'}
               </p>
               <Button className="mt-4" onClick={() => setAsk({ kind: 'new' })}>
                 <Plus size={14} strokeWidth={2} />
@@ -1066,77 +1178,238 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
             </div>
           ) : (
             <>
-              <div className="page-label">
-                Projects
-                <span className="ml-auto font-normal">
-                  In the words of each head of staff
-                </span>
-              </div>
-              <ul className="card overflow-hidden">
+              <p className="mb-4 text-[14.5px] text-foreground">
+                {count(activeProjects.length, 'project')} ·{' '}
+                {agentsWorking === 0
+                  ? '0 agents work'
+                  : agentsWorking === 1
+                    ? '1 agent works'
+                    : `${agentsWorking} agents work`}
+                {totalMentions > 0 && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      className="font-medium text-info-text hover:underline"
+                      onClick={() => showPage({ kind: 'inbox' })}
+                    >
+                      {totalMentions === 1
+                        ? '1 mentions you in the Inbox'
+                        : `${totalMentions} mention you in the Inbox`}
+                    </button>
+                  </>
+                )}
+              </p>
+
+              <section
+                className="grid grid-cols-2 gap-4 max-[820px]:grid-cols-1"
+                aria-label="Projects"
+              >
                 {activeProjects.map((project) => {
-                  const head = project.members.find(
-                    (m) => m.id === project.head
-                  );
-                  const summary = head && summaryOf(clients, head);
-                  const working = project.members.filter((m) =>
-                    threadsOf(all, m).some((e) => e.thread.status === 'working')
+                  const accent = projectAccent(project.name);
+                  const channels = channelsOf(project);
+                  const ordered = membersOf(project);
+                  const working = ordered.filter((m) =>
+                    threadsOf(all, m).some(
+                      (e) =>
+                        e.client.state === 'online' &&
+                        e.thread.status === 'working'
+                    )
                   ).length;
-                  const theirs = waiting.filter((i) =>
+                  const threadMentions = waiting.filter((i) =>
                     project.members.some((m) => m.id === i.entry.thread.member)
                   ).length;
+                  const channelMentions = channels.reduce(
+                    (sum, ch) => sum + (channelStats.get(ch.id)?.mentions ?? 0),
+                    0
+                  );
+                  const mentionCount = threadMentions + channelMentions;
+                  const channelUnreadTotal = channels.reduce(
+                    (sum, ch) => sum + (channelStats.get(ch.id)?.unread ?? 0),
+                    0
+                  );
+                  const unreadCount =
+                    unreadOf(all, project.members).length + channelUnreadTotal;
+                  const firstFolder = ordered.find((m) => m.folder)?.folder;
+                  const subline = [
+                    firstFolder && folderName(firstFolder),
+                    count(project.members.length, 'agent'),
+                    count(channels.length, 'channel'),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+
                   return (
-                    <li key={project.id} className="list-line">
-                      <button
-                        type="button"
-                        className="flex w-full items-start gap-3 px-3 py-2.5 text-left"
-                        onClick={() =>
-                          showPage({ kind: 'project', id: project.id })
-                        }
-                      >
-                        <Boxes
-                          {...icon}
-                          className="mt-0.5 shrink-0 text-muted-foreground"
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-baseline gap-2">
-                            <b className="font-medium">{project.name}</b>
-                            {summary && (
-                              <span className="text-xs text-muted-foreground">
-                                by {head.name} · {ago(summary.at, now)}
+                    <article
+                      key={project.id}
+                      data-project-card={project.id}
+                      aria-label={project.name}
+                      className="home-project-card"
+                    >
+                      <div className={cn('h-[3px] w-full', accent.bar)} />
+                      <div className="flex flex-1 flex-col gap-3 p-4">
+                        <div className="flex items-start gap-2.5">
+                          <button
+                            type="button"
+                            className="group flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                            onClick={() =>
+                              showPage({ kind: 'project', id: project.id })
+                            }
+                          >
+                            <ProjectBadge name={project.name} />
+                            <span className="min-w-0 flex-1">
+                              <b className="block truncate text-[15px] font-semibold leading-5 text-foreground group-hover:underline">
+                                {project.name}
+                              </b>
+                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                                {subline}
                               </span>
-                            )}
-                          </span>
-                          <span className="block truncate text-[13px] text-muted-foreground">
-                            {summary
-                              ? firstLine(summary.text)
-                              : head
-                                ? `No summary yet. ${head.name} writes it.`
-                                : 'No agents yet.'}
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 flex-col items-end text-xs text-muted-foreground">
-                          <span>
-                            {working
-                              ? `${working} of ${count(project.members.length, 'agent')} ${working === 1 ? 'works' : 'work'}`
-                              : 'No agent works'}
-                          </span>
-                          {theirs > 0 && (
-                            <span className="text-warning-text">
-                              {theirs} {theirs === 1 ? 'waits' : 'wait'} for you
                             </span>
-                          )}
-                        </span>
-                      </button>
-                    </li>
+                          </button>
+                          <ProjectMenu
+                            project={project}
+                            onAsk={handleAsk}
+                            trigger={
+                              <IconButton
+                                icon={Ellipsis}
+                                size={15}
+                                label={`Actions for ${project.name}`}
+                                tip="More"
+                                className="-mr-1 -mt-0.5 h-7 w-7"
+                              />
+                            }
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          <button
+                            type="button"
+                            className="home-kpi transition-colors hover:brightness-95"
+                            data-warm={mentionCount > 0 || undefined}
+                            aria-label={`${mentionCount} ${mentionCount === 1 ? 'mention' : 'mentions'} in ${project.name}`}
+                            onClick={() => showPage({ kind: 'inbox' })}
+                          >
+                            <span
+                              className={cn(
+                                'text-[16px] font-semibold leading-5 tabular-nums',
+                                mentionCount > 0
+                                  ? 'text-amber-700 dark:text-amber-300'
+                                  : 'text-foreground'
+                              )}
+                            >
+                              {mentionCount}
+                            </span>
+                            <span
+                              className={cn(
+                                'mt-0.5 text-[11.5px]',
+                                mentionCount > 0
+                                  ? 'text-amber-700/90 dark:text-amber-300/90'
+                                  : 'text-muted-foreground'
+                              )}
+                            >
+                              mention you
+                            </span>
+                          </button>
+                          <div className="home-kpi">
+                            <span className="text-[16px] font-semibold leading-5 tabular-nums text-foreground">
+                              {working} of {project.members.length}
+                            </span>
+                            <span className="mt-0.5 text-[11.5px] text-muted-foreground">
+                              work now
+                            </span>
+                          </div>
+                          <div className="home-kpi">
+                            <span className="text-[16px] font-semibold leading-5 tabular-nums text-foreground">
+                              {unreadCount}
+                            </span>
+                            <span className="mt-0.5 text-[11.5px] text-muted-foreground">
+                              new messages
+                            </span>
+                          </div>
+                        </div>
+
+                        {ordered.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {ordered.map((m) => {
+                              const online =
+                                clientOf(clients, m)?.state === 'online';
+                              const busy = online
+                                ? threadsOf(all, m).find(
+                                    (e) =>
+                                      e.client.state === 'online' &&
+                                      e.thread.status === 'working'
+                                  )
+                                : undefined;
+                              const elapsed = elapsedOf(
+                                busy?.thread.startedAt,
+                                now
+                              );
+                              const stateText = busy
+                                ? `${busy.thread.title.slice(0, 18)}${busy.thread.title.length > 18 ? '…' : ''}${elapsed ? ` · ${elapsed}` : ''}`
+                                : !online
+                                  ? 'offline'
+                                  : pausedOf(project, m)
+                                    ? 'paused'
+                                    : 'idle';
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs transition-colors hover:bg-accent"
+                                  onClick={() => openMember(m)}
+                                >
+                                  <AgentAvatar
+                                    name={m.name}
+                                    size="xs"
+                                    online={online}
+                                  />
+                                  <span className="font-medium text-foreground">
+                                    {m.name}
+                                  </span>
+                                  <span className="truncate text-muted-foreground">
+                                    {stateText}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {channels.length > 0 && (
+                          <div className="mt-auto flex flex-wrap gap-1.5 border-t pt-2.5">
+                            {channels.map((ch) => {
+                              const chUnread =
+                                threadsOfChannel(all, project, ch).filter((e) =>
+                                  isUnread(e.thread)
+                                ).length +
+                                (channelStats.get(ch.id)?.unread ?? 0);
+                              return (
+                                <button
+                                  key={ch.id}
+                                  type="button"
+                                  className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                  onClick={() => openChannel(project, ch)}
+                                >
+                                  <Hash size={11} strokeWidth={2} />
+                                  <span className="font-medium text-foreground">
+                                    {ch.name}
+                                  </span>
+                                  {chUnread > 0 && (
+                                    <span className="font-semibold tabular-nums text-info-text">
+                                      {chUnread}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </article>
                   );
                 })}
-              </ul>
+              </section>
             </>
-          )}
-          {looked.at && (
-            <p className="mt-5 text-xs text-muted-foreground">
-              You last looked {dayAndTime(looked.at, now)}
-            </p>
           )}
         </div>
       </div>
