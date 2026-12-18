@@ -414,6 +414,8 @@ export class Client {
     this.retry = null;
     try {
       this.connection = (await this.renew()) ?? this.connection;
+      // SSH tunnels expose no loopback URL while connecting or offline.
+      if (!this.connection.url) return this.lost('offline');
       if (!this.seq) {
         const list = await this.call<{ seq: number; threads: Thread[] }>(
           'GET',

@@ -106,6 +106,8 @@ function MachineRow({
     : capital(
         [
           local && `This ${computer()}`,
+          client.connection.ssh &&
+            `via SSH (${client.connection.ssh.target}${client.connection.ssh.remotePort !== 4780 ? `:${client.connection.ssh.remotePort}` : ''})`,
           state === 'offline' &&
             lastSeen &&
             `last seen ${dayAndTime(lastSeen)}`,

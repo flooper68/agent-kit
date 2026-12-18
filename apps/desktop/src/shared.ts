@@ -4,15 +4,31 @@ import type { CommandId } from './commands.ts';
 
 import type { Running } from '@agent-kit/protocol';
 
+export interface SshConnectionInfo {
+  /** SSH host alias from ~/.ssh/config or user@host[:port]. */
+  target: string;
+  /** Remote loopback port where Agent Kit listens (default 4780). */
+  remotePort: number;
+}
+
+export interface SshHost {
+  alias: string;
+  hostName?: string;
+  user?: string;
+  port?: number;
+}
+
 export interface Connection {
   /** Short and stable; part of every thread's address in the app. */
   id: string;
   url: string;
   token: string;
+  /** Present for machines reached through a supervised local SSH tunnel. */
+  ssh?: SshConnectionInfo;
 }
 
 export interface NewMachine {
-  /** What the person typed: a name in Tailscale or a whole address. */
+  /** What the person typed: a name in Tailscale, a whole address, or an SSH host. */
   address: string;
   code: string;
   /** The address and the name of the service on this computer. */
@@ -20,10 +36,14 @@ export interface NewMachine {
   localName: string | null;
   /** Stored machines that have another name now: their id is not their name. */
   renamed?: string[];
+  /** Connect over a supervised local SSH tunnel instead of Tailscale. */
+  transport?: 'tailscale' | 'ssh';
+  /** Remote service loopback port when using SSH (default 4780). */
+  remotePort?: number;
 }
 export type AddResult =
   | { id: string }
-  | { problem: string; field: 'address' | 'code' };
+  | { problem: string; field: 'address' | 'code' | 'remotePort' };
 
 export interface ThreadSummary {
   /** `<connection id>/<thread id>` */
@@ -70,6 +90,8 @@ export interface DesktopApi {
   /** Lets this app into another machine, with a code from there. */
   addMachine(machine: NewMachine): Promise<AddResult>;
   removeMachine(id: string): Promise<void>;
+  /** Discovered host aliases from ~/.ssh/config for SSH connections. */
+  sshHosts(): Promise<SshHost[]>;
   /** What the menu bar and the Dock show. */
   showThreads(threads: ThreadSummary[]): void;
   notify(notice: { key: string; title: string; body: string }): void;
@@ -91,4 +113,6 @@ export interface DesktopApi {
   onOpenThread(handle: (key: string) => void): () => void;
   /** How the window stands: told at the start and with every change. */
   onWindow(handle: (state: WindowState) => void): () => void;
+  /** Fired when a background SSH tunnel comes online so clients can connect immediately. */
+  onSshReady(handle: (id: string) => void): () => void;
 }

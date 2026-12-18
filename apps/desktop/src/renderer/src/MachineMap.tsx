@@ -718,7 +718,9 @@ function MachineDetails({
     ? (machine?.peers ?? []).filter((p) => !clients.some((c) => c.name === p))
     : [];
   const blocked = obstacle(client, '');
-  const address = new URL(machine?.address ?? client.connection.url).hostname;
+  const address = client.connection.ssh
+    ? `SSH · ${client.connection.ssh.target}${client.connection.ssh.remotePort !== 4780 ? `:${client.connection.ssh.remotePort}` : ''}`
+    : new URL(machine?.address ?? client.connection.url).hostname;
   const lines: [string, ReactNode][] = [
     ['Address', address],
     [
@@ -797,8 +799,9 @@ function MachineDetails({
           <ProviderRows client={client} onOpen={onProvider} />
           {online || outdated ? null : state === 'offline' && !local ? (
             <p className="text-xs text-muted-foreground">
-              The app tries again by itself. Is it on, and connected to
-              Tailscale?
+              {client.connection.ssh
+                ? 'The app tries again by itself. Is it on, and reachable over SSH?'
+                : 'The app tries again by itself. Is it on, and connected to Tailscale?'}
             </p>
           ) : (
             <ConnectionBanner client={client} />

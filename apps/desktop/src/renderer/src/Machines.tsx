@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Machine, PairingCode } from '@agent-kit/protocol';
+import type { SshHost } from '../../shared.ts';
 import { isOlder, type Client } from './client.ts';
-import { Check } from 'lucide-react';
+import { Check, Terminal } from 'lucide-react';
 import { useAttempt } from './hooks.ts';
 import { linksOf, type Link } from './links.ts';
-import { Button, Dialog, Field, Input, Option, Spin } from './ui.tsx';
+import { Button, Dialog, Field, Input, Option, Segments, Spin } from './ui.tsx';
 import { foundAgents, listOf } from './words.ts';
 import { computer } from './computer.ts';
 
@@ -304,18 +305,36 @@ export function AddMachine({
   onTyped: (typed: boolean) => void;
   onClose: () => void;
 }) {
+  const [transport, setTransport] = useState<'tailscale' | 'ssh'>('tailscale');
   const [address, setAddress] = useState('');
+  const [remotePort, setRemotePort] = useState('4780');
   const [code, setCode] = useState('');
+  const [sshHosts, setSshHosts] = useState<SshHost[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Record<string, string>>({});
   const [added, setAdded] = useState<string | null>(null);
-  const typed = !added && Boolean(address || code);
+  const typed =
+    !added && Boolean(address || code || remotePort.trim() !== '4780');
   useEffect(() => {
     onTyped(typed);
     return () => onTyped(false);
   }, [onTyped, typed]);
+  useEffect(() => {
+    if (transport !== 'ssh') return;
+    let active = true;
+    void window.desktop
+      .sshHosts()
+      .then((hosts) => {
+        if (active) setSshHosts(hosts);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [transport]);
   if (added) return <Added id={added} clients={clients} onClose={onClose} />;
 
+  const parsedPort = Number(remotePort.trim() || '4780');
   const add = async () => {
     setBusy(true);
     setProblem({});
@@ -328,6 +347,8 @@ export function AddMachine({
       renamed: clients
         .filter((c) => !c.local && c.name !== c.connection.id)
         .map((c) => c.connection.id),
+      transport,
+      ...(transport === 'ssh' && { remotePort: parsedPort }),
     });
     setBusy(false);
     if ('problem' in result)
@@ -340,14 +361,24 @@ export function AddMachine({
       Cancel
     </Button>
   );
+  const isSsh = transport === 'ssh';
   return (
     <Page
       about={
-        <>
-          On the other machine, {dialog && 'where Agent Kit is installed, '}run{' '}
-          <code>agent-kit pair</code>. It prints a code that works once, for ten
-          minutes.
-        </>
+        isSsh ? (
+          <>
+            On the other machine, {dialog && 'where Agent Kit is installed, '}
+            run <code>agent-kit pair</code>. Agent Kit connects over a local SSH
+            tunnel using your SSH keys and <code>~/.ssh/config</code> — no
+            Tailscale required.
+          </>
+        ) : (
+          <>
+            On the other machine, {dialog && 'where Agent Kit is installed, '}
+            run <code>agent-kit pair</code>. It prints a code that works once,
+            for ten minutes.
+          </>
+        )
       }
       dialog={dialog}
       onSubmit={() => void add()}
@@ -366,21 +397,133 @@ export function AddMachine({
       }
     >
       <div className="flex flex-col gap-3.5">
+        <div>
+          <Segments
+            label="Connection method"
+            className="segments w-fit"
+            options={[
+              { key: 'tailscale', text: 'Tailscale' },
+              { key: 'ssh', text: 'SSH' },
+            ]}
+            value={transport}
+            onChange={(next) => {
+              setTransport(next as 'tailscale' | 'ssh');
+              setProblem({});
+            }}
+          />
+        </div>
         <Field
-          label="Address"
-          help="Its name in Tailscale"
+          label={isSsh ? 'SSH host' : 'Address'}
+          help={
+            isSsh
+              ? 'An alias from ~/.ssh/config or user@host[:port]'
+              : 'Its name in Tailscale'
+          }
           problem={problem.address}
         >
           <Input
             autoFocus
             value={address}
-            placeholder="linux-box"
+            placeholder={isSsh ? 'dev-vps or user@host' : 'linux-box'}
             autoCapitalize="off"
             spellCheck={false}
             aria-invalid={Boolean(problem.address)}
             onChange={(e) => setAddress(e.target.value)}
           />
         </Field>
+        {isSsh &&
+          sshHosts.length > 0 &&
+          (() => {
+            const q = address.trim().toLowerCase();
+            const filtered = q
+              ? sshHosts.filter(
+                  (h) =>
+                    h.alias.toLowerCase().includes(q) ||
+                    h.hostName?.toLowerCase().includes(q) ||
+                    h.user?.toLowerCase().includes(q)
+                )
+              : sshHosts;
+            const shown = (filtered.length > 0 ? filtered : sshHosts).slice(
+              0,
+              12
+            );
+            const extra =
+              (filtered.length > 0 ? filtered.length : sshHosts.length) -
+              shown.length;
+            return (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  From ~/.ssh/config
+                </span>
+                <div
+                  className="flex flex-wrap items-center gap-1.5"
+                  role="group"
+                  aria-label="SSH config hosts"
+                >
+                  {shown.map((host) => {
+                    const dest = host.hostName || host.alias;
+                    const detail = `${host.user ? `${host.user}@` : ''}${dest}${host.port ? `:${host.port}` : ''}`;
+                    const selected = address.trim() === host.alias;
+                    return (
+                      <button
+                        key={host.alias}
+                        type="button"
+                        aria-pressed={selected}
+                        title={detail}
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors ${
+                          selected
+                            ? 'border-foreground bg-accent font-medium text-foreground'
+                            : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground'
+                        }`}
+                        onClick={() => {
+                          setAddress(host.alias);
+                          setProblem((p) => {
+                            const rest = { ...p };
+                            delete rest.address;
+                            return rest;
+                          });
+                        }}
+                      >
+                        <Terminal size={12} strokeWidth={1.75} />
+                        <span>{host.alias}</span>
+                      </button>
+                    );
+                  })}
+                  {extra > 0 && (
+                    <span className="text-xs text-muted-foreground">
+                      +{extra} more
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        {isSsh && (
+          <Field
+            label="Service port"
+            help="Remote Agent Kit loopback port (default 4780)"
+            problem={problem.remotePort}
+          >
+            <Input
+              value={remotePort}
+              placeholder="4780"
+              inputMode="numeric"
+              maxLength={5}
+              className="w-32 font-mono"
+              spellCheck={false}
+              aria-invalid={Boolean(problem.remotePort)}
+              onChange={(e) => {
+                setRemotePort(e.target.value.replace(/\D/g, ''));
+                setProblem((p) => {
+                  if (!p.remotePort) return p;
+                  const rest = { ...p };
+                  delete rest.remotePort;
+                  return rest;
+                });
+              }}
+            />
+          </Field>
+        )}
         <Field label="One-time code" problem={problem.code}>
           <Input
             value={code}
