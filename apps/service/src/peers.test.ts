@@ -789,7 +789,7 @@ describe('agents of one project on two machines', () => {
     permission,
   });
   /** The app writes the same record to every machine. */
-  const project = async (lead: PermissionLevel = 'full') => {
+  const project = async (lead: PermissionLevel = 'full', updated = 1_000) => {
     const record = {
       id: 'p_parser',
       name: 'Parser',
@@ -800,7 +800,7 @@ describe('agents of one project on two machines', () => {
         member('m_rev', 'Reviewer', b),
         member('m_doc', 'Writer', a),
       ],
-      updated: 1_000,
+      updated,
     };
     for (const box of [a, b])
       await call(box, 'PUT', 'projects/p_parser', record);
@@ -947,6 +947,92 @@ describe('agents of one project on two machines', () => {
         (h) => h.length === 1
       )
     ).toEqual([`report linux/${waiting!.thread}: Go.`]);
+  });
+
+  it('updates open topics and releases held cross-machine messages when agent permission rises', async () => {
+    await link(a, b);
+    await project('ask');
+    const me = await lead();
+    expect(
+      await tool(a, me, 'agent_send', { agent: 'Reviewer', message: 'Go.' })
+    ).toContain('Reviewer may do more without asking than you');
+    const feed = async () => call<Feed>(b, 'GET', 'members/m_rev/feed');
+    const [waiting] = (await eventually(feed, (f) => f.queue?.length === 1))
+      .queue!;
+    expect(waiting).toMatchObject({ from: 'Lead', held: true, text: 'Go.' });
+
+    // Raising Lead to full on both machines releases the held message and updates Lead's topic.
+    await project('full', 2_000);
+    expect(
+      await eventually(
+        () => heard(a, me),
+        (h) => h.length === 1
+      )
+    ).toEqual([`report linux/${waiting!.thread}: Go.`]);
+    expect((await call<Thread>(a, 'GET', `threads/${me}`)).permission).toBe(
+      'full'
+    );
+
+    // Follow-up from Lead's existing topic to Reviewer's topic runs without holding.
+    await eventually(
+      () => call<Thread>(a, 'GET', `threads/${me}`),
+      (t) => t.status === 'idle' && t.queued === 0
+    );
+    expect(
+      await tool(a, me, 'agent_send', {
+        agent: 'Reviewer',
+        topic: `linux/${waiting!.thread}`,
+        message: 'More.',
+      })
+    ).toContain(`Reviewer got it (linux/${waiting!.thread})`);
+    expect(
+      await eventually(
+        () => heard(a, me),
+        (h) => h.length === 2
+      )
+    ).toEqual([
+      `report linux/${waiting!.thread}: Go.`,
+      `report linux/${waiting!.thread}: More.`,
+    ]);
+  });
+
+  it('does not release a held cross-machine message from a manually restricted remote topic', async () => {
+    await link(a, b);
+    await project('full', 1_000);
+    const me = await lead();
+    // Manually restrict this specific topic of Lead to ask while Lead stays full.
+    await call(a, 'PATCH', `threads/${me}`, { permission: 'ask' });
+    expect(
+      await tool(a, me, 'agent_send', { agent: 'Reviewer', message: 'Secret.' })
+    ).toContain('Reviewer may do more without asking than you');
+    const feed = async () => call<Feed>(b, 'GET', 'members/m_rev/feed');
+    const [waiting] = (await eventually(feed, (f) => f.queue?.length === 1))
+      .queue!;
+    expect(waiting).toMatchObject({
+      from: 'Lead',
+      held: true,
+      text: 'Secret.',
+    });
+
+    // Lowering Reviewer from full -> auto must NOT release the ask topic's message.
+    const lowered = {
+      id: 'p_parser',
+      name: 'Parser',
+      description: 'A parser for invented files.',
+      head: 'm_lead',
+      members: [
+        member('m_lead', 'Lead', a, 'full'),
+        member('m_rev', 'Reviewer', b, 'auto'),
+        member('m_doc', 'Writer', a),
+      ],
+      updated: 2_000,
+    };
+    for (const box of [a, b])
+      await call(box, 'PUT', 'projects/p_parser', lowered);
+
+    const still = await feed();
+    expect(still.queue).toHaveLength(1);
+    expect(still.queue![0]).toMatchObject({ held: true, text: 'Secret.' });
   });
 });
 

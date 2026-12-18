@@ -920,7 +920,9 @@ export function createTools({
           throw new UserError('You cannot send a message to yourself.');
         const toParent = ref === me.parent;
         const held =
-          !me.outside && !toParent && less(me.permission, to.permission);
+          !me.outside &&
+          !toParent &&
+          less(me.permission, to.permissionNext ?? to.permission);
         const delivery = await threads.send(
           to.id,
           { text: input.message, id },
@@ -928,7 +930,8 @@ export function createTools({
             ...senderOf(me),
             ...(toParent ? { child: true } : {}),
           } as Sender,
-          held
+          held,
+          held ? me.permission : undefined
         );
         if (held)
           return {
@@ -1183,7 +1186,7 @@ export function createTools({
         'Creates a project, without agents. Add them with agent_add. Only when a person asks for it, or when your role says so. The person sees that you made it.',
       schema: projectCreate,
       run: async (me: Caller, input: z.infer<typeof projectCreate>) => {
-        const project = projects.put(
+        const project = await projects.put(
           newProject(input.name, input.description ?? ''),
           byOf(me)
         );
@@ -1200,7 +1203,10 @@ export function createTools({
       schema: projectUpdate,
       run: async (me: Caller, input: z.infer<typeof projectUpdate>) => {
         const before = findProject(projects.list(), input.project);
-        const project = projects.put(changeProject(before, input), byOf(me));
+        const project = await projects.put(
+          changeProject(before, input),
+          byOf(me)
+        );
         tell(
           me,
           `changed the project “${project.name}”: ${changed(input, ['name', 'description', 'paused'])}.`
@@ -1250,7 +1256,7 @@ export function createTools({
         const next = input.head
           ? changeProject(added, { head: member.id })
           : added;
-        projects.put(next, byOf(me));
+        await projects.put(next, byOf(me));
         tell(me, `added the agent “${member.name}” to “${next.name}”.`);
         return {
           text: `Added ${member.name} (${member.id}): ${about(member)}`,
@@ -1296,7 +1302,7 @@ export function createTools({
           paused,
           ...fields,
         });
-        const next = projects.put(
+        const next = await projects.put(
           head
             ? changeProject(changedMember, { head: member.id })
             : changedMember,
@@ -1683,12 +1689,13 @@ export function createTools({
               403
             );
           // The topic may do more than its agent: the person can raise it.
-          held ||= less(me.permission, to.permission);
+          held ||= less(me.permission, to.permissionNext ?? to.permission);
           await threads.send(
             to.id,
             { text: input.message, id },
             senderOf(me),
-            held
+            held,
+            held ? me.permission : undefined
           );
           ref = refOf(to.id);
         } else {
@@ -1700,7 +1707,8 @@ export function createTools({
             } as StartThread,
             senderOf(me),
             null,
-            held
+            held,
+            held ? me.permission : undefined
           );
           ref = refOf(t.id);
         }
@@ -1736,7 +1744,7 @@ export function createTools({
       run: async (me: Caller, input: { agent: string }) => {
         personOnly(me);
         const { project, member } = findMember(projects.list(), input.agent);
-        projects.put(removeMember(project, member.id), byOf(me));
+        await projects.put(removeMember(project, member.id), byOf(me));
         return {
           text: `Removed ${member.name} from ${project.name}. Its threads stay, under Threads.`,
         };
@@ -2085,8 +2093,14 @@ export function createTools({
     const held =
       from.kind === 'thread' &&
       !from.child &&
-      less(permission, thread.permission);
-    await threads.send(thread.id, { text, id }, from, held);
+      less(permission, thread.permissionNext ?? thread.permission);
+    await threads.send(
+      thread.id,
+      { text, id },
+      from,
+      held,
+      held ? permission : undefined
+    );
   };
 
   /** Answers one MCP message. Null when it needs no answer. */
