@@ -49,6 +49,11 @@ import {
 } from './projects.ts';
 import { ConnectionBanner } from './Service.tsx';
 import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
+import {
+  TERMINAL_TOGGLE,
+  TerminalButton,
+  TerminalDrawer,
+} from './TerminalDrawer.tsx';
 import { useRoom, useWindowWidth } from './Activity.tsx';
 import { Failed, Safe } from './Safe.tsx';
 import { readStored, useAttempt, useStored } from './hooks.ts';
@@ -963,12 +968,18 @@ export function AgentPage({
       </DropdownMenu.Content>
     </DropdownMenu>
   );
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  useEffect(() => {
+    const onToggle = () => setTerminalOpen((v) => !v);
+    window.addEventListener(TERMINAL_TOGGLE, onToggle);
+    return () => window.removeEventListener(TERMINAL_TOGGLE, onToggle);
+  }, []);
   return (
-    <>
+    <div className="flex min-h-0 flex-1 flex-col">
       <Header before={before}>
         <nav
           aria-label="Way back"
-          className="flex min-w-0 items-center gap-1.5"
+          className="flex min-w-0 flex-1 items-center gap-1.5"
         >
           <button
             type="button"
@@ -980,6 +991,13 @@ export function AgentPage({
           <span className="text-muted-foreground">/</span>
           <h1 className="truncate font-medium">{member.name}</h1>
         </nav>
+        {client && (
+          <TerminalButton
+            open={terminalOpen}
+            disabled={!online}
+            onClick={() => setTerminalOpen((v) => !v)}
+          />
+        )}
       </Header>
       <div
         className="agent-page"
@@ -1246,8 +1264,16 @@ export function AgentPage({
           </aside>
         )}
       </div>
+      {client && (
+        <TerminalDrawer
+          client={client}
+          folder={member.folder}
+          open={terminalOpen}
+          onClose={() => setTerminalOpen(false)}
+        />
+      )}
       <Asked ask={ask} onClose={() => setAsk(null)} />
-    </>
+    </div>
   );
 }
 

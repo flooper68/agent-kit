@@ -6,6 +6,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Added
+
+- Integrated terminal drawer in threads and on agent pages (`Ctrl+\`` or the
+  header terminal button): runs real interactive shells on the thread's or
+  agent's machine (local or remote) with multiple tabs, side-by-side split view,
+  clear, restart, and a resizable height.
+
 ### Fixed
 
 - Changing a project agent's permission now updates its existing open topics and

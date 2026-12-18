@@ -450,6 +450,14 @@ export class Client {
     };
   }
 
+  /** Opens an authenticated WebSocket to an interactive terminal on this machine. */
+  openTerminalSocket(id: string) {
+    return new WebSocket(
+      `${this.connection.url.replace(/^http/, 'ws')}/api/v1/terminals/${encodeURIComponent(id)}`,
+      [WS_PROTOCOL, `token.${this.connection.token}`]
+    );
+  }
+
   /** A machine that falls asleep does not close the connection. It is just silent. */
   private listenFor(socket: WebSocket) {
     if (this.silence) clearTimeout(this.silence);

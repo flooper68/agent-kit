@@ -32,6 +32,11 @@ import {
   type ActivityState,
 } from './Activity.tsx';
 import { ThreadCard } from './ThreadCard.tsx';
+import {
+  TERMINAL_TOGGLE,
+  TerminalButton,
+  TerminalDrawer,
+} from './TerminalDrawer.tsx';
 import { isOlder, type Client } from './client.ts';
 import { Composer, ENTER, QUEUE } from './Composer.tsx';
 import { useAttempt, useNow, useSignal } from './hooks.ts';
@@ -320,6 +325,13 @@ export function ThreadView({
   const toComposer = useCallback(() => setToMessage((n) => n + 1), []);
   const [taken, setTaken] = useState(0);
   const [unopened, setUnopened] = useState<{ text: string } | null>(null);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  useEffect(() => {
+    if (panel) return;
+    const onToggle = () => setTerminalOpen((v) => !v);
+    window.addEventListener(TERMINAL_TOGGLE, onToggle);
+    return () => window.removeEventListener(TERMINAL_TOGGLE, onToggle);
+  }, [panel]);
   /** Where the links to files are. Beside a helper there is no composer. */
   const [inThread, inHelper] = useMemo(() => {
     const where = { client, thread: thread.id, folder: thread.folder };
@@ -474,451 +486,473 @@ export function ThreadView({
   );
 
   return (
-    // The button of the panel stands in its corner, whatever else is open.
-    <div className="relative flex min-h-0 flex-1">
-      {/* Header, conversation and composer. A card lies over the conversation. */}
-      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto]">
-        {isKind(helperItem, 'tool') && (
-          <div className="contents">
-            <Head before={before}>
-              <IconButton
-                icon={ArrowLeft}
-                label="Back to the thread"
-                className="-ml-2"
-                onClick={() => setHelper(null)}
-              />
-              <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                <button
-                  type="button"
-                  className="min-w-0 truncate text-muted-foreground"
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* The button of the panel stands in its corner, whatever else is open. */}
+      <div className="relative flex min-h-0 flex-1">
+        {/* Header, conversation and composer. A card lies over the conversation. */}
+        <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto]">
+          {isKind(helperItem, 'tool') && (
+            <div className="contents">
+              <Head before={before}>
+                <IconButton
+                  icon={ArrowLeft}
+                  label="Back to the thread"
+                  className="-ml-2"
                   onClick={() => setHelper(null)}
+                />
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="min-w-0 truncate text-muted-foreground"
+                    onClick={() => setHelper(null)}
+                  >
+                    {thread.title}
+                  </button>
+                  <span className="text-muted-foreground">/</span>
+                  <h1 className="truncate font-medium">
+                    {String(helperItem.content.input.description ?? 'Helper')}
+                  </h1>
+                </div>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  Helper ·{' '}
+                  {helperItem.state === 'open'
+                    ? 'working'
+                    : helperItem.content.isError
+                      ? 'failed'
+                      : 'finished'}
+                </span>
+                {!panel && toggle}
+              </Head>
+              <PlaceContext.Provider value={inHelper}>
+                <Timeline
+                  key={helper}
+                  items={items}
+                  within={helper!}
+                  from={thread.title}
+                  follow={0}
+                  {...place}
+                />
+              </PlaceContext.Provider>
+              <p className="col-start-1 row-start-3 px-4 pb-6 pt-2 text-center text-xs text-muted-foreground">
+                This helper works inside {thread.title}. Write to that thread to
+                change what it does.
+              </p>
+            </div>
+          )}
+          <div
+            className={
+              helperItem
+                ? 'hidden'
+                : cn('contents', finding !== false && 'finding')
+            }
+          >
+            {panel ? (
+              <PanelHead>
+                {panel.narrow && (
+                  <Button
+                    small
+                    kind="quiet"
+                    className="-ml-2"
+                    onClick={panel.onClose}
+                  >
+                    <ChevronLeft size={14} strokeWidth={1.75} />
+                    Topics
+                  </Button>
+                )}
+                <h2
+                  className="min-w-0 truncate font-medium"
+                  data-tip={thread.title}
+                  data-tip-cut
                 >
                   {thread.title}
-                </button>
-                <span className="text-muted-foreground">/</span>
-                <h1 className="truncate font-medium">
-                  {String(helperItem.content.input.description ?? 'Helper')}
-                </h1>
-              </div>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                Helper ·{' '}
-                {helperItem.state === 'open'
-                  ? 'working'
-                  : helperItem.content.isError
-                    ? 'failed'
-                    : 'finished'}
-              </span>
-              {!panel && toggle}
-            </Head>
-            <PlaceContext.Provider value={inHelper}>
+                </h2>
+                <PanelState thread={thread} />
+                <span className="ml-auto" />
+                <IconButton
+                  icon={Maximize2}
+                  label="Open as page"
+                  className="shrink-0"
+                  onClick={panel.onPage}
+                />
+                <IconButton
+                  icon={X}
+                  label="Close the topic"
+                  tip="Close"
+                  className="-mr-1.5 shrink-0"
+                  onClick={panel.onClose}
+                />
+              </PanelHead>
+            ) : (
+              <Header before={before}>
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  {of ? (
+                    // The way back to the agent and its project.
+                    <>
+                      <button
+                        type="button"
+                        className="min-w-10 shrink-[999] truncate text-muted-foreground hover:text-foreground"
+                        onClick={() =>
+                          showPage({ kind: 'project', id: of.project.id })
+                        }
+                      >
+                        {of.project.name}
+                      </button>
+                      <span className="text-muted-foreground">/</span>
+                      <button
+                        type="button"
+                        className="min-w-10 shrink-[99] truncate text-muted-foreground hover:text-foreground"
+                        onClick={() =>
+                          showPage({ kind: 'member', id: of.member.id })
+                        }
+                      >
+                        {of.member.name}
+                      </button>
+                    </>
+                  ) : (
+                    /* Too narrow: the folder gets shorter first, then the title. */
+                    <span
+                      className={cn(
+                        'truncate text-muted-foreground',
+                        // A short name needs no room beyond its own.
+                        threadFolder(thread).length > 5
+                          ? 'min-w-10 shrink-[999]'
+                          : 'shrink-0'
+                      )}
+                      data-tip={thread.folder}
+                    >
+                      {threadFolder(thread)}
+                    </span>
+                  )}
+                  <span className="text-muted-foreground">/</span>
+                  {renaming ? (
+                    <TitleField
+                      entry={entry}
+                      className="h-6 max-w-[360px] font-medium"
+                      onDone={() => setRenaming(false)}
+                    />
+                  ) : (
+                    <h1
+                      className="truncate font-medium"
+                      data-tip={thread.title}
+                      data-tip-cut
+                      onDoubleClick={(e) => {
+                        if (online && onName(e)) setRenaming(true);
+                      }}
+                    >
+                      {thread.title}
+                    </h1>
+                  )}
+                  {parent && !column && (
+                    <button
+                      type="button"
+                      aria-label={`Back to ${parent.thread.title}`}
+                      className="pick ml-1 h-6 shrink text-xs"
+                      onClick={() => open(parent.key)}
+                    >
+                      <CornerLeftUp size={13} strokeWidth={1.75} />
+                      <span className="truncate">{parent.thread.title}</span>
+                    </button>
+                  )}
+                </div>
+                {schedules[0] && !column && (
+                  <button
+                    type="button"
+                    data-tip="Scheduled messages"
+                    className="pick h-6 shrink-0 text-xs"
+                    onClick={() => setScheduling(true)}
+                  >
+                    <Clock size={13} strokeWidth={1.75} />
+                    <span className="max-[800px]:sr-only">
+                      {capital(dayAndTime(schedules[0].next))}
+                    </span>
+                  </button>
+                )}
+                {!column && (
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {where}
+                  </span>
+                )}
+                <ThreadMenu
+                  entry={entry}
+                  selected
+                  onRename={() => setRenaming(true)}
+                  published
+                />
+                {!helperItem && (
+                  <TerminalButton
+                    open={terminalOpen}
+                    disabled={!online}
+                    onClick={() => setTerminalOpen((v) => !v)}
+                  />
+                )}
+                {!helperItem && toggle}
+              </Header>
+            )}
+            {scheduling && (
+              <Schedules entry={entry} onClose={() => setScheduling(false)} />
+            )}
+            <PlaceContext.Provider value={inThread}>
               <Timeline
-                key={helper}
+                key={entry.key}
                 items={items}
-                within={helper!}
-                from={thread.title}
-                follow={0}
+                follow={follow}
+                goTo={goTo}
+                since={opened.since}
+                found={finding || undefined}
+                asking={asking}
                 {...place}
               />
             </PlaceContext.Provider>
-            <p className="col-start-1 row-start-3 px-4 pb-6 pt-2 text-center text-xs text-muted-foreground">
-              This helper works inside {thread.title}. Write to that thread to
-              change what it does.
-            </p>
-          </div>
-        )}
-        <div
-          className={
-            helperItem
-              ? 'hidden'
-              : cn('contents', finding !== false && 'finding')
-          }
-        >
-          {panel ? (
-            <PanelHead>
-              {panel.narrow && (
-                <Button
-                  small
-                  kind="quiet"
-                  className="-ml-2"
-                  onClick={panel.onClose}
-                >
-                  <ChevronLeft size={14} strokeWidth={1.75} />
-                  Topics
-                </Button>
-              )}
-              <h2
-                className="min-w-0 truncate font-medium"
-                data-tip={thread.title}
-                data-tip-cut
-              >
-                {thread.title}
-              </h2>
-              <PanelState thread={thread} />
-              <span className="ml-auto" />
-              <IconButton
-                icon={Maximize2}
-                label="Open as page"
-                className="shrink-0"
-                onClick={panel.onPage}
-              />
-              <IconButton
-                icon={X}
-                label="Close the topic"
-                tip="Close"
-                className="-mr-1.5 shrink-0"
-                onClick={panel.onClose}
-              />
-            </PanelHead>
-          ) : (
-            <Header before={before}>
-              <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                {of ? (
-                  // The way back to the agent and its project.
-                  <>
-                    <button
-                      type="button"
-                      className="min-w-10 shrink-[999] truncate text-muted-foreground hover:text-foreground"
-                      onClick={() =>
-                        showPage({ kind: 'project', id: of.project.id })
-                      }
-                    >
-                      {of.project.name}
-                    </button>
-                    <span className="text-muted-foreground">/</span>
-                    <button
-                      type="button"
-                      className="min-w-10 shrink-[99] truncate text-muted-foreground hover:text-foreground"
-                      onClick={() =>
-                        showPage({ kind: 'member', id: of.member.id })
-                      }
-                    >
-                      {of.member.name}
-                    </button>
-                  </>
-                ) : (
-                  /* Too narrow: the folder gets shorter first, then the title. */
-                  <span
-                    className={cn(
-                      'truncate text-muted-foreground',
-                      // A short name needs no room beyond its own.
-                      threadFolder(thread).length > 5
-                        ? 'min-w-10 shrink-[999]'
-                        : 'shrink-0'
-                    )}
-                    data-tip={thread.folder}
-                  >
-                    {threadFolder(thread)}
-                  </span>
-                )}
-                <span className="text-muted-foreground">/</span>
-                {renaming ? (
-                  <TitleField
-                    entry={entry}
-                    className="h-6 max-w-[360px] font-medium"
-                    onDone={() => setRenaming(false)}
-                  />
-                ) : (
-                  <h1
-                    className="truncate font-medium"
-                    data-tip={thread.title}
-                    data-tip-cut
-                    onDoubleClick={(e) => {
-                      if (online && onName(e)) setRenaming(true);
-                    }}
-                  >
-                    {thread.title}
-                  </h1>
-                )}
-                {parent && !column && (
-                  <button
-                    type="button"
-                    aria-label={`Back to ${parent.thread.title}`}
-                    className="pick ml-1 h-6 shrink text-xs"
-                    onClick={() => open(parent.key)}
-                  >
-                    <CornerLeftUp size={13} strokeWidth={1.75} />
-                    <span className="truncate">{parent.thread.title}</span>
-                  </button>
-                )}
-              </div>
-              {schedules[0] && !column && (
-                <button
-                  type="button"
-                  data-tip="Scheduled messages"
-                  className="pick h-6 shrink-0 text-xs"
-                  onClick={() => setScheduling(true)}
-                >
-                  <Clock size={13} strokeWidth={1.75} />
-                  <span className="max-[800px]:sr-only">
-                    {capital(dayAndTime(schedules[0].next))}
-                  </span>
-                </button>
-              )}
-              {!column && (
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {where}
-                </span>
-              )}
-              <ThreadMenu
-                entry={entry}
-                selected
-                onRename={() => setRenaming(true)}
-                published
-              />
-              {!helperItem && toggle}
-            </Header>
-          )}
-          {scheduling && (
-            <Schedules entry={entry} onClose={() => setScheduling(false)} />
-          )}
-          <PlaceContext.Provider value={inThread}>
-            <Timeline
-              key={entry.key}
-              items={items}
-              follow={follow}
-              goTo={goTo}
-              since={opened.since}
-              found={finding || undefined}
-              asking={asking}
-              {...place}
-            />
-          </PlaceContext.Provider>
-          {!panel && (
-            <FindBar
-              client={client}
-              threadId={thread.id}
-              onOpen={() => setHelper(null)}
-              onPlace={setFinding}
-            />
-          )}
-          {/* Never taller than the window below the head: a question that
-              scrolls gives the room, the composer keeps its own. */}
-          <div
-            className={cn(
-              'column col-start-1 row-start-3 flex flex-col gap-2 pb-4',
-              // In the panel the page's head stands above its own.
-              panel ? 'max-h-[calc(100vh-6rem)]' : 'max-h-[calc(100vh-3rem)]'
-            )}
-          >
-            <ConnectionBanner client={client} />
-            {closed && (
-              <ProviderOff
+            {!panel && (
+              <FindBar
                 client={client}
-                kind={thread.agent}
-                working={working}
+                threadId={thread.id}
+                onOpen={() => setHelper(null)}
+                onPlace={setFinding}
               />
             )}
-            {online && !closed && limit && (
-              <Banner
-                icon={resume ? Clock : Gauge}
-                tone={resume ? 'quiet' : 'warning'}
-                action={
-                  resume ? (
-                    <Button
-                      small
-                      kind="second"
-                      onClick={() =>
-                        void call('DELETE', `${path}/schedules/${resume.id}`)
-                      }
-                    >
-                      Do not continue
-                    </Button>
-                  ) : (
-                    limit.resetsAt &&
-                    !working && (
+            {/* Never taller than the window below the head: a question that
+              scrolls gives the room, the composer keeps its own. */}
+            <div
+              className={cn(
+                'column col-start-1 row-start-3 flex flex-col gap-2 pb-4',
+                // In the panel the page's head stands above its own.
+                panel ? 'max-h-[calc(100vh-6rem)]' : 'max-h-[calc(100vh-3rem)]'
+              )}
+            >
+              <ConnectionBanner client={client} />
+              {closed && (
+                <ProviderOff
+                  client={client}
+                  kind={thread.agent}
+                  working={working}
+                />
+              )}
+              {online && !closed && limit && (
+                <Banner
+                  icon={resume ? Clock : Gauge}
+                  tone={resume ? 'quiet' : 'warning'}
+                  action={
+                    resume ? (
                       <Button
                         small
+                        kind="second"
                         onClick={() =>
-                          void call('POST', `${path}/schedules`, {
-                            resume: true,
-                          })
+                          void call('DELETE', `${path}/schedules/${resume.id}`)
                         }
                       >
-                        Continue after the reset
+                        Do not continue
                       </Button>
-                    )
-                  )
-                }
-              >
-                {limit.text.replace(/\.?$/, '.')}
-                {resume
-                  ? ` This thread continues by itself ${dayAndTime(resume.next)}.`
-                  : limit.resetsAt &&
-                    ` It resets ${dayAndTime(limit.resetsAt)}.`}
-              </Banner>
-            )}
-            {online && top.thread.paused && (
-              <Banner
-                icon={CirclePause}
-                tone="warning"
-                action={
-                  <Button
-                    small
-                    onClick={() =>
-                      void attempt(
-                        top.client.call(
-                          'POST',
-                          `threads/${top.thread.id}/continue`
-                        )
+                    ) : (
+                      limit.resetsAt &&
+                      !working && (
+                        <Button
+                          small
+                          onClick={() =>
+                            void call('POST', `${path}/schedules`, {
+                              resume: true,
+                            })
+                          }
+                        >
+                          Continue after the reset
+                        </Button>
                       )
-                    }
-                  >
-                    Continue
-                  </Button>
-                }
-              >
-                These threads ran {top.client.machine?.settings.maxTurnsAlone}{' '}
-                turns without you. New turns wait until you continue.
-              </Banner>
-            )}
-            {online && stopped && !working && behind && (
-              <Banner
-                icon={SquareTerminal}
-                tone="quiet"
-                action={
-                  <Button small kind="second" onClick={restart.restart}>
-                    Restart agent
-                  </Button>
-                }
-              >
-                {behind.length > 1
-                  ? `${behind.length} things still run in the background. Restarting the agent ends them.`
-                  : `A ${behind[0]!.kind} still runs in the background. Restarting the agent ends it.`}
-              </Banner>
-            )}
-            {request && (
-              <Request
-                key={request.id}
-                item={request}
-                focus={answered.current}
-                off={!online}
-                folder={thread.folder}
-                note={asked > 1 ? `1 of ${asked}` : undefined}
-                onAnswer={(answer) =>
-                  reply('POST', `requests/${request.id}`, answer)
-                }
-              />
-            )}
-            {toLet && (
-              <LetThrough
-                key={toLet.id}
-                item={toLet}
-                focus={answered.current}
-                off={!online}
-                closed={closed}
-                older={isOlder(client.machine) ? client.name : undefined}
-                note={asked > 1 ? `1 of ${asked}` : undefined}
-                onAnswer={(send) =>
-                  reply(send ? 'POST' : 'DELETE', `queue/${toLet.id}`)
-                }
-              />
-            )}
-            {!shape && !panel && (
-              <ThreadCard
-                entry={entry}
-                items={items}
-                onPanel={(at) => {
-                  // The panel reads its folds when it opens.
-                  if (at) localStorage.setItem('activity:threads', 'false');
-                  if (at?.finished) localStorage.setItem(FINISHED_KEY, 'true');
-                  activity.toggle();
-                }}
-                onHelper={openHelper}
-              />
-            )}
-            <div>
-              <Queue
-                key={thread.id}
-                client={client}
-                path={path}
-                messages={queued.filter((i) => !held.includes(i))}
-                working={working}
-                closed={closed}
-                stands={
-                  online &&
-                  !closed &&
-                  !working &&
-                  !top.thread.paused &&
-                  (worksOn
-                    ? `Waits in the queue of ${of!.member.name}. It starts when “${worksOn.thread.title}” ends or waits.`
-                    : true)
-                }
-                onEdit={edit}
-                onUnsure={(item) => (unsure.current = item)}
-                onLeave={toComposer}
-              />
-              <Composer
-                client={client}
-                draftKey={entry.key}
-                self={entry.key}
-                // A folder the service made is no place to look for others.
-                folder={thread.ownFolder ? null : thread.folder}
-                commands={commands}
-                focus={toMessage}
-                taken={taken}
-                problem={unopened}
-                working={working}
-                off={!online}
-                closed={closed}
-                placeholder={
-                  !online
-                    ? 'You can write now and send later'
-                    : closed
-                      ? `${agentName(thread.agent)} is off`
-                      : working
-                        ? `Steer this turn, or ${QUEUE} for the next one`
-                        : thread.status === 'failed' || top.thread.paused
-                          ? 'Write a message to continue'
-                          : 'Write a message'
-                }
-                onSend={send}
-                onStop={() => void call('POST', `${path}/stop`)}
-                who={of?.member.name}
-                left={
-                  <PermissionPicker {...picker} next={thread.permissionNext} />
-                }
-                right={
-                  <>
-                    {usage && <ContextRing entry={entry} usage={usage} />}
-                    <ModelPicker
-                      {...picker}
-                      {...(next && {
-                        agent: agents.find((a) => a.kind === next.agent),
-                        value: { ...thread, fast: false, ...next },
-                        onChange: (change: Partial<Choices>) =>
-                          setNext({ ...next, ...change }),
-                      })}
-                      conversation={list.some((i) => isKind(i, 'turn'))}
-                      agents={agents}
-                      // Another agent may be the way out of a problem.
-                      disabled={!online}
-                      own={thread.agent}
-                      locked={locked}
-                      onAgent={(kind, model) => {
-                        setNext(
-                          kind === thread.agent
-                            ? null
-                            : { agent: kind, model, effort: null }
-                        );
-                        if (kind === thread.agent && model !== thread.model)
-                          void choose({ model, effort: null });
-                      }}
-                      onOpen={() => client.refresh()}
-                    />
-                  </>
-                }
-              />
-              {panel && online && !closed && working && (
-                <p className="keys-line" role="note" aria-label="Keys">
-                  {ENTER} steers · {QUEUE} queues
-                </p>
+                    )
+                  }
+                >
+                  {limit.text.replace(/\.?$/, '.')}
+                  {resume
+                    ? ` This thread continues by itself ${dayAndTime(resume.next)}.`
+                    : limit.resetsAt &&
+                      ` It resets ${dayAndTime(limit.resetsAt)}.`}
+                </Banner>
               )}
+              {online && top.thread.paused && (
+                <Banner
+                  icon={CirclePause}
+                  tone="warning"
+                  action={
+                    <Button
+                      small
+                      onClick={() =>
+                        void attempt(
+                          top.client.call(
+                            'POST',
+                            `threads/${top.thread.id}/continue`
+                          )
+                        )
+                      }
+                    >
+                      Continue
+                    </Button>
+                  }
+                >
+                  These threads ran {top.client.machine?.settings.maxTurnsAlone}{' '}
+                  turns without you. New turns wait until you continue.
+                </Banner>
+              )}
+              {online && stopped && !working && behind && (
+                <Banner
+                  icon={SquareTerminal}
+                  tone="quiet"
+                  action={
+                    <Button small kind="second" onClick={restart.restart}>
+                      Restart agent
+                    </Button>
+                  }
+                >
+                  {behind.length > 1
+                    ? `${behind.length} things still run in the background. Restarting the agent ends them.`
+                    : `A ${behind[0]!.kind} still runs in the background. Restarting the agent ends it.`}
+                </Banner>
+              )}
+              {request && (
+                <Request
+                  key={request.id}
+                  item={request}
+                  focus={answered.current}
+                  off={!online}
+                  folder={thread.folder}
+                  note={asked > 1 ? `1 of ${asked}` : undefined}
+                  onAnswer={(answer) =>
+                    reply('POST', `requests/${request.id}`, answer)
+                  }
+                />
+              )}
+              {toLet && (
+                <LetThrough
+                  key={toLet.id}
+                  item={toLet}
+                  focus={answered.current}
+                  off={!online}
+                  closed={closed}
+                  older={isOlder(client.machine) ? client.name : undefined}
+                  note={asked > 1 ? `1 of ${asked}` : undefined}
+                  onAnswer={(send) =>
+                    reply(send ? 'POST' : 'DELETE', `queue/${toLet.id}`)
+                  }
+                />
+              )}
+              {!shape && !panel && (
+                <ThreadCard
+                  entry={entry}
+                  items={items}
+                  onPanel={(at) => {
+                    // The panel reads its folds when it opens.
+                    if (at) localStorage.setItem('activity:threads', 'false');
+                    if (at?.finished)
+                      localStorage.setItem(FINISHED_KEY, 'true');
+                    activity.toggle();
+                  }}
+                  onHelper={openHelper}
+                />
+              )}
+              <div>
+                <Queue
+                  key={thread.id}
+                  client={client}
+                  path={path}
+                  messages={queued.filter((i) => !held.includes(i))}
+                  working={working}
+                  closed={closed}
+                  stands={
+                    online &&
+                    !closed &&
+                    !working &&
+                    !top.thread.paused &&
+                    (worksOn
+                      ? `Waits in the queue of ${of!.member.name}. It starts when “${worksOn.thread.title}” ends or waits.`
+                      : true)
+                  }
+                  onEdit={edit}
+                  onUnsure={(item) => (unsure.current = item)}
+                  onLeave={toComposer}
+                />
+                <Composer
+                  client={client}
+                  draftKey={entry.key}
+                  self={entry.key}
+                  // A folder the service made is no place to look for others.
+                  folder={thread.ownFolder ? null : thread.folder}
+                  commands={commands}
+                  focus={toMessage}
+                  taken={taken}
+                  problem={unopened}
+                  working={working}
+                  off={!online}
+                  closed={closed}
+                  placeholder={
+                    !online
+                      ? 'You can write now and send later'
+                      : closed
+                        ? `${agentName(thread.agent)} is off`
+                        : working
+                          ? `Steer this turn, or ${QUEUE} for the next one`
+                          : thread.status === 'failed' || top.thread.paused
+                            ? 'Write a message to continue'
+                            : 'Write a message'
+                  }
+                  onSend={send}
+                  onStop={() => void call('POST', `${path}/stop`)}
+                  who={of?.member.name}
+                  left={
+                    <PermissionPicker
+                      {...picker}
+                      next={thread.permissionNext}
+                    />
+                  }
+                  right={
+                    <>
+                      {usage && <ContextRing entry={entry} usage={usage} />}
+                      <ModelPicker
+                        {...picker}
+                        {...(next && {
+                          agent: agents.find((a) => a.kind === next.agent),
+                          value: { ...thread, fast: false, ...next },
+                          onChange: (change: Partial<Choices>) =>
+                            setNext({ ...next, ...change }),
+                        })}
+                        conversation={list.some((i) => isKind(i, 'turn'))}
+                        agents={agents}
+                        // Another agent may be the way out of a problem.
+                        disabled={!online}
+                        own={thread.agent}
+                        locked={locked}
+                        onAgent={(kind, model) => {
+                          setNext(
+                            kind === thread.agent
+                              ? null
+                              : { agent: kind, model, effort: null }
+                          );
+                          if (kind === thread.agent && model !== thread.model)
+                            void choose({ model, effort: null });
+                        }}
+                        onOpen={() => client.refresh()}
+                      />
+                    </>
+                  }
+                />
+                {panel && online && !closed && working && (
+                  <p className="keys-line" role="note" aria-label="Keys">
+                    {ENTER} steers · {QUEUE} queues
+                  </p>
+                )}
+              </div>
             </div>
           </div>
+          {!column && activityPanel}
         </div>
-        {!column && activityPanel}
+        {column && activityPanel}
       </div>
-      {column && activityPanel}
+      {!panel && (
+        <TerminalDrawer
+          client={client}
+          threadId={thread.id}
+          folder={thread.folder}
+          open={terminalOpen}
+          onClose={() => setTerminalOpen(false)}
+        />
+      )}
     </div>
   );
 }
