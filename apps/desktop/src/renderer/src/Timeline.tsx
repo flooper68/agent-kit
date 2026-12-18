@@ -11,7 +11,12 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { fold, type AgentKind, type Item } from '@agent-kit/protocol';
+import {
+  fold,
+  type AgentKind,
+  type Attachment,
+  type Item,
+} from '@agent-kit/protocol';
 import { cn, MarkdownRenderer } from '@agent-kit/ui';
 import {
   Ban,
@@ -27,10 +32,14 @@ import {
   Clock,
   CornerDownRight,
   GitBranch,
+  Image as ImageIcon,
+  ImageOff,
+  Images,
   Layers,
   RotateCw,
   Send,
   SquareTerminal,
+  WifiOff,
 } from 'lucide-react';
 import type { Client, Timeline as Items } from './client.ts';
 import type { FindPlace } from './FindBar.tsx';
@@ -38,8 +47,10 @@ import { isPicture } from './attached.ts';
 import { FileChip, ShotButton } from './FileChip.tsx';
 import { useNow, useSignal } from './hooks.ts';
 import { Log } from './Log.tsx';
+import type { Shown as MediaShown } from './media.ts';
 import { withMentions } from './mentions.tsx';
 import { isKind, newFrom, toLines, toRows, type Row } from './messages.ts';
+import { useLoaded, useSmall } from './Preview.tsx';
 import { Safe } from './Safe.tsx';
 import { Visual } from './Visual.tsx';
 import { FILES, FileLink } from './opening.tsx';
@@ -55,8 +66,10 @@ import { Button, CopyButton, Spin, WithCode } from './ui.tsx';
 import {
   agentName,
   clock,
+  count,
   duration,
   firstLine,
+  folderName,
   modelName,
   noticeText,
   pathIn,
@@ -808,13 +821,207 @@ const Problem = ({ text }: { text: string }) => (
   </div>
 );
 
+const VIEWED_IMAGE_MAX = 25_000_000;
+const VIEWED_NEAR = '600px';
+
+/** One thumbnail inside a Viewed N images strip, lazy-loaded and linked to Preview. */
+function ViewedThumb({
+  item,
+  attachment,
+  client,
+  folder,
+}: {
+  item: RowOf<'images'>['items'][number];
+  attachment?: NonNullable<
+    RowOf<'images'>['items'][number]['content']['images']
+  >[number];
+  client: Client;
+  folder: string;
+}) {
+  const shownCtx = useContext(Shown);
+  const filePath =
+    typeof item.content.input.file_path === 'string'
+      ? item.content.input.file_path
+      : '';
+  const name = attachment?.name || (filePath ? folderName(filePath) : 'image');
+  const tip = filePath ? pathIn(folder, filePath) : name;
+  const target: MediaShown = useMemo(
+    () =>
+      attachment
+        ? { name, client, at: { file: attachment.id } }
+        : {
+            name,
+            client,
+            at: { thread: item.threadId, folder, path: filePath },
+          },
+    [attachment, client, filePath, folder, item.threadId, name]
+  );
+  const place = useRef<HTMLSpanElement>(null);
+  const [near, setNear] = useState(false);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+  const { url, why, again } = useLoaded(near ? target : null, VIEWED_IMAGE_MAX);
+  const smallAttrs = useSmall(target);
+  useEffect(() => {
+    if (near || !place.current) return;
+    const observer = new IntersectionObserver(
+      (seen) => seen.some((s) => s.isIntersecting) && setNear(true),
+      {
+        root: place.current.closest('[role="log"]'),
+        rootMargin: VIEWED_NEAR,
+      }
+    );
+    observer.observe(place.current);
+    return () => observer.disconnect();
+  }, [near]);
+
+  const foundHere = shownCtx.item === item.id;
+  const broken = Boolean(url && brokenUrl === url);
+
+  if (why?.large && filePath) {
+    return (
+      <button
+        type="button"
+        data-key={item.id}
+        className="viewed-tile viewed-tile-error cursor-pointer hover:border-foreground/30"
+        data-tip={`${tip} (larger than 25 MB — click to open)`}
+        data-found={foundHere || undefined}
+        aria-label={`Open ${name}`}
+        onClick={() =>
+          void window.desktop.openFile({
+            connection: client.connection.id,
+            machine: client.name,
+            thread: item.threadId,
+            folder,
+            path: filePath,
+          })
+        }
+      >
+        <ImageIcon size={16} strokeWidth={1.75} />
+        <span className="max-w-full truncate text-[11px]">{name}</span>
+        <span className="text-[10px] text-muted-foreground">Open file</span>
+      </button>
+    );
+  }
+
+  if (why || broken) {
+    const Icon = why?.again ? WifiOff : ImageOff;
+    const label = why?.text ?? `${name} cannot be shown here.`;
+    return (
+      <span
+        data-key={item.id}
+        className="viewed-tile viewed-tile-error"
+        data-tip={label}
+        aria-label={label}
+        data-found={foundHere || undefined}
+      >
+        <Icon size={16} strokeWidth={1.75} />
+        <span className="max-w-full truncate text-[11px]">{name}</span>
+        {why?.again && (
+          <button
+            type="button"
+            className="text-[11px] font-medium text-foreground underline underline-offset-2"
+            onClick={again}
+          >
+            Try again
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  if (!url)
+    return (
+      <span
+        ref={place}
+        data-key={item.id}
+        className="viewed-tile viewed-tile-loading"
+        data-tip={tip}
+        data-found={foundHere || undefined}
+        aria-busy="true"
+      />
+    );
+
+  return (
+    <button
+      type="button"
+      data-key={item.id}
+      className="viewed-tile"
+      data-tip={tip}
+      data-found={foundHere || undefined}
+      aria-label={name}
+      {...smallAttrs}
+    >
+      <img src={url} alt="" onError={() => setBrokenUrl(url)} />
+    </button>
+  );
+}
+
+/** Consecutive images the agent viewed: collapsible thumbnail strip, open by default. */
+function ViewedImages({
+  row: { key, items },
+  client,
+  folder,
+}: { row: RowOf<'images'> } & Place) {
+  const [open, setOpen] = useOpen(`${key}:images`, true);
+  const entries = useMemo<
+    {
+      key: string;
+      item: RowOf<'images'>['items'][number];
+      attachment?: Attachment;
+    }[]
+  >(
+    () =>
+      items.flatMap((item) =>
+        item.content.images?.length
+          ? item.content.images.map((attachment, i) => ({
+              key: `${item.id}:${i}`,
+              item,
+              attachment,
+            }))
+          : [{ key: `${item.id}:0`, item }]
+      ),
+    [items]
+  );
+  const Icon = entries.length === 1 ? ImageIcon : Images;
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        className="line"
+        onClick={() => setOpen(!open)}
+      >
+        <Icon {...small} className="shrink-0" />
+        <span className="min-w-0 truncate">
+          Viewed {count(entries.length, 'image')}
+        </span>
+        <Fold open={open} />
+      </button>
+      {open && (
+        <div className="viewed-strip" data-pictures="">
+          {entries.map(({ key: entryKey, item, attachment }) => (
+            <ViewedThumb
+              key={entryKey}
+              item={item}
+              attachment={attachment}
+              client={client}
+              folder={folder}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Lines that follow each other have no gap, outlined rows a small one. */
 const spacing = (row: Row, before: Row | undefined) => {
   const line = (r?: Row) =>
     r?.kind === 'tool' ||
     r?.kind === 'approval' ||
     r?.kind === 'thinking' ||
-    r?.kind === 'steps';
+    r?.kind === 'steps' ||
+    r?.kind === 'images';
   const event = (r?: Row) =>
     r?.kind === 'helper' ||
     r?.kind === 'thread' ||
@@ -971,6 +1178,8 @@ function RowBody(props: { row: Row } & Place) {
       return <OtherThread {...props} row={row} />;
     case 'visual':
       return <VisualRow {...props} row={row} />;
+    case 'images':
+      return <ViewedImages {...props} row={row} />;
     case 'ask':
       return <AskCard row={row} />;
     case 'approval':
@@ -1069,9 +1278,13 @@ const sameRow = (a: Row, b: Row): boolean =>
     ? a.live === b.live &&
       a.rows.length === b.rows.length &&
       a.rows.every((row, i) => sameRow(row, b.rows[i]!))
-    : Object.entries(a).every(
-        ([key, value]) => value === b[key as keyof Row]
-      ) && Object.keys(a).length === Object.keys(b).length;
+    : a.kind === 'images' && b.kind === 'images'
+      ? a.key === b.key &&
+        a.items.length === b.items.length &&
+        a.items.every((item, i) => item === b.items[i])
+      : Object.entries(a).every(
+          ([key, value]) => value === b[key as keyof Row]
+        ) && Object.keys(a).length === Object.keys(b).length;
 
 /**
  * Marks the words of Find in its place, and moves them into view: also inside
@@ -1231,36 +1444,45 @@ export function Timeline({
     setFollowed(follow);
     setPart({ from: null, to: null });
   }
-  // A place of Find may be a step inside a line of steps.
+  // A place of Find may be a step inside a line of steps or a viewed-image strip.
   const line = found
     ? rows.find(
         (row) =>
           row.key === found.item ||
-          (row.kind === 'steps' && row.rows.some((r) => r.key === found.item))
+          (row.kind === 'steps' &&
+            row.rows.some((r) => r.key === found.item)) ||
+          (row.kind === 'images' &&
+            (row.items.some((it) => it.id === found.item) ||
+              Boolean(row.aliasOf?.[found.item])))
       )
     : undefined;
+  const resolvedFound =
+    found && line?.kind === 'images' && line.aliasOf?.[found.item]
+      ? { ...found, item: line.aliasOf[found.item]! }
+      : found;
   // The "New" line is placed once, when the timeline has come, and stays.
   const [fresh, setFresh] = useState<string | null | undefined>(undefined);
   if (fresh === undefined && since !== undefined && rows.length > 0)
     setFresh(newFrom(rows, since));
   // It is where the thread opens, once; later only Find and search move it.
   const shownNew = useRef(false);
-  const target = found
+  const target = resolvedFound
     ? line?.key
     : (goTo ?? (shownNew.current ? undefined : (fresh ?? undefined)));
   const shown = useMemo(
     () => ({
       keys: new Set(
-        found && line
+        resolvedFound && line
           ? [
-              found.item,
+              resolvedFound.item,
               ...(line.kind === 'steps' ? [`${line.key}:steps`] : []),
+              ...(line.kind === 'images' ? [`${line.key}:images`] : []),
             ]
           : []
       ),
-      item: found?.item ?? null,
+      item: resolvedFound?.item ?? null,
     }),
-    [found, line?.key, line?.kind] // eslint-disable-line react-hooks/exhaustive-deps -- the line by its key
+    [resolvedFound, line?.key, line?.kind] // eslint-disable-line react-hooks/exhaustive-deps -- the line by its key
   );
   const at = target ? rows.findIndex((row) => row.key === target) : -1;
   const [placed, setPlaced] = useState<string>();
@@ -1300,7 +1522,7 @@ export function Timeline({
     [rows.length]
   );
   const drawn = rows.slice(start, stop);
-  useMarks(found, version);
+  useMarks(resolvedFound, version);
   useEffect(() => {
     if (fresh && drawn.some((row) => row.key === fresh))
       shownNew.current = true;
@@ -1337,6 +1559,7 @@ export function Timeline({
                     row.key === goTo && 'found',
                     row.key === found?.item &&
                       row.kind !== 'steps' &&
+                      row.kind !== 'images' &&
                       'found-here'
                   )}
                   {...place}

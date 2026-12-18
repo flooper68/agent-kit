@@ -219,15 +219,30 @@ export function createCodexMapper() {
     const tool = toolCall(value);
     if (tool) {
       const { name, input, output, failed } = tool;
+      const imageHint =
+        value.type === 'imageView' ? { viewedImage: true as const } : {};
       if (!ended)
         return [
-          { type: 'tool_started', callId: value.id, name, input, ...child },
+          {
+            type: 'tool_started',
+            callId: value.id,
+            name,
+            input,
+            ...child,
+            ...imageHint,
+          },
         ];
       outputs.delete(value.id);
       return [
         // A search says what it looked for only at the end.
         { type: 'tool_updated', callId: value.id, input },
-        { type: 'tool_ended', callId: value.id, output, isError: failed },
+        {
+          type: 'tool_ended',
+          callId: value.id,
+          output,
+          isError: failed,
+          ...imageHint,
+        },
       ];
     }
     if (!ended) return [];

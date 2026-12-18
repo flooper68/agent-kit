@@ -519,13 +519,18 @@ export function createClaudeMapper() {
         const { content } = raw.message;
         if (typeof content === 'string') break;
         for (const block of content as Block[])
-          if (block.type === 'tool_result')
+          if (block.type === 'tool_result') {
+            const viewedImage =
+              Array.isArray(block.content) &&
+              (block.content as Block[]).some((b) => b.type === 'image');
             out.push({
               type: 'tool_ended',
               callId: block.tool_use_id!,
               output: toolOutput(block.content),
               isError: Boolean(block.is_error),
+              ...(viewedImage ? { viewedImage: true } : {}),
             });
+          }
         break;
       }
 
