@@ -297,20 +297,18 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   );
   await expect(rail).toContainText('Builds the parser');
 
-  // The agent writes its summary in its first topic.
+  // The agent appends a shared project note in its first topic (T-11).
   const message = page.getByRole('textbox', { name: 'Message' });
   await expect(message).toHaveAttribute('placeholder', 'Write to Builder');
-  await message.fill('use summary_write {"text":"The lexer is done."}');
+  await message.fill('use note_add {"text":"The lexer is done."}');
   await message.press('Enter');
   // The new topic opens in the panel, in place of the details; Escape closes it.
   await expect(
     page.getByRole('complementary', { name: /^Topic: / })
-  ).toHaveAccessibleName(/^Topic: use summary_write/);
+  ).toHaveAccessibleName(/^Topic: use note_add/);
   await page.keyboard.press('Escape');
-  await expect(rail).toContainText('The lexer is done.');
   const topics = page.locator('section.topic');
   await expect(topics).toHaveCount(1);
-  await expect(topics.first()).toContainText(/Wrote its summary(?! again)/);
   await shot('agent-page');
 
   // A topic is a thread, which shows what it started with, in the panel.
@@ -318,14 +316,14 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
   const topic = page.getByRole('complementary', { name: /^Topic: / });
   const box = topic.locator('details.start-box');
   await expect(box).toContainText('This thread started with');
-  await expect(box).toContainText('Your summary · 1 line');
+  await expect(box).toContainText('Project notes · 1 line');
   await box.locator('summary').click();
   await shot('start-box');
   await topic.getByRole('button', { name: 'Close the topic' }).click();
   await expect(topic).toHaveCount(0);
   await expect(rail).toBeVisible();
 
-  // The next topic starts with the summary and the latest of the feed.
+  // The next topic starts with the shared project note (and no feed dump).
   await message.fill('role');
   await message.press('Alt+Enter');
   await expect(topics).toHaveCount(2);
@@ -338,9 +336,10 @@ test('shows the life of an agent: its topics, its summary, and what each thread 
     threads: { id: string; createdAt: number; instructions?: string }[];
   }>('GET', 'threads');
   const newest = threads.sort((a, b) => b.createdAt - a.createdAt)[0]!;
-  expect(newest.instructions).toContain('# Your summary\n\nThe lexer is done.');
-  expect(newest.instructions).toContain(
-    '# The latest entries of your feed\n\n- The person to you: use summary_write'
+  expect(newest.instructions).toContain('# Project notes');
+  expect(newest.instructions).toContain('The lexer is done.');
+  expect(newest.instructions).not.toContain(
+    '# The latest entries of your feed'
   );
 
   // The person can write the summary too, in its dialog.
@@ -796,14 +795,15 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
 
   // The panel: the role first, then what it does now, the summary last.
   const lines = Array.from({ length: 20 }, (_, i) => `Line ${i + 1}.`);
-  await message.fill(
-    `use summary_write ${JSON.stringify({ text: lines.join('\n') })}\nwritten`
-  );
+  await h.call('PUT', 'members/m_builder/summary', {
+    text: lines.join('\n'),
+  });
+  await message.fill('first topic message\nwritten');
   await message.press('Enter');
   // The new topic opens in the panel, in place of the details; Escape closes it.
   await expect(
     page.getByRole('complementary', { name: /^Topic: / })
-  ).toHaveAccessibleName(/^Topic: use summary_write/);
+  ).toHaveAccessibleName(/^Topic: first topic message/);
   await page.keyboard.press('Escape');
   await expect(rail).toContainText('Line 1.');
   expect(
@@ -822,7 +822,7 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
   await summary.getByRole('button', { name: 'Show all' }).click();
   const dialog = page.getByRole('dialog', { name: 'Summary · Builder' });
   await expect(dialog).toContainText('Line 20.');
-  await expect(dialog).toContainText('by Builder');
+  await expect(dialog).toContainText('by you');
   await expect(
     dialog.getByRole('button', { name: 'Earlier versions' })
   ).toBeVisible();
@@ -868,10 +868,10 @@ test('folds older topics, goes on in the newest, and shows a long summary whole 
   await expect(earlier).toBeVisible();
   // It opens the whole topic in the panel; clicked again, the card unfolds.
   await earlier.click();
-  await expect(topic).toContainText('use summary_write');
+  await expect(topic).toContainText('first topic message');
   await earlier.click();
   await expect(earlier).toHaveCount(0);
-  await expect(topics.first()).toContainText('use summary_write');
+  await expect(topics.first()).toContainText('first topic message');
   await page.keyboard.press('Escape');
   await expect(topic).toHaveCount(0);
   await topics.first().getByRole('button', { name: 'Fold' }).click();

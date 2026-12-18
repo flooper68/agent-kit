@@ -1,13 +1,16 @@
 import {
   mentionedMembers,
   mergeReactions,
+  mergeSeenBy,
   type Channel,
   type ChannelAuthor,
   type ChannelMessage,
   type Member,
+  type Outcome,
   type PostChannelMessage,
   type Project,
   type ReactionOp,
+  type SeenReceipt,
   type ServerEvent,
   type Thread,
   type ToggleReaction,
@@ -30,9 +33,44 @@ const MAX_REACTIONS = 500;
 const MAX_SYNC_BATCH = 500;
 const MAX_TRANSCRIPT_MSG = 2_000;
 const MAX_WOKEN_PAIRS = 2_000;
-const TRANSCRIPT_LIMIT = 24;
+const MAX_ALONE_KEYS = 2_000;
+const TRANSCRIPT_LIMIT = 50;
+const MAX_SEEN_BY = 200;
+const PENDING_DELIVERIES_KEY = 'channel-pending-deliveries';
+const ACTIVE_TURNS_KEY = 'channel-active-turns';
 
-export { mentionedMembers, mergeReactions };
+interface PendingDelivery {
+  projectId: string;
+  channelId: string;
+  topicId: string;
+  triggerId: string;
+  memberId: string;
+  memberName: string;
+  messageIds: string[];
+  held?: boolean;
+}
+
+interface ActiveChannelTurn {
+  projectId: string;
+  channelId: string;
+  triggerId: string;
+  memberId: string;
+  memberName: string;
+}
+
+export { mentionedMembers, mergeReactions, mergeSeenBy };
+
+const sameSeenBy = (a?: SeenReceipt[], b?: SeenReceipt[]) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  if (left.length !== right.length) return false;
+  return left.every(
+    (x, i) =>
+      x.id === right[i]!.id &&
+      x.name === right[i]!.name &&
+      x.at === right[i]!.at
+  );
+};
 
 const sameReactions = (a?: ReactionOp[], b?: ReactionOp[]) => {
   const left = a ?? [];
@@ -54,36 +92,44 @@ export function mergeChannelMessage(
   incoming: ChannelMessage
 ): { message: ChannelMessage; changed: boolean } {
   const normReactions = mergeReactions(existing?.reactions, incoming.reactions);
+  const normSeenBy = mergeSeenBy(existing?.seenBy, incoming.seenBy);
   if (!existing) {
     const message: ChannelMessage = {
       ...incoming,
       ...(normReactions.length ? { reactions: normReactions } : {}),
+      ...(normSeenBy.length ? { seenBy: normSeenBy } : {}),
     };
     if (!normReactions.length) delete message.reactions;
+    if (!normSeenBy.length) delete message.seenBy;
     return { message, changed: true };
   }
-  // Message body text is immutable once posted; only reactions, threadRef, and updatedAt converge.
+  // Message body text is immutable once posted; only reactions, seenBy, threadRef, and updatedAt converge.
   const threadRef = existing.threadRef ?? incoming.threadRef;
   const latestReactionAt = normReactions.reduce(
     (max, r) => Math.max(max, r.at),
     0
   );
+  const latestSeenAt = normSeenBy.reduce((max, s) => Math.max(max, s.at), 0);
   const updatedAt = Math.max(
     existing.updatedAt,
     incoming.updatedAt,
-    latestReactionAt
+    latestReactionAt,
+    latestSeenAt
   );
   const changed =
     threadRef !== existing.threadRef ||
     updatedAt !== existing.updatedAt ||
-    !sameReactions(existing.reactions, normReactions);
+    !sameReactions(existing.reactions, normReactions) ||
+    !sameSeenBy(existing.seenBy, normSeenBy);
   const message: ChannelMessage = {
     ...existing,
     updatedAt,
     ...(threadRef ? { threadRef } : {}),
     ...(normReactions.length ? { reactions: normReactions } : {}),
+    ...(normSeenBy.length ? { seenBy: normSeenBy } : {}),
   };
   if (!normReactions.length) delete message.reactions;
+  if (!normSeenBy.length) delete message.seenBy;
   return { message, changed };
 }
 
@@ -157,6 +203,25 @@ const checkReactions = (raw: unknown): ReactionOp[] | undefined => {
   return out.length ? mergeReactions(out) : undefined;
 };
 
+const checkSeenBy = (raw: unknown): SeenReceipt[] | undefined => {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new UserError('seenBy must be a list.');
+  const out: SeenReceipt[] = [];
+  for (const entry of raw.slice(0, MAX_SEEN_BY)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const s = entry as Record<string, unknown>;
+    const id = typeof s.id === 'string' && ID.test(s.id) ? s.id : '';
+    if (!id) continue;
+    if (typeof s.at !== 'number' || !Number.isFinite(s.at)) continue;
+    const name =
+      typeof s.name === 'string' && s.name.trim()
+        ? s.name.trim().slice(0, 100)
+        : 'Agent';
+    out.push({ id, name, at: s.at });
+  }
+  return out.length ? mergeSeenBy(out) : undefined;
+};
+
 export type Channels = ReturnType<typeof createChannels>;
 
 export function createChannels(deps: {
@@ -172,12 +237,65 @@ export function createChannels(deps: {
 }) {
   const { db, projects, threads, peers, publish, log } = deps;
 
-  /** Agent turns fired per discussion root (`channelId:rootId`) since a person last posted. */
+  /** Agent turns fired per topic (`channelId:topicId`) since a person last posted. */
   const aloneTurns = new Map<string, number>();
+  const setAlone = (key: string, value: number) => {
+    aloneTurns.delete(key);
+    aloneTurns.set(key, value);
+    if (aloneTurns.size > MAX_ALONE_KEYS) {
+      const oldest = aloneTurns.keys().next().value;
+      if (oldest) aloneTurns.delete(oldest);
+    }
+  };
   /** Tracks turns where an agent explicitly called `channel_post` so we never double-post on turn end. */
   const postedTurns = new Set<string>();
   /** Deduplicates `(messageId:memberId)` wakes across duplicate posts and peer relays. */
   const wokenPairs = new Set<string>();
+  const loadMap = <T>(metaKey: string): Map<string, T> => {
+    try {
+      const raw = db.getMeta(metaKey);
+      if (!raw) return new Map();
+      const parsed = JSON.parse(raw) as Record<string, T>;
+      if (!parsed || typeof parsed !== 'object') return new Map();
+      return new Map(Object.entries(parsed));
+    } catch {
+      return new Map();
+    }
+  };
+  const saveMap = <T>(metaKey: string, map: Map<string, T>) => {
+    if (!map.size) db.deleteMeta(metaKey);
+    else db.setMeta(metaKey, JSON.stringify(Object.fromEntries(map)));
+  };
+  /** Queued wake metadata keyed by delivery id (persisted across restarts) so `seenBy` and `👍` apply only when the turn starts. */
+  const pendingDeliveries = loadMap<PendingDelivery>(PENDING_DELIVERIES_KEY);
+  /** In-flight non-held queued message ids per `(memberId:topicId)` to avoid repeating lines in back-to-back wakes. */
+  const inFlight = new Map<string, Set<string>>();
+  /** Active channel turns (`threadId:turn`) persisted so restarts never leave `👍` stuck. */
+  const activeTurns = loadMap<ActiveChannelTurn>(ACTIVE_TURNS_KEY);
+
+  const inFlightKey = (memberId: string, topicId: string) =>
+    `${memberId}:${topicId}`;
+  const addInFlight = (memberId: string, topicId: string, ids: string[]) => {
+    const key = inFlightKey(memberId, topicId);
+    let set = inFlight.get(key);
+    if (!set) {
+      set = new Set();
+      inFlight.set(key, set);
+    }
+    for (const id of ids) set.add(id);
+  };
+  const dropInFlight = (memberId: string, topicId: string, ids: string[]) => {
+    const key = inFlightKey(memberId, topicId);
+    const set = inFlight.get(key);
+    if (!set) return;
+    for (const id of ids) set.delete(id);
+    if (!set.size) inFlight.delete(key);
+  };
+  // Rehydrate inFlight from persisted non-held pending deliveries on boot.
+  for (const pending of pendingDeliveries.values()) {
+    if (!pending.held)
+      addInFlight(pending.memberId, pending.topicId, pending.messageIds);
+  }
 
   const rememberWoken = (messageId: string, memberId: string) => {
     const key = `${messageId}:${memberId}`;
@@ -227,53 +345,117 @@ export function createChannels(deps: {
   const formatAuthor = (author: ChannelAuthor) =>
     author.kind === 'person' ? 'You' : author.name;
 
-  /** Builds a concise readable transcript of a channel or Slack thread for woken agents. */
+  const formatLine = (m: ChannelMessage) => {
+    const clipped =
+      m.text.length > MAX_TRANSCRIPT_MSG
+        ? `${m.text.slice(0, MAX_TRANSCRIPT_MSG)}…`
+        : m.text;
+    return `[${m.id}] ${formatAuthor(m.author)}: ${clipped}`;
+  };
+
+  /** Messages belonging to a channel topic (root + replies), oldest first. */
+  const topicScope = (
+    channelId: string,
+    topicId: string,
+    limit = TRANSCRIPT_LIMIT
+  ): { messages: ChannelMessage[]; omitted: number } => {
+    const all = db.channelMessages(channelId);
+    const root = all.find((m) => m.id === topicId);
+    const replies = all.filter((m) => m.replyTo === topicId);
+    const maxReplies = Math.max(0, limit - (root ? 1 : 0));
+    const omitted = Math.max(0, replies.length - maxReplies);
+    const keptReplies = omitted > 0 ? replies.slice(-maxReplies) : replies;
+    return {
+      messages: [...(root ? [root] : []), ...keptReplies],
+      omitted,
+    };
+  };
+
+  /** Builds a concise readable transcript of a channel or topic for inspection. */
   const transcript = (
     channelId: string,
     replyTo?: string,
     limit = TRANSCRIPT_LIMIT
   ): string => {
-    const all = db.channelMessages(channelId);
-    let scope: ChannelMessage[];
     if (replyTo) {
-      const root = all.find((m) => m.id === replyTo);
-      const replies = all.filter((m) => m.replyTo === replyTo);
-      scope = [...(root ? [root] : []), ...replies.slice(-limit)];
-    } else {
-      scope = all.filter((m) => !m.replyTo).slice(-limit);
+      return topicScope(channelId, replyTo, limit)
+        .messages.map(formatLine)
+        .join('\n');
     }
-    return scope
-      .map((m) => {
-        const clipped =
-          m.text.length > MAX_TRANSCRIPT_MSG
-            ? `${m.text.slice(0, MAX_TRANSCRIPT_MSG)}…`
-            : m.text;
-        return `[${m.id}] ${formatAuthor(m.author)}: ${clipped}`;
-      })
+    const all = db.channelMessages(channelId);
+    return all
+      .filter((m) => !m.replyTo)
+      .slice(-limit)
+      .map(formatLine)
       .join('\n');
+  };
+
+  const buildWakeMessages = (
+    channelId: string,
+    topicId: string,
+    member: Member,
+    trigger: ChannelMessage,
+    isFirstWake: boolean
+  ): { messages: ChannelMessage[]; omitted: number } => {
+    const { messages: scope, omitted } = topicScope(channelId, topicId);
+    if (isFirstWake) {
+      return { messages: scope, omitted };
+    }
+    const pendingSet = inFlight.get(inFlightKey(member.id, topicId));
+    const unseen = scope.filter((m) => {
+      if (m.author.kind === 'member' && m.author.id === member.id) return false;
+      if (m.seenBy?.some((s) => s.id === member.id)) return false;
+      if (pendingSet?.has(m.id)) return false;
+      return true;
+    });
+    if (
+      !unseen.some((m) => m.id === trigger.id) &&
+      !(trigger.author.kind === 'member' && trigger.author.id === member.id)
+    ) {
+      unseen.push(trigger);
+    }
+    return { messages: unseen, omitted: 0 };
   };
 
   const buildWakePrompt = (
     channel: Channel,
+    topicId: string,
     trigger: ChannelMessage,
-    replyTo: string | undefined
+    messages: ChannelMessage[],
+    omitted: number,
+    isFirstWake: boolean
   ) => {
-    const history = transcript(channel.id, replyTo);
-    const where = replyTo
-      ? `a thread in #${channel.name} (replyTo: ${replyTo})`
-      : `#${channel.name}`;
+    const body = messages.map(formatLine).join('\n');
     const by = formatAuthor(trigger.author);
+    const omittedLine =
+      omitted > 0
+        ? `(${omitted} earlier ${omitted === 1 ? 'reply' : 'replies'} omitted.)\n`
+        : '';
+    if (isFirstWake) {
+      return [
+        `Topic in #${channel.name} (topic ${topicId}) — ${by} wrote. Reply concisely; your final reply will be posted to this topic automatically (or use channel_post / channel_react with message IDs like ${trigger.id}). You may @mention another project agent by name to bring them into the topic.`,
+        '',
+        `${omittedLine}${body}`,
+      ].join('\n');
+    }
     return [
-      `Channel discussion in ${where} — ${by} wrote. Reply concisely; your final reply will be posted to ${where} automatically (or use channel_post / channel_react with message IDs like ${trigger.id}). You may @mention another project agent by name to bring them into the discussion.`,
+      `New ${messages.length === 1 ? 'message' : 'messages'} in #${channel.name} (topic ${topicId}):`,
       '',
-      history,
+      body,
     ].join('\n');
+  };
+
+  const topicTitle = (channel: Channel, topicId: string, fallback: string) => {
+    const root = db.channelMessage(topicId);
+    const raw = (root?.text ?? fallback).replace(/\s+/g, ' ').trim();
+    const snippet = raw.length > 50 ? `${raw.slice(0, 49)}…` : raw;
+    return snippet ? `#${channel.name}: ${snippet}` : `#${channel.name} topic`;
   };
 
   const findReusableChannelThread = (
     memberId: string,
     channelId: string,
-    replyTo?: string
+    topicId: string
   ): Thread | undefined =>
     threads
       .list()
@@ -281,21 +463,64 @@ export function createChannels(deps: {
         (t) =>
           t.member === memberId &&
           t.channel === channelId &&
-          (t.channelReplyTo ?? undefined) === replyTo &&
+          t.channelReplyTo === topicId &&
           !t.archived
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+
+  const markSeen = (
+    messageIds: string[],
+    memberId: string,
+    memberName: string
+  ) => {
+    const at = Date.now();
+    for (const msgId of messageIds) {
+      const existing = db.channelMessage(msgId);
+      if (!existing) continue;
+      if (existing.author.kind === 'member' && existing.author.id === memberId)
+        continue;
+      if (existing.seenBy?.some((s) => s.id === memberId)) continue;
+      const merged = mergeSeenBy(existing.seenBy, [
+        { id: memberId, name: memberName, at },
+      ]);
+      const updated: ChannelMessage = {
+        ...existing,
+        updatedAt: Math.max(existing.updatedAt, at),
+        seenBy: merged,
+      };
+      saveAndBroadcast(updated);
+    }
+  };
+
+  const setAgentReaction = (
+    messageId: string,
+    memberId: string,
+    memberName: string,
+    emoji: '👍' | '✅',
+    on: boolean
+  ) => {
+    const existing = db.channelMessage(messageId);
+    if (!existing) return;
+    const current = existing.reactions?.find(
+      (r) => r.emoji === emoji && r.by === memberId
+    );
+    if (Boolean(current?.on) === on) return;
+    try {
+      react(messageId, { emoji, by: memberId, byName: memberName, on });
+    } catch {
+      // Ignore if message was removed concurrently.
+    }
+  };
 
   const wakeLocalMember = (
     project: Project,
     channel: Channel,
     member: Member,
-    trigger: ChannelMessage,
-    replyTo: string | undefined
+    trigger: ChannelMessage
   ) => {
     if (isPaused(project, member)) return false;
-    const prompt = buildWakePrompt(channel, trigger, replyTo);
-    const existing = findReusableChannelThread(member.id, channel.id, replyTo);
+    const topicId = trigger.replyTo ?? trigger.id;
+    const existing = findReusableChannelThread(member.id, channel.id, topicId);
     const authorId =
       trigger.author.kind === 'member' ? trigger.author.id : undefined;
     const authorMember = authorId
@@ -307,6 +532,37 @@ export function createChannels(deps: {
       authorMember && less(authorMember.permission, member.permission)
     );
     const heldFrom = authorMember?.permission;
+    // A thread that only has a held queued message (0 started turns) still needs first-wake framing.
+    const isFirstWake = !existing || db.position(existing.id).turn === 0;
+    const { messages: toDeliver, omitted } = buildWakeMessages(
+      channel.id,
+      topicId,
+      member,
+      trigger,
+      isFirstWake
+    );
+    const prompt = buildWakePrompt(
+      channel,
+      topicId,
+      trigger,
+      toDeliver,
+      omitted,
+      isFirstWake
+    );
+    const deliveryId = newId('cw', 12);
+    const messageIds = toDeliver.map((m) => m.id);
+    pendingDeliveries.set(deliveryId, {
+      projectId: project.id,
+      channelId: channel.id,
+      topicId,
+      triggerId: trigger.id,
+      memberId: member.id,
+      memberName: member.name,
+      messageIds,
+      ...(held ? { held: true } : {}),
+    });
+    saveMap(PENDING_DELIVERIES_KEY, pendingDeliveries);
+    if (!held) addInFlight(member.id, topicId, messageIds);
     const sender =
       trigger.author.kind === 'person'
         ? ({ kind: 'person' } as const)
@@ -318,17 +574,31 @@ export function createChannels(deps: {
             member: trigger.author.id,
             noReport: true,
           } as const);
+    const cleanupPending = () => {
+      const removed = pendingDeliveries.get(deliveryId);
+      if (removed) {
+        pendingDeliveries.delete(deliveryId);
+        saveMap(PENDING_DELIVERIES_KEY, pendingDeliveries);
+        if (!removed.held) dropInFlight(member.id, topicId, messageIds);
+      }
+    };
     try {
       const pending = existing
-        ? threads.send(existing.id, { text: prompt }, sender, held, heldFrom)
+        ? threads.send(
+            existing.id,
+            { text: prompt, id: deliveryId },
+            sender,
+            held,
+            heldFrom
+          )
         : threads.start(
             {
               agent: member.agent,
               member: member.id,
               channel: channel.id,
-              ...(replyTo ? { channelReplyTo: replyTo } : {}),
-              title: replyTo ? `#${channel.name} thread` : `#${channel.name}`,
-              message: { text: prompt },
+              channelReplyTo: topicId,
+              title: topicTitle(channel, topicId, trigger.text),
+              message: { text: prompt, id: deliveryId },
             },
             sender,
             null,
@@ -336,12 +606,14 @@ export function createChannels(deps: {
             heldFrom
           );
       void Promise.resolve(pending).catch((error) => {
+        cleanupPending();
         log(
           `channel wake failed for ${member.name}: ${error instanceof Error ? error.message : String(error)}`
         );
       });
       return true;
     } catch (error) {
+      cleanupPending();
       log(
         `channel wake failed for ${member.name}: ${error instanceof Error ? error.message : String(error)}`
       );
@@ -356,10 +628,10 @@ export function createChannels(deps: {
     members: Member[],
     allowPeerRelay: boolean
   ): string[] => {
-    const replyTo = trigger.replyTo;
-    const rootKey = `${channel.id}:${replyTo ?? 'main'}`;
+    const topicId = trigger.replyTo ?? trigger.id;
+    const rootKey = `${channel.id}:${topicId}`;
     if (trigger.author.kind === 'person') {
-      aloneTurns.set(rootKey, 0);
+      setAlone(rootKey, 0);
     }
     const maxAlone = deps.maxTurnsAlone();
     const woken: string[] = [];
@@ -373,9 +645,9 @@ export function createChannels(deps: {
       if (isHere(member.machine)) {
         if (isPaused(project, member)) continue;
         if (!rememberWoken(trigger.id, member.id)) continue;
-        if (wakeLocalMember(project, channel, member, trigger, replyTo)) {
+        if (wakeLocalMember(project, channel, member, trigger)) {
           if (trigger.author.kind === 'member' && maxAlone > 0) {
-            aloneTurns.set(rootKey, (aloneTurns.get(rootKey) ?? 0) + 1);
+            setAlone(rootKey, (aloneTurns.get(rootKey) ?? 0) + 1);
           }
           woken.push(member.id);
         }
@@ -386,7 +658,7 @@ export function createChannels(deps: {
           .find((p) => p.toLowerCase() === member.machine.toLowerCase());
         if (peerName && rememberWoken(trigger.id, member.id)) {
           if (trigger.author.kind === 'member' && maxAlone > 0) {
-            aloneTurns.set(rootKey, (aloneTurns.get(rootKey) ?? 0) + 1);
+            setAlone(rootKey, (aloneTurns.get(rootKey) ?? 0) + 1);
           }
           void peers
             .sendChannelMessage(peerName, {
@@ -464,7 +736,7 @@ export function createChannels(deps: {
 
     // Reset the autonomous-turn counter whenever a person posts, even if `wake: false`.
     if (message.author.kind === 'person') {
-      aloneTurns.set(`${cid}:${message.replyTo ?? 'main'}`, 0);
+      setAlone(`${cid}:${message.replyTo ?? message.id}`, 0);
     }
 
     let woken: string[] = [];
@@ -590,7 +862,8 @@ export function createChannels(deps: {
       throw new UserError('"messages" must be a list.');
     if (incoming.length > MAX_SYNC_BATCH)
       throw new UserError(`Sync accepts at most ${MAX_SYNC_BATCH} messages.`);
-    let applied = 0;
+    // Validate the entire batch before mutating SQLite or publishing events.
+    const candidates: ChannelMessage[] = [];
     for (const raw of incoming) {
       if (!raw || typeof raw !== 'object') continue;
       const m = raw as Record<string, unknown>;
@@ -611,15 +884,9 @@ export function createChannels(deps: {
           ? checkId(m.replyTo, 'The replyTo id')
           : undefined;
       const reactions = checkReactions(m.reactions);
+      const seenBy = checkSeenBy(m.seenBy);
       const threadRef = checkThreadRef(m.threadRef);
-      const existing = db.channelMessage(id);
-      if (
-        existing &&
-        (existing.channelId !== cid || existing.projectId !== projectId)
-      ) {
-        continue;
-      }
-      const candidate: ChannelMessage = {
+      candidates.push({
         id,
         projectId,
         channelId: cid,
@@ -630,17 +897,38 @@ export function createChannels(deps: {
         updatedAt,
         ...(threadRef ? { threadRef } : {}),
         ...(reactions ? { reactions } : {}),
-      };
-      const { message, changed } = mergeChannelMessage(existing, candidate);
-      if (changed) {
-        saveAndBroadcast(message);
-        applied++;
-      }
-      if (message.author.kind === 'person') {
-        aloneTurns.set(`${cid}:${message.replyTo ?? 'main'}`, 0);
-      }
+        ...(seenBy ? { seenBy } : {}),
+      });
     }
-    return { applied, messages: db.channelMessages(cid) };
+    const published: { seq: number; message: ChannelMessage }[] = [];
+    db.transaction(() => {
+      for (const candidate of candidates) {
+        const existing = db.channelMessage(candidate.id);
+        if (
+          existing &&
+          (existing.channelId !== cid ||
+            existing.projectId !== candidate.projectId)
+        ) {
+          continue;
+        }
+        const { message, changed } = mergeChannelMessage(existing, candidate);
+        if (changed) {
+          const seq = db.saveChannelMessage(message);
+          published.push({ seq, message });
+        }
+        if (message.author.kind === 'person') {
+          setAlone(`${cid}:${message.replyTo ?? message.id}`, 0);
+        }
+      }
+    });
+    for (const { seq, message } of published) {
+      publish({
+        type: 'channel_message',
+        seq,
+        message: structuredClone(message),
+      });
+    }
+    return { applied: published.length, messages: db.channelMessages(cid) };
   };
 
   const markTurnPosted = (threadId: string, turn: number) => {
@@ -651,6 +939,119 @@ export function createChannels(deps: {
     }
   };
 
+  /** Records `seenBy` and sets `👍` only once a tracked channel wake actually starts. */
+  const onAgentTurnStarted = (
+    thread: Thread,
+    turn: number,
+    _itemId: string,
+    deliveryId?: string
+  ) => {
+    if (!thread.project || !thread.member || !thread.channel || !deliveryId)
+      return;
+    const pending = pendingDeliveries.get(deliveryId);
+    if (!pending) return;
+    pendingDeliveries.delete(deliveryId);
+    saveMap(PENDING_DELIVERIES_KEY, pendingDeliveries);
+    if (!pending.held)
+      dropInFlight(pending.memberId, pending.topicId, pending.messageIds);
+    markSeen(pending.messageIds, pending.memberId, pending.memberName);
+    setAgentReaction(
+      pending.triggerId,
+      pending.memberId,
+      pending.memberName,
+      '✅',
+      false
+    );
+    setAgentReaction(
+      pending.triggerId,
+      pending.memberId,
+      pending.memberName,
+      '👍',
+      true
+    );
+    activeTurns.set(`${thread.id}:${turn}`, {
+      projectId: pending.projectId,
+      channelId: pending.channelId,
+      triggerId: pending.triggerId,
+      memberId: pending.memberId,
+      memberName: pending.memberName,
+    });
+    saveMap(ACTIVE_TURNS_KEY, activeTurns);
+  };
+
+  const onAgentTurnEnded = (
+    thread: Thread,
+    turn: number,
+    _outcome: Outcome
+  ) => {
+    const key = `${thread.id}:${turn}`;
+    const active = activeTurns.get(key);
+    if (!active) return;
+    activeTurns.delete(key);
+    saveMap(ACTIVE_TURNS_KEY, activeTurns);
+    setAgentReaction(
+      active.triggerId,
+      active.memberId,
+      active.memberName,
+      '👍',
+      false
+    );
+  };
+
+  const onAgentQueuedRemoved = (
+    _thread: Thread,
+    _itemId: string,
+    deliveryId?: string
+  ) => {
+    if (!deliveryId) return;
+    const pending = pendingDeliveries.get(deliveryId);
+    if (!pending) return;
+    pendingDeliveries.delete(deliveryId);
+    saveMap(PENDING_DELIVERIES_KEY, pendingDeliveries);
+    if (!pending.held)
+      dropInFlight(pending.memberId, pending.topicId, pending.messageIds);
+  };
+
+  /** Clears any `👍` reactions left over from turns interrupted by a service restart. */
+  const recover = () => {
+    if (activeTurns.size) {
+      for (const active of activeTurns.values()) {
+        setAgentReaction(
+          active.triggerId,
+          active.memberId,
+          active.memberName,
+          '👍',
+          false
+        );
+      }
+      activeTurns.clear();
+      saveMap(ACTIVE_TURNS_KEY, activeTurns);
+    }
+  };
+
+  const cleanupScope = (
+    match: (projectId: string, channelId: string) => boolean
+  ) => {
+    let pendingChanged = false;
+    for (const [id, pending] of pendingDeliveries) {
+      if (match(pending.projectId, pending.channelId)) {
+        pendingDeliveries.delete(id);
+        if (!pending.held)
+          dropInFlight(pending.memberId, pending.topicId, pending.messageIds);
+        pendingChanged = true;
+      }
+    }
+    if (pendingChanged) saveMap(PENDING_DELIVERIES_KEY, pendingDeliveries);
+    let activeChanged = false;
+    for (const [key, active] of activeTurns) {
+      if (match(active.projectId, active.channelId)) {
+        activeTurns.delete(key);
+        activeChanged = true;
+      }
+    }
+    if (activeChanged) saveMap(ACTIVE_TURNS_KEY, activeTurns);
+  };
+
   const onAgentTurnCompleted = (
     thread: Thread,
     turn: number,
@@ -658,6 +1059,25 @@ export function createChannels(deps: {
   ) => {
     if (!thread.project || !thread.member || !thread.channel) return;
     const key = `${thread.id}:${turn}`;
+    const active = activeTurns.get(key);
+    if (active) {
+      activeTurns.delete(key);
+      saveMap(ACTIVE_TURNS_KEY, activeTurns);
+      setAgentReaction(
+        active.triggerId,
+        active.memberId,
+        active.memberName,
+        '👍',
+        false
+      );
+      setAgentReaction(
+        active.triggerId,
+        active.memberId,
+        active.memberName,
+        '✅',
+        true
+      );
+    }
     if (postedTurns.has(key)) {
       postedTurns.delete(key);
       return;
@@ -700,9 +1120,21 @@ export function createChannels(deps: {
     sync,
     transcript,
     markTurnPosted,
+    onAgentTurnStarted,
     onAgentTurnCompleted,
-    removeProject: (projectId: string) =>
-      db.deleteProjectChannelMessages(projectId),
-    removeChannel: (channelId: string) => db.deleteChannelMessages(channelId),
+    onAgentTurnEnded,
+    onAgentQueuedRemoved,
+    recover,
+    removeProject: (projectId: string) => {
+      cleanupScope((pid) => pid === projectId);
+      db.deleteProjectChannelMessages(projectId);
+    },
+    removeChannel: (channelId: string) => {
+      cleanupScope((_pid, cid) => cid === channelId);
+      for (const key of aloneTurns.keys()) {
+        if (key.startsWith(`${channelId}:`)) aloneTurns.delete(key);
+      }
+      db.deleteChannelMessages(channelId);
+    },
   };
 }

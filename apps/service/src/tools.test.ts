@@ -82,6 +82,8 @@ it('describes the tools', async () => {
     'thread_stop',
     'thread_settle',
     'show_visual',
+    'port_forward',
+    'port_unforward',
     'project_list',
     'project_create',
     'project_update',

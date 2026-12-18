@@ -221,6 +221,7 @@ export async function startService(options: ServiceOptions) {
     projectArchive: true,
     portForwards: true,
     mcpApps: true,
+    projectNotes: true,
   });
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({
@@ -381,6 +382,7 @@ export async function startService(options: ServiceOptions) {
     db,
     names: () => [machineName, ...formerNames()],
     onChange: () => changed(),
+    publish: (ev) => api.publish(ev),
     onGoOn: (members) => threads.goOn(members),
     onPermission: (project, changed) =>
       threads
@@ -432,8 +434,14 @@ export async function startService(options: ServiceOptions) {
     titleModel: () => settings().titleModel ?? null,
     titleMs: options.titleMs,
     onStopped: (thread, outcome, to) => tools.report(thread, outcome, to),
+    onTurnStarted: (thread, turn, itemId, deliveryId) =>
+      channels.onAgentTurnStarted(thread, turn, itemId, deliveryId),
     onTurnCompleted: (thread, turn, reply) =>
       channels.onAgentTurnCompleted(thread, turn, reply),
+    onTurnEnded: (thread, turn, outcome) =>
+      channels.onAgentTurnEnded(thread, turn, outcome),
+    onQueuedRemoved: (thread, itemId, deliveryId) =>
+      channels.onAgentQueuedRemoved(thread, itemId, deliveryId),
     onRemoved: (thread, to) => tools.removed(thread, to),
     onSettled: (id) => forwards.closeForThread(id),
     grantTools: (id) => ({
@@ -604,6 +612,7 @@ export async function startService(options: ServiceOptions) {
 
   events.start();
   threads.recover();
+  channels.recover();
   port = await api.listen(options.port, socketFile(home));
   await threads.afterRestart();
 

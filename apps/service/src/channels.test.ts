@@ -411,10 +411,18 @@ it('enforces channel access and project boundaries in channel_post and channel_r
   expect(deniedPost.result?.isError).toBe(true);
   expect(deniedPost.result?.content[0]?.text).toContain('not a member');
 
+  // Agents may only react with 👍 or ✅ (other emojis are rejected).
+  const deniedEmoji = await mcpCall('channel_react', {
+    message_id: myMsg!.id,
+    emoji: '👀',
+  });
+  expect(deniedEmoji.result?.isError).toBe(true);
+  expect(deniedEmoji.result?.content[0]?.text).toContain('👍 or ✅');
+
   // Reacting to another project's message must be refused.
   const deniedReact = await mcpCall('channel_react', {
     message_id: otherMsg.id,
-    emoji: '👀',
+    emoji: '✅',
   });
   expect(deniedReact.result?.isError).toBe(true);
   expect(deniedReact.result?.content[0]?.text).toContain('own project');
@@ -466,4 +474,339 @@ it('rejects spoofed peer channel relays in postFromPeer', async () => {
       author: { kind: 'member', id: 'm_lead', name: 'Lead' },
     })
   ).toThrow(/not authorized/);
+});
+
+it('creates one session per agent and topic, delivers unseen-only follow-ups, records seenBy, and auto-reacts ✅ on completion', async () => {
+  await boot();
+  const project = await setupProject();
+
+  // Topic 1: top-level message mentioning @Lead starts a dedicated session keyed by root1.id.
+  const { message: root1 } = (await call(
+    'POST',
+    'channels/c_general/messages',
+    {
+      projectId: project.id,
+      text: 'Topic one alpha: @Lead please check the parser.',
+      localOnly: true,
+    }
+  )) as { message: ChannelMessage };
+
+  await vi.waitFor(() => {
+    const msgs = service.db.channelMessages('c_general');
+    expect(
+      msgs.some((m) => m.replyTo === root1.id && m.author.kind === 'member')
+    ).toBe(true);
+  });
+
+  const topic1Threads = service.threads
+    .list()
+    .filter(
+      (t: Thread) => t.member === 'm_lead' && t.channelReplyTo === root1.id
+    );
+  expect(topic1Threads).toHaveLength(1);
+  const t1 = topic1Threads[0]!;
+
+  // After turn completes cleanly, root1 has seenBy Lead and ✅ reaction (👍 cleared).
+  const root1After = service.db.channelMessage(root1.id)!;
+  expect(root1After.seenBy?.map((s) => s.id)).toContain('m_lead');
+  expect(
+    root1After.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_lead')?.on
+  ).toBe(true);
+  expect(
+    root1After.reactions?.find((r) => r.emoji === '👍' && r.by === 'm_lead')?.on
+  ).toBe(false);
+
+  // Follow-up reply inside Topic 1 reuses t1 and delivers ONLY the unseen message, NOT root1 again.
+  const { message: followUp } = (await call(
+    'POST',
+    'channels/c_general/messages',
+    {
+      projectId: project.id,
+      replyTo: root1.id,
+      text: 'Follow-up beta for @Lead only.',
+      localOnly: true,
+    }
+  )) as { message: ChannelMessage };
+
+  await vi.waitFor(() => {
+    const followAfter = service.db.channelMessage(followUp.id);
+    expect(followAfter?.seenBy?.map((s) => s.id)).toContain('m_lead');
+    expect(
+      followAfter?.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_lead')
+        ?.on
+    ).toBe(true);
+  });
+
+  // Still only one thread for Lead on topic 1, and its second user prompt only sent followUp.
+  const t1UserItems = service.db
+    .items(t1.id)
+    .filter((i: Item) => i.content.kind === 'user');
+  expect(t1UserItems).toHaveLength(2);
+  const secondPrompt =
+    t1UserItems[1]!.content.kind === 'user' ? t1UserItems[1]!.content.text : '';
+  expect(secondPrompt).toContain('Follow-up beta for @Lead only.');
+  expect(secondPrompt).not.toContain('Topic one alpha');
+
+  // Topic 2: a second top-level message in #general creates a brand-new session for @Lead.
+  const { message: root2 } = (await call(
+    'POST',
+    'channels/c_general/messages',
+    {
+      projectId: project.id,
+      text: 'Topic two gamma: @Lead start a fresh review.',
+      localOnly: true,
+    }
+  )) as { message: ChannelMessage };
+
+  await vi.waitFor(() => {
+    const t2 = service.threads
+      .list()
+      .find(
+        (t: Thread) => t.member === 'm_lead' && t.channelReplyTo === root2.id
+      );
+    expect(t2).toBeDefined();
+    expect(t2!.id).not.toBe(t1.id);
+  });
+
+  // Syncing seenBy receipts merges earliest timestamp idempotently.
+  const synced = (await call('POST', 'channels/c_general/sync', {
+    messages: [
+      {
+        ...root1After,
+        seenBy: [
+          { id: 'm_builder', name: 'Builder', at: 500 },
+          { id: 'm_lead', name: 'Lead', at: 10 },
+        ],
+      },
+    ],
+  })) as { applied: number };
+  expect(synced.applied).toBe(1);
+  const mergedRoot = service.db.channelMessage(root1.id)!;
+  expect(mergedRoot.seenBy).toEqual([
+    { id: 'm_lead', name: 'Lead', at: 10 },
+    { id: 'm_builder', name: 'Builder', at: 500 },
+  ]);
+});
+
+it('shows neither seenBy nor 👍 while a channel wake is held for permission approval, then shows both once approved', async () => {
+  await boot();
+  const work = join(home, 'channel-held-seen');
+  mkdirSync(work, { recursive: true });
+  const project = await setupProject({
+    head: 'm_low',
+    members: [
+      {
+        id: 'm_low',
+        name: 'Low',
+        role: 'Read-only.',
+        machine: 'test',
+        folder: work,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'ask',
+      },
+      {
+        id: 'm_high',
+        name: 'High',
+        role: 'Full access.',
+        machine: 'test',
+        folder: work,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'full',
+      },
+    ],
+  });
+
+  const { message: msg } = (await call('POST', 'channels/c_general/messages', {
+    projectId: project.id,
+    text: '@High deploy now.',
+    author: { kind: 'member', id: 'm_low', name: 'Low' },
+    wake: true,
+    localOnly: true,
+  })) as { message: ChannelMessage };
+
+  let highThread!: Thread;
+  let heldItemId!: string;
+  await vi.waitFor(() => {
+    const found = service.threads
+      .list()
+      .find((t: Thread) => t.member === 'm_high');
+    expect(found).toBeDefined();
+    highThread = found!;
+    const queued = service.db.itemsIn(highThread.id, 'queued');
+    expect(queued).toHaveLength(1);
+    heldItemId = queued[0]!.id;
+  });
+
+  // Before approval: nothing shows on the message (no seenBy, no reaction).
+  const before = service.db.channelMessage(msg.id)!;
+  expect(before.seenBy).toBeUndefined();
+  expect(before.reactions).toBeUndefined();
+
+  // Approve the held message -> High receives it, marks seenBy, and completes with ✅.
+  await call('POST', `threads/${highThread.id}/queue/${heldItemId}`);
+  await vi.waitFor(() => {
+    const after = service.db.channelMessage(msg.id)!;
+    expect(after.seenBy?.map((s) => s.id)).toContain('m_high');
+    expect(
+      after.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_high')?.on
+    ).toBe(true);
+  });
+});
+
+it('does not falsely mark seenBy on direct thread messages, clears 👍 on failure/stop, and preserves root when a held wake precedes a direct mention', async () => {
+  await boot();
+  const work = join(home, 'channel-edge');
+  mkdirSync(work, { recursive: true });
+  const project = await setupProject({
+    head: 'm_low',
+    members: [
+      {
+        id: 'm_low',
+        name: 'Low',
+        role: 'Read-only.',
+        machine: 'test',
+        folder: work,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'ask',
+      },
+      {
+        id: 'm_high',
+        name: 'High',
+        role: 'Full access.',
+        machine: 'test',
+        folder: work,
+        agent: 'fake',
+        model: null,
+        effort: null,
+        permission: 'full',
+      },
+    ],
+  });
+
+  // 1. Held wake by Low on root1, followed by a person mentioning @High in reply1 BEFORE approval:
+  // High must still receive root1 + first-wake framing, NOT drop root1 via inFlight.
+  const { message: root1 } = (await call(
+    'POST',
+    'channels/c_general/messages',
+    {
+      projectId: project.id,
+      text: 'Root context alpha for @High.',
+      author: { kind: 'member', id: 'm_low', name: 'Low' },
+      wake: true,
+      localOnly: true,
+    }
+  )) as { message: ChannelMessage };
+
+  await vi.waitFor(() => {
+    const found = service.threads
+      .list()
+      .find((t: Thread) => t.member === 'm_high');
+    expect(found).toBeDefined();
+  });
+
+  const { message: reply1 } = (await call(
+    'POST',
+    'channels/c_general/messages',
+    {
+      projectId: project.id,
+      replyTo: root1.id,
+      text: 'Person follow-up beta for @High.',
+      localOnly: true,
+    }
+  )) as { message: ChannelMessage };
+
+  await vi.waitFor(() => {
+    const after = service.db.channelMessage(reply1.id)!;
+    expect(after.seenBy?.map((s) => s.id)).toContain('m_high');
+    expect(
+      after.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_high')?.on
+    ).toBe(true);
+  });
+
+  const highThread = service.threads
+    .list()
+    .find(
+      (t: Thread) => t.member === 'm_high' && t.channelReplyTo === root1.id
+    )!;
+  const ranUserItem = service.db
+    .items(highThread.id)
+    .find((i: Item) => i.content.kind === 'user' && i.state === 'done');
+  const ranText =
+    ranUserItem && ranUserItem.content.kind === 'user'
+      ? ranUserItem.content.text
+      : '';
+  expect(ranText).toContain('Root context alpha');
+  expect(ranText).toContain('Person follow-up beta');
+
+  // 2. Direct message to the thread (not a channel wake) must NOT falsely mark unseen channel replies as seenBy.
+  const { message: unmentioned } = (await call(
+    'POST',
+    'channels/c_general/messages',
+    {
+      projectId: project.id,
+      replyTo: root1.id,
+      text: 'Side chatter without mention.',
+      wake: false,
+    }
+  )) as { message: ChannelMessage };
+
+  const beforeDirectTurns = service.db
+    .items(highThread.id)
+    .filter(
+      (i: Item) => i.content.kind === 'turn' && i.state === 'done'
+    ).length;
+  await call('POST', `threads/${highThread.id}/messages`, {
+    text: 'Direct check-in',
+  });
+  await vi.waitFor(() => {
+    const doneTurns = service.db
+      .items(highThread.id)
+      .filter((i: Item) => i.content.kind === 'turn' && i.state === 'done');
+    expect(doneTurns.length).toBeGreaterThan(beforeDirectTurns);
+  });
+  expect(service.db.channelMessage(unmentioned.id)!.seenBy).toBeUndefined();
+  expect(service.db.channelMessage(unmentioned.id)!.reactions).toBeUndefined();
+
+  // Unqueuing the remaining held item cleans up pending delivery state cleanly.
+  const remainingHeld = service.db.itemsIn(highThread.id, 'queued');
+  expect(remainingHeld).toHaveLength(1);
+  await call(
+    'DELETE',
+    `threads/${highThread.id}/queue/${remainingHeld[0]!.id}`
+  );
+  expect(service.threads.get(highThread.id).status).toBe('idle');
+
+  // 3. Failed channel wake clears 👍 and does NOT set ✅.
+  const { message: failMsg } = (await call(
+    'POST',
+    'channels/c_general/messages',
+    {
+      projectId: project.id,
+      text: '@High\nfail',
+      localOnly: true,
+    }
+  )) as { message: ChannelMessage };
+
+  await vi.waitFor(() => {
+    const t = service.threads
+      .list()
+      .find(
+        (x: Thread) => x.member === 'm_high' && x.channelReplyTo === failMsg.id
+      );
+    expect(t?.status).toBe('failed');
+  });
+  const failAfter = service.db.channelMessage(failMsg.id)!;
+  expect(failAfter.seenBy?.map((s) => s.id)).toContain('m_high');
+  expect(
+    failAfter.reactions?.find((r) => r.emoji === '👍' && r.by === 'm_high')?.on
+  ).toBe(false);
+  expect(
+    failAfter.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_high')?.on
+  ).toBeFalsy();
 });

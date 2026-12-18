@@ -1,19 +1,29 @@
-import type {
-  AgentKind,
-  Channel,
-  HistorySearch,
-  Lately,
-  LatelyEntry,
-  Member,
-  PermissionLevel,
-  Project,
-  ProjectHistory,
-  StartThread,
-  Summary,
-  SummaryVersions,
-  Version,
+import {
+  DEFAULT_NOTES_BUDGET,
+  NOTE_LONGEST,
+  estimateTokens,
+  formatProjectNoteLine,
+  mergeProjectNote,
+  selectNotesForBudget,
+  type AgentKind,
+  type Channel,
+  type HistorySearch,
+  type Lately,
+  type LatelyEntry,
+  type Member,
+  type PermissionLevel,
+  type Project,
+  type ProjectContextBudget,
+  type ProjectHistory,
+  type ProjectNote,
+  type ProjectNotesList,
+  type ServerEvent,
+  type StartThread,
+  type Summary,
+  type SummaryVersions,
+  type Version,
 } from '@agent-kit/protocol';
-import { LEVELS, UserError } from './common.ts';
+import { LEVELS, newId, UserError } from './common.ts';
 import type { Db } from './db.ts';
 import type { createFeed } from './feed.ts';
 
@@ -150,6 +160,19 @@ export const readProject = (input: unknown, at: string): Project => {
     throw new UserError('The head of staff is not an agent of the project.');
   if (typeof p.updated !== 'number' || !Number.isFinite(p.updated))
     throw new UserError('"updated" must be a time.');
+  let notesBudget: number | undefined;
+  if (p.notesBudget !== undefined) {
+    if (
+      typeof p.notesBudget !== 'number' ||
+      !Number.isInteger(p.notesBudget) ||
+      p.notesBudget < 0 ||
+      p.notesBudget > 20_000
+    )
+      throw new UserError(
+        '"notesBudget" must be an integer between 0 and 20000.'
+      );
+    notesBudget = p.notesBudget;
+  }
   return {
     id: id(p.id, 'The id of a project'),
     name: name(p.name, 'The name of a project'),
@@ -160,6 +183,7 @@ export const readProject = (input: unknown, at: string): Project => {
     updated: p.updated,
     ...(p.paused === true && { paused: true }),
     ...(p.archived === true && { archived: true }),
+    ...(notesBudget !== undefined && { notesBudget }),
   };
 };
 
@@ -170,43 +194,83 @@ export const isPaused = (project: Project, member: Member) =>
 /** Rows of Lately for each call. */
 export const LATELY = 30;
 
-/** The longest summary, in characters. */
+/** The longest summary, in characters (legacy 0.5 API). */
 export const SUMMARY_LONGEST = 6_000;
 
-/** The latest entries of the feed that a thread starts with, and their length. */
-export const ENTRIES = 6;
+/** The max length of a single line in the agent roster. */
 export const ENTRY_LONGEST = 300;
+/** Max notes accepted in one sync batch. */
+const MAX_NOTES_SYNC = 500;
+/** Upper bound for valid JS Date timestamps (ms since 1970). */
+const MAX_DATE_MS = 8.64e15;
+const validTime = (value: unknown, fallback: number, what: string) => {
+  if (value === undefined) return fallback;
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > MAX_DATE_MS
+  )
+    throw new UserError(`${what} must be a valid timestamp.`);
+  return Math.floor(value);
+};
+const cleanByName = (raw: unknown) =>
+  typeof raw === 'string' && raw.trim()
+    ? raw.replace(/\s+/g, ' ').trim().slice(0, 100)
+    : undefined;
 
 /** The part from the app, the same for every agent. The place to tune. */
 export const HOW_IT_WORKS =
-  'You are one agent of this project. This thread is one topic. Your earlier topics are not in this thread: search them with `history_search` when you need what was said or decided. When the topic is done, or when you learned something that your next thread must know, write your summary again with `summary_write`. It replaces the old one, so write all of it. Your next thread starts with it and with nothing else from this one. When you need the person, ask with `ask_owner` and end your turn: the answer comes into this thread, and meanwhile you take your next message. To give work to another agent of the project, or to ask it something, use `agent_send` with its name: its answer comes into this thread too.';
+  'You are one agent of this project. This session is one topic; earlier topics are not loaded here — use `history_search` when you need past context. When you learn a durable fact or decision the whole project should know in future topics, append a short note with `note_add` (at most 500 characters; notes are append-only and never rewritten). In a channel topic, mention another agent with `@Name` to bring them in; outside a channel, use `agent_send`. When you need the person, ask with `ask_owner` and end your turn.';
 
 const cut = (text: string, longest: number) =>
   text.length > longest ? `${text.slice(0, longest - 1)}…` : text;
 const firstLine = (text: string) => text.trim().split('\n')[0]?.trim() ?? '';
 
 /**
- * What a thread of an agent starts with: the description, the role, the other
- * agents, the summary and the latest entries of its feed, then the app's part.
+ * What a session of an agent starts with: project instructions, optional
+ * channel context, the agent's role, the other agents, the newest project
+ * notes within the token budget, and how this works.
  */
 export function startText({
   project,
   member,
-  summary,
-  entries = [],
+  notes = [],
   channel,
-}: Found & { summary: string | null; entries?: string[]; channel?: Channel }) {
+  legacySummary,
+}: Found & {
+  notes?: ProjectNote[];
+  channel?: Channel;
+  legacySummary?: string | null;
+}) {
   const others = project.members.filter((m) => m.id !== member.id);
-  const latest = entries.slice(-ENTRIES);
+  const budget = project.notesBudget ?? DEFAULT_NOTES_BUDGET;
+  const { included, omittedCount } = selectNotesForBudget(notes, budget);
+  let notesSection: string;
+  if (included.length) {
+    const lines = included.map(formatProjectNoteLine);
+    if (omittedCount > 0) {
+      lines.push(
+        `… and ${omittedCount} older ${omittedCount === 1 ? 'note' : 'notes'} (outside the ${budget}-token budget; use note_list to read them).`
+      );
+    }
+    notesSection = lines.join('\n');
+  } else if (omittedCount > 0) {
+    notesSection = `No notes fit inside the ${budget}-token budget (${omittedCount} older ${omittedCount === 1 ? 'note' : 'notes'} omitted).`;
+  } else if (legacySummary?.trim()) {
+    notesSection = `Legacy summary (migrating to project notes):\n${legacySummary.trim()}`;
+  } else {
+    notesSection = 'No project notes yet.';
+  }
   return [
     `# The project: ${project.name}`,
-    project.description.trim() || 'The project has no description yet.',
+    project.description.trim() || 'The project has no instructions yet.',
     ...(channel
       ? [
           `# Channel: #${channel.name}`,
           [
             channel.description?.trim(),
-            `This topic is in the shared project channel #${channel.name}. Messages you send with \`agent_send\` stay in #${channel.name} automatically.`,
+            `This topic is in the shared project channel #${channel.name}.`,
           ]
             .filter(Boolean)
             .join('\n\n'),
@@ -215,7 +279,7 @@ export function startText({
     `# Your role: you are ${member.name}`,
     [
       project.head === member.id &&
-        'You are the head of staff. What the person writes to the project comes to you. Your summary is what the person reads about the whole project. You can give work to the other agents with `agent_send`.',
+        'You are the head of staff. You coordinate the project, can delegate to other agents, and can remove outdated project notes with `note_remove`.',
       member.role.trim() || 'You have no role yet.',
     ]
       .filter(Boolean)
@@ -229,18 +293,8 @@ export function startText({
           })
           .join('\n')
       : 'You are the only agent of this project.',
-    '# Your summary',
-    summary?.trim() || 'You have no summary yet.',
-    ...(latest.length
-      ? [
-          '# The latest entries of your feed',
-          latest
-            .map(
-              (e) => `- ${cut(e.replace(/\s+/g, ' ').trim(), ENTRY_LONGEST)}`
-            )
-            .join('\n'),
-        ]
-      : []),
+    '# Project notes',
+    notesSection,
     '# How this works',
     HOW_IT_WORKS,
   ].join('\n\n');
@@ -259,6 +313,8 @@ export function createProjects(deps: {
   /** The names of this machine, now and before. */
   names: () => string[];
   onChange: () => void;
+  /** Publishes incremental note events over WebSocket. */
+  publish?: (event: ServerEvent) => void;
   /** Agents that were paused and may start again. */
   onGoOn?: (members: string[]) => void;
   /** Agents whose permission changed in an updated project record. */
@@ -336,6 +392,7 @@ export function createProjects(deps: {
     db.transaction(() => {
       db.deleteMeta(key(id));
       db.deleteMeta(descriptionKey(id));
+      db.deleteProjectNotes(id);
       db.setMeta(
         'removed-projects',
         JSON.stringify([...removed(), id].slice(-500))
@@ -439,15 +496,239 @@ export function createProjects(deps: {
     return all;
   };
 
+  /** Saves a project note and broadcasts it over WebSocket. */
+  const saveAndPublishNote = (note: ProjectNote) => {
+    const seq = db.saveProjectNote(note);
+    deps.publish?.({
+      type: 'project_note',
+      seq,
+      note: structuredClone(note),
+    });
+    return note;
+  };
+
+  /** Lists project notes (newest first) along with budget selection metadata. */
+  const notes = (
+    projectId: string,
+    opts?: { includeRemoved?: boolean }
+  ): ProjectNotesList => {
+    const project = get(projectId);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    const all = db.projectNotes(projectId);
+    const budgetTokens = project.notesBudget ?? DEFAULT_NOTES_BUDGET;
+    const { included, omittedCount, usedTokens } = selectNotesForBudget(
+      all,
+      budgetTokens
+    );
+    return {
+      notes: opts?.includeRemoved ? all : all.filter((n) => !n.removed),
+      budgetTokens,
+      includedIds: included.map((n) => n.id),
+      usedTokens,
+      omittedCount,
+    };
+  };
+
+  /** Appends a short note to the shared project note log. */
+  const addNote = (
+    projectId: string,
+    input: {
+      id?: string;
+      text: string;
+      by: string;
+      byName?: string;
+      at?: number;
+      thread?: string;
+    }
+  ): ProjectNote => {
+    const project = get(projectId);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    const body = text(input.text, 'A note', NOTE_LONGEST).trim();
+    if (!body) throw new UserError('The note is empty.');
+    const noteId = input.id ? id(input.id, 'The note id') : newId('pn', 12);
+    const existing = db.projectNote(noteId);
+    if (existing && existing.projectId !== projectId)
+      throw new UserError('Note id belongs to another project.', 409);
+    const by = text(input.by, '"by"', 100).trim();
+    if (!by) throw new UserError('"by" is empty.');
+    const byName =
+      cleanByName(input.byName) ??
+      (by === 'owner'
+        ? 'Owner'
+        : project.members.find((m) => m.id === by)?.name);
+    const at = validTime(input.at, Date.now(), '"at"');
+    const thread =
+      typeof input.thread === 'string' && input.thread.trim()
+        ? input.thread.trim().slice(0, 128)
+        : undefined;
+    const candidate: ProjectNote = {
+      id: noteId,
+      projectId,
+      text: body,
+      by,
+      ...(byName ? { byName } : {}),
+      at,
+      ...(thread ? { thread } : {}),
+    };
+    const { note, changed } = mergeProjectNote(existing, candidate);
+    return changed ? saveAndPublishNote(note) : note;
+  };
+
+  /** Tombstones a project note (allowed for owner and head of staff). */
+  const removeNote = (
+    projectId: string,
+    noteId: string,
+    by: string,
+    at?: number
+  ): ProjectNote => {
+    const project = get(projectId);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    const existing = db.projectNote(id(noteId, 'The note id'));
+    if (!existing || existing.projectId !== projectId)
+      throw new UserError('There is no such project note.', 404);
+    if (existing.removed) return existing;
+    const rawRemovedAt = validTime(at, Date.now(), '"at"');
+    const removedAt = Math.min(
+      MAX_DATE_MS,
+      Math.max(rawRemovedAt, existing.at + 1)
+    );
+    const updated: ProjectNote = {
+      ...existing,
+      removed: true,
+      removedAt,
+      removedBy: text(by, '"by"', 100).trim() || 'owner',
+    };
+    return saveAndPublishNote(updated);
+  };
+
+  /** Idempotently merges a batch of project notes from another machine. */
+  const syncNotes = (
+    projectId: string,
+    incoming: unknown
+  ): { applied: number; notes: ProjectNote[] } => {
+    const project = get(projectId);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    if (!Array.isArray(incoming))
+      throw new UserError('"notes" must be a list.');
+    if (incoming.length > MAX_NOTES_SYNC)
+      throw new UserError(`Sync accepts at most ${MAX_NOTES_SYNC} notes.`);
+    // Validate the whole batch before mutating SQLite or broadcasting.
+    const candidates: ProjectNote[] = [];
+    for (const raw of incoming) {
+      if (!raw || typeof raw !== 'object') continue;
+      const n = raw as Record<string, unknown>;
+      const noteId = id(n.id, 'The note id');
+      if (n.projectId !== projectId) continue;
+      const body = text(n.text, 'A note', NOTE_LONGEST).trim();
+      if (!body) continue;
+      const by = text(n.by, '"by"', 100).trim();
+      if (!by) continue;
+      const at = validTime(n.at, Date.now(), '"at"');
+      const byName = cleanByName(n.byName);
+      const thread =
+        typeof n.thread === 'string' && n.thread.trim()
+          ? n.thread.trim().slice(0, 128)
+          : undefined;
+      const removed = n.removed === true;
+      const removedAt = removed
+        ? validTime(n.removedAt, Math.min(MAX_DATE_MS, at + 1), '"removedAt"')
+        : undefined;
+      const removedBy =
+        removed && typeof n.removedBy === 'string' && n.removedBy.trim()
+          ? n.removedBy.trim().slice(0, 100)
+          : undefined;
+      candidates.push({
+        id: noteId,
+        projectId,
+        text: body,
+        by,
+        ...(byName ? { byName } : {}),
+        at,
+        ...(thread ? { thread } : {}),
+        ...(removed
+          ? {
+              removed: true,
+              ...(removedAt !== undefined ? { removedAt } : {}),
+              ...(removedBy ? { removedBy } : {}),
+            }
+          : {}),
+      });
+    }
+    const published: { seq: number; note: ProjectNote }[] = [];
+    db.transaction(() => {
+      for (const candidate of candidates) {
+        const existing = db.projectNote(candidate.id);
+        if (existing && existing.projectId !== projectId) continue;
+        const { note, changed } = mergeProjectNote(existing, candidate);
+        if (changed) {
+          const seq = db.saveProjectNote(note);
+          published.push({ seq, note });
+        }
+      }
+    });
+    for (const { seq, note } of published) {
+      deps.publish?.({
+        type: 'project_note',
+        seq,
+        note: structuredClone(note),
+      });
+    }
+    return { applied: published.length, notes: db.projectNotes(projectId) };
+  };
+
   /** Built once, when a thread starts or starts fresh. */
-  const textFor = (found: Found, channel?: Channel) =>
-    startText({
+  const textFor = (found: Found, channel?: Channel) => {
+    const projectNotes = db.projectNotes(found.project.id);
+    const hasActiveNotes = projectNotes.some((n) => !n.removed);
+    return startText({
       ...found,
       channel,
-      summary: current(found.member.id)?.text ?? null,
-      entries:
-        deps.life?.().latest(found.member.id, found.member.name, ENTRIES) ?? [],
+      notes: projectNotes,
+      legacySummary: hasActiveNotes
+        ? null
+        : (current(found.member.id)?.text ?? null),
     });
+  };
+
+  /** Estimated token breakdown of a project's start context. */
+  const contextBudget = (
+    projectId: string,
+    memberId?: string,
+    channelId?: string
+  ): ProjectContextBudget => {
+    const project = get(projectId);
+    if (!project) throw new UserError('There is no such project here.', 404);
+    let m: Member | undefined;
+    if (memberId !== undefined) {
+      m = project.members.find((x) => x.id === memberId);
+      if (!m) throw new UserError('This project has no such agent.', 404);
+    } else {
+      m = project.members[0];
+    }
+    const ch = channelId
+      ? project.channels?.find((c) => c.id === channelId)
+      : undefined;
+    const all = db.projectNotes(projectId);
+    const budget = project.notesBudget ?? DEFAULT_NOTES_BUDGET;
+    const { included, omittedCount, usedTokens } = selectNotesForBudget(
+      all,
+      budget
+    );
+    const instructionsTokens = estimateTokens(project.description.trim());
+    const roleTokens = m ? estimateTokens(m.role.trim()) : 0;
+    const totalTokens = m
+      ? estimateTokens(textFor({ project, member: m }, ch))
+      : instructionsTokens + usedTokens;
+    return {
+      instructionsTokens,
+      roleTokens,
+      notesTokens: usedTokens,
+      notesIncluded: included.length,
+      notesOmitted: omittedCount,
+      notesBudget: budget,
+      totalTokens,
+    };
+  };
 
   /**
    * Who wrote to whom in the topics of the project here, and what its agents
@@ -575,6 +856,11 @@ export function createProjects(deps: {
     summary,
     writeSummary,
     summaries,
+    notes,
+    addNote,
+    removeNote,
+    syncNotes,
+    contextBudget,
     removed,
     feed,
     channelFeed,

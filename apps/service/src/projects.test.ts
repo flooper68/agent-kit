@@ -4,6 +4,8 @@ import type {
   Member,
   Project,
   ProjectHistory,
+  ProjectNote,
+  ProjectNotesList,
   SummaryVersions,
   Thread,
 } from '@agent-kit/protocol';
@@ -25,7 +27,6 @@ import {
   until,
 } from './harness.ts';
 import { HOW_IT_WORKS, KEPT_VERSIONS, startText } from './projects.ts';
-import { entryLine, outline } from './feed.ts';
 
 const builder = (more: Partial<Member> = {}): Member => ({
   id: 'm_builder',
@@ -185,59 +186,94 @@ it('keeps the earlier descriptions and roles, with when and who', async () => {
   expect((await status('GET', 'projects/p_nothing/history')).status).toBe(404);
 });
 
-const reviewer = builder({
-  id: 'm_reviewer',
-  name: 'Reviewer',
-  role: 'Reads every change.\nSays what is wrong.',
-});
+const reviewer = () =>
+  builder({
+    id: 'm_reviewer',
+    name: 'Reviewer',
+    role: 'Reads every change.\nSays what is wrong.',
+  });
 
-it('writes the text a thread of an agent starts with', () => {
-  const p = project({ members: [builder(), reviewer] });
-  expect(startText({ project: p, member: builder(), summary: null })).toBe(
+it('writes the compact T-11 start context with budgeted project notes', () => {
+  const p = project({ members: [builder(), reviewer()] });
+  expect(startText({ project: p, member: builder() })).toBe(
     [
       '# The project: Parser',
       'A parser for invented files.',
       '# Your role: you are Builder',
-      'You are the head of staff. What the person writes to the project comes to you. Your summary is what the person reads about the whole project. You can give work to the other agents with `agent_send`.\n\nBuilds the parser.',
+      'You are the head of staff. You coordinate the project, can delegate to other agents, and can remove outdated project notes with `note_remove`.\n\nBuilds the parser.',
       '# The other agents of the project',
       '- Reviewer: Reads every change.',
-      '# Your summary',
-      'You have no summary yet.',
+      '# Project notes',
+      'No project notes yet.',
       '# How this works',
       HOW_IT_WORKS,
     ].join('\n\n')
   );
-  const entries = Array.from({ length: 8 }, (_, i) => `Entry ${i + 1}`);
-  entries[7] = `Long ${'word '.repeat(100)}`;
+
+  // Notes are ordered newest first and trimmed to the token budget with a count of omitted notes.
+  const notes: ProjectNote[] = [
+    {
+      id: 'pn_old',
+      projectId: p.id,
+      text: 'Old note '.repeat(25).trim(),
+      by: 'm_builder',
+      byName: 'Builder',
+      at: Date.UTC(2026, 0, 1),
+    },
+    {
+      id: 'pn_new',
+      projectId: p.id,
+      text: 'The lexer uses UTF-8 byte offsets.',
+      by: 'm_reviewer',
+      byName: 'Reviewer',
+      at: Date.UTC(2026, 0, 2),
+    },
+    {
+      id: 'pn_removed',
+      projectId: p.id,
+      text: 'Deleted note should never appear.',
+      by: 'm_builder',
+      byName: 'Builder',
+      at: Date.UTC(2026, 0, 3),
+      removed: true,
+      removedAt: Date.UTC(2026, 0, 4),
+      removedBy: 'owner',
+    },
+  ];
   const text = startText({
-    project: p,
-    member: reviewer,
-    summary: 'The lexer is done.',
-    entries,
+    project: { ...p, notesBudget: 30 },
+    member: reviewer(),
+    notes,
   });
   expect(text).toContain(
     '# The other agents of the project\n\n- Builder, the head of staff: Builds the parser.'
   );
-  expect(text).toContain('# Your summary\n\nThe lexer is done.');
-  // The last six, each cut.
-  const feed = text.split('# The latest entries of your feed\n\n')[1]!;
-  const lines = feed.split('\n\n')[0]!.split('\n');
-  expect(lines.slice(0, 5)).toEqual([
-    '- Entry 3',
-    '- Entry 4',
-    '- Entry 5',
-    '- Entry 6',
-    '- Entry 7',
-  ]);
-  expect(lines[5]).toHaveLength(2 + 300);
-  expect(lines[5]).toMatch(/^- Long word .*…$/);
-  // Alone in a project without a description.
+  expect(text).toContain(
+    '# Project notes\n\n- [2026-01-02, Reviewer, pn_new] The lexer uses UTF-8 byte offsets.'
+  );
+  expect(text).toContain('… and 1 older note');
+  expect(text).toContain('note_list');
+  expect(text).not.toContain('Old note');
+  expect(text).not.toContain('Deleted note');
+  expect(text).not.toContain('The latest entries of your feed');
+
+  // Legacy 0.5 summary is only shown as a fallback when the project has no active notes yet.
+  const migrated = startText({
+    project: p,
+    member: reviewer(),
+    notes: [],
+    legacySummary: 'The lexer is done.',
+  });
+  expect(migrated).toContain(
+    'Legacy summary (migrating to project notes):\nThe lexer is done.'
+  );
+
+  // Alone in a project without instructions.
   const alone = startText({
     project: project({ description: '', head: null }),
     member: builder(),
-    summary: null,
   });
-  expect(alone).toContain('The project has no description yet.');
+  expect(alone).toContain('The project has no instructions yet.');
   expect(alone).toContain('You are the only agent of this project.');
   expect(alone).not.toContain('head of staff');
 });
@@ -260,7 +296,6 @@ it('gives the agent the text, the same after a restart, and a new one after /cle
   const text = startText({
     project: project(),
     member: builder(),
-    summary: null,
   });
   expect(t.instructions).toBe(text);
   await until(t.id, 'idle');
@@ -283,18 +318,9 @@ it('gives the agent the text, the same after a restart, and a new one after /cle
   const turns = (await items(t.id)).filter((i) => i.content.kind === 'turn');
   await say(t.id, '/clear');
   await until(t.id, 'idle');
-  // What happened before /clear in this thread is now its feed.
-  const entries = outline(await items(t.id)).flatMap(
-    (e) => entryLine(e, 'Builder') ?? []
-  );
-  expect(entries[0]).toBe('The person to you: role');
-  expect(entries.at(-1)).toBe(`You (Builder): ${entries.at(-1)!.slice(15)}`);
-  expect(entries.join('\n')).not.toContain('/clear');
   const now = startText({
     project: changed,
     member: changed.members[0]!,
-    summary: null,
-    entries,
   });
   expect((await thread(t.id)).instructions).toBe(now);
   expect(await starts(t.id)).toEqual([text, now]);
@@ -333,59 +359,199 @@ const toolNames = async (id: string) =>
   );
 const summaryOf = (member = 'm_builder') =>
   call<SummaryVersions>('GET', `members/${member}/summary`);
-const topic = async (text = 'hi') => {
+const notesOf = (projectId = 'p_parser', all = false) =>
+  call<ProjectNotesList>(
+    'GET',
+    `projects/${projectId}/notes${all ? '?all=1' : ''}`
+  );
+const topic = async (text = 'hi', member = 'm_builder') => {
   const t = await call<Thread>('POST', 'threads', {
-    member: 'm_builder',
+    member,
     message: { text },
   });
   return until(t.id, 'idle');
 };
 
-it('lets an agent write its summary, and starts the next thread with it', async () => {
-  await put(project());
-  const first = await topic();
-  expect(await toolNames(first.id)).toContain('summary_write');
-  expect((await summaryOf()).current).toBeNull();
+it('lets project agents append notes, restricts note_remove to head of staff/owner, retires summary_write, and syncs notes', async () => {
+  await put(project({ members: [builder(), reviewer()] }));
+  const headThread = await topic();
+  const revThread = await topic('hi', 'm_reviewer');
 
+  // summary_write is retired; head gets note_list + note_add + note_remove, non-head gets note_list + note_add only.
+  const headTools = await toolNames(headThread.id);
+  const revTools = await toolNames(revThread.id);
+  expect(headTools).not.toContain('summary_write');
+  expect(headTools).toContain('note_list');
+  expect(headTools).toContain('note_add');
+  expect(headTools).toContain('note_remove');
+  expect(revTools).toContain('note_list');
+  expect(revTools).toContain('note_add');
+  expect(revTools).not.toContain('note_remove');
+
+  // Non-head agent can add a note, list notes with IDs, and future sessions of all agents include it.
+  const addedRes = await tool(revThread.id, 'note_add', {
+    text: 'All public APIs return JSON.',
+  });
+  expect(addedRes).toContain('Added project note (pn_');
+  const list1 = await notesOf();
+  expect(list1.notes).toHaveLength(1);
+  expect(list1.notes[0]).toMatchObject({
+    text: 'All public APIs return JSON.',
+    by: 'm_reviewer',
+    byName: 'Reviewer',
+  });
+  const noteId = list1.notes[0]!.id;
+  const listedTool = await tool(headThread.id, 'note_list');
+  expect(listedTool).toContain(noteId);
+  expect(listedTool).toContain('All public APIs return JSON.');
+
+  // Cross-project isolation: agent cannot add/list/remove notes of another project, and note IDs cannot collide across projects.
+  await put(
+    project({
+      id: 'p_other',
+      name: 'Other',
+      head: null,
+      members: [],
+      updated: 2_000,
+    })
+  );
   expect(
-    await tool(first.id, 'summary_write', { text: 'The lexer is done.' })
-  ).toBe('Saved. Your next thread starts with it.');
-  const written = (await summaryOf()).current!;
-  expect(written).toMatchObject({
-    text: 'The lexer is done.',
-    by: 'agent',
-    thread: first.id,
+    await tool(revThread.id, 'note_add', {
+      project: 'p_other',
+      text: 'Sneaky note.',
+    })
+  ).toBe('error: You can only add notes to your own project.');
+  expect(
+    await tool(headThread.id, 'note_remove', {
+      project: 'p_other',
+      note: noteId,
+    })
+  ).toBe('error: You can only remove notes in your own project.');
+  expect(
+    await status('POST', 'projects/p_other/notes', {
+      id: noteId,
+      text: 'Collision.',
+    })
+  ).toEqual({ status: 409, error: 'Note id belongs to another project.' });
+
+  // Out-of-range timestamps are rejected instead of crashing Date formatting.
+  expect(
+    await status('POST', 'projects/p_parser/notes', {
+      text: 'Bad time.',
+      at: 1e20,
+    })
+  ).toMatchObject({ status: 400 });
+  expect(
+    await status('GET', 'projects/p_parser/context-budget?member=m_nobody')
+  ).toEqual({ status: 404, error: 'This project has no such agent.' });
+
+  // Oversized note (> 500 chars) is rejected.
+  expect(
+    await tool(headThread.id, 'note_add', { text: 'x'.repeat(501) })
+  ).toContain('error: A note can have 500 characters.');
+
+  // Next session starts with the project note (and NOT legacy feed entries).
+  const nextSession = await topic('role');
+  expect(nextSession.instructions).toContain('All public APIs return JSON.');
+
+  // Non-head agent cannot remove notes.
+  expect(await tool(revThread.id, 'note_remove', { note: noteId })).toBe(
+    'error: Only the person or the head of staff can remove a project note.'
+  );
+
+  // Head of staff CAN remove notes (recorded as tombstone for activity/sync).
+  expect(await tool(headThread.id, 'note_remove', { note: noteId })).toBe(
+    `Removed project note ${noteId}.`
+  );
+  expect((await notesOf()).notes).toEqual([]);
+  expect((await notesOf('p_parser', true)).notes[0]).toMatchObject({
+    id: noteId,
+    removed: true,
+    removedBy: 'm_builder',
   });
-  expect((await call<Machine>('GET', 'machine')).summaries?.m_builder).toEqual(
-    written
-  );
 
-  await tool(first.id, 'summary_write', { text: 'The parser is next.' });
-  expect(await summaryOf()).toMatchObject({
-    current: { text: 'The parser is next.' },
-    earlier: [written],
+  // Owner HTTP API adds, syncs idempotently, and survives restart.
+  const ownerNote = await call<ProjectNote>('POST', 'projects/p_parser/notes', {
+    text: 'Release freezes on Fridays.',
   });
-  const long = 'x'.repeat(6_001);
-  expect(await tool(first.id, 'summary_write', { text: long })).toBe(
-    'error: A summary can have 6,000 characters. This one has 6,001. Shorten it and write it again.'
+  expect(ownerNote).toMatchObject({
+    text: 'Release freezes on Fridays.',
+    by: 'owner',
+    byName: 'Owner',
+  });
+  const synced = await call<{ applied: number; notes: ProjectNote[] }>(
+    'POST',
+    'projects/p_parser/notes/sync',
+    {
+      notes: [
+        {
+          id: 'pn_remote1',
+          projectId: 'p_parser',
+          text: 'Synced from peer machine.',
+          by: 'm_builder',
+          byName: 'Builder',
+          at: Date.now() + 10,
+        },
+      ],
+    }
   );
-  expect((await summaryOf()).current?.text).toBe('The parser is next.');
+  expect(synced.applied).toBe(1);
+  const syncedAgain = await call<{ applied: number }>(
+    'POST',
+    'projects/p_parser/notes/sync',
+    { notes: synced.notes }
+  );
+  expect(syncedAgain.applied).toBe(0);
 
-  const second = await topic('role');
-  expect(second.instructions).toContain(
-    '# Your summary\n\nThe parser is next.'
+  // Restart preserves notes, machine advertises projectNotes, and changesAfter replays projectNotes.
+  const beforeSeq = service.db.seq();
+  const wsNote = await call<ProjectNote>('POST', 'projects/p_parser/notes', {
+    text: 'Replayed over WebSocket.',
+  });
+  expect(
+    service.db
+      .changesAfter(beforeSeq)
+      .projectNotes.map((entry) => entry.note.id)
+  ).toContain(wsNote.id);
+
+  await service.close();
+  await boot();
+  expect((await call<Machine>('GET', 'machine')).projectNotes).toBe(true);
+  expect((await notesOf()).notes.map((n) => n.text)).toContain(
+    'Synced from peer machine.'
+  );
+  expect((await notesOf()).notes.map((n) => n.text)).toContain(
+    'Release freezes on Fridays.'
+  );
+  expect((await notesOf()).notes.map((n) => n.text)).toContain(
+    'Replayed over WebSocket.'
   );
 
-  // A thread of a person has no summary.
+  // Context budget endpoint reports token estimates.
+  const budget = await call<{
+    instructionsTokens: number;
+    notesTokens: number;
+    notesIncluded: number;
+    notesOmitted: number;
+    notesBudget: number;
+    totalTokens: number;
+  }>('GET', 'projects/p_parser/context-budget?member=m_builder');
+  expect(budget.notesIncluded).toBe(3);
+  expect(budget.notesOmitted).toBe(0);
+  expect(budget.notesBudget).toBe(1500);
+  expect(budget.totalTokens).toBeGreaterThan(budget.notesTokens);
+
+  // A non-project thread has neither note_add nor note_remove.
   const own = await start('hi');
   await until(own.id, 'idle');
-  expect(await toolNames(own.id)).not.toContain('summary_write');
-  expect(await tool(own.id, 'summary_write', { text: 'Mine.' })).toBe(
-    'error: Only a thread of an agent has a summary.'
+  expect(await toolNames(own.id)).not.toContain('note_add');
+  expect(await toolNames(own.id)).not.toContain('note_remove');
+  expect(await tool(own.id, 'note_add', { text: 'Mine.' })).toBe(
+    'error: Only an agent of a project can add project notes.'
   );
 });
 
-it('tells the life of an agent, and starts its next thread with the latest of it', async () => {
+it('tells the life of an agent via feed without bloating future thread start context', async () => {
   await put(project());
   expect(await status('GET', 'members/m_nobody/feed')).toEqual({
     status: 404,
@@ -408,11 +574,9 @@ it('tells the life of an agent, and starts its next thread with the latest of it
   );
   expect(older.topics.map((t) => t.thread.id)).toEqual([first.id]);
 
+  // Feed entries are no longer dumped into startText (kept lean under T-11).
   const third = await topic('role');
-  expect(third.instructions).toContain(
-    '# The latest entries of your feed\n\n- The person to you: first words'
-  );
-  expect(third.instructions).toContain('- The person to you: second words');
+  expect(third.instructions).not.toContain('# The latest entries of your feed');
 });
 
 it('lets the owner write a summary, and keeps the earlier ones', async () => {
