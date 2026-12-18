@@ -4,6 +4,7 @@ import { PanelLeft, Search as Glass, SquarePen } from 'lucide-react';
 import type { AgentKind } from '@agent-kit/protocol';
 import type { MenuCommand, ThreadSummary } from '../../shared.ts';
 import { useActivity } from './Activity.tsx';
+import { APP_VERSION, SEEN_VERSION_KEY } from './changelog.ts';
 import type { Client } from './client.ts';
 import { readStored, useNow, useSignal, useStored } from './hooks.ts';
 import { PIN_ORDER, THREAD_ORDER, topLevel } from './order.ts';
@@ -135,13 +136,40 @@ export function App() {
   const came = useRef(0);
   const { addToast } = useToast();
   /** The panel over the window, and where it begins. */
-  const [settings, setSettings] = useState<Start | null>(null);
-  /** Until the app quits, Settings opens where it was left. */
-  const lastSection = useRef<Section>('machines');
-  const onSection = useCallback(
-    (section: Section) => void (lastSection.current = section),
+  const [settings, setSettingsState] = useState<{
+    start: Start;
+    at: number;
+  } | null>(null);
+  const setSettings = useCallback(
+    (next: Start | null) =>
+      setSettingsState((prev) =>
+        next ? { start: next, at: (prev?.at ?? 0) + 1 } : null
+      ),
     []
   );
+  const [appVersion, setAppVersion] = useState(APP_VERSION);
+  useEffect(() => {
+    void window.desktop
+      .appVersion()
+      .then((v) => {
+        if (v) setAppVersion(v);
+      })
+      .catch(() => {});
+  }, []);
+  const [seenVersion, setSeenVersion] = useStored<string | null>(
+    SEEN_VERSION_KEY,
+    null
+  );
+  const unseenWhatsNew = seenVersion !== appVersion;
+  const markWhatsNewSeen = useCallback(
+    () => setSeenVersion(appVersion),
+    [appVersion, setSeenVersion]
+  );
+  /** Until the app quits, Settings opens where it was left. */
+  const lastSection = useRef<Section>('machines');
+  const onSection = useCallback((section: Section) => {
+    if (section !== 'whatsNew') lastSection.current = section;
+  }, []);
   const [usage, setUsage] = useState<'open' | 'limits' | null>(null);
   const [overview, setOverview] = useState(false);
   const openLimits = useCallback(() => {
@@ -325,6 +353,10 @@ export function App() {
       toPanel('settings');
       setSettings('shortcuts');
     },
+    'settings-whats-new': () => {
+      toPanel('settings');
+      setSettings('whatsNew');
+    },
     'add-machine': () => {
       toPanel('settings');
       setSettings('add');
@@ -418,6 +450,7 @@ export function App() {
       'settings-threads',
       'settings-alone',
       'settings-shortcuts',
+      'settings-whats-new',
       'add-machine',
     ];
     return ids
@@ -598,7 +631,11 @@ export function App() {
             {settings && (
               <Settings
                 clients={clients}
-                start={settings}
+                start={settings.start}
+                startKey={settings.at}
+                version={appVersion}
+                unseenWhatsNew={unseenWhatsNew}
+                onSeenWhatsNew={markWhatsNewSeen}
                 onSection={onSection}
                 onChanged={refresh}
                 onOverview={() => {

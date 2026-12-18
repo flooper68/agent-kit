@@ -101,7 +101,7 @@ test('lists what waits in the Inbox, and an answer goes into the topic', async (
   await expect(page.getByText('1 waits for you')).toBeVisible();
   await shot('home-waiting');
 
-  // ⌘J opens the message beside the list.
+  // ⌘⇧J opens the message beside the list.
   await h.menu('Next Thread That Needs You');
   const open = page.getByRole('article', { name: 'From Builder' });
   await expect(open).toContainText('Builder to you');

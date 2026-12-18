@@ -18,7 +18,7 @@ import {
 import { cn } from '@agent-kit/ui';
 import type { Client } from './client.ts';
 import { useSignal, useStored } from './hooks.ts';
-import { keysOf } from './keys.ts';
+import { acceleratorOf, keysOf, matchesAccelerator } from './keys.ts';
 import { IconButton } from './ui.tsx';
 import { threadFolder } from './words.ts';
 
@@ -142,14 +142,12 @@ function TerminalPane({
     textarea?.addEventListener('focus', onTermFocus);
     textarea?.addEventListener('blur', onTermBlur);
 
-    // Let Ctrl+` toggle the terminal drawer even while menu shortcuts are suppressed.
+    // Let the configured terminal toggle shortcut (default Cmd/Ctrl+J) toggle
+    // the drawer even while xterm has focus and menu shortcuts are suppressed.
     xterm.attachCustomKeyEventHandler((event) => {
       if (
         event.type === 'keydown' &&
-        event.ctrlKey &&
-        !event.altKey &&
-        !event.metaKey &&
-        (event.key === '`' || event.code === 'Backquote')
+        matchesAccelerator(event, acceleratorOf('toggle-terminal'), !nonMac())
       ) {
         event.preventDefault();
         window.dispatchEvent(new CustomEvent(TERMINAL_TOGGLE));

@@ -208,7 +208,7 @@ const extra = (shown: CommandId[], groups: string[]) =>
     (c) => keys[c.id] && !shown.includes(c.id) && groups.includes(groupOf(c.id))
   ).map((c) => item(c.id));
 
-const IN_APP: CommandId[] = ['settings'];
+const IN_APP: CommandId[] = ['settings', 'settings-whats-new'];
 const IN_THREAD: CommandId[] = [
   'new-thread',
   'search',
@@ -236,6 +236,7 @@ const menu = (): MenuItemConstructorOptions[] => [
       { role: 'about' },
       { type: 'separator' },
       item('settings'),
+      item('settings-whats-new'),
       ...extra(IN_APP, ['Settings']),
       { type: 'separator' },
       { role: 'hide' },

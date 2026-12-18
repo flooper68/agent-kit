@@ -41,7 +41,7 @@ export const COMMANDS = [
     id: 'next-waiting',
     label: 'Next thread that needs you',
     menu: 'Next Thread That Needs You',
-    accelerator: 'CmdOrCtrl+J',
+    accelerator: 'CmdOrCtrl+Shift+J',
     agent: true,
   },
   { id: 'go-home', label: 'Go to Home', menu: 'Home' },
@@ -137,7 +137,7 @@ export const COMMANDS = [
     id: 'toggle-terminal',
     label: 'Show or hide the terminal',
     menu: 'Toggle Terminal',
-    accelerator: 'Ctrl+`',
+    accelerator: 'CmdOrCtrl+J',
     agent: true,
   },
   {
@@ -166,6 +166,12 @@ export const COMMANDS = [
   { id: 'settings-threads', label: 'Threads', agent: true },
   { id: 'settings-alone', label: 'Working alone', agent: true },
   { id: 'settings-shortcuts', label: 'Shortcuts', agent: true },
+  {
+    id: 'settings-whats-new',
+    label: "What's new",
+    menu: "What's New…",
+    agent: true,
+  },
   { id: 'add-machine', label: 'Add a machine…', agent: true },
 ] as const satisfies readonly Command[];
 
