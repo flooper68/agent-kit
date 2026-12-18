@@ -10,6 +10,7 @@ import {
   type FindResult,
   type Item,
   type Machine,
+  type PortForward,
   type ServerEvent,
   type Settings,
   type StartThread,
@@ -95,6 +96,9 @@ export class Client {
   readonly changed = new Signal();
   readonly channelChanged = new Signal();
   private channelMessages = new Map<string, Map<string, ChannelMessage>>();
+  private forwardsList: PortForward[] = [];
+  private forwardPorts = new Map<string, number>();
+  private forwardSyncGen = 0;
   /** Called for every change of a thread, also one missed while disconnected. */
   onStatus: (thread: Thread, before: Thread | undefined) => void = () => {};
 
@@ -480,6 +484,19 @@ export class Client {
     this.socket = null;
     if (this.state === 'online') this.since = this.lastSeen = Date.now();
     this.state = state;
+    if (
+      (state === 'refused' || state === 'mismatch') &&
+      this.forwardsList.length > 0
+    ) {
+      this.forwardSyncGen++;
+      this.forwardsList = [];
+      this.forwardPorts.clear();
+      if (!this.local) {
+        globalThis.window?.desktop
+          ?.syncForwards?.(this.connection.id, [])
+          .catch(() => {});
+      }
+    }
     this.changed.bump();
     this.retry ??= setTimeout(() => void this.connect(), this.wait);
     this.wait = Math.min(this.wait * 2, 10_000);
@@ -525,6 +542,10 @@ export class Client {
           event.machine.name
         );
         this.remember();
+        return this.changed.bump();
+      case 'forwards':
+        this.forwardsList = event.forwards;
+        if (!this.local) this.syncLocalForwards();
         return this.changed.bump();
       case 'thread':
         this.seq = Math.max(this.seq, event.seq);
@@ -598,8 +619,42 @@ export class Client {
     this.channelChanged.bump();
   }
 
+  /** Active port forwards for one thread, paired with their local loopback port. */
+  forwardsOf(threadId: string): (PortForward & { localPort: number | null })[] {
+    return this.forwardsList
+      .filter((f) => f.threadId === threadId)
+      .map((f) => ({
+        ...f,
+        localPort: this.local ? f.port : (this.forwardPorts.get(f.id) ?? null),
+      }));
+  }
+
+  private syncLocalForwards() {
+    const sync = globalThis.window?.desktop?.syncForwards;
+    if (!sync) return;
+    const gen = ++this.forwardSyncGen;
+    const specs = this.forwardsList.map((f) => ({ id: f.id, port: f.port }));
+    void sync(this.connection.id, specs)
+      .then((ports) => {
+        if (this.closed || gen !== this.forwardSyncGen) return;
+        this.forwardPorts = new Map(
+          Object.entries(ports).map(([id, port]) => [id, port])
+        );
+        this.changed.bump();
+      })
+      .catch(() => {});
+  }
+
   close() {
     this.closed = true;
+    this.forwardSyncGen++;
+    this.forwardsList = [];
+    this.forwardPorts.clear();
+    if (!this.local) {
+      globalThis.window?.desktop
+        ?.syncForwards?.(this.connection.id, [])
+        .catch(() => {});
+    }
     if (this.silence) clearTimeout(this.silence);
     if (this.retry) clearTimeout(this.retry);
     this.socket?.close();

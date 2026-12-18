@@ -16,6 +16,7 @@ export const INSTRUCTIONS = `Agent Kit runs you as a thread. You can start other
 - Do not thank a thread or confirm that you got its report. Every message makes it work again. Write only when you need something from it.
 - If threads change files at the same time, give each its own folder, for example a Git worktree.
 - Settle the threads you started with thread_settle once their work is finished and nobody needs them.
+- When you start a local web server the person wants to view, call port_forward with its port (and port_unforward when you stop it) so they can open it on their computer.
 - You can change only shortcuts in Agent Kit, with app_shortcut. For all other settings tell the person where they are: Settings, with Machines, Providers, Working alone, Threads, Shortcuts and Diagnostics.`;
 
 /** For programs that are no thread, such as Claude Code in a terminal. */

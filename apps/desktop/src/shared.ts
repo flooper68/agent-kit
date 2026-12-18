@@ -92,6 +92,11 @@ export interface DesktopApi {
   removeMachine(id: string): Promise<void>;
   /** Discovered host aliases from ~/.ssh/config for SSH connections. */
   sshHosts(): Promise<SshHost[]>;
+  /** Reconciles local loopback listeners for a remote machine's port forwards. */
+  syncForwards(
+    connectionId: string,
+    forwards: { id: string; port: number }[]
+  ): Promise<Record<string, number>>;
   /** What the menu bar and the Dock show. */
   showThreads(threads: ThreadSummary[]): void;
   notify(notice: { key: string; title: string; body: string }): void;

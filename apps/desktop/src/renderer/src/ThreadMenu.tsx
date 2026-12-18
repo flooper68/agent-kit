@@ -14,6 +14,7 @@ import {
   Ellipsis,
   Eraser,
   FoldVertical,
+  Globe,
   OctagonX,
   Pencil,
   Pin,
@@ -22,8 +23,9 @@ import {
   Undo2,
 } from 'lucide-react';
 import { publish, unpublish, type Action } from './actions.ts';
-import { useAttempt } from './hooks.ts';
+import { useAttempt, useSignal } from './hooks.ts';
 import { keysOf } from './keys.ts';
+import { ForwardPortDialog } from './PortForwards.tsx';
 import { useRestart } from './restart.tsx';
 import { Schedules } from './Schedules.tsx';
 import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
@@ -205,9 +207,13 @@ export function ThreadMenu({
   published?: boolean;
 }) {
   const { client, thread } = entry;
+  useSignal(client.changed);
   const { all, open: openThread } = useWorld();
   const attempt = useAttempt();
-  const [dialog, setDialog] = useState<'schedule' | 'delete' | null>(null);
+  const [dialog, setDialog] = useState<
+    'schedule' | 'forward' | 'delete' | null
+  >(null);
+  const forwards = client.forwardsOf(thread.id);
   const { pin, settle, question } = usePlace(entry);
   const path = `threads/${thread.id}`;
   const call = (method: string, to: string, body?: object) =>
@@ -258,6 +264,18 @@ export function ThreadMenu({
       note: thread.schedules.length || undefined,
       run: () => setDialog('schedule'),
     },
+    ...(client.machine?.portForwards
+      ? [
+          {
+            id: 'forward-port' as const,
+            icon: Globe,
+            label: 'Forward port…',
+            why: pin.why,
+            note: forwards.length || undefined,
+            run: () => setDialog('forward'),
+          },
+        ]
+      : []),
     { id: 'settle', ...settle, ends: !thread.archived },
     'line',
     ...(working || busy > 0
@@ -396,6 +414,9 @@ export function ThreadMenu({
       </DropdownMenu>
       {dialog === 'schedule' && (
         <Schedules entry={entry} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'forward' && (
+        <ForwardPortDialog entry={entry} onClose={() => setDialog(null)} />
       )}
       {question}
       {restart.question}

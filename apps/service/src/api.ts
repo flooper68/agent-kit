@@ -16,6 +16,7 @@ import {
   WS_PROTOCOL,
   type AgentInfo,
   type AgentKind,
+  type CreatePortForward,
   type CreateTerminal,
   type Device,
   type Machine,
@@ -51,6 +52,7 @@ import { readProject, type Projects } from './projects.ts';
 import { shorten, UserError } from './common.ts';
 import type { Events } from './events.ts';
 import type { Files } from './files.ts';
+import type { Forwards } from './forwards.ts';
 import {
   listFolders,
   makeFolder,
@@ -93,6 +95,7 @@ export interface ApiDeps {
   resources: () => Promise<Resources>;
   tools: Tools;
   terminals: Terminals;
+  forwards: Forwards;
   peers: Peers;
   peerInfo: () => PeerInfo;
   log: (line: string) => void;
@@ -339,6 +342,17 @@ export function createApi(deps: ApiDeps) {
       case 'DELETE terminals/:id':
         deps.terminals.close(id!);
         return {};
+      case 'GET forwards':
+        return {
+          forwards: deps.forwards.list(
+            url.searchParams.get('thread') ?? undefined
+          ),
+        };
+      case 'POST forwards':
+        return deps.forwards.create(await readJson<CreatePortForward>(req));
+      case 'DELETE forwards/:id':
+        deps.forwards.close(id!);
+        return {};
       case 'POST threads': {
         const input = deps.projects.forStart(
           readStart(await readJson<StartThread>(req))
@@ -422,6 +436,7 @@ export function createApi(deps: ApiDeps) {
       }
       case 'DELETE threads/:id':
         deps.terminals.closeForThread(id!);
+        deps.forwards.closeForThread(id!);
         await threads.remove(id!);
         return {};
       case 'GET threads/:id/items': {
@@ -722,6 +737,11 @@ export function createApi(deps: ApiDeps) {
     maxPayload: 64 * 1024,
     handleProtocols: () => WS_PROTOCOL,
   });
+  const forwardSockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: 1024 * 1024,
+    handleProtocols: () => WS_PROTOCOL,
+  });
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
@@ -743,6 +763,18 @@ export function createApi(deps: ApiDeps) {
       }
       terminalSockets.handleUpgrade(req, socket, head, (ws) =>
         deps.terminals.attach(termId, ws, device.id)
+      );
+      return;
+    }
+    const fwdMatch = url.pathname.match(/^\/api\/v1\/forwards\/([\w-]+)$/);
+    if (fwdMatch && device?.kind === 'app') {
+      const fwdId = fwdMatch[1]!;
+      if (!deps.forwards.has(fwdId)) {
+        socket.end('HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n');
+        return;
+      }
+      forwardSockets.handleUpgrade(req, socket, head, (ws) =>
+        deps.forwards.attach(fwdId, ws, device.id)
       );
       return;
     }
@@ -771,6 +803,7 @@ export function createApi(deps: ApiDeps) {
       seq: db.seq(),
     });
     send({ type: 'machine', machine: deps.machine() });
+    send({ type: 'forwards', forwards: deps.forwards.list() });
     if (after !== null) {
       const changes = db.changesAfter(Number(after) || 0);
       const events: Extract<ServerEvent, { seq: number }>[] = [
@@ -844,6 +877,7 @@ export function createApi(deps: ApiDeps) {
       for (const [client, id] of clients)
         if (id === deviceId) client.terminate();
       deps.terminals.disconnect(deviceId);
+      deps.forwards.disconnect(deviceId);
     },
     close: async () => {
       closing = true;
