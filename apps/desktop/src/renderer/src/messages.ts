@@ -31,7 +31,7 @@ export const isKind = <K extends ItemContent['kind']>(
 export type Row = { key: string } & (
   | { kind: 'user'; item: Of<'user'> }
   | { kind: 'turn'; item: Of<'turn'> }
-  | { kind: 'text'; item: Of<'text'> }
+  | { kind: 'text'; item: Of<'text'>; at?: number }
   | { kind: 'thinking'; item: Of<'reasoning'>; endedAt: number | null }
   | { kind: 'tool'; item: Of<'tool'>; approval?: Of<'approval'> }
   /** A helper agent inside the turn, with the last thing it did. */
@@ -51,8 +51,6 @@ export type Row = { key: string } & (
   | { kind: 'start'; text: string; at: number }
   | { kind: 'model'; model: string | null }
   | { kind: 'error'; item: Of<'error'> }
-  /** Under the last thing said in a turn that has ended. */
-  | { kind: 'end'; text: string; at: number }
   /**
    * Steps that follow each other, as one line. `live` while the turn that
    * makes them runs and nothing stands after them.
@@ -295,27 +293,21 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
 
   const rows: Row[] = [];
   let turn: Of<'turn'> | null = null;
-  let reply: Of<'text'> | null = null;
+  let replyRow: Extract<Row, { kind: 'text' }> | null = null;
   const ended = new Set<string>();
   const endTurn = () => {
     const at = turn?.content.endedAt;
     if (
       at &&
-      reply &&
+      replyRow &&
       turn?.content.outcome === 'completed' &&
       !ended.has(turn.id)
     ) {
       ended.add(turn.id);
-      rows.push({
-        key: `${turn.id}-end`,
-        kind: 'end',
-        text: reply.content.text,
-        at,
-      });
+      replyRow.at = at;
     }
-    reply = null;
+    replyRow = null;
   };
-  /** Nothing is final until the turn is over: only then comes the copy button. */
   const shown = items.filter(
     (item) =>
       parentOf(item) === within &&
@@ -349,8 +341,9 @@ export function toRows(all: Iterable<Item>, within?: string): Row[] {
       rows.push({ key, kind: 'user', item });
     } else if (isKind(item, 'text')) {
       if (!item.content.text.trim()) return;
-      if (!within) reply = item;
-      rows.push({ key, kind: 'text', item });
+      const row: Extract<Row, { kind: 'text' }> = { key, kind: 'text', item };
+      if (!within) replyRow = row;
+      rows.push(row);
     } else if (isKind(item, 'reasoning')) {
       if (!item.content.text.trim()) return;
       const endedAt =
