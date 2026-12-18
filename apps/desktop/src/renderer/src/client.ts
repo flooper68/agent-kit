@@ -1,10 +1,12 @@
 import {
   ALIVE_MS,
   findIn,
+  mergeReactions,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
   type AgentInfo,
   type Attachment,
+  type ChannelMessage,
   type FindResult,
   type Item,
   type Machine,
@@ -91,6 +93,8 @@ export class Client {
   readonly threads = new Map<string, Thread>();
   /** The thread list, the machine and the connection. */
   readonly changed = new Signal();
+  readonly channelChanged = new Signal();
+  private channelMessages = new Map<string, Map<string, ChannelMessage>>();
   /** Called for every change of a thread, also one missed while disconnected. */
   onStatus: (thread: Thread, before: Thread | undefined) => void = () => {};
 
@@ -499,6 +503,7 @@ export class Client {
           // Another database than last time: begin again.
           this.seq = 0;
           this.timelines.clear();
+          this.channelMessages.clear();
           return socket.close();
         }
         for (const [id, timeline] of this.timelines)
@@ -533,6 +538,11 @@ export class Client {
         if (timeline) this.putItem(timeline, event.item);
         return;
       }
+      case 'channel_message': {
+        this.seq = Math.max(this.seq, event.seq);
+        this.putChannelMessage(event.message);
+        return;
+      }
       case 'delta': {
         const timeline = this.timelines.get(event.threadId);
         const item = timeline?.items.get(event.itemId);
@@ -549,6 +559,41 @@ export class Client {
         timeline.changed.bump();
       }
     }
+  }
+
+  /** Cached channel messages received from this machine (initial fetch + live WS). */
+  channelMessagesOf(channelId: string): ChannelMessage[] {
+    const map = this.channelMessages.get(channelId);
+    return map ? [...map.values()] : [];
+  }
+
+  /** Merges a channel message into this client's local cache and notifies subscribers. */
+  putChannelMessage(message: ChannelMessage) {
+    let map = this.channelMessages.get(message.channelId);
+    if (!map) {
+      map = new Map();
+      this.channelMessages.set(message.channelId, map);
+    }
+    const existing = map.get(message.id);
+    if (!existing) {
+      map.set(message.id, message);
+    } else {
+      const reactions = mergeReactions(existing.reactions, message.reactions);
+      const threadRef = existing.threadRef ?? message.threadRef;
+      const latestReactionAt = reactions.reduce((m, r) => Math.max(m, r.at), 0);
+      const updatedAt = Math.max(
+        existing.updatedAt,
+        message.updatedAt,
+        latestReactionAt
+      );
+      map.set(message.id, {
+        ...existing,
+        updatedAt,
+        ...(threadRef ? { threadRef } : {}),
+        ...(reactions.length ? { reactions } : {}),
+      });
+    }
+    this.channelChanged.bump();
   }
 
   close() {

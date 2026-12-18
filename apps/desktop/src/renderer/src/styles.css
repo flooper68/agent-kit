@@ -1059,6 +1059,88 @@ input:focus-visible,
   .channel-filter > button[aria-selected='true'] {
     @apply bg-accent text-foreground;
   }
+  /* Slack-like channel message stream, reactions, emoji picker, and thread summary bars. */
+  .channel-member-chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border bg-card px-2 py-0.5 text-[11.5px] font-medium text-muted-foreground;
+  }
+  .channel-msg {
+    @apply relative -mx-2 flex gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-accent/40;
+  }
+  .channel-msg[data-compact] {
+    @apply py-0.5;
+  }
+  .channel-msg-gutter {
+    @apply flex w-8 shrink-0 justify-center pt-0.5;
+  }
+  .channel-msg-avatar {
+    @apply flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-[13px] font-semibold text-foreground;
+  }
+  .channel-msg-avatar[data-person] {
+    @apply bg-foreground/10 text-foreground;
+  }
+  .channel-msg-compact-time {
+    @apply text-[10px] tabular-nums leading-[22px] text-muted-foreground opacity-0 transition-opacity;
+  }
+  .channel-msg:hover .channel-msg-compact-time,
+  .channel-msg:focus-within .channel-msg-compact-time {
+    @apply opacity-100;
+  }
+  .channel-msg-body .md {
+    @apply text-[13.5px] leading-[21px];
+  }
+  .channel-msg-body .md > :first-child {
+    @apply mt-0;
+  }
+  .channel-msg-body .md > :last-child {
+    @apply mb-0;
+  }
+  .channel-msg-actions {
+    @apply pointer-events-none absolute -top-2.5 right-2 z-10 flex items-center gap-0.5 rounded-lg border bg-popover p-0.5 opacity-0 shadow-sm transition-opacity;
+  }
+  .channel-msg:hover .channel-msg-actions,
+  .channel-msg:focus-within .channel-msg-actions {
+    @apply pointer-events-auto opacity-100;
+  }
+  .channel-action-btn {
+    @apply flex h-6 min-w-[26px] items-center justify-center rounded-md px-1 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
+  }
+  .emoji {
+    font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
+      sans-serif;
+    line-height: 1;
+  }
+  .emoji-picker {
+    @apply z-50 grid w-[196px] grid-cols-6 gap-0.5 rounded-lg border bg-popover p-1.5 shadow-md outline-none;
+  }
+  .emoji-choice {
+    @apply flex h-7 w-7 items-center justify-center rounded-md text-[15px] transition-colors hover:bg-accent;
+    font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
+      sans-serif;
+  }
+  .reaction-bar {
+    @apply mt-1.5 flex flex-wrap items-center gap-1;
+  }
+  .reaction-pill {
+    @apply inline-flex h-[24px] items-center gap-1 rounded-full border bg-card px-2 text-[12px] text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground;
+  }
+  .reaction-pill[data-mine] {
+    @apply border-info/50 bg-info/15 text-info-text;
+  }
+  .reaction-add {
+    @apply inline-flex h-[24px] w-[24px] items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground;
+  }
+  .thread-bar {
+    @apply mt-1.5 flex w-full max-w-[420px] items-center gap-2 rounded-lg border border-transparent px-2 py-1 text-left text-[12px] transition-colors hover:border-border hover:bg-card;
+  }
+  .thread-bar-avatar {
+    @apply flex h-5 w-5 items-center justify-center rounded-md border border-background bg-accent text-[10px] font-semibold text-foreground;
+  }
+  .thread-bar-avatar[data-person] {
+    @apply bg-foreground/15;
+  }
+  .channel-typing {
+    @apply mt-2 flex items-center gap-2 px-1 text-[12.5px] text-muted-foreground;
+  }
   .page-label {
     @apply flex min-h-7 items-center gap-1 pb-1.5 text-[13px] font-medium text-muted-foreground;
   }

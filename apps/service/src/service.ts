@@ -15,6 +15,7 @@ import type { AgentAdapter, Setup } from './adapters/types.ts';
 import { createApi } from './api.ts';
 import { type Calling, callingOn } from './caller.ts';
 import { createAuth } from './auth.ts';
+import { createChannels, type Channels } from './channels.ts';
 import { message, nameMachine, UserError } from './common.ts';
 import { openDb } from './db.ts';
 import { diagnosticsOf, lastLines, logPath } from './diagnostics.ts';
@@ -215,6 +216,7 @@ export async function startService(options: ServiceOptions) {
     summaries: projects.summaries(),
     removedProjects: projects.removed(),
     channels: true,
+    channelChat: true,
   });
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({
@@ -426,6 +428,8 @@ export async function startService(options: ServiceOptions) {
     titleModel: () => settings().titleModel ?? null,
     titleMs: options.titleMs,
     onStopped: (thread, outcome, to) => tools.report(thread, outcome, to),
+    onTurnCompleted: (thread, turn, reply) =>
+      channels.onAgentTurnCompleted(thread, turn, reply),
     onRemoved: (thread, to) => tools.removed(thread, to),
     grantTools: (id) => ({
       url: `http://127.0.0.1:${port}/mcp`,
@@ -448,6 +452,17 @@ export async function startService(options: ServiceOptions) {
     launch: options.updates?.launch,
     log,
   });
+  const channels: Channels = createChannels({
+    db,
+    projects,
+    threads,
+    peers,
+    machine,
+    refOf,
+    publish: (ev) => api.publish(ev),
+    maxTurnsAlone: () => settings().maxTurnsAlone,
+    log,
+  });
   const tools = createTools({
     updates,
     threads,
@@ -461,6 +476,7 @@ export async function startService(options: ServiceOptions) {
       set: (shortcuts) => changeSettings({ shortcuts }),
     },
     projects,
+    channels,
     search: (words) => {
       threads.flush();
       return db.search(words);
@@ -535,6 +551,7 @@ export async function startService(options: ServiceOptions) {
     auth,
     home,
     projects,
+    channels,
     files,
     threads,
     machine,
@@ -596,6 +613,7 @@ export async function startService(options: ServiceOptions) {
     auth,
     peers,
     db,
+    channels,
     tools,
     ready: firstProbe,
     events: events.list,
