@@ -8,6 +8,8 @@ import type {
 } from '@agent-kit/protocol';
 import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
+  Archive,
+  ArchiveRestore,
   Boxes,
   CheckCheck,
   ChevronDown,
@@ -183,13 +185,18 @@ export function ProjectMenu({
   project,
   onAsk,
   trigger,
+  move,
+  onArchiveChange,
 }: {
   project: Project;
   onAsk: (ask: Ask) => void;
   trigger: ReactNode;
+  move?: { up?: () => void; down?: () => void };
+  onArchiveChange?: (archived: boolean) => void;
 }) {
   const { showPage, clients } = useProjects();
   const { all } = useWorld();
+  const attempt = useAttempt();
   const agents = project.members.length;
   return (
     <DropdownMenu>
@@ -220,6 +227,7 @@ export function ProjectMenu({
         >
           Edit the description
         </MenuItem>
+        <MoveItems move={move} />
         <MenuItem
           icon={project.paused ? Play : Pause}
           about={
@@ -228,13 +236,36 @@ export function ProjectMenu({
               : 'Its agents finish their turns and start nothing'
           }
           onSelect={() =>
-            void saveProject(
-              clients,
-              changeProject(project, { paused: !project.paused })
+            void attempt(
+              saveProject(
+                clients,
+                changeProject(project, { paused: !project.paused })
+              )
             )
           }
         >
           {project.paused ? 'Resume the project' : 'Pause the project'}
+        </MenuItem>
+        <MenuItem
+          icon={project.archived ? ArchiveRestore : Archive}
+          about={
+            project.archived
+              ? 'Show in Projects again'
+              : 'Move to Archived in the sidebar'
+          }
+          onSelect={() => {
+            const nextArchived = !project.archived;
+            void attempt(
+              saveProject(
+                clients,
+                changeProject(project, { archived: nextArchived })
+              )
+            ).then((ok) => {
+              if (ok) onArchiveChange?.(nextArchived);
+            });
+          }}
+        >
+          {project.archived ? 'Restore project' : 'Archive project'}
         </MenuItem>
         <DropdownMenu.Separator />
         <MenuItem
@@ -479,16 +510,47 @@ export function ProjectsSection({
   onMenuClosed: () => void;
 }) {
   const { all } = useWorld();
-  const { projects, page, showPage } = useProjects();
+  const { projects, page, showPage, moveProject } = useProjects();
   const openMember = useOpenMember();
   const openChannel = useOpenChannel();
   const [folded, setFolded] = useStored<Record<string, boolean>>(
     'project-folds',
     {}
   );
+  const [showArchived, setShowArchived] = useStored(
+    'archived-projects-open',
+    false
+  );
+  const activeProjects = projects.filter((p) => !p.archived);
+  const archivedProjects = projects
+    .filter((p) => p.archived)
+    .sort((a, b) => b.updated - a.updated);
+  const activeIds = activeProjects.map((p) => p.id);
+  const moveFor = (id: string) => {
+    const by = (to: -1 | 1) => {
+      const at = step(activeIds, id, to);
+      return at ? () => moveProject(id, at.before) : undefined;
+    };
+    return { up: by(-1), down: by(1) };
+  };
+  const focusAfterArchive = (projectId: string, archived: boolean) => {
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      const target = archived
+        ? (document.querySelector<HTMLElement>(
+            `nav [data-archived-projects-toggle]`
+          ) ??
+          document.querySelector<HTMLElement>(`nav [aria-label="New project"]`))
+        : document.querySelector<HTMLElement>(
+            `nav [data-project-id="${CSS.escape(projectId)}"] .project-open`
+          );
+      target?.focus();
+    }, 0);
+  };
   return (
     <>
-      <div className="section">
+      <div className="section" {...drag.target('projects', null)}>
         <h2>Projects</h2>
         <IconButton
           icon={Plus}
@@ -498,8 +560,8 @@ export function ProjectsSection({
           onClick={() => onAsk({ kind: 'new' })}
         />
       </div>
-      <ul className="rows">
-        {projects.map((project) => {
+      <ul className="rows" aria-label="Projects">
+        {activeProjects.map((project) => {
           const open = !folded[project.id];
           const channels = channelsOf(project);
           const hasChildren = project.members.length > 0 || channels.length > 0;
@@ -514,15 +576,17 @@ export function ProjectsSection({
                   )
                 );
           return (
-            <li key={project.id}>
+            <li key={project.id} {...drag.target('projects', project.id)}>
               <div
                 className="project-row"
+                data-project-id={project.id}
                 data-selected={on || undefined}
                 data-unread={
                   (mark && unreadOf(all, project.members).length > 0) ||
                   undefined
                 }
                 aria-current={on ? 'page' : undefined}
+                {...drag.source('projects', project.id)}
               >
                 <button
                   type="button"
@@ -541,6 +605,10 @@ export function ProjectsSection({
                   <ProjectMenu
                     project={project}
                     onAsk={onAsk}
+                    move={moveFor(project.id)}
+                    onArchiveChange={(archived) =>
+                      focusAfterArchive(project.id, archived)
+                    }
                     trigger={
                       <IconButton
                         icon={Ellipsis}
@@ -660,6 +728,97 @@ export function ProjectsSection({
           );
         })}
       </ul>
+      {archivedProjects.length > 0 && (
+        <>
+          <div className="section">
+            <button
+              type="button"
+              data-archived-projects-toggle
+              aria-expanded={showArchived}
+              className="flex items-center gap-1 hover:text-foreground"
+              onClick={() => setShowArchived(!showArchived)}
+            >
+              Archived
+              {showArchived ? (
+                <ChevronDown size={14} strokeWidth={1.75} />
+              ) : (
+                <ChevronRight size={14} strokeWidth={1.75} />
+              )}
+            </button>
+            <span className="ml-auto pr-1 font-normal">
+              {archivedProjects.length}
+            </span>
+          </div>
+          {showArchived && (
+            <ul className="rows" aria-label="Archived projects">
+              {archivedProjects.map((project) => {
+                const on = page?.kind === 'project' && page.id === project.id;
+                const mark = !project.members.length
+                  ? null
+                  : strongestOf(
+                      project.members.flatMap((m) =>
+                        threadsOf(all, m).map((e) => e.thread)
+                      )
+                    );
+                return (
+                  <li key={project.id}>
+                    <div
+                      className="project-row"
+                      data-project-id={project.id}
+                      data-selected={on || undefined}
+                      data-unread={
+                        (mark && unreadOf(all, project.members).length > 0) ||
+                        undefined
+                      }
+                      aria-current={on ? 'page' : undefined}
+                    >
+                      <button
+                        type="button"
+                        className="project-open text-muted-foreground"
+                        onClick={() =>
+                          showPage({ kind: 'project', id: project.id })
+                        }
+                      >
+                        <Archive
+                          size={14}
+                          strokeWidth={1.75}
+                          className="shrink-0"
+                        />
+                        <span className="truncate font-medium">
+                          {project.name}
+                        </span>
+                      </button>
+                      {project.paused && <PausedMark />}
+                      <span className="project-end">
+                        <span className="when-time">
+                          {ago(lastOf(all, project), now)}
+                        </span>
+                        {mark && <Dot {...mark} />}
+                        <ProjectMenu
+                          project={project}
+                          onAsk={onAsk}
+                          onArchiveChange={(archived) =>
+                            focusAfterArchive(project.id, archived)
+                          }
+                          trigger={
+                            <IconButton
+                              icon={Ellipsis}
+                              size={15}
+                              label={`Actions for ${project.name}`}
+                              tip="More"
+                              className="project-more"
+                            />
+                          }
+                        />
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
     </>
   );
 }
@@ -823,21 +982,31 @@ function MemberRow({
 export function Home({ before, now }: { before: ReactNode; now: number }) {
   const { all } = useWorld();
   const { projects, showPage, clients } = useProjects();
+  const activeProjects = projects.filter((p) => !p.archived);
+  const archivedCount = projects.length - activeProjects.length;
   const [ask, setAsk] = useState<Ask | null>(null);
   const openEntry = useOpenEntry();
   const entries = inbox(all);
   const waiting = entries.filter(waits);
+  const activeMembers = new Set(
+    activeProjects.flatMap((p) => p.members.map((m) => m.id))
+  );
   const agentsWorking = new Set(
     all
-      .filter((e) => e.thread.member && e.thread.status === 'working')
+      .filter(
+        (e) =>
+          e.thread.member &&
+          activeMembers.has(e.thread.member) &&
+          e.thread.status === 'working'
+      )
       .map((e) => e.thread.member)
   ).size;
   const top = [
     waiting.length
       ? `${count(waiting.length, 'message')} ${waiting.length === 1 ? 'waits' : 'wait'} for your answer, the oldest since ${dayAndTime(waiting[0]!.at, now)}.`
       : 'Nothing waits for you.',
-    projects.length > 0 &&
-      `${count(projects.length, 'project')}, ${agentsWorking === 0 ? 'no agent works' : agentsWorking === 1 ? '1 agent works' : `${agentsWorking} agents work`}.`,
+    activeProjects.length > 0 &&
+      `${count(activeProjects.length, 'project')}, ${agentsWorking === 0 ? 'no agent works' : agentsWorking === 1 ? '1 agent works' : `${agentsWorking} agents work`}.`,
   ]
     .filter(Boolean)
     .join(' ');
@@ -874,15 +1043,15 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
               </div>
             </>
           )}
-          {projects.length === 0 ? (
+          {activeProjects.length === 0 ? (
             <div className="mt-8 max-w-[440px]">
               <h2 className="text-xl font-semibold leading-7 tracking-[-0.01em]">
-                No project yet
+                {archivedCount > 0 ? 'No active project' : 'No project yet'}
               </h2>
               <p className="mt-3 text-muted-foreground">
-                A project is a description and a few agents that work on it.
-                Each agent has a role and keeps its own summary. Your ordinary
-                threads stay as they are.
+                {archivedCount > 0
+                  ? `${count(archivedCount, 'project')} ${archivedCount === 1 ? 'is' : 'are'} archived in the sidebar. Restore one any time, or start a new one.`
+                  : 'A project is a description and a few agents that work on it. Each agent has a role and keeps its own summary. Your ordinary threads stay as they are.'}
               </p>
               <Button className="mt-4" onClick={() => setAsk({ kind: 'new' })}>
                 <Plus size={14} strokeWidth={2} />
@@ -898,7 +1067,7 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
                 </span>
               </div>
               <ul className="card overflow-hidden">
-                {projects.map((project) => {
+                {activeProjects.map((project) => {
                   const head = project.members.find(
                     (m) => m.id === project.head
                   );
@@ -1372,6 +1541,7 @@ export function ProjectPage({
 }) {
   const { open } = useWorld();
   const { clients } = useProjects();
+  const attempt = useAttempt();
   const [ask, setAsk] = useState<Ask | null>(null);
   const [editing, setEditing] = useState(false);
   // Kept, so that it is still there after a row was opened.
@@ -1406,6 +1576,43 @@ export function ProjectPage({
       </Header>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1">
         <div className="project-shell mx-auto w-full max-w-[1040px]">
+          {project.archived && (
+            <div
+              role="status"
+              className="card mb-4 flex items-center gap-3 px-3.5 py-2.5 text-[13px]"
+            >
+              <Archive
+                size={15}
+                strokeWidth={1.75}
+                className="shrink-0 text-muted-foreground"
+              />
+              <span className="min-w-0 flex-1 text-muted-foreground">
+                This project is archived. Its agents and threads stay intact.
+              </span>
+              <Button
+                small
+                kind="second"
+                onClick={() =>
+                  void attempt(
+                    saveProject(
+                      clients,
+                      changeProject(project, { archived: false })
+                    )
+                  ).then((ok) => {
+                    if (!ok) return;
+                    document
+                      .querySelector<HTMLElement>(
+                        '[role="tablist"][aria-label="Views"] [aria-selected="true"]'
+                      )
+                      ?.focus();
+                  })
+                }
+              >
+                <ArchiveRestore size={14} strokeWidth={1.75} />
+                Restore project
+              </Button>
+            </div>
+          )}
           <div role="tablist" aria-label="Views" className="project-tabs">
             {(
               [

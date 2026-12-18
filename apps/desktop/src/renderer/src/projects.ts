@@ -66,8 +66,8 @@ export function mergeProjects(
         !known ||
         project.updated > known.updated ||
         (project.updated === known.updated &&
-          project.channels !== undefined &&
-          known.channels === undefined)
+          ((project.channels !== undefined && known.channels === undefined) ||
+            (project.archived && !known.archived)))
       )
         newest.set(project.id, project);
     }
@@ -102,19 +102,41 @@ export function projectsOf(clients: Client[]): Project[] {
       .filter((p) => p.channels !== undefined)
       .map((p) => [p.id, p.channels!])
   );
+  // Older services (without `machine.projectArchive`) strip `archived` on save.
+  // Keep `archived` from archive-capable machines / outbox so an older
+  // machine's edit never silently un-archives a project.
+  const archiveCapable = mergeProjects(
+    [
+      ...clients
+        .filter((c) => c.machine?.projectArchive)
+        .map((c) => c.machine?.projects),
+      outbox.written,
+    ],
+    removed
+  );
+  const knownArchived = new Map(
+    archiveCapable.map((p) => [p.id, Boolean(p.archived)])
+  );
   return merged.map((p) => {
-    if (p.channels !== undefined) return p;
-    const preserved = knownChannels.get(p.id);
-    if (!preserved) return p;
-    const memberIds = new Set(p.members.map((m) => m.id));
-    return {
-      ...p,
-      channels: preserved.map((c) =>
-        c.members === undefined
-          ? c
-          : { ...c, members: c.members.filter((id) => memberIds.has(id)) }
-      ),
-    };
+    let next = p;
+    if (next.channels === undefined) {
+      const preserved = knownChannels.get(next.id);
+      if (preserved) {
+        const memberIds = new Set(next.members.map((m) => m.id));
+        next = {
+          ...next,
+          channels: preserved.map((c) =>
+            c.members === undefined
+              ? c
+              : { ...c, members: c.members.filter((id) => memberIds.has(id)) }
+          ),
+        };
+      }
+    }
+    if (!next.archived && knownArchived.get(next.id)) {
+      next = { ...next, archived: true };
+    }
+    return next;
   });
 }
 
@@ -143,11 +165,24 @@ export function syncProjects(clients: Client[]) {
         Boolean(machine.channels) &&
         project.channels !== undefined &&
         there?.channels === undefined;
-      if (there && there.updated >= project.updated && !missingChannels)
+      const missingArchived =
+        Boolean(machine.projectArchive) &&
+        Boolean(there) &&
+        Boolean(project.archived) !== Boolean(there?.archived);
+      if (
+        there &&
+        there.updated >= project.updated &&
+        !missingChannels &&
+        !missingArchived
+      )
         continue;
-      const payload = missingChannels
-        ? { ...project, updated: Math.max(project.updated, there!.updated) + 1 }
-        : project;
+      const payload =
+        missingChannels || missingArchived
+          ? {
+              ...project,
+              updated: Math.max(project.updated, there?.updated ?? 0) + 1,
+            }
+          : project;
       send(`${id}/${payload.id}/${payload.updated}`, () =>
         client.call('PUT', `projects/${payload.id}`, payload)
       );
@@ -167,14 +202,18 @@ export function syncProjects(clients: Client[]) {
           q.updated >= p.updated &&
           (!c.machine!.channels ||
             p.channels === undefined ||
-            q.channels !== undefined)
+            q.channels !== undefined) &&
+          (!c.machine!.projectArchive ||
+            Boolean(q.archived) === Boolean(p.archived))
       );
     const anyChannelCapable = clients.some((c) => c.machine?.channels);
+    const anyArchiveCapable = clients.some((c) => c.machine?.projectArchive);
     outbox.forget({
       written: outbox.written
         .filter(
           (p) =>
             (p.channels === undefined || anyChannelCapable) &&
+            (!p.archived || anyArchiveCapable) &&
             clients.every((c) => has(c, p))
         )
         .map((p) => p.id),
@@ -222,8 +261,15 @@ export const newProject = (name: string, description: string): Project => ({
 
 export const changeProject = (
   project: Project,
-  change: Partial<Pick<Project, 'name' | 'description' | 'head' | 'paused'>>
-): Project => ({ ...project, ...change, updated: later(project) });
+  change: Partial<
+    Pick<Project, 'name' | 'description' | 'head' | 'paused' | 'archived'>
+  >
+): Project => {
+  const next: Project = { ...project, ...change, updated: later(project) };
+  if (!next.paused) delete next.paused;
+  if (!next.archived) delete next.archived;
+  return next;
+};
 
 /** A paused agent, or one of a paused project, finishes its turn and starts nothing. */
 export const pausedOf = (project: Project, member: Member) =>
@@ -480,12 +526,14 @@ export interface ProjectWorld {
   projects: Project[];
   page: Page | null;
   showPage: (page: Page) => void;
+  moveProject: (id: string, before: string | null) => void;
 }
 export const ProjectContext = createContext<ProjectWorld>({
   clients: [],
   projects: [],
   page: null,
   showPage: () => {},
+  moveProject: () => {},
 });
 export const useProjects = () => useContext(ProjectContext);
 

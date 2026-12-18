@@ -6,6 +6,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Added
+
+- **Drag to reorder & archive projects:** drag projects (or use **Move up** /
+  **Move down** in the project menu) to keep them in your preferred order across
+  restarts, and archive finished projects into a folded **Archived** section in
+  the sidebar with one-click restore.
+
 ### Changed
 
 - Every completed agent message now shows Copy and timestamp controls (with full

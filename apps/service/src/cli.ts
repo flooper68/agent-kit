@@ -56,6 +56,9 @@ const USAGE = `Agent Kit
                                     first, and who wrote them
   agent-kit project pause <project> Its agents finish their turns and start
                                     nothing; \`project resume\` lets them go on
+  agent-kit project archive <project>
+                                    Move into Archived in the sidebar;
+                                    \`project restore\` brings it back
   agent-kit agent add <project> <name> [--role <text>] [--folder <path>]
                       [--agent <kind>] [--model <id>] [--effort <level>]
                       [--permission <level>] [--head]
@@ -298,6 +301,8 @@ const commands: [
   ['project history', 1, 1, project.projectHistory],
   ['project pause', 1, 1, project.projectPause(true)],
   ['project resume', 1, 1, project.projectPause(false)],
+  ['project archive', 1, 1, project.projectArchive(true)],
+  ['project restore', 1, 1, project.projectArchive(false)],
   ['agent add', 2, 2, (a, _, o) => project.agentAdd(a, o)],
   ['agent update', 1, 1, (a, _, o) => project.agentUpdate(a, o)],
   ['agent remove', 1, 1, project.agentRemove],

@@ -685,3 +685,34 @@ it('keeps channels, feeds channel topics, and propagates channel across agent_se
     freshNotice?.content.kind === 'notice' ? freshNotice.content.text : ''
   ).toContain('# Channel: #parser-rewrite');
 });
+
+it('archives and restores a project via PUT and project_update', async () => {
+  await put(project());
+  const archived = await put(project({ archived: true, updated: 2_000 }));
+  expect(archived.archived).toBe(true);
+  expect((await projects())[0]?.archived).toBe(true);
+
+  const restored = await put(project({ archived: false, updated: 3_000 }));
+  expect(restored.archived).toBeUndefined();
+  expect((await projects())[0]?.archived).toBeUndefined();
+
+  const me = await start('Archive check');
+  await until(me.id, 'idle');
+  expect(
+    await tool(me.id, 'project_update', { project: 'Parser', archived: true })
+  ).toContain('Moved to Archived.');
+  expect((await projects())[0]?.archived).toBe(true);
+  expect(await tool(me.id, 'project_list')).toContain(
+    'Parser (p_parser), archived'
+  );
+
+  expect(
+    await tool(me.id, 'project_update', { project: 'Parser', archived: false })
+  ).toContain('Restored from Archived.');
+  expect((await projects())[0]?.archived).toBeUndefined();
+  const notices = (await items(me.id))
+    .filter((i) => i.content.kind === 'notice')
+    .map((i) => (i.content.kind === 'notice' ? i.content.text : ''));
+  expect(notices).toContain('Fake changed the project “Parser”: archived it.');
+  expect(notices).toContain('Fake changed the project “Parser”: restored it.');
+});

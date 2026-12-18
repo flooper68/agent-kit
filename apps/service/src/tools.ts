@@ -416,6 +416,12 @@ const projectUpdate = z.object({
   name: z.string().optional(),
   description: z.string().optional().describe('The whole new description'),
   paused: pause,
+  archived: z
+    .boolean()
+    .optional()
+    .describe(
+      'true: move the project into Archived in the sidebar. false: restore it'
+    ),
 });
 const agentAdd = z.object({
   project: projectRef,
@@ -820,13 +826,17 @@ export function createTools({
   const changed = (input: object, names: string[]) =>
     names
       .filter((n) => (input as Record<string, unknown>)[n] !== undefined)
-      .map((n) =>
-        n !== 'paused'
-          ? n
-          : (input as { paused?: boolean }).paused
+      .map((n) => {
+        if (n === 'paused')
+          return (input as { paused?: boolean }).paused
             ? 'paused it'
-            : 'let it go on'
-      )
+            : 'let it go on';
+        if (n === 'archived')
+          return (input as { archived?: boolean }).archived
+            ? 'archived it'
+            : 'restored it';
+        return n;
+      })
       .join(', ') || 'nothing';
   const about = (m: Member) =>
     `${m.agent}${m.model ? ` ${m.model}` : ''}, permission "${m.permission}", on ${m.machine} in ${toHome(m.folder)}${m.paused ? ', paused' : ''}.`;
@@ -1256,7 +1266,7 @@ export function createTools({
 
     project_update: {
       about: () =>
-        'Renames a project, writes its description again, or pauses all its agents: then no agent of it can resume it, only a person. The earlier description is kept, and the person sees that you changed it.',
+        'Renames a project, writes its description again, archives or restores it, or pauses all its agents: then no agent of it can resume it, only a person. The earlier description is kept, and the person sees that you changed it.',
       schema: projectUpdate,
       run: async (me: Caller, input: z.infer<typeof projectUpdate>) => {
         const before = findProject(projects.list(), input.project);
@@ -1266,10 +1276,10 @@ export function createTools({
         );
         tell(
           me,
-          `changed the project “${project.name}”: ${changed(input, ['name', 'description', 'paused'])}.`
+          `changed the project “${project.name}”: ${changed(input, ['name', 'description', 'paused', 'archived'])}.`
         );
         return {
-          text: `Changed ${project.name}.${input.paused === undefined ? '' : project.paused ? ' Its agents finish their turns and start nothing until it goes on.' : ' Its agents go on.'}${input.paused !== undefined && project.members.some((m) => !isHere(m.machine)) ? ' Agents on other machines hear of it when the app passes the record on.' : ''}`,
+          text: `Changed ${project.name}.${input.paused === undefined ? '' : project.paused ? ' Its agents finish their turns and start nothing until it goes on.' : ' Its agents go on.'}${input.archived === undefined ? '' : project.archived ? ' Moved to Archived.' : ' Restored from Archived.'}${input.paused !== undefined && project.members.some((m) => !isHere(m.machine)) ? ' Agents on other machines hear of it when the app passes the record on.' : ''}`,
         };
       },
     },
