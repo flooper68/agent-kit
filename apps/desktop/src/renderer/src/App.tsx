@@ -451,6 +451,7 @@ export function App() {
     read: ofThread('read'),
     unread: ofThread('unread'),
     schedule: ofThread('schedule'),
+    'forward-port': ofThread('forward-port'),
     settle: ofThread('settle'),
     compact: ofThread('compact'),
     clear: ofThread('clear'),

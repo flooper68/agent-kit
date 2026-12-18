@@ -525,6 +525,8 @@ export interface Machine {
   channelChat?: true;
   /** Supports archiving projects (`Project.archived`). Missing on older services. */
   projectArchive?: true;
+  /** Supports on-demand TCP port forwarding (`POST forwards`, `WS /api/v1/forwards/:id`). */
+  portForwards?: true;
 }
 
 /**
@@ -1106,6 +1108,8 @@ export type ServerEvent =
   | { type: 'item'; seq: number; item: Item }
   | { type: 'channel_message'; seq: number; message: ChannelMessage }
   | { type: 'machine'; machine: Machine }
+  /** Active on-demand port forwards on this machine (full snapshot). */
+  | { type: 'forwards'; forwards: PortForward[] }
   /** Sent every few seconds. Without it the machine is asleep or unreachable. */
   | { type: 'alive' }
   /** Streaming text. `at` is the length of the item's text before this piece. */
@@ -1296,3 +1300,20 @@ export type TerminalClientMessage =
 export type TerminalServerMessage =
   | { type: 'output'; data: string }
   | { type: 'exit'; code: number | null };
+
+/** An on-demand TCP port forward opened for a thread on this machine. */
+export interface PortForward {
+  id: string;
+  threadId: string;
+  /** Loopback TCP port on the thread's machine (1..65535). */
+  port: number;
+  /** Optional short label, such as "Dev server". */
+  label?: string;
+  createdAt: number;
+}
+
+export interface CreatePortForward {
+  threadId: string;
+  port: number;
+  label?: string;
+}

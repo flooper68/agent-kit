@@ -48,6 +48,7 @@ import { Queue, writtenOf } from './Queue.tsx';
 import { EARLY_MS, LetThrough, nothingFocused, Request } from './Request.tsx';
 import { ConnectionBanner } from './Service.tsx';
 import { onName, ThreadMenu, TitleField } from './ThreadMenu.tsx';
+import { ForwardPortDialog, PortForwardsBar } from './PortForwards.tsx';
 import { Schedules } from './Schedules.tsx';
 import { PlaceContext } from './opening.tsx';
 import { Timeline } from './Timeline.tsx';
@@ -247,6 +248,7 @@ export function ThreadView({
   const [helper, setHelper] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [scheduling, setScheduling] = useState(false);
+  const [forwarding, setForwarding] = useState(false);
   /** Open while the find bar is; the place it shows, if any. */
   const [finding, setFinding] = useState<FindPlace | null | false>(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -711,6 +713,12 @@ export function ThreadView({
             {scheduling && (
               <Schedules entry={entry} onClose={() => setScheduling(false)} />
             )}
+            {forwarding && (
+              <ForwardPortDialog
+                entry={entry}
+                onClose={() => setForwarding(false)}
+              />
+            )}
             <PlaceContext.Provider value={inThread}>
               <Timeline
                 key={entry.key}
@@ -867,6 +875,10 @@ export function ThreadView({
                   onHelper={openHelper}
                 />
               )}
+              <PortForwardsBar
+                entry={entry}
+                onAdd={() => setForwarding(true)}
+              />
               <div>
                 <Queue
                   key={thread.id}

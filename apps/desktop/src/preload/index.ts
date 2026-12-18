@@ -30,6 +30,8 @@ const api: DesktopApi = {
   addMachine: (machine) => ipcRenderer.invoke('add-machine', machine),
   removeMachine: (id) => ipcRenderer.invoke('remove-machine', id),
   sshHosts: () => ipcRenderer.invoke('ssh-hosts'),
+  syncForwards: (connectionId, forwards) =>
+    ipcRenderer.invoke('sync-forwards', connectionId, forwards),
   showThreads: (threads) => ipcRenderer.send('show-threads', threads),
   notify: (notice) => ipcRenderer.send('notify', notice),
   pathOf: (file) => webUtils.getPathForFile(file),

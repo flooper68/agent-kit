@@ -110,6 +110,7 @@ export const COMMANDS = [
   { id: 'read', label: 'Mark as read', thread: true, agent: true },
   { id: 'unread', label: 'Mark as unread', thread: true, agent: true },
   { id: 'schedule', label: 'Schedule a message…', thread: true },
+  { id: 'forward-port', label: 'Forward port…', thread: true },
   { id: 'settle', label: 'Settle', ends: true, thread: true },
   { id: 'compact', label: 'Compact', thread: true },
   { id: 'clear', label: 'Clear', ends: true, thread: true },
