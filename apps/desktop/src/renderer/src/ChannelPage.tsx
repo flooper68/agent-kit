@@ -1,232 +1,317 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   Channel,
-  Feed,
+  ChannelMessage,
   Member,
   Project,
   SendMessage,
-  Topic,
-  Waiting,
 } from '@agent-kit/protocol';
-import { DropdownMenu } from '@agent-kit/ui';
+import { DropdownMenu, MarkdownRenderer, Popover } from '@agent-kit/ui';
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
-  ChevronsUpDown,
   CircleAlert,
-  Crown,
   Ellipsis,
+  ExternalLink,
   Hash,
-  MessagesSquare,
-  Pencil,
+  MessageSquare,
+  SmilePlus,
+  X,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
-import {
-  EntryLine,
-  escapes,
-  isMessage,
-  LAST,
-  PANEL,
-  QueuePart,
-  toPage,
-  useReadOnScreen,
-  type Fold,
-} from './AgentPage.tsx';
+import { escapes, PANEL } from './AgentPage.tsx';
 import { useRoom, useWindowWidth } from './Activity.tsx';
-import type { Client } from './client.ts';
-import { Composer, ENTER } from './Composer.tsx';
-import { addToDraft, draftOf } from './drafts.ts';
+import {
+  PICKER_EMOJIS,
+  QUICK_EMOJIS,
+  reactionSummary,
+  useChannelChat,
+} from './channels.ts';
+import { Composer } from './Composer.tsx';
 import { useStored } from './hooks.ts';
-import { newIndex } from './messages.ts';
+import { FILES } from './opening.tsx';
 import { Asked, ChannelMenu, type Ask } from './Projects.tsx';
 import {
   channelMembersOf,
   clientOf,
   mentionedMembers,
   pausedOf,
-  threadsOf,
   threadsOfChannel,
   useProjects,
 } from './projects.ts';
-import { writtenOf } from './Queue.tsx';
 import { Failed, Safe } from './Safe.tsx';
 import { ConnectionBanner } from './Service.tsx';
-import { canSignIn, setsOf } from './standing.ts';
 import {
   TERMINAL_TOGGLE,
   TerminalButton,
   TerminalDrawer,
 } from './TerminalDrawer.tsx';
 import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
-import { NewLine } from './Timeline.tsx';
-import { Banner, Button, IconButton, MenuItem } from './ui.tsx';
-import { isUnread, When } from './When.tsx';
-import { agentName, clock, count } from './words.ts';
-import { keyOf, useWorld, type Entry } from './world.ts';
+import { Banner, IconButton, MenuItem, Spin } from './ui.tsx';
+import { ago, clock, count } from './words.ts';
+import { useWorld, type Entry } from './world.ts';
 
-// A shared channel of a project: unified chronological timeline across all
-// participating agents and machines, with Slack-like right-hand thread panel
-// and @Agent routing.
+// Slack-like shared channel inside a project: linear multi-agent discussion
+// stream, right-hand Slack Thread Panel, @Agent mentions, emoji reactions, and
+// live cross-machine history sync.
 
-interface ChannelTopic {
-  client: Client;
-  topic: Topic;
-  member: Member | undefined;
-}
-
-interface ChannelQueue {
-  client: Client;
-  items: Waiting[];
-}
-
-/** The topic open in the panel, per channel, while the app runs. */
-const openChannelTopics = new Map<string, string>();
-/** The last agent addressed in each channel, while the app runs. */
+/** The open Slack thread root per channel, while the app runs. */
+const openChannelThreads = new Map<string, string>();
+/** The default agent (or '__none__' for note-only) per channel. */
 const lastChannelMembers = new Map<string, string>();
 
-function ChannelTopicCard({
-  item,
-  now,
-  fold,
-  onFold,
-  shown,
-  onShow,
-  moreThanOne,
+const NONE = '__none__';
+const GROUP_WINDOW_MS = 5 * 60_000;
+
+function EmojiPickerButton({
+  onPick,
+  compact = false,
 }: {
-  item: ChannelTopic;
-  now: number;
-  fold: Fold;
-  onFold: (fold: Fold) => void;
-  shown: boolean;
-  onShow: () => void;
-  moreThanOne: boolean;
+  onPick: (emoji: string) => void;
+  compact?: boolean;
 }) {
-  const { open } = useWorld();
-  const { client, topic, member } = item;
-  const thread = client.threads.get(topic.thread.id) ?? topic.thread;
-  const first = topic.entries.find((e) => e.kind === 'in');
-  const waits =
-    topic.entries.length > 0 &&
-    topic.entries.every((e) => e.kind === 'in' && e.queued);
-  const starts = topic.entries.flatMap((e, i) => (isMessage(e) ? [i] : []));
-  const from = fold === 'last' && starts.length > LAST ? starts.at(-LAST)! : 0;
-  const hidden = topic.entries.slice(0, from).filter(isMessage).length;
-  const folded = fold === 'folded';
-  const card = useRef<HTMLElement>(null);
-  useReadOnScreen(card, client, thread, !folded);
-  const [since] = useState(() =>
-    isUnread(thread) ? (thread.readAt ?? null) : undefined
-  );
-  const fresh = since === undefined ? -1 : newIndex(topic.entries, since);
-  const lineAt = fresh < 0 ? -1 : Math.max(fresh, from);
-  const speaker = member ?? { name: 'Agent' };
+  const [open, setOpen] = useState(false);
+
   return (
-    <section
-      ref={card}
-      className="card topic"
-      data-folded={folded || undefined}
-      data-shown={shown || undefined}
-      data-thread={thread.id}
-      aria-label={thread.title}
-    >
-      <div className="flex items-center gap-1">
-        <IconButton
-          icon={folded ? ChevronRight : ChevronDown}
-          size={14}
-          label={folded ? 'Unfold' : 'Fold'}
-          aria-expanded={!folded}
-          className="-ml-1.5 h-[22px] w-[22px] shrink-0"
-          onClick={() => onFold(folded ? 'last' : 'folded')}
-        />
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
         <button
           type="button"
-          className="topic-head"
-          aria-expanded={shown}
-          onClick={(e) => (toPage(e) ? open(keyOf(client, thread)) : onShow())}
+          className={compact ? 'reaction-add' : 'channel-action-btn'}
+          aria-label="Add reaction"
+          data-tip="Add reaction"
         >
-          <span className="channel-agent-badge">
-            <span className="tile h-[18px] w-[18px] rounded-[5px] text-[10px]">
-              {speaker.name.slice(0, 1)}
-            </span>
-            <span className="max-w-[110px] truncate font-medium">
-              {speaker.name}
-            </span>
-            {moreThanOne && (
-              <span className="text-muted-foreground">· {client.name}</span>
-            )}
-          </span>
-          <b className="truncate font-medium">{thread.title}</b>
-          <span className="shrink-0 text-muted-foreground">
-            {first?.kind === 'in' && `from ${first.from ?? 'you'} · `}
-            {clock(thread.createdAt)}
-          </span>
-          <span className="ml-auto" />
-          {waits ? (
-            <span className="shrink-0 text-xs text-muted-foreground">
-              Waits in the queue
-            </span>
-          ) : (
-            <When thread={thread} now={now} />
-          )}
-          <ChevronRight
-            size={14}
-            strokeWidth={1.75}
-            className="shrink-0 text-muted-foreground"
-          />
+          <SmilePlus size={compact ? 13 : 14} strokeWidth={1.75} />
         </button>
-      </div>
-      {!folded && (
-        <>
-          {hidden > 0 && (
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="top"
+          align="end"
+          sideOffset={6}
+          collisionPadding={8}
+          aria-label="Choose a reaction"
+          className="emoji-picker"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') e.stopPropagation();
+          }}
+        >
+          {PICKER_EMOJIS.map((emoji) => (
             <button
+              key={emoji}
               type="button"
-              className="feed-line hover:text-foreground"
-              onClick={() => (shown ? onFold('all') : onShow())}
+              className="emoji-choice"
+              aria-label={`React with ${emoji}`}
+              onClick={() => {
+                setOpen(false);
+                onPick(emoji);
+              }}
             >
-              <ChevronsUpDown size={13} strokeWidth={1.75} />
-              {count(hidden, 'earlier message')}
+              {emoji}
             </button>
-          )}
-          <ul>
-            {topic.entries.slice(from).map((entry, i) => (
-              <Fragment key={from + i}>
-                {from + i === lineAt && (
-                  <li>
-                    <NewLine />
-                  </li>
-                )}
-                <EntryLine entry={entry} member={speaker} />
-              </Fragment>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
+          ))}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
-/** Copies attached files from `fromClient` to `toClient` when sending across machines. */
-async function transferAttachments(
-  fromClient: Client,
-  toClient: Client,
-  draftKey: string,
-  ids: string[] | undefined
-): Promise<string[] | undefined> {
-  if (!ids?.length || fromClient === toClient) return ids;
-  const names = new Map(
-    draftOf(draftKey).attachments.map((a) => [a.id, a.name])
+function ChannelMessageRow({
+  message,
+  compact,
+  membersById,
+  moreThanOne,
+  replies,
+  now,
+  inThreadPanel = false,
+  onReply,
+  onReact,
+  onInspect,
+  canInspect,
+}: {
+  message: ChannelMessage;
+  compact: boolean;
+  membersById: Map<string, Member>;
+  moreThanOne: boolean;
+  replies?: ChannelMessage[];
+  now: number;
+  inThreadPanel?: boolean;
+  onReply?: () => void;
+  onReact: (emoji: string) => void;
+  onInspect?: () => void;
+  canInspect?: boolean;
+}) {
+  const isPerson = message.author.kind === 'person';
+  const member =
+    message.author.kind === 'member'
+      ? membersById.get(message.author.id)
+      : undefined;
+  const authorName =
+    message.author.kind === 'person'
+      ? 'You'
+      : (member?.name ?? message.author.name);
+  const reactions = reactionSummary(message.reactions);
+
+  // Unique participants in the Slack thread for the inline summary bar.
+  const replyParticipants = useMemo(() => {
+    if (!replies?.length) return [];
+    const seen = new Set<string>();
+    const out: { key: string; label: string; isPerson: boolean }[] = [];
+    for (const r of replies) {
+      const k = r.author.kind === 'person' ? 'person' : r.author.id;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const m =
+        r.author.kind === 'member' ? membersById.get(r.author.id) : undefined;
+      out.push({
+        key: k,
+        label: r.author.kind === 'person' ? 'You' : (m?.name ?? r.author.name),
+        isPerson: r.author.kind === 'person',
+      });
+    }
+    return out;
+  }, [replies, membersById]);
+
+  const lastReply = replies?.at(-1);
+
+  return (
+    <article
+      className="channel-msg"
+      data-compact={compact || undefined}
+      data-message-id={message.id}
+      aria-label={`Message from ${authorName}`}
+    >
+      <div className="channel-msg-gutter">
+        {compact ? (
+          <span className="channel-msg-compact-time">
+            {clock(message.createdAt)}
+          </span>
+        ) : (
+          <span
+            className="channel-msg-avatar"
+            data-person={isPerson || undefined}
+            aria-hidden="true"
+          >
+            {isPerson ? 'Y' : authorName.slice(0, 1).toUpperCase()}
+          </span>
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        {!compact && (
+          <header className="mb-0.5 flex flex-wrap items-baseline gap-1.5">
+            <span className="text-[13.5px] font-semibold text-foreground">
+              {authorName}
+            </span>
+            {!isPerson && member && moreThanOne && (
+              <span className="text-[11.5px] text-muted-foreground">
+                · {member.machine}
+              </span>
+            )}
+            <time className="text-[11.5px] tabular-nums text-muted-foreground">
+              {clock(message.createdAt)}
+            </time>
+            {canInspect && onInspect && (
+              <button
+                type="button"
+                className="ml-1 inline-flex items-center gap-0.5 text-[11.5px] text-muted-foreground hover:text-foreground"
+                onClick={onInspect}
+              >
+                Inspect run
+                <ExternalLink size={11} strokeWidth={1.75} />
+              </button>
+            )}
+          </header>
+        )}
+        <div className="channel-msg-body">
+          <MarkdownRenderer
+            className="md"
+            content={message.text}
+            parts={FILES}
+            math
+          />
+        </div>
+        {reactions.length > 0 && (
+          <div className="reaction-bar" role="group" aria-label="Reactions">
+            {reactions.map((r) => (
+              <button
+                key={r.emoji}
+                type="button"
+                className="reaction-pill"
+                data-mine={r.mine || undefined}
+                aria-pressed={r.mine}
+                aria-label={`${r.emoji} ${r.count}, reacted by ${r.names.join(', ')}`}
+                data-tip={r.names.join(', ')}
+                onClick={() => onReact(r.emoji)}
+              >
+                <span className="emoji">{r.emoji}</span>
+                <span className="tabular-nums">{r.count}</span>
+              </button>
+            ))}
+            <EmojiPickerButton compact onPick={onReact} />
+          </div>
+        )}
+        {!inThreadPanel && replies && replies.length > 0 && onReply && (
+          <button type="button" className="thread-bar" onClick={onReply}>
+            <span className="flex items-center -space-x-1" aria-hidden="true">
+              {replyParticipants.slice(0, 3).map((p) => (
+                <span
+                  key={p.key}
+                  className="thread-bar-avatar"
+                  data-person={p.isPerson || undefined}
+                >
+                  {p.isPerson ? 'Y' : p.label.slice(0, 1).toUpperCase()}
+                </span>
+              ))}
+            </span>
+            <span className="font-medium text-info-text">
+              {count(replies.length, 'reply', 'replies')}
+            </span>
+            {lastReply && (
+              <span className="text-muted-foreground">
+                Last reply {ago(lastReply.createdAt, now)}
+              </span>
+            )}
+            <ChevronRight
+              size={13}
+              strokeWidth={1.75}
+              className="ml-auto shrink-0 text-muted-foreground"
+            />
+          </button>
+        )}
+      </div>
+      <div
+        className="channel-msg-actions"
+        role="toolbar"
+        aria-label="Message actions"
+      >
+        {QUICK_EMOJIS.map((emoji) => (
+          <button
+            key={emoji}
+            type="button"
+            className="channel-action-btn emoji"
+            aria-label={`React with ${emoji}`}
+            data-tip={`React ${emoji}`}
+            onClick={() => onReact(emoji)}
+          >
+            {emoji}
+          </button>
+        ))}
+        <EmojiPickerButton onPick={onReact} />
+        {!inThreadPanel && onReply && (
+          <button
+            type="button"
+            className="channel-action-btn"
+            aria-label="Reply in thread"
+            data-tip="Reply in thread"
+            onClick={onReply}
+          >
+            <MessageSquare size={14} strokeWidth={1.75} />
+          </button>
+        )}
+      </div>
+    </article>
   );
-  const uploaded = await Promise.all(
-    ids.map(async (id) => {
-      const blob = await fromClient.file(id);
-      const { id: nextId } = await toClient.upload(
-        blob,
-        names.get(id) ?? 'attachment'
-      );
-      return nextId;
-    })
-  );
-  return uploaded;
 }
 
 export function ChannelPage({
@@ -244,25 +329,28 @@ export function ChannelPage({
   sidebar: number;
   moreThanOne: boolean;
 }) {
-  const { all, open, openSignIn } = useWorld();
+  const { all, open } = useWorld();
   const { clients, showPage } = useProjects();
   const [ask, setAsk] = useState<Ask | null>(null);
-  const [topics, setTopics] = useState<ChannelTopic[]>([]);
-  const [queues, setQueues] = useState<ChannelQueue[]>([]);
-  const [moreByHost, setMoreByHost] = useState<Record<string, boolean>>({});
   const [problem, setProblem] = useState<string | null>(null);
-  const [folds, setFolds] = useState<Record<string, Fold>>({});
-  const [openedKeys, setOpenedKeys] = useState<Set<string>>(() => new Set());
-  const [shownKey, setShownKey] = useState<string | undefined>(() =>
-    openChannelTopics.get(channel.id)
+  const [openRootId, setOpenRootId] = useState<string | undefined>(() =>
+    openChannelThreads.get(channel.id)
   );
+  const [inspectRef, setInspectRef] = useState<string | null>(null);
   const [panelWidth, setPanelWidth] = useStored('topic-panel', PANEL.usual);
-  const feedBox = useRef<HTMLDivElement>(null);
-  const panelBox = useRef<HTMLElement>(null);
-  const lastClosedThread = useRef<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const feedBox = useRef<HTMLDivElement>(null);
+  const threadBox = useRef<HTMLDivElement>(null);
+  const panelBox = useRef<HTMLElement>(null);
 
-  const participating = channelMembersOf(project, channel);
+  const participating = useMemo(
+    () => channelMembersOf(project, channel),
+    [project, channel]
+  );
+  const membersById = useMemo(
+    () => new Map(project.members.map((m) => [m.id, m])),
+    [project.members]
+  );
   const isMemberOnline = (m: Member) =>
     clientOf(clients, m)?.state === 'online';
   const onlineParticipating = participating.filter(isMemberOnline);
@@ -272,21 +360,30 @@ export function ChannelPage({
     participating.find((m) => m.id === project.head) ??
     participating[0];
 
-  const [pickedMemberId, setPickedMemberId] = useState<string | undefined>(
-    () => lastChannelMembers.get(channel.id) ?? defaultMember?.id
+  const [pickedMemberId, setPickedMemberId] = useState<string>(
+    () => lastChannelMembers.get(channel.id) ?? defaultMember?.id ?? NONE
   );
-  // Optional existing topic in this channel to reply into; null starts a new topic.
-  const [targetTopicKey, setTargetTopicKey] = useState<string | null>(null);
+
+  // Keep open thread state in sync when navigating between channels.
+  useEffect(() => {
+    setOpenRootId(openChannelThreads.get(channel.id));
+    setInspectRef(null);
+    setProblem(null);
+    setPickedMemberId(
+      lastChannelMembers.get(channel.id) ?? defaultMember?.id ?? NONE
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on channel switch
+  }, [channel.id]);
 
   const targetMember =
-    participating.find((m) => m.id === pickedMemberId) ?? defaultMember;
+    pickedMemberId === NONE
+      ? undefined
+      : (participating.find((m) => m.id === pickedMemberId) ?? defaultMember);
   const targetClient = targetMember
     ? clientOf(clients, targetMember)
     : undefined;
   const targetOnline = targetClient?.state === 'online';
 
-  // Fallback online member/client so the composer stays usable for @mentions
-  // even when the chosen default member is offline or unconnected.
   const fallbackOnlineMember = onlineParticipating[0];
   const fallbackOnlineClient = fallbackOnlineMember
     ? clientOf(clients, fallbackOnlineMember)
@@ -294,37 +391,98 @@ export function ChannelPage({
 
   const selectMember = (id: string) => {
     setPickedMemberId(id);
-    setTargetTopicKey(null);
     lastChannelMembers.set(channel.id, id);
   };
 
-  const channelEntries = threadsOfChannel(all, project, channel);
-  const shown = shownKey
-    ? channelEntries.find((e) => e.key === shownKey)
-    : undefined;
-  const show = (key: string | undefined, restoreFocus = false) => {
-    if (key) {
-      openChannelTopics.set(channel.id, key);
-      lastClosedThread.current = null;
-    } else {
-      if (restoreFocus && shown) lastClosedThread.current = shown.thread.id;
-      openChannelTopics.delete(channel.id);
+  const chat = useChannelChat(clients, project, channel);
+
+  const { rootMessages, repliesByRoot } = useMemo(() => {
+    const roots: ChannelMessage[] = [];
+    const byRoot = new Map<string, ChannelMessage[]>();
+    for (const msg of chat.messages) {
+      if (msg.replyTo) {
+        const list = byRoot.get(msg.replyTo) ?? [];
+        list.push(msg);
+        byRoot.set(msg.replyTo, list);
+      } else {
+        roots.push(msg);
+      }
     }
-    setShownKey(key);
+    return { rootMessages: roots, repliesByRoot: byRoot };
+  }, [chat.messages]);
+
+  // Auto-scroll main stream only when near the bottom (or right after the user posts).
+  const prevRootCount = useRef(0);
+  const forceFeedScroll = useRef(true);
+  useEffect(() => {
+    const el = feedBox.current;
+    if (!el) return;
+    const grew = rootMessages.length > prevRootCount.current;
+    prevRootCount.current = rootMessages.length;
+    if (grew) {
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      if (forceFeedScroll.current || nearBottom) {
+        el.scrollTop = el.scrollHeight;
+      }
+      forceFeedScroll.current = false;
+    }
+  }, [rootMessages.length]);
+
+  const openRoot = openRootId
+    ? rootMessages.find((m) => m.id === openRootId)
+    : undefined;
+  const openReplies = openRoot ? (repliesByRoot.get(openRoot.id) ?? []) : [];
+
+  // Auto-scroll thread panel only when near the bottom (or right after opening / posting).
+  const prevReplyCount = useRef(0);
+  const forceThreadScroll = useRef(true);
+  useEffect(() => {
+    forceThreadScroll.current = true;
+    prevReplyCount.current = 0;
+  }, [openRootId]);
+  useEffect(() => {
+    const el = threadBox.current;
+    if (!el) return;
+    if (openReplies.length > prevReplyCount.current) {
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      if (forceThreadScroll.current || nearBottom) {
+        el.scrollTop = el.scrollHeight;
+      }
+      forceThreadScroll.current = false;
+    }
+    prevReplyCount.current = openReplies.length;
+  }, [openReplies.length, openRootId]);
+
+  const lastThreadTrigger = useRef<string | null>(null);
+  const openThread = (rootId: string | undefined) => {
+    const closing = !rootId ? (openRootId ?? lastThreadTrigger.current) : null;
+    setInspectRef(null);
+    if (rootId) {
+      lastThreadTrigger.current = rootId;
+      openChannelThreads.set(channel.id, rootId);
+    } else {
+      openChannelThreads.delete(channel.id);
+    }
+    setOpenRootId(rootId);
+    if (closing) {
+      requestAnimationFrame(() => {
+        const row = feedBox.current?.querySelector(
+          `[data-message-id="${closing}"]`
+        );
+        const btn = row?.querySelector<HTMLButtonElement>(
+          '.thread-bar, [aria-label="Reply in thread"]'
+        );
+        btn?.focus();
+      });
+    }
   };
 
-  // Restore keyboard focus to the topic card head when closing the side panel.
-  useEffect(() => {
-    if (shown || !lastClosedThread.current) return;
-    const id = lastClosedThread.current;
-    lastClosedThread.current = null;
-    const head = feedBox.current?.querySelector<HTMLButtonElement>(
-      `section.topic[data-thread="${id}"] .topic-head`
-    );
-    head?.focus();
-  }, [shown]);
+  // Resolve a `threadRef` (`machine/t_...`) to a live Entry in `world` for Inspect run.
+  const entryByRef = useCallbackMap(all);
+  const inspectEntry = inspectRef ? entryByRef.get(inspectRef) : undefined;
+  const panelOpen = Boolean(openRoot || inspectEntry);
 
-  // Resizable right-hand thread panel (same geometry as AgentPage).
+  // Resizable side panel geometry (same as AgentPage).
   const room = useRoom(sidebar);
   const windowWidth = useWindowWidth();
   const most = Math.max(
@@ -339,16 +497,17 @@ export function ChannelPage({
     setPanelWidth(Math.round(Math.min(Math.max(next, PANEL.least), most)));
 
   useEffect(() => {
-    if (!shownKey) return;
+    if (!panelOpen) return;
     const close = (e: KeyboardEvent) => {
       if (!escapes(e)) return;
       e.preventDefault();
-      show(undefined, true);
+      if (inspectEntry) setInspectRef(null);
+      else openThread(undefined);
     };
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- show keeps its meaning
-  }, [shownKey, shown]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers read current panel state
+  }, [panelOpen, inspectEntry]);
 
   useEffect(() => {
     const onToggle = () => setTerminalOpen((v) => !v);
@@ -356,242 +515,50 @@ export function ChannelPage({
     return () => window.removeEventListener(TERMINAL_TOGGLE, onToggle);
   }, []);
 
-  // All online machines hosting any agent of this project.
-  const hosts = [
+  // Active agent threads working on this channel (for live "Lead is replying..." indicators).
+  const channelEntries = threadsOfChannel(all, project, channel);
+  const mainWorking = [
     ...new Set(
-      project.members
-        .map((m) => clientOf(clients, m))
-        .filter((c): c is Client => c?.state === 'online')
+      channelEntries
+        .filter(
+          (e) => e.thread.status === 'working' && !e.thread.channelReplyTo
+        )
+        .map((e) => membersById.get(e.thread.member ?? '')?.name)
+        .filter((n): n is string => Boolean(n))
     ),
   ];
-  // Track which hosts have synced this channel so newly synced machines reload immediately.
-  const hostSynced = (c: Client) =>
-    Boolean(
-      c.machine?.projects?.some(
-        (p) =>
-          p.id === project.id && p.channels?.some((ch) => ch.id === channel.id)
-      )
-    );
-  const hostSig = hosts
-    .map(
-      (c) =>
-        `${c.connection.id}:${c.machine?.channels ? '1' : '0'}:${hostSynced(c) ? '1' : '0'}`
-    )
-    .join();
-  const changes = channelEntries
-    .map(
-      (e) =>
-        `${e.key}:${e.thread.status}:${e.thread.startedAt}:${e.thread.queued}`
-    )
-    .join();
+  const threadWorking = openRoot
+    ? [
+        ...new Set(
+          channelEntries
+            .filter(
+              (e) =>
+                e.thread.status === 'working' &&
+                e.thread.channelReplyTo === openRoot.id
+            )
+            .map((e) => membersById.get(e.thread.member ?? '')?.name)
+            .filter((n): n is string => Boolean(n))
+        ),
+      ]
+    : [];
 
-  const fetchHost = async (
-    client: Client,
-    beforeAt?: number
-  ): Promise<{ feed: Feed; failed: boolean }> => {
-    const query = beforeAt !== undefined ? `?before=${beforeAt}` : '';
-    if (!client.machine?.channels) {
-      // Older service without channel route: read local member feeds and filter.
-      const localMembers = project.members.filter(
-        (m) => clientOf([client], m) === client
-      );
-      const feeds = await Promise.all(
-        localMembers.map((m) =>
-          client
-            .call<Feed>('GET', `members/${m.id}/feed${query}`)
-            .catch(() => ({ topics: [], more: false }))
-        )
-      );
-      return {
-        failed: false,
-        feed: {
-          topics: feeds
-            .flatMap((f) => f.topics)
-            .filter((t) => t.thread.channel === channel.id),
-          more: false,
-          queue: [],
-        },
-      };
-    }
-    // Wait until syncProjects has delivered this channel to the machine.
-    if (!hostSynced(client))
-      return { failed: false, feed: { topics: [], more: false, queue: [] } };
-    try {
-      const feed = await client.call<Feed>(
-        'GET',
-        `projects/${project.id}/channels/${channel.id}${query}`
-      );
-      return { failed: false, feed };
-    } catch {
-      return {
-        failed: true,
-        feed: { topics: [], more: false, queue: [] },
-      };
-    }
-  };
-
-  useEffect(() => {
-    if (!hosts.length) {
-      setTopics([]);
-      setQueues([]);
-      setMoreByHost({});
-      return;
-    }
-    let gone = false;
-    void Promise.all(
-      hosts.map(async (client) => ({ client, ...(await fetchHost(client)) }))
-    ).then((results) => {
-      if (gone) return;
-      const byId = new Map(project.members.map((m) => [m.id, m]));
-      const failed: string[] = [];
-      const freshMap = new Map<string, ChannelTopic>();
-      const nextQueues: ChannelQueue[] = [];
-      const freshMore: Record<string, boolean> = {};
-      for (const { client, feed, failed: bad } of results) {
-        if (bad) failed.push(client.name);
-        freshMore[client.connection.id] = feed.more;
-        if (feed.queue?.length) nextQueues.push({ client, items: feed.queue });
-        for (const topic of feed.topics) {
-          const key = keyOf(client, topic.thread);
-          freshMap.set(key, {
-            client,
-            topic,
-            member: topic.thread.member
-              ? byId.get(topic.thread.member)
-              : undefined,
-          });
-        }
-      }
-      // Preserve previously loaded older pages while updating top-page topics.
-      setTopics((prev) => {
-        const activeHostIds = new Set(hosts.map((c) => c.connection.id));
-        const merged = new Map<string, ChannelTopic>(freshMap);
-        for (const old of prev) {
-          const k = keyOf(old.client, old.topic.thread);
-          if (merged.has(k)) continue;
-          if (!activeHostIds.has(old.client.connection.id)) continue;
-          // Drop deleted threads; keep older loaded threads that still exist.
-          if (old.client.threads.has(old.topic.thread.id))
-            merged.set(k, {
-              ...old,
-              member: old.topic.thread.member
-                ? byId.get(old.topic.thread.member)
-                : old.member,
-            });
-        }
-        return [...merged.values()].sort(
-          (a, b) => b.topic.thread.createdAt - a.topic.thread.createdAt
-        );
-      });
-      setQueues(nextQueues);
-      setMoreByHost((prev) => {
-        const next: Record<string, boolean> = {};
-        for (const h of hosts) {
-          const cid = h.connection.id;
-          // If the user already paginated past the end on a host, preserve false.
-          next[cid] =
-            cid in prev ? prev[cid]! && freshMore[cid]! : freshMore[cid]!;
-        }
-        return next;
-      });
-      setProblem(
-        failed.length
-          ? `${failed.join(' and ')} did not answer for #${channel.name}.`
-          : null
-      );
-    });
-    return () => {
-      gone = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on channel/host sync changes
-  }, [project.id, channel.id, project.updated, changes, hostSig]);
-
-  const newest = topics[0]
-    ? keyOf(topics[0].client, topics[0].topic.thread)
-    : undefined;
-  useEffect(() => {
-    const box = feedBox.current;
-    if (box) box.scrollTop = box.scrollHeight;
-  }, [newest]);
-
-  const hasMore = Object.values(moreByHost).some(Boolean);
-  const older = async () => {
-    const eligible = hosts.filter((c) => moreByHost[c.connection.id]);
-    if (!eligible.length) return;
-    const byId = new Map(project.members.map((m) => [m.id, m]));
-    const results = await Promise.all(
-      eligible.map(async (client) => {
-        // Ask each host for topics older than that host's own oldest loaded topic.
-        const hostTopics = topics.filter((t) => t.client === client);
-        const oldest = hostTopics.reduce<number | undefined>(
-          (min, t) =>
-            min === undefined
-              ? t.topic.thread.createdAt
-              : Math.min(min, t.topic.thread.createdAt),
-          undefined
-        );
-        return { client, ...(await fetchHost(client, oldest)) };
-      })
-    );
-    const failed: string[] = [];
-    setTopics((prev) => {
-      const merged = new Map(
-        prev.map((p) => [keyOf(p.client, p.topic.thread), p])
-      );
-      for (const { client, feed, failed: bad } of results) {
-        if (bad) failed.push(client.name);
-        for (const topic of feed.topics) {
-          const key = keyOf(client, topic.thread);
-          if (!merged.has(key))
-            merged.set(key, {
-              client,
-              topic,
-              member: topic.thread.member
-                ? byId.get(topic.thread.member)
-                : undefined,
-            });
-        }
-      }
-      return [...merged.values()].sort(
-        (a, b) => b.topic.thread.createdAt - a.topic.thread.createdAt
-      );
-    });
-    setMoreByHost((prev) => {
-      const next = { ...prev };
-      for (const { client, feed, failed: bad } of results)
-        if (!bad) next[client.connection.id] = feed.more;
-      return next;
-    });
-    if (failed.length)
-      setProblem(
-        `${failed.join(' and ')} did not answer for #${channel.name}.`
-      );
-  };
-
-  const targetTopic: Entry | undefined = targetTopicKey
-    ? channelEntries.find((e) => e.key === targetTopicKey)
-    : undefined;
-  const recentTopics = channelEntries.slice(0, 5);
-  const draftKey = `channel/${project.id}/${channel.id}`;
-
-  // Composer uses the target topic's client, else the chosen member's client if
-  // online, else any online participating client so @mentions always stay unblocked.
   const composerClient =
-    targetTopic?.client ??
     (targetOnline ? targetClient : undefined) ??
     fallbackOnlineClient ??
-    targetClient;
+    clients.find((c) => c.state === 'online' && c.machine?.channelChat) ??
+    targetClient ??
+    clients[0];
   const composerFolder =
-    targetTopic?.thread.folder ??
     (targetOnline ? targetMember?.folder : undefined) ??
     fallbackOnlineMember?.folder ??
-    targetMember?.folder;
-  const composerOnline = composerClient?.state === 'online';
+    targetMember?.folder ??
+    '';
 
-  const send = async (message: SendMessage) => {
-    // Check @mentions against all project members first so mentioning an excluded
-    // member in a scoped channel reports a clear error instead of misrouting.
-    const allMentioned = mentionedMembers(message.text, project.members);
+  const resolveTargets = (
+    text: string,
+    defaultForContext?: Member
+  ): Member[] => {
+    const allMentioned = mentionedMembers(text, project.members);
     const participatingIds = new Set(participating.map((m) => m.id));
     const excluded = allMentioned.filter((m) => !participatingIds.has(m.id));
     if (excluded.length) {
@@ -599,9 +566,8 @@ export function ChannelPage({
         `${excluded.map((m) => m.name).join(', ')} ${excluded.length === 1 ? 'is' : 'are'} not in #${channel.name}. Edit the channel to add them.`
       );
     }
-    const mentioned = allMentioned;
-    if (mentioned.length > 0) {
-      const offline = mentioned.filter(
+    if (allMentioned.length > 0) {
+      const offline = allMentioned.filter(
         (m) => clientOf(clients, m)?.state !== 'online'
       );
       if (offline.length) {
@@ -609,166 +575,90 @@ export function ChannelPage({
           `${offline.map((m) => `${m.name} (${m.machine})`).join(', ')} ${offline.length === 1 ? 'is' : 'are'} offline.`
         );
       }
-      const tooOld = mentioned.filter(
-        (m) => !clientOf(clients, m)?.machine?.channels
+      const outdated = allMentioned.filter(
+        (m) => !clientOf(clients, m)?.machine?.channelChat
       );
-      if (tooOld.length) {
+      if (outdated.length) {
         throw new Error(
-          `Update Agent Kit on ${[...new Set(tooOld.map((m) => m.machine))].join(', ')} to use project channels.`
+          `Update Agent Kit on ${[...new Set(outdated.map((m) => m.machine))].join(', ')} to use channel chat.`
         );
       }
-      if (
-        mentioned.length === 1 &&
-        targetTopic &&
-        targetTopic.thread.member === mentioned[0]!.id
-      ) {
-        const attachments = composerClient
-          ? await transferAttachments(
-              composerClient,
-              targetTopic.client,
-              draftKey,
-              message.attachments
-            )
-          : message.attachments;
-        await targetTopic.client.once(
-          `threads/${targetTopic.thread.id}/messages`,
-          { ...message, ...(attachments && { attachments }) }
-        );
-        return;
-      }
-      const last = mentioned.at(-1)!;
-      lastChannelMembers.set(channel.id, last.id);
-      setPickedMemberId(last.id);
-      setTargetTopicKey(null);
-      const created = await Promise.all(
-        mentioned.map(async (m) => {
-          const c = clientOf(clients, m)!;
-          const attachments = composerClient
-            ? await transferAttachments(
-                composerClient,
-                c,
-                draftKey,
-                message.attachments
-              )
-            : message.attachments;
-          const thread = await c.start(
-            {
-              agent: m.agent,
-              member: m.id,
-              channel: channel.id,
-              message: { ...message, ...(attachments && { attachments }) },
-            },
-            `threads/channel/${channel.id}/${m.id}`
-          );
-          return keyOf(c, thread);
-        })
-      );
-      setOpenedKeys((prev) => new Set([...prev, ...created]));
-      return;
+      return allMentioned;
     }
-    if (targetTopic) {
-      const attachments = composerClient
-        ? await transferAttachments(
-            composerClient,
-            targetTopic.client,
-            draftKey,
-            message.attachments
-          )
-        : message.attachments;
-      await targetTopic.client.once(
-        `threads/${targetTopic.thread.id}/messages`,
-        { ...message, ...(attachments && { attachments }) }
-      );
-      return;
-    }
-    if (!targetMember || !targetClient || !targetOnline) {
-      throw new Error(
-        targetMember
-          ? `${targetMember.name} (${targetMember.machine}) is offline. Pick an online agent or @mention one.`
-          : 'Choose an online agent in this channel.'
-      );
-    }
-    if (!targetClient.machine?.channels) {
-      throw new Error(
-        `Update Agent Kit on ${targetClient.name} to use project channels.`
-      );
-    }
-    lastChannelMembers.set(channel.id, targetMember.id);
-    const attachments = composerClient
-      ? await transferAttachments(
-          composerClient,
-          targetClient,
-          draftKey,
-          message.attachments
-        )
-      : message.attachments;
-    const thread = await targetClient.start(
-      {
-        agent: targetMember.agent,
-        member: targetMember.id,
-        channel: channel.id,
-        message: { ...message, ...(attachments && { attachments }) },
-      },
-      `threads/channel/${channel.id}/${targetMember.id}`
-    );
-    setOpenedKeys((prev) => new Set([...prev, keyOf(targetClient, thread)]));
+    if (!defaultForContext) return [];
+    const c = clientOf(clients, defaultForContext);
+    if (c?.state !== 'online' || !c.machine?.channelChat) return [];
+    return [defaultForContext];
   };
 
-  const info = targetClient?.machine?.agents.find(
-    (a) => a.kind === targetMember?.agent
-  );
-  const program = targetMember ? agentName(targetMember.agent) : '';
-  const signedOut = Boolean(info?.installed && !info.signedIn && !info.off);
-  const set =
-    targetClient && targetMember
-      ? setsOf(targetClient).find((s) => s.kind === targetMember.agent)
-      : undefined;
+  const sendMain = async (message: SendMessage) => {
+    setProblem(null);
+    const targets = resolveTargets(message.text, targetMember);
+    forceFeedScroll.current = true;
+    await chat.postMessage(message.text, { targets });
+  };
 
-  const outdatedMachines = [
-    ...new Set(
-      participating
-        .map((m) => clientOf(clients, m))
-        .filter((c): c is Client =>
-          Boolean(c?.state === 'online' && !c.machine?.channels)
-        )
-        .map((c) => c.name)
-    ),
-  ];
+  const sendReply = async (message: SendMessage) => {
+    if (!openRoot) return;
+    setProblem(null);
+    // Default thread recipient: last participating agent in the thread, else channel default agent.
+    const lastAgentMsg = [...openReplies, openRoot]
+      .reverse()
+      .find((m) => m.author.kind === 'member');
+    const lastAgentId =
+      lastAgentMsg?.author.kind === 'member'
+        ? lastAgentMsg.author.id
+        : undefined;
+    const threadDefault =
+      (lastAgentId
+        ? participating.find((m) => m.id === lastAgentId)
+        : undefined) ?? targetMember;
+    const targets = resolveTargets(message.text, threadDefault);
+    forceThreadScroll.current = true;
+    await chat.postMessage(message.text, { replyTo: openRoot.id, targets });
+  };
 
-  const targetTopicMember = targetTopic
-    ? project.members.find((m) => m.id === targetTopic.thread.member)
-    : undefined;
+  const onReact = (messageId: string, emoji: string) => {
+    void chat.toggleReaction(messageId, emoji).catch((err: unknown) => {
+      setProblem(err instanceof Error ? err.message : 'Reaction failed.');
+    });
+  };
 
-  const choose = targetMember ? (
+  const agentSuggestions = participating.map((m) => ({
+    id: m.id,
+    name: m.name,
+    sub:
+      [
+        project.head === m.id && 'Head of staff',
+        moreThanOne && m.machine,
+        !isMemberOnline(m) && 'offline',
+      ]
+        .filter(Boolean)
+        .join(' · ') || undefined,
+  }));
+
+  const targetPicker = (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          aria-label="Who gets this"
-          className="flex max-w-[260px] min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="flex min-w-0 max-w-[230px] items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+          aria-label="Default responder"
         >
-          {targetTopic ? (
-            <>
-              <MessagesSquare
-                size={14}
-                strokeWidth={1.75}
-                className="shrink-0"
-              />
-              <span className="truncate">
-                In {targetTopic.thread.title}
-                {targetTopicMember ? ` (${targetTopicMember.name})` : ''}
-              </span>
-            </>
-          ) : (
+          {targetMember ? (
             <>
               <AgentIcon kind={targetMember.agent} size={13} />
-              <span className="truncate">To @{targetMember.name}</span>
+              <span className="truncate">Default: @{targetMember.name}</span>
             </>
+          ) : (
+            <span className="truncate text-muted-foreground">
+              Mentions only
+            </span>
           )}
           <ChevronDown size={12} strokeWidth={2} className="shrink-0" />
         </button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content side="top" align="start" className="w-[300px]">
+      <DropdownMenu.Content side="top" align="start" className="w-[280px]">
         {participating.map((m) => {
           const c = clientOf(clients, m);
           const isOnline = c?.state === 'online';
@@ -776,7 +666,7 @@ export function ChannelPage({
           return (
             <MenuItem
               key={m.id}
-              chosen={!targetTopic && targetMember.id === m.id}
+              chosen={pickedMemberId === m.id}
               about={
                 [
                   isHead && 'Head of staff',
@@ -793,47 +683,21 @@ export function ChannelPage({
             </MenuItem>
           );
         })}
-        {recentTopics.length > 0 && (
-          <>
-            <DropdownMenu.Separator />
-            {recentTopics.map((e) => {
-              const m = project.members.find((x) => x.id === e.thread.member);
-              return (
-                <MenuItem
-                  key={e.key}
-                  icon={MessagesSquare}
-                  chosen={targetTopic?.key === e.key}
-                  about={m ? `With ${m.name}` : undefined}
-                  onSelect={() => setTargetTopicKey(e.key)}
-                >
-                  In {e.thread.title}
-                </MenuItem>
-              );
-            })}
-          </>
-        )}
+        <DropdownMenu.Separator />
+        <MenuItem
+          chosen={pickedMemberId === NONE}
+          about="Post without waking an agent unless @mentioned"
+          onSelect={() => selectMember(NONE)}
+        >
+          Mentions only (note)
+        </MenuItem>
       </DropdownMenu.Content>
     </DropdownMenu>
-  ) : null;
+  );
 
-  const totalQueue = queues.reduce((n, q) => n + q.items.length, 0);
-  const agentSuggestions = participating.map((m) => ({
-    id: m.id,
-    name: m.name,
-    sub:
-      [
-        project.head === m.id && 'Head of staff',
-        moreThanOne && m.machine,
-        !isMemberOnline(m) && 'offline',
-      ]
-        .filter(Boolean)
-        .join(' · ') || undefined,
-  }));
-  const keysLine = targetTopic
-    ? `${ENTER} sends into ${targetTopic.thread.title}`
-    : targetMember
-      ? `${ENTER} sends to @${targetMember.name} · Mention @Agent to route to specific agents in this channel`
-      : '';
+  const terminalClient = targetClient ?? fallbackOnlineClient;
+  const terminalMember = targetMember ?? fallbackOnlineMember;
+  const terminalOnline = terminalClient?.state === 'online';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -862,10 +726,34 @@ export function ChannelPage({
             </span>
           )}
         </nav>
-        {targetClient && targetMember && (
+        {participating.length > 0 && (
+          <div
+            className="mr-1 hidden items-center gap-1 lg:flex"
+            aria-label="Channel members"
+          >
+            {participating.slice(0, 4).map((m) => (
+              <span
+                key={m.id}
+                className="channel-member-chip"
+                data-tip={`${m.name} on ${m.machine}${isMemberOnline(m) ? '' : ' (offline)'}`}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    background: isMemberOnline(m)
+                      ? 'hsl(var(--info))'
+                      : 'hsl(var(--muted-foreground) / 0.4)',
+                  }}
+                />
+                {m.name}
+              </span>
+            ))}
+          </div>
+        )}
+        {terminalClient && terminalMember && (
           <TerminalButton
             open={terminalOpen}
-            disabled={!targetOnline}
+            disabled={!terminalOnline}
             onClick={() => setTerminalOpen((v) => !v)}
           />
         )}
@@ -881,13 +769,16 @@ export function ChannelPage({
           }
         />
       </Header>
+
       <div
         className="agent-page"
-        data-panel={shown ? (room ? 'beside' : 'over') : undefined}
+        data-panel={panelOpen ? (room ? 'beside' : 'over') : undefined}
         style={
-          shown && room
+          panelOpen && room
             ? { gridTemplateColumns: `minmax(0, 1fr) ${wide}px` }
-            : undefined
+            : !panelOpen
+              ? { gridTemplateColumns: 'minmax(0, 1fr)' }
+              : undefined
         }
       >
         <div className="agent-feed flex min-h-0 min-w-0 flex-col">
@@ -895,24 +786,23 @@ export function ChannelPage({
             ref={feedBox}
             className="min-h-0 flex-1 overflow-y-auto px-6 pb-4 pt-3"
           >
-            <div className="mx-auto flex max-w-[680px] flex-col gap-4">
-              {hasMore && (
-                <Button
-                  small
-                  kind="quiet"
-                  className="self-center"
-                  onClick={() => void older()}
-                >
-                  Older topics
-                </Button>
-              )}
+            <div className="mx-auto flex max-w-[760px] flex-col">
               {problem && (
-                <p role="alert" className="text-destructive-text">
+                <p role="alert" className="mb-3 text-destructive-text">
                   {problem}
                 </p>
               )}
-              {!topics.length && !problem && (
-                <div className="mx-auto max-w-[460px] pt-14 text-center">
+              {!chat.supported && chat.loaded && (
+                <div className="mb-4">
+                  <Banner icon={CircleAlert} tone="problem">
+                    Update Agent Kit on your connected machines to use shared
+                    channel discussions, threads, and reactions in #
+                    {channel.name}.
+                  </Banner>
+                </div>
+              )}
+              {chat.supported && !rootMessages.length && chat.loaded && (
+                <div className="mx-auto max-w-[460px] py-14 text-center">
                   <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-foreground">
                     <Hash size={18} strokeWidth={2} />
                   </div>
@@ -924,309 +814,315 @@ export function ChannelPage({
                   )}
                   <p className="mt-2 text-[13px] text-muted-foreground">
                     {participating.length > 0
-                      ? `Shared space for ${participating.map((m) => m.name).join(', ')}. Write below or mention @Agent to bring an agent into this channel.`
-                      : channel.members !== undefined
-                        ? 'No participating agents in this channel yet. Edit the channel to add agents.'
-                        : 'Add an agent to this project to start discussing here.'}
+                      ? `Shared room for ${participating.map((m) => m.name).join(', ')}. Mention @Agent to start a discussion, reply in threads, or react to messages.`
+                      : 'Add agents to this channel to start discussing here.'}
                   </p>
                 </div>
               )}
-              {[...topics].reverse().map((item) => {
-                const key = keyOf(item.client, item.topic.thread);
-                const defaultFold: Fold =
-                  key === newest || openedKeys.has(key) ? 'last' : 'folded';
-                return (
-                  <ChannelTopicCard
-                    key={key}
-                    item={item}
-                    now={now}
-                    fold={folds[key] ?? defaultFold}
-                    onFold={(fold) => setFolds({ ...folds, [key]: fold })}
-                    shown={key === shown?.key}
-                    onShow={() => show(key === shown?.key ? undefined : key)}
-                    moreThanOne={moreThanOne}
-                  />
-                );
-              })}
+
+              <div
+                className="flex flex-col gap-0.5"
+                role="log"
+                aria-label={`Messages in #${channel.name}`}
+              >
+                {rootMessages.map((msg, i) => {
+                  const prev = rootMessages[i - 1];
+                  const sameAuthor =
+                    prev &&
+                    prev.author.kind === msg.author.kind &&
+                    (prev.author.kind === 'person' ||
+                      (msg.author.kind === 'member' &&
+                        prev.author.id === msg.author.id));
+                  const compact = Boolean(
+                    sameAuthor &&
+                      msg.createdAt - prev!.createdAt < GROUP_WINDOW_MS &&
+                      !repliesByRoot.get(prev!.id)?.length
+                  );
+                  const canInspect = Boolean(
+                    msg.threadRef && entryByRef.has(msg.threadRef)
+                  );
+                  return (
+                    <ChannelMessageRow
+                      key={msg.id}
+                      message={msg}
+                      compact={compact}
+                      membersById={membersById}
+                      moreThanOne={moreThanOne}
+                      replies={repliesByRoot.get(msg.id)}
+                      now={now}
+                      onReply={() => openThread(msg.id)}
+                      onReact={(emoji) => onReact(msg.id, emoji)}
+                      canInspect={canInspect}
+                      onInspect={
+                        msg.threadRef
+                          ? () => setInspectRef(msg.threadRef!)
+                          : undefined
+                      }
+                    />
+                  );
+                })}
+              </div>
+
+              {mainWorking.length > 0 && (
+                <div className="channel-typing" role="status">
+                  <Spin size={12} />
+                  <span>
+                    {mainWorking.join(', ')}{' '}
+                    {mainWorking.length === 1 ? 'is' : 'are'} replying…
+                  </span>
+                </div>
+              )}
             </div>
           </div>
-          {composerClient && targetMember && composerFolder ? (
-            <div className="mx-auto w-full max-w-[720px] px-4 pb-4">
+
+          {composerClient && (
+            <div className="mx-auto w-full max-w-[780px] px-4 pb-4">
               <div className="mb-2 flex flex-col gap-2 empty:hidden">
                 {targetClient && <ConnectionBanner client={targetClient} />}
-                {outdatedMachines.length > 0 && (
-                  <Banner icon={CircleAlert} tone="problem">
-                    Update Agent Kit on {outdatedMachines.join(' and ')} to send
-                    messages into #{channel.name}.
-                  </Banner>
-                )}
-                {targetOnline && signedOut && targetClient && (
-                  <Banner
-                    icon={CircleAlert}
-                    tone="problem"
-                    action={
-                      set &&
-                      canSignIn(set) && (
-                        <Button
-                          small
-                          kind="quiet"
-                          onClick={() =>
-                            openSignIn(targetClient, targetMember.agent)
-                          }
-                        >
-                          Sign in
-                        </Button>
-                      )
-                    }
-                  >
-                    {program} is not signed in on {targetClient.name}. Messages
-                    to {targetMember.name} wait until it is.
-                  </Banner>
-                )}
               </div>
               <Composer
+                key={`channel:${channel.id}`}
                 client={composerClient}
                 clients={clients}
-                draftKey={draftKey}
-                agents={agentSuggestions}
                 folder={composerFolder}
+                draftKey={`channel/${project.id}/${channel.id}`}
                 commands={[]}
-                placeholder={`Message #${channel.name} (mention @Agent or send to ${targetMember.name})`}
-                off={!composerOnline}
-                left={choose}
-                onSend={send}
+                placeholder={`Message #${channel.name} (type @ to mention an agent)`}
+                working={false}
+                off={!chat.supported}
+                noAttach
+                agents={agentSuggestions}
+                left={targetPicker}
+                onSend={sendMain}
+                onStop={() => {}}
               />
-              {composerOnline && keysLine && (
-                <p className="keys-line" role="note" aria-label="Keys">
-                  {keysLine}
-                </p>
-              )}
-            </div>
-          ) : (
-            <div className="mx-auto flex w-full max-w-[720px] items-center justify-between gap-3 px-6 pb-6 text-[13px] text-muted-foreground">
-              <span>
-                {participating.length === 0
-                  ? channel.members !== undefined
-                    ? `No agents are assigned to #${channel.name}.`
-                    : `Add an agent to ${project.name} to message #${channel.name}.`
-                  : `None of the machines for #${channel.name}'s agents are connected to this app.`}
-              </span>
-              {participating.length === 0 && channel.members !== undefined && (
-                <Button
-                  small
-                  kind="second"
-                  onClick={() =>
-                    setAsk({ kind: 'edit-channel', project, channel })
-                  }
-                >
-                  Edit channel
-                </Button>
-              )}
             </div>
           )}
+
+          {terminalClient && terminalMember && (
+            <TerminalDrawer
+              open={terminalOpen}
+              client={terminalClient}
+              folder={terminalMember.folder}
+              onClose={() => setTerminalOpen(false)}
+            />
+          )}
         </div>
-        {shown && (
+
+        {panelOpen && (
           <aside
             ref={panelBox}
             className="topic-panel"
-            aria-label={`Topic: ${shown.thread.title}`}
+            aria-label={
+              inspectEntry
+                ? `Run: ${inspectEntry.thread.title}`
+                : `Thread in #${channel.name}`
+            }
           >
             {room && (
               <div
                 role="separator"
                 aria-orientation="vertical"
-                aria-label="Resize the topic"
+                aria-label="Resize the thread panel"
                 aria-valuenow={wide}
                 aria-valuemin={PANEL.least}
                 aria-valuemax={most}
                 tabIndex={0}
                 className="panel-edge"
-                onDoubleClick={() => setPanelWidth(PANEL.usual)}
-                onKeyDown={(e) => {
-                  const by =
-                    e.key === 'ArrowLeft'
-                      ? 16
-                      : e.key === 'ArrowRight'
-                        ? -16
-                        : 0;
-                  if (!by) return;
-                  e.preventDefault();
-                  resize(wide + by);
+                onPointerDown={(e) => {
+                  const target = e.currentTarget;
+                  target.setPointerCapture(e.pointerId);
+                  const startX = e.clientX;
+                  const startW = wide;
+                  const onMove = (move: PointerEvent) =>
+                    resize(startW + (startX - move.clientX));
+                  const onEnd = () => {
+                    target.removeEventListener('pointermove', onMove);
+                    target.removeEventListener('pointerup', onEnd);
+                    target.removeEventListener('pointercancel', onEnd);
+                  };
+                  target.addEventListener('pointermove', onMove);
+                  target.addEventListener('pointerup', onEnd);
+                  target.addEventListener('pointercancel', onEnd);
                 }}
-                onPointerDown={(e) =>
-                  e.currentTarget.setPointerCapture(e.pointerId)
-                }
-                onPointerMove={(e) => {
-                  const box = panelBox.current;
-                  if (box && e.currentTarget.hasPointerCapture(e.pointerId))
-                    resize(box.getBoundingClientRect().right - e.clientX);
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') resize(wide + 24);
+                  if (e.key === 'ArrowRight') resize(wide - 24);
                 }}
               />
             )}
-            <Safe
-              key={shown.key}
-              instead={
-                <Failed
-                  title="This topic could not be shown"
-                  about="It goes on by itself. Open it as a page instead."
-                  more={
-                    <>
-                      <Button
-                        kind="second"
-                        onClick={() => {
-                          show(undefined);
-                          open(shown.key);
-                        }}
-                      >
-                        Open as page
-                      </Button>
-                      <Button
-                        kind="second"
-                        onClick={() => show(undefined, true)}
-                      >
-                        Close
-                      </Button>
-                    </>
-                  }
+
+            {inspectEntry ? (
+              <Safe
+                key={inspectEntry.key}
+                instead={
+                  <Failed
+                    title="This run could not be shown"
+                    about="Something went wrong while rendering the agent thread."
+                  />
+                }
+              >
+                {openRoot && (
+                  <div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-3 text-xs text-muted-foreground">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 hover:text-foreground"
+                      onClick={() => setInspectRef(null)}
+                    >
+                      <ArrowLeft size={13} strokeWidth={1.75} />
+                      Back to thread
+                    </button>
+                  </div>
+                )}
+                <ThreadView
+                  entry={inspectEntry}
+                  before={null}
+                  toRequest={0}
+                  activity={NO_ACTIVITY}
+                  moreThanOne={moreThanOne}
+                  panel={{
+                    narrow: !room,
+                    onClose: () => setInspectRef(null),
+                    onPage: () => {
+                      setInspectRef(null);
+                      open(inspectEntry.key);
+                    },
+                  }}
                 />
-              }
-            >
-              <ThreadView
-                entry={shown}
-                before={null}
-                toRequest={0}
-                activity={NO_ACTIVITY}
-                moreThanOne={moreThanOne}
-                panel={{
-                  narrow: !room,
-                  onClose: () => show(undefined, true),
-                  onPage: () => {
-                    show(undefined);
-                    open(shown.key);
-                  },
-                }}
-              />
-            </Safe>
-          </aside>
-        )}
-        {!shown && (
-          <aside className="agent-rail" aria-label="Channel details">
-            <section aria-label="About">
-              <div className="page-label">
-                About
-                <IconButton
-                  icon={Pencil}
-                  size={14}
-                  label="Edit channel"
-                  className="ml-auto h-6 w-6"
-                  onClick={() =>
-                    setAsk({ kind: 'edit-channel', project, channel })
-                  }
-                />
-              </div>
-              <p className="whitespace-pre-wrap text-[13px] leading-5 text-muted-foreground">
-                {channel.description ||
-                  'No topic description yet. Add one so every agent starts with the goal of this channel.'}
-              </p>
-            </section>
-            <section aria-label="Channel agents">
-              <div className="page-label">
-                Agents · {participating.length}
-                <span className="ml-auto text-xs font-normal">
-                  {channel.members !== undefined ? 'selected' : 'all'}
-                </span>
-              </div>
-              {participating.length === 0 ? (
-                <p className="text-[13px] text-muted-foreground">
-                  {channel.members !== undefined
-                    ? 'No agents assigned. Edit this channel to add agents.'
-                    : 'No agents in this project yet.'}
-                </p>
-              ) : (
-                <ul className="flex flex-col gap-1">
-                  {participating.map((member) => {
-                    const working = threadsOf(all, member).some(
-                      (e) =>
-                        e.thread.channel === channel.id &&
-                        e.thread.status === 'working'
-                    );
-                    const isOnline =
-                      clientOf(clients, member)?.state === 'online';
-                    return (
-                      <li key={member.id}>
-                        <button
-                          type="button"
-                          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-accent"
-                          onClick={() =>
-                            showPage({ kind: 'member', id: member.id })
+              </Safe>
+            ) : openRoot ? (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+                  <MessageSquare
+                    size={15}
+                    strokeWidth={1.75}
+                    className="shrink-0 text-muted-foreground"
+                  />
+                  <h2 className="text-[14px] font-semibold">Thread</h2>
+                  <span className="truncate text-[12.5px] text-muted-foreground">
+                    #{channel.name}
+                  </span>
+                  <span className="ml-auto" />
+                  <IconButton
+                    icon={X}
+                    label="Close thread"
+                    keys="Esc"
+                    onClick={() => openThread(undefined)}
+                  />
+                </header>
+                <div
+                  ref={threadBox}
+                  className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+                >
+                  <ChannelMessageRow
+                    message={openRoot}
+                    compact={false}
+                    membersById={membersById}
+                    moreThanOne={moreThanOne}
+                    now={now}
+                    inThreadPanel
+                    onReact={(emoji) => onReact(openRoot.id, emoji)}
+                    canInspect={Boolean(
+                      openRoot.threadRef && entryByRef.has(openRoot.threadRef)
+                    )}
+                    onInspect={
+                      openRoot.threadRef
+                        ? () => setInspectRef(openRoot.threadRef!)
+                        : undefined
+                    }
+                  />
+                  <div className="my-3 flex items-center gap-2 text-[11.5px] text-muted-foreground">
+                    <span>
+                      {openReplies.length > 0
+                        ? count(openReplies.length, 'reply', 'replies')
+                        : 'No replies yet'}
+                    </span>
+                    <span className="h-px flex-1 bg-border" />
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    {openReplies.map((reply, i) => {
+                      const prev = openReplies[i - 1];
+                      const sameAuthor =
+                        prev &&
+                        prev.author.kind === reply.author.kind &&
+                        (prev.author.kind === 'person' ||
+                          (reply.author.kind === 'member' &&
+                            prev.author.id === reply.author.id));
+                      const compact = Boolean(
+                        sameAuthor &&
+                          reply.createdAt - prev!.createdAt < GROUP_WINDOW_MS
+                      );
+                      return (
+                        <ChannelMessageRow
+                          key={reply.id}
+                          message={reply}
+                          compact={compact}
+                          membersById={membersById}
+                          moreThanOne={moreThanOne}
+                          now={now}
+                          inThreadPanel
+                          onReact={(emoji) => onReact(reply.id, emoji)}
+                          canInspect={Boolean(
+                            reply.threadRef && entryByRef.has(reply.threadRef)
+                          )}
+                          onInspect={
+                            reply.threadRef
+                              ? () => setInspectRef(reply.threadRef!)
+                              : undefined
                           }
-                        >
-                          <span className="tile h-6 w-6 rounded-[7px] text-[11px]">
-                            {member.name.slice(0, 1)}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1">
-                              <b className="truncate font-medium">
-                                {member.name}
-                              </b>
-                              {project.head === member.id && (
-                                <Crown
-                                  size={11}
-                                  strokeWidth={2}
-                                  className="shrink-0 text-muted-foreground"
-                                />
-                              )}
-                            </span>
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {working
-                                ? 'Working in channel'
-                                : !isOnline
-                                  ? `Offline · ${member.machine}`
-                                  : member.machine}
-                            </span>
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-            {totalQueue > 0 &&
-              queues.map(({ client, items }) => (
-                <QueuePart
-                  key={client.connection.id}
-                  queue={items}
-                  why="Waiting in this channel."
-                  client={client}
-                  onOpen={(id) => {
-                    const found = channelEntries.find(
-                      (e) => e.client === client && e.thread.id === id
-                    );
-                    if (found) show(found.key);
-                  }}
-                  onEdit={(message) => {
-                    const found = channelEntries.find(
-                      (e) =>
-                        e.client === client && e.thread.id === message.threadId
-                    );
-                    if (found) setTargetTopicKey(found.key);
-                    addToDraft(draftKey, writtenOf(message, client));
-                  }}
-                />
-              ))}
+                        />
+                      );
+                    })}
+                  </div>
+                  {threadWorking.length > 0 && (
+                    <div className="channel-typing" role="status">
+                      <Spin size={12} />
+                      <span>
+                        {threadWorking.join(', ')}{' '}
+                        {threadWorking.length === 1 ? 'is' : 'are'} replying…
+                      </span>
+                    </div>
+                  )}
+                </div>
+                {composerClient && (
+                  <div className="border-t px-3 py-3">
+                    <Composer
+                      key={`thread:${openRoot.id}`}
+                      client={composerClient}
+                      clients={clients}
+                      folder={composerFolder}
+                      draftKey={`channel-thread/${project.id}/${channel.id}/${openRoot.id}`}
+                      commands={[]}
+                      placeholder="Reply in thread (type @ to mention an agent)"
+                      working={false}
+                      off={!chat.supported}
+                      noAttach
+                      agents={agentSuggestions}
+                      onSend={sendReply}
+                      onStop={() => {}}
+                    />
+                  </div>
+                )}
+              </div>
+            ) : null}
           </aside>
         )}
       </div>
-      {targetClient && targetMember && (
-        <TerminalDrawer
-          client={targetClient}
-          folder={targetMember.folder}
-          open={terminalOpen}
-          onClose={() => setTerminalOpen(false)}
-        />
-      )}
+
       <Asked ask={ask} onClose={() => setAsk(null)} />
     </div>
   );
+}
+
+/** Maps `machine/t_...` references to loaded world entries. */
+function useCallbackMap(all: Entry[]) {
+  return useMemo(() => {
+    const map = new Map<string, Entry>();
+    for (const entry of all) {
+      const name = entry.client.machine?.name;
+      if (name) map.set(`${name}/${entry.thread.id}`, entry);
+      map.set(entry.thread.id, entry);
+    }
+    return map;
+  }, [all]);
 }

@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   fold,
   type AgentKind,
+  type ChannelMessage,
   type Item,
   type ItemContent,
   type PermissionLevel,
@@ -94,6 +95,19 @@ const MIGRATIONS = [
   `UPDATE threads SET data = json_set(data, '$.title', data ->> '$.name')
      WHERE instr(fold(data ->> '$.title'), fold(data ->> '$.name')) = 0;
    UPDATE threads SET data = json_remove(data, '$.name');`,
+  // Shared Slack-style channel messages, threads (`reply_to`), and LWW reactions.
+  `CREATE TABLE channel_messages (
+     id TEXT PRIMARY KEY,
+     project_id TEXT NOT NULL,
+     channel_id TEXT NOT NULL,
+     reply_to TEXT,
+     data TEXT NOT NULL,
+     updated_at INTEGER NOT NULL,
+     seq INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX channel_messages_channel ON channel_messages (channel_id, updated_at);
+   CREATE INDEX channel_messages_project ON channel_messages (project_id);
+   CREATE INDEX channel_messages_seq ON channel_messages (seq);`,
 ];
 
 const MOST_FOUND = 50;
@@ -147,9 +161,13 @@ export function openDb(path: string) {
     one(
       `SELECT max(coalesce((SELECT max(seq) FROM threads), 0),
                   coalesce((SELECT max(seq) FROM items), 0),
-                  coalesce((SELECT max(seq) FROM deleted_threads), 0)) AS seq`
+                  coalesce((SELECT max(seq) FROM deleted_threads), 0),
+                  coalesce((SELECT max(seq) FROM channel_messages), 0)) AS seq`
     )!.seq
   );
+
+  const toChannelMessage = (row: Row): ChannelMessage =>
+    JSON.parse(row.data as string) as ChannelMessage;
 
   const toItem = (row: Row): Item => ({
     id: row.id as string,
@@ -346,6 +364,50 @@ export function openDb(path: string) {
       return { lines, more: rows.length > limit };
     },
 
+    saveChannelMessage(message: ChannelMessage) {
+      const next = ++seq;
+      run(
+        `INSERT INTO channel_messages VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           project_id = excluded.project_id,
+           channel_id = excluded.channel_id,
+           reply_to = excluded.reply_to,
+           data = excluded.data,
+           updated_at = excluded.updated_at,
+           seq = excluded.seq`,
+        message.id,
+        message.projectId,
+        message.channelId,
+        message.replyTo ?? null,
+        JSON.stringify(message),
+        message.updatedAt,
+        next
+      );
+      return next;
+    },
+    channelMessage: (id: string): ChannelMessage | null => {
+      const row = one('SELECT data FROM channel_messages WHERE id = ?', id);
+      return row ? toChannelMessage(row) : null;
+    },
+    channelMessages: (channelId: string): ChannelMessage[] =>
+      all(
+        'SELECT data FROM channel_messages WHERE channel_id = ? ORDER BY updated_at ASC, id ASC',
+        channelId
+      )
+        .map(toChannelMessage)
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
+    projectChannelMessages: (projectId: string): ChannelMessage[] =>
+      all(
+        'SELECT data FROM channel_messages WHERE project_id = ? ORDER BY updated_at ASC, id ASC',
+        projectId
+      )
+        .map(toChannelMessage)
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
+    deleteProjectChannelMessages: (projectId: string) =>
+      run('DELETE FROM channel_messages WHERE project_id = ?', projectId),
+    deleteChannelMessages: (channelId: string) =>
+      run('DELETE FROM channel_messages WHERE channel_id = ?', channelId),
+
     /** Everything stored after change number `after`, oldest first. */
     changesAfter: (after: number) => ({
       threads: all(
@@ -359,6 +421,13 @@ export function openDb(path: string) {
         'SELECT * FROM deleted_threads WHERE seq > ? ORDER BY seq',
         after
       ).map((row) => ({ id: row.id as string, seq: row.seq as number })),
+      channelMessages: all(
+        'SELECT data, seq FROM channel_messages WHERE seq > ? ORDER BY seq',
+        after
+      ).map((row) => ({
+        message: toChannelMessage(row),
+        seq: row.seq as number,
+      })),
     }),
   };
 }

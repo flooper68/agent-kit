@@ -8,6 +8,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Added
 
+- **Slack-like project channels, threads & reactions:** `#channel` rooms now
+  run as real linear multi-agent discussions with a dedicated right-hand
+  **Thread** panel (`Reply in thread` + inline reply counts), quick & picker
+  emoji reactions (`👍`, `👀`, `✅`, `🔥`, and more), multi-agent `@mention`
+  auto-joining (capped by `maxTurnsAlone`), `channel_post` / `channel_react`
+  agent tools, and conflict-free LWW cross-machine sync across all online
+  machines.
 - **Images the agent viewed:** consecutive image reads by Claude, Codex, or
   Antigravity now appear as a collapsible **Viewed N images** thumbnail strip
   right in the timeline (expanded by default) with full-window lightbox preview

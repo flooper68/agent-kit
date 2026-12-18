@@ -28,6 +28,7 @@ import {
 } from '@agent-kit/protocol';
 import type { Calling } from './caller.ts';
 import { less, LEVELS, message, UserError } from './common.ts';
+import type { Channels } from './channels.ts';
 import type { Events } from './events.ts';
 import { fromHome, noFolder, toHome } from './folders.ts';
 import {
@@ -81,6 +82,8 @@ const MEMBERS_ONLY = [
   'ask_owner',
   'agent_send',
   'history_search',
+  'channel_post',
+  'channel_react',
 ];
 
 /** In seconds. Many MCP clients give up on a call after a minute. */
@@ -290,6 +293,54 @@ const askOwner = z.object({
     .boolean()
     .optional()
     .describe('False when you only tell something and want no answer'),
+});
+
+const channelPost = z.object({
+  channel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe(
+      'Channel id or name (e.g. "general"). Default: the channel of your current thread'
+    ),
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40_000)
+    .describe(
+      'Message text to post in the channel. Mention @AgentName to wake another project agent'
+    ),
+  reply_to: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe(
+      'Optional root channel message id to reply inside a Slack-style thread'
+    ),
+});
+
+const channelReact = z.object({
+  message_id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .describe('Channel message id (e.g. "cm_...") to react to'),
+  emoji: z
+    .string()
+    .trim()
+    .min(1)
+    .max(32)
+    .describe('Emoji reaction such as "👀", "✅", "👍", or "🎉"'),
+  on: z
+    .boolean()
+    .optional()
+    .describe('True to add (default), false to remove your reaction'),
 });
 
 const serviceUpdate = z.object({
@@ -506,6 +557,8 @@ export interface ToolDeps {
   >;
   /** Not there: no update can be asked for. */
   updates?: Pick<Updates, 'ask'>;
+  /** Shared Slack-style channel chat store. */
+  channels?: Pick<Channels, 'get' | 'post' | 'react' | 'markTurnPosted'>;
   /** The threads here in whose messages the words stand, as ⌘K finds them. */
   search?: (words: string) => Search;
 }
@@ -521,6 +574,7 @@ export function createTools({
   event,
   shortcuts,
   projects,
+  channels,
   updates,
   search,
 }: ToolDeps) {
@@ -1427,6 +1481,126 @@ export function createTools({
           text: wanted
             ? 'The person will read it. The answer comes into this thread. End your turn when you have nothing else to do here.'
             : 'The person will read it. End your turn when you have nothing else to do here.',
+        };
+      },
+    },
+
+    channel_post: {
+      about: () =>
+        'Posts a message to a shared project channel or replies inside a Slack-style channel thread. Mentioning @AgentName automatically wakes that agent with the channel/thread transcript.',
+      schema: channelPost,
+      run: async (me: Caller, input: z.infer<typeof channelPost>) => {
+        if (!channels)
+          throw new UserError('Channel chat is not enabled here.', 501);
+        if (me.outside || !me.member || !isHere(machineOf(me.ref)))
+          throw new UserError(
+            'Only an agent of a project can post to a channel with channel_post.',
+            403
+          );
+        const project = projects
+          .list()
+          .find((p) => p.members.some((m) => m.id === me.member));
+        const member = project?.members.find((m) => m.id === me.member);
+        if (!project || !member)
+          throw new UserError('This thread does not belong to a project.', 404);
+        const targetRaw = (input.channel ?? me.channel ?? '')
+          .replace(/^#+/, '')
+          .trim();
+        const ch = project.channels?.find(
+          (c) => c.id === targetRaw || same(c.name, targetRaw)
+        );
+        if (!ch)
+          throw new UserError(
+            `Channel "${targetRaw || '(none)'}" was not found in ${project.name}.`,
+            404
+          );
+        if (ch.archived)
+          throw new UserError(`Channel #${ch.name} is archived.`, 403);
+        if (ch.members && !ch.members.includes(member.id))
+          throw new UserError(
+            `${member.name} is not a member of #${ch.name}.`,
+            403
+          );
+        const threadId = idOf(me.ref);
+        const ownThread = threads.find(threadId);
+        const replyTo =
+          input.reply_to ??
+          (ch.id === ownThread?.channel
+            ? ownThread?.channelReplyTo
+            : undefined);
+        const { message, woken } = channels.post(ch.id, {
+          projectId: project.id,
+          text: input.message,
+          ...(replyTo ? { replyTo } : {}),
+          author: {
+            kind: 'member',
+            id: member.id,
+            name: member.name,
+          },
+          threadRef: me.ref,
+          wake: true,
+        });
+        if (ch.id === ownThread?.channel) {
+          channels.markTurnPosted(threadId, threads.turnOf(threadId));
+        }
+        const wokenNames = woken
+          .map((id) => project.members.find((m) => m.id === id)?.name)
+          .filter(Boolean);
+        return {
+          text:
+            `Posted in #${ch.name} (${message.id}${replyTo ? `, thread ${replyTo}` : ''}).` +
+            (wokenNames.length ? ` Woke: ${wokenNames.join(', ')}.` : ''),
+        };
+      },
+    },
+
+    channel_react: {
+      about: () =>
+        'Adds or removes an emoji reaction (e.g. "👀", "✅", "👍") on a project channel message.',
+      schema: channelReact,
+      run: async (me: Caller, input: z.infer<typeof channelReact>) => {
+        if (!channels)
+          throw new UserError('Channel chat is not enabled here.', 501);
+        if (me.outside || !me.member || !isHere(machineOf(me.ref)))
+          throw new UserError(
+            'Only an agent of a project can react to a channel message.',
+            403
+          );
+        const project = projects
+          .list()
+          .find((p) => p.members.some((m) => m.id === me.member));
+        const member = project?.members.find((m) => m.id === me.member);
+        if (!project || !member)
+          throw new UserError('This thread does not belong to a project.', 404);
+        const existingMsg = channels.get(input.message_id);
+        if (!existingMsg)
+          throw new UserError('There is no such channel message.', 404);
+        if (existingMsg.projectId !== project.id)
+          throw new UserError(
+            'You can only react to messages in your own project.',
+            403
+          );
+        const ch = project.channels?.find(
+          (c) => c.id === existingMsg.channelId
+        );
+        if (!ch || ch.archived)
+          throw new UserError('This channel is unavailable.', 403);
+        if (ch.members && !ch.members.includes(member.id))
+          throw new UserError(
+            `${member.name} is not a member of #${ch.name}.`,
+            403
+          );
+        const on = input.on ?? true;
+        channels.react(input.message_id, {
+          emoji: input.emoji,
+          by: member.id,
+          byName: member.name,
+          on,
+        });
+        return {
+          text: on
+            ? `Reacted with ${input.emoji} on ${input.message_id}.`
+            : `Removed ${input.emoji} on ${input.message_id}.`,
         };
       },
     },

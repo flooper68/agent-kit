@@ -1,5 +1,12 @@
 import { createContext, useContext } from 'react';
-import type { Channel, Member, Project, Summary } from '@agent-kit/protocol';
+import {
+  mentionedMembers,
+  type Channel,
+  type Member,
+  type Project,
+  type Summary,
+} from '@agent-kit/protocol';
+export { mentionedMembers };
 import { Signal, type Client } from './client.ts';
 import { readStored } from './hooks.ts';
 import type { Entry } from './world.ts';
@@ -375,41 +382,6 @@ export function removeChannel(project: Project, id: string): Project {
     channels,
     updated: later(project),
   };
-}
-
-/** Agents explicitly `@mentioned` in `text`, ignoring code spans and URLs. */
-export function mentionedMembers(text: string, members: Member[]): Member[] {
-  if (!text.includes('@') || !members.length) return [];
-  // Mask fenced and inline code spans so `@Agent` inside code does not route.
-  const masked = text
-    .replace(/```[\s\S]*?```/g, (m) => ' '.repeat(m.length))
-    .replace(/`[^`\n]*`/g, (m) => ' '.repeat(m.length));
-  // Longest names first so "@Lead Dev" matches before "@Lead".
-  const sorted = [...members].sort((a, b) => b.name.length - a.name.length);
-  const found: { at: number; member: Member }[] = [];
-  const lower = masked.toLowerCase();
-  const seen = new Set<string>();
-  const isWord = (ch: string | undefined) =>
-    Boolean(ch && /[\p{L}\p{N}_-]/u.test(ch));
-  const isBeforeBlocked = (ch: string | undefined) =>
-    Boolean(ch && /[\p{L}\p{N}_\-/:]/u.test(ch));
-  for (let i = 0; i < lower.length; i++) {
-    if (lower[i] !== '@') continue;
-    if (i > 0 && isBeforeBlocked(lower[i - 1])) continue;
-    for (const member of sorted) {
-      const name = member.name.toLowerCase();
-      if (!lower.startsWith(name, i + 1)) continue;
-      const after = lower[i + 1 + name.length];
-      if (isWord(after)) continue;
-      if (!seen.has(member.id)) {
-        seen.add(member.id);
-        found.push({ at: i, member });
-      }
-      i += name.length;
-      break;
-    }
-  }
-  return found.sort((a, b) => a.at - b.at).map((f) => f.member);
 }
 
 /** The agents in the order the person gave them, the head of staff first. */

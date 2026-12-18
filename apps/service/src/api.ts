@@ -37,6 +37,7 @@ import {
 } from '@agent-kit/protocol';
 import type { Auth } from './auth.ts';
 import type { Calling } from './caller.ts';
+import type { Channels } from './channels.ts';
 import type { Db } from './db.ts';
 import {
   checkChoices,
@@ -69,6 +70,7 @@ const HISTORY_HITS = 50;
 export interface ApiDeps {
   db: Db;
   projects: Projects;
+  channels: Channels;
   auth: Auth;
   home: string;
   files: Files;
@@ -329,11 +331,31 @@ export function createApi(deps: ApiDeps) {
         checkChoices(deps.agent(input.agent), input);
         return threads.start(input);
       }
-      case 'PUT projects/:id':
-        return deps.projects.put(readProject(await readJson(req), id!));
+      case 'PUT projects/:id': {
+        const before = deps.projects.get(id!);
+        const saved = await deps.projects.put(
+          readProject(await readJson(req), id!)
+        );
+        const kept = new Set((saved.channels ?? []).map((c) => c.id));
+        for (const ch of before?.channels ?? []) {
+          if (!kept.has(ch.id)) deps.channels.removeChannel(ch.id);
+        }
+        return saved;
+      }
       case 'DELETE projects/:id':
         deps.projects.remove(id!);
+        deps.channels.removeProject(id!);
         return {};
+      case 'GET channels/:id/messages':
+        return { messages: deps.channels.list(id!) };
+      case 'POST channels/:id/messages':
+        return deps.channels.post(id!, await readJson(req));
+      case 'POST channels/:id/sync': {
+        const body = await readJson<{ messages: unknown }>(req);
+        return deps.channels.sync(id!, body.messages);
+      }
+      case 'POST channel-messages/:id/reactions':
+        return deps.channels.react(id!, await readJson(req));
       case 'GET projects/:id/history':
         return deps.projects.history(id!);
       case 'GET projects/:id/lately': {
@@ -547,6 +569,12 @@ export function createApi(deps: ApiDeps) {
       case 'POST peer/message':
         await deps.tools.receive(name, await readJson<PeerMessage>(req));
         return {};
+      case 'POST peer/channel-message': {
+        const body = await readJson<
+          { channelId: string } & Record<string, unknown>
+        >(req);
+        return deps.channels.postFromPeer(name, body.channelId, body as never);
+      }
       default:
         throw new UserError('There is nothing at this address.', 404);
     }
@@ -745,6 +773,11 @@ export function createApi(deps: ApiDeps) {
           type: 'thread_deleted' as const,
           seq,
           id,
+        })),
+        ...changes.channelMessages.map(({ message, seq }) => ({
+          type: 'channel_message' as const,
+          seq,
+          message,
         })),
       ];
       events.sort((a, b) => a.seq - b.seq).forEach(send);

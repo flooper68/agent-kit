@@ -1,10 +1,12 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import type { Project, Thread } from '@agent-kit/protocol';
+import type { ChannelMessage, Project } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
-// Project UX & Channels (T-4 centered Project Home, T-10 channels vs 1:1 sessions).
+// Slack-like Project Channels: centered Project Home (T-4), linear multi-agent
+// discussion stream, @Agent auto-joining discussions, emoji reactions, right-hand
+// Slack Thread Panel, and clean 1:1 session separation.
 
 let h: Harness;
 let page: Page;
@@ -28,7 +30,7 @@ const shot = async (name: string) => {
   await page.emulateMedia({ colorScheme: 'light' });
 };
 
-test('centers Project Home on wide screens and runs multi-agent channels alongside 1:1 sessions', async () => {
+test('runs Slack-like channels with @mentions, multi-agent replies, reactions, and threaded discussions', async () => {
   await page.setViewportSize({ width: 1520, height: 920 });
   const work = join(h.folder, 'parser-work');
   mkdirSync(work);
@@ -92,13 +94,12 @@ test('centers Project Home on wide screens and runs multi-agent channels alongsi
   expect(shellBox).not.toBeNull();
   expect(mainBox).not.toBeNull();
   expect(shellBox!.width).toBeLessThanOrEqual(1041);
-  // Centered horizontally inside main.
   const leftMargin = shellBox!.x - mainBox!.x;
   const rightMargin =
     mainBox!.x + mainBox!.width - (shellBox!.x + shellBox!.width);
   expect(Math.abs(leftMargin - rightMargin)).toBeLessThan(8);
 
-  // Create a new channel from the Project Home Channels card.
+  // Create #parser-rewrite from Project Home.
   const channelsSection = page.getByRole('region', { name: 'Channels' });
   await expect(channelsSection).toContainText('general');
   await channelsSection.getByRole('button', { name: 'New channel' }).click();
@@ -117,134 +118,127 @@ test('centers Project Home on wide screens and runs multi-agent channels alongsi
     side.locator('.channel-row').filter({ hasText: 'parser-rewrite' })
   ).toBeVisible();
 
-  // Post a message to the default agent (Lead) in #parser-rewrite.
-  const message = page.getByRole('textbox', { name: 'Message' });
-  await message.fill('Outline the AST node layout for binary operators.');
-  await message.press('Enter');
-  await expect(
-    page.locator('section.topic').filter({ hasText: 'Lead' })
-  ).toBeVisible();
+  // Seed a clean multi-agent discussion + reactions via channel API and interactive composer.
+  const updatedProjects = (
+    await h.call<{ projects: Project[] }>('GET', 'machine')
+  ).projects;
+  const parser = updatedProjects.find((p) => p.id === 'p_parser')!;
+  const rewriteChannel = parser.channels!.find(
+    (c) => c.name === 'parser-rewrite'
+  )!;
 
-  // Route a second message directly to @Builder via interactive @mention autocomplete.
-  await message.click();
-  await page.keyboard.type('@Buil');
-  await expect(page.getByRole('option', { name: /@Builder/ })).toBeVisible();
+  // Post a message interactively in the channel composer (mentions @Lead via autocomplete).
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  await composer.click();
+  await page.keyboard.type('@Le');
+  await expect(page.getByRole('option', { name: /@Lead/ })).toBeVisible();
   await page.keyboard.press('Tab');
-  await page.keyboard.type('verify the tokenizer span fixtures.');
+  await page.keyboard.type('outline the AST node layout for binary operators.');
   await page.keyboard.press('Enter');
-  await expect(
-    page.locator('section.topic').filter({ hasText: 'Builder' })
-  ).toBeVisible();
 
-  // Wait for both turns to settle so replies appear cleanly in the unified channel feed.
+  // Person message appears immediately in the linear channel stream, followed by Lead's reply!
+  const stream = page.getByRole('log', { name: 'Messages in #parser-rewrite' });
+  await expect(
+    stream
+      .locator('article.channel-msg')
+      .filter({ hasText: 'outline the AST node layout' })
+  ).toBeVisible();
   await expect
     .poll(async () => {
-      const { threads } = await h.call<{ threads: Thread[] }>('GET', 'threads');
-      return (
-        threads.length === 2 &&
-        threads.every(
-          (t) => t.status === 'idle' && t.channel === threads[0]!.channel
-        )
+      const { messages } = await h.call<{ messages: ChannelMessage[] }>(
+        'GET',
+        `channels/${rewriteChannel.id}/messages`
+      );
+      return messages.some(
+        (m) => m.author.kind === 'member' && m.author.id === 'm_lead'
       );
     })
     .toBe(true);
-  await expect(page.locator('section.topic')).toHaveCount(2);
-  await shot('channel-page');
-
-  // Clicking a channel topic card opens it in the right-hand thread panel beside the feed.
-  await page.locator('section.topic .topic-head').first().click();
-  await expect(page.locator('.agent-page')).toHaveAttribute(
-    'data-panel',
-    'beside'
-  );
-  const panel = page.getByRole('complementary', { name: /^Topic:/ });
-  await expect(panel).toBeVisible();
-  await shot('channel-thread-panel');
-  await page.keyboard.press('Escape');
-  await expect(panel).toBeHidden();
-
-  // Go back to Project Home and capture centered wide layout with channels + agents + lately.
-  await side.getByRole('button', { name: 'Parser 3', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Channels' })).toContainText(
-    'parser-rewrite'
-  );
-  await shot('project-home');
-
-  // All threads tab shows #parser-rewrite in the Kind column.
-  await page.getByRole('tab', { name: 'All threads' }).click();
-  const rows = page.locator('.all-threads tbody tr');
-  await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText('parser-rewrite');
-
-  // Clicking an agent row directly on Project Home opens its 1:1 AgentPage.
-  await page.getByRole('tab', { name: 'Overview' }).click();
-  await page
-    .getByRole('region', { name: 'Agents' })
-    .locator('.member-open', { hasText: 'Lead' })
-    .click();
   await expect(
-    page.getByRole('heading', { level: 1, name: 'Lead' })
+    stream.getByRole('article', { name: 'Message from Lead' })
   ).toBeVisible();
 
-  // AgentPage shows #parser-rewrite pill and All / 1:1 / Channels filter.
-  await expect(page.locator('section.topic .channel-pill')).toContainText(
-    'parser-rewrite'
+  // Builder joins the channel stream with a follow-up note.
+  const { message: builderMsg } = await h.call<{ message: ChannelMessage }>(
+    'POST',
+    `channels/${rewriteChannel.id}/messages`,
+    {
+      projectId: project.id,
+      text: 'Lexer spans are ready — binary precedence table passes all 24 grammar cases. @Lead ready for review!',
+      author: { kind: 'member', id: 'm_builder', name: 'Builder' },
+      wake: false,
+    }
   );
-  const filter = page.getByRole('tablist', { name: 'Topic filter' });
-  await expect(filter).toBeVisible();
+  // Lead reacts with 👀 to Builder's message.
+  await h.call('POST', `channel-messages/${builderMsg.id}/reactions`, {
+    emoji: '👀',
+    by: 'm_lead',
+    byName: 'Lead',
+    on: true,
+  });
 
-  // Writing directly on Lead's 1:1 AgentPage starts a fresh 1:1 topic (not in #parser-rewrite).
-  await message.fill('Quick 1:1 check on release checklist.');
-  await message.press('Enter');
+  const builderCard = stream.locator(
+    `article.channel-msg[data-message-id="${builderMsg.id}"]`
+  );
+  await expect(builderCard).toBeVisible();
+  await expect(builderCard.locator('.reaction-pill')).toContainText('👀');
+
+  // Hover Builder's message and add 👍 reaction interactively.
+  await builderCard.hover();
+  await builderCard.getByRole('button', { name: 'React with 👍' }).click();
+  const thumbsPill = builderCard
+    .locator('.reaction-pill')
+    .filter({ hasText: '👍' });
+  await expect(thumbsPill).toBeVisible();
+  await expect(thumbsPill).toHaveAttribute('aria-pressed', 'true');
+  await shot('slack-channel');
+
+  // Open a Slack thread on Builder's message via "Reply in thread".
+  await builderCard.hover();
+  await builderCard.getByRole('button', { name: 'Reply in thread' }).click();
+  const threadPanel = page.getByRole('complementary', {
+    name: 'Thread in #parser-rewrite',
+  });
+  await expect(threadPanel).toBeVisible();
+
+  // Reply inside the Slack thread mentioning @Builder -> Builder replies inside the thread!
+  const threadComposer = threadPanel.getByRole('textbox', { name: 'Message' });
+  await threadComposer.fill(
+    '@Builder please double-check right-associative exponentiation.'
+  );
+  await threadComposer.press('Enter');
+  await expect(threadPanel).toContainText(
+    'please double-check right-associative exponentiation.'
+  );
   await expect
     .poll(async () => {
-      const { threads } = await h.call<{ threads: Thread[] }>('GET', 'threads');
-      return threads.length === 3 && threads.every((t) => t.status === 'idle');
+      const { messages } = await h.call<{ messages: ChannelMessage[] }>(
+        'GET',
+        `channels/${rewriteChannel.id}/messages`
+      );
+      return messages.filter(
+        (m) => m.replyTo === builderMsg.id && m.author.kind === 'member'
+      ).length;
     })
-    .toBe(true);
-  // Close the auto-opened topic panel so the feed is fully visible.
+    .toBeGreaterThanOrEqual(1);
+
+  // Inline thread summary bar appears beneath Builder's message in the main stream!
+  await expect(builderCard.locator('.thread-bar')).toContainText(/2 replies/);
+  await shot('slack-thread-panel');
+
+  // Toggle 👍 off cleanly.
+  await thumbsPill.click();
+  await expect(thumbsPill).toHaveCount(0);
+
+  // Close thread panel with Escape.
   await page.keyboard.press('Escape');
+  await expect(threadPanel).toBeHidden();
 
-  await filter.getByRole('tab', { name: '1:1' }).click();
-  await expect(page.locator('section.topic')).toHaveCount(1);
-  await expect(page.locator('section.topic')).toContainText(
-    'Quick 1:1 check on release checklist.'
-  );
-  await filter.getByRole('tab', { name: 'Channels' }).click();
-  await expect(page.locator('section.topic')).toHaveCount(1);
-  await expect(page.locator('section.topic .channel-pill')).toContainText(
-    'parser-rewrite'
-  );
-  await filter.getByRole('tab', { name: 'All' }).click();
-  await expect(page.locator('section.topic')).toHaveCount(2);
-
-  // Back in #parser-rewrite: multi-agent @mention sends to both Lead and Builder,
-  // and removing the channel navigates cleanly back to Project Home.
-  await side.locator('.channel-row', { hasText: 'parser-rewrite' }).click();
-  await expect(
-    page.getByRole('heading', { level: 1, name: 'parser-rewrite' })
-  ).toBeVisible();
-  const chMessage = page.getByRole('textbox', { name: 'Message' });
-  await chMessage.fill('@Lead @Builder sync on grammar precedence tests.');
-  await chMessage.press('Enter');
-  await expect
-    .poll(async () => {
-      const { threads } = await h.call<{ threads: Thread[] }>('GET', 'threads');
-      return threads.length === 5 && threads.every((t) => t.status === 'idle');
-    })
-    .toBe(true);
-  await expect(page.locator('section.topic')).toHaveCount(4);
-
-  // Remove the channel while viewing it -> returns to Project Home cleanly.
-  await page
-    .getByRole('button', { name: 'Actions for #parser-rewrite' })
-    .click();
-  await page.getByRole('menuitem', { name: 'Remove channel…' }).click();
-  await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { level: 1, name: 'Parser 3' })
-  ).toBeVisible();
-  await expect(
-    side.locator('.channel-row', { hasText: 'parser-rewrite' })
-  ).toHaveCount(0);
+  // 1:1 sessions on an agent page stay cleanly separated from channels.
+  await side.getByRole('button', { name: 'Builder', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Builder' })).toBeVisible();
+  const tablist = page.getByRole('tablist', { name: 'Topic filter' });
+  await expect(tablist).toBeVisible();
+  await tablist.getByRole('tab', { name: /^1:1/ }).click();
+  await expect(page.locator('section.topic')).toHaveCount(0);
 });
