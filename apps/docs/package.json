@@ -2,7 +2,7 @@
   "name": "@agent-kit/docs",
   "type": "module",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.4.0",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build && pagefind --site dist",
