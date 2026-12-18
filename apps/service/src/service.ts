@@ -374,6 +374,10 @@ export async function startService(options: ServiceOptions) {
     names: () => [machineName, ...formerNames()],
     onChange: () => changed(),
     onGoOn: (members) => threads.goOn(members),
+    onPermission: (project, changed) =>
+      threads
+        .syncPermission(project.id, changed)
+        .catch((error) => log(`permission sync failed: ${message(error)}`)),
     life: () => life,
   });
 
@@ -410,6 +414,7 @@ export async function startService(options: ServiceOptions) {
     setup,
     signedIn: (kind) => found.get(kind)?.signedIn !== false,
     paused: (member) => projects.paused(member),
+    project: (id) => projects.get(id),
     cacheMs: options.cacheMs,
     idleMs: options.idleMs,
     tickMs: options.tickMs,

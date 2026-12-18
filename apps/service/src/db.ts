@@ -4,6 +4,7 @@ import {
   type AgentKind,
   type Item,
   type ItemContent,
+  type PermissionLevel,
   type Search,
   type Sender,
   type Thread,
@@ -27,6 +28,8 @@ export interface ThreadSecret {
   awaits?: string[];
   /** A message waits because the agent was turned off. */
   held?: boolean;
+  /** The sender's permission when each held queued item was sent, by item id. */
+  heldFrom?: Record<string, PermissionLevel>;
   /** Its last turn is done, and the one who asked was not told: more waits. */
   untold?: boolean;
   /** A stop or failure left its waiting messages: they wait for the next one. */

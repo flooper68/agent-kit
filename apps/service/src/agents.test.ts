@@ -28,14 +28,14 @@ const member = (
   effort: null,
   permission,
 });
-const put = (members: Member[]) =>
+const put = (members: Member[], updated = 1_000) =>
   call<Project>('PUT', 'projects/p_parser', {
     id: 'p_parser',
     name: 'Parser',
     description: 'A parser for invented files.',
     head: members[0]!.id,
     members,
-    updated: 1_000,
+    updated,
   });
 const topic = (memberId: string, text: string) =>
   call<Thread>('POST', 'threads', {
@@ -238,6 +238,159 @@ it('holds a message to a topic the person let do more than its agent', async () 
     state: 'queued',
     content: { text: 'Delete it.', held: true },
   });
+});
+
+it('updates open topics and releases held messages when an agent permission changes', async () => {
+  await put([member('m_lead', 'Lead', 'ask'), member('m_rev', 'Reviewer')]);
+  const leadTopic = await topic(
+    'm_lead',
+    send({ agent: 'Reviewer', message: 'Check the parser.' })
+  );
+  expect(await answered(leadTopic.id)).toEqual([
+    expect.stringMatching(/^Reviewer may do more without asking than you/),
+  ]);
+  const [revTopic] = await threadsOf('m_rev');
+  expect((await thread(revTopic!.id)).status).toBe('needs_you');
+
+  // Raising Lead's permission updates Lead's existing topic and releases the held message.
+  await put(
+    [member('m_lead', 'Lead', 'full'), member('m_rev', 'Reviewer')],
+    2_000
+  );
+  await until(revTopic!.id, 'idle');
+  expect((await thread(leadTopic.id)).permission).toBe('full');
+  expect(
+    (await items(revTopic!.id)).some(
+      (i) => i.content.kind === 'text' && i.content.text === 'Check the parser.'
+    )
+  ).toBe(true);
+
+  // Follow-up from Lead's existing topic into Reviewer's existing topic is not held.
+  await until(leadTopic.id, 'idle');
+  await call('POST', `threads/${leadTopic.id}/messages`, {
+    text: send({
+      agent: 'Reviewer',
+      topic: revTopic!.id,
+      message: 'And the lexer.',
+    }),
+  });
+  expect((await answered(leadTopic.id, 2)).at(-1)).toMatch(/^Reviewer got it/);
+  await until(revTopic!.id, 'idle');
+});
+
+it('lowers open topics and releases held messages when a receiver permission drops', async () => {
+  await put([
+    member('m_lead', 'Lead', 'ask'),
+    member('m_rev', 'Reviewer', 'full'),
+  ]);
+  const leadTopic = await topic(
+    'm_lead',
+    send({ agent: 'Reviewer', message: 'First pass.' })
+  );
+  expect(await answered(leadTopic.id)).toEqual([
+    expect.stringMatching(/^Reviewer may do more without asking than you/),
+  ]);
+  const [revTopic] = await threadsOf('m_rev');
+  expect((await thread(revTopic!.id)).status).toBe('needs_you');
+
+  // Lowering Reviewer to ask lowers Reviewer's topic and lets Lead's waiting message through.
+  await put(
+    [member('m_lead', 'Lead', 'ask'), member('m_rev', 'Reviewer', 'ask')],
+    2_000
+  );
+  await until(revTopic!.id, 'idle');
+  expect((await thread(revTopic!.id)).permission).toBe('ask');
+  expect(
+    (await items(revTopic!.id)).some(
+      (i) => i.content.kind === 'text' && i.content.text === 'First pass.'
+    )
+  ).toBe(true);
+
+  await until(leadTopic.id, 'idle');
+  await call('POST', `threads/${leadTopic.id}/messages`, {
+    text: send({
+      agent: 'Reviewer',
+      topic: revTopic!.id,
+      message: 'Second pass.',
+    }),
+  });
+  expect((await answered(leadTopic.id, 2)).at(-1)).toMatch(/^Reviewer got it/);
+});
+
+it('keeps per-topic overrides, lowers archived topics, and lowers before unpausing', async () => {
+  await put([
+    member('m_lead', 'Lead', 'full'),
+    member('m_rev', 'Reviewer', 'ask'),
+  ]);
+  const restricted = await topic('m_lead', 'hi');
+  await call('PATCH', `threads/${restricted.id}`, { permission: 'ask' });
+  const settled = await topic('m_lead', 'old');
+  await call('PATCH', `threads/${settled.id}`, { archived: true });
+
+  // Lowering Lead from full -> auto never raises a manually restricted topic,
+  // and also lowers settled (archived) topics so reopening cannot regain full.
+  await put(
+    [member('m_lead', 'Lead', 'auto'), member('m_rev', 'Reviewer', 'ask')],
+    2_000
+  );
+  expect((await thread(restricted.id)).permission).toBe('ask');
+  expect((await thread(settled.id)).permission).toBe('auto');
+
+  // Raising Reviewer from ask -> edits never downgrades a topic manually raised to full.
+  const elevated = await topic('m_rev', 'hi');
+  await call('PATCH', `threads/${elevated.id}`, { permission: 'full' });
+  await put(
+    [member('m_lead', 'Lead', 'auto'), member('m_rev', 'Reviewer', 'edits')],
+    3_000
+  );
+  expect((await thread(elevated.id)).permission).toBe('full');
+
+  // Releasing a held message while the receiver is paused clears needs_you without starting a turn.
+  await put(
+    [
+      member('m_lead', 'Lead', 'ask'),
+      { ...member('m_rev', 'Reviewer', 'full'), paused: true },
+    ],
+    4_000
+  );
+  const pausedTopic = await topic(
+    'm_lead',
+    send({ agent: 'Reviewer', message: 'Wait while paused.' })
+  );
+  expect(await answered(pausedTopic.id)).toEqual([
+    expect.stringMatching(/^Reviewer may do more without asking than you/),
+  ]);
+  const waitingTopic = (await threadsOf('m_rev')).find(
+    (t) => t.id !== elevated.id
+  )!;
+  expect((await thread(waitingTopic.id)).status).toBe('needs_you');
+
+  await put(
+    [
+      member('m_lead', 'Lead', 'full'),
+      { ...member('m_rev', 'Reviewer', 'full'), paused: true },
+    ],
+    5_000
+  );
+  expect((await thread(waitingTopic.id)).status).toBe('idle');
+  expect((await thread(waitingTopic.id)).queued).toBe(1);
+
+  // Unpausing and lowering Reviewer in the same PUT lowers the topic BEFORE the queued turn starts.
+  await put(
+    [
+      member('m_lead', 'Lead', 'full'),
+      { ...member('m_rev', 'Reviewer', 'ask'), paused: false },
+    ],
+    6_000
+  );
+  await until(waitingTopic.id, 'idle');
+  expect((await thread(waitingTopic.id)).permission).toBe('ask');
+  expect(
+    (await items(waitingTopic.id)).some(
+      (i) =>
+        i.content.kind === 'text' && i.content.text === 'Wait while paused.'
+    )
+  ).toBe(true);
 });
 
 it('is not there for a thread that is no topic of an agent', async () => {
