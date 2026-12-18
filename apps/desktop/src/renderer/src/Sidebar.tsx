@@ -420,7 +420,7 @@ export function Sidebar({
 }) {
   const { all: everything, open } = useWorld();
   const waiting = waitingForYou(everything).length;
-  const { projects } = useProjects();
+  const { projects, moveProject } = useProjects();
   const [ask, setAsk] = useState<Ask | null>(null);
   // A thread of an agent of a project is under the agent.
   const ofProject = ofAgent(projects);
@@ -544,6 +544,7 @@ export function Sidebar({
   };
   const drag = useDrag({
     accepts: (from, to) => {
+      if (from.zone === 'projects') return to === 'projects';
       if (from.zone.startsWith('agents:')) return from.zone === to;
       if (to !== 'pinned' && to !== 'threads') return false;
       // Pinning needs the machine.
@@ -551,6 +552,11 @@ export function Sidebar({
       return from.zone === to || entry?.client.state === 'online';
     },
     onDrop: (from: Dragged, spot: Spot) => {
+      if (from.zone === 'projects') {
+        const shown = projects.filter((p) => !p.archived).map((p) => p.id);
+        moveProject(from.key, beforeOf(shown, from.key, spot));
+        return;
+      }
       const project = from.zone.startsWith('agents:')
         ? projects.find((p) => `agents:${p.id}` === from.zone)
         : undefined;

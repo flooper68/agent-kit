@@ -12,6 +12,7 @@ globalThis.localStorage = {
 const {
   addChannel,
   changeChannel,
+  changeProject,
   channelMembersOf,
   channelsOf,
   membersOf,
@@ -234,4 +235,38 @@ it('preserves channels when syncing alongside an older service without channel s
     updated: 3_000,
     channels: [ch],
   });
+});
+
+it('sets and clears archived and paused flags cleanly in changeProject', () => {
+  const base = project();
+  const archived = changeProject(base, { archived: true });
+  expect(archived.archived).toBe(true);
+  expect(archived.updated).toBeGreaterThan(base.updated);
+  const restored = changeProject(archived, { archived: false });
+  expect('archived' in restored).toBe(false);
+  expect(restored.updated).toBeGreaterThan(archived.updated);
+});
+
+it('preserves archived state across older services without projectArchive support', () => {
+  const archived = project({ updated: 2_000, archived: true });
+  const strippedEdit = project({ name: 'Parser Renamed', updated: 3_000 });
+  const oldBox = machine('old-box', [strippedEdit]);
+  const newMac = machine('new-mac', [archived]);
+  newMac.client.machine!.projectArchive = true;
+  const merged = projectsOf([oldBox.client, newMac.client]);
+  expect(merged[0]).toMatchObject({
+    name: 'Parser Renamed',
+    updated: 3_000,
+    archived: true,
+  });
+
+  // On a single older service, outbox keeps the archived state instead of forgetting it.
+  const onlyOld = machine('only-old', [project({ updated: 4_000 })]);
+  outbox.write(project({ updated: 4_000, archived: true }));
+  syncProjects([onlyOld.client]);
+  expect(projectsOf([onlyOld.client])[0]?.archived).toBe(true);
+  expect(outbox.written.some((p) => p.id === 'p_parser' && p.archived)).toBe(
+    true
+  );
+  outbox.forget({ written: ['p_parser'] });
 });

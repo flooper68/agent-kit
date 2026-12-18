@@ -964,3 +964,159 @@ test('keeps the agents in the order given, by dragging or by the menu, the head 
     page.getByRole('region', { name: 'Agents' }).locator('li b')
   ).toHaveText(['Planner', 'Tester', 'Writer']);
 });
+
+test('reorders projects by drag and menu, and archives and restores them', async () => {
+  const make = (
+    id: string,
+    name: string,
+    updated: number,
+    withAgent = false
+  ): Project => ({
+    id,
+    name,
+    description: `${name} description.`,
+    head: withAgent ? `m_${id}` : null,
+    members: withAgent
+      ? [
+          {
+            id: `m_${id}`,
+            name: `${name} Lead`,
+            role: 'Leads the project.',
+            machine: 'test-mac',
+            folder: h.folder,
+            agent: 'fake',
+            model: null,
+            effort: null,
+            permission: 'edits',
+          },
+        ]
+      : [],
+    updated,
+  });
+  const now = Date.now();
+  await h.call(
+    'PUT',
+    'projects/p_alpha',
+    make('p_alpha', 'Alpha', now - 180_000, true)
+  );
+  await h.call('PUT', 'projects/p_beta', make('p_beta', 'Beta', now - 120_000));
+  await h.call(
+    'PUT',
+    'projects/p_gamma',
+    make('p_gamma', 'Gamma', now - 60_000)
+  );
+
+  const side = page.getByRole('navigation');
+  const activeList = side.getByRole('list', { name: 'Projects', exact: true });
+  const activeNames = () =>
+    activeList.locator('.project-open > span').allTextContents();
+  const projectRow = (name: string) =>
+    activeList.locator('.project-row').filter({
+      has: page.getByRole('button', { name, exact: true }),
+    });
+
+  await expect.poll(activeNames).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+  // Drag Gamma above an unfolded project (Alpha, with its Lead agent).
+  await projectRow('Gamma').dragTo(projectRow('Alpha'), {
+    targetPosition: { x: 40, y: 4 },
+  });
+  await expect.poll(activeNames).toEqual(['Gamma', 'Alpha', 'Beta']);
+
+  // Drop Beta onto the Projects heading to move it to the top.
+  await projectRow('Beta').dragTo(
+    side.getByRole('heading', { name: 'Projects' })
+  );
+  await expect.poll(activeNames).toEqual(['Beta', 'Gamma', 'Alpha']);
+
+  // Menu Move down / Move up also reorders, without stepping past an end.
+  await projectRow('Beta').hover();
+  await activeList.getByRole('button', { name: 'Actions for Beta' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Move down' }).click();
+  await expect.poll(activeNames).toEqual(['Gamma', 'Beta', 'Alpha']);
+
+  // Home reflects the same custom order.
+  await side.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(page.getByRole('main').locator('ul.card li b')).toHaveText([
+    'Gamma',
+    'Beta',
+    'Alpha',
+  ]);
+
+  // Archive Beta from its menu: it leaves active Projects and enters folded Archived.
+  await projectRow('Beta').hover();
+  await activeList.getByRole('button', { name: 'Actions for Beta' }).click();
+  await page.getByRole('menuitem', { name: /^Archive project/ }).click();
+  await expect.poll(activeNames).toEqual(['Gamma', 'Alpha']);
+  const archivedToggle = side.getByRole('button', { name: 'Archived' });
+  await expect(archivedToggle).toBeVisible();
+  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('main').locator('ul.card li b')).toHaveText([
+    'Gamma',
+    'Alpha',
+  ]);
+
+  // Expand Archived, open Beta, inspect the archived banner, and capture screenshots.
+  await archivedToggle.click();
+  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'true');
+  const archivedList = side.getByRole('list', { name: 'Archived projects' });
+  await expect(archivedList.locator('.project-open > span')).toHaveText([
+    'Beta',
+  ]);
+  await archivedList.getByRole('button', { name: 'Beta', exact: true }).click();
+  await expect(
+    page.getByText(
+      'This project is archived. Its agents and threads stay intact.'
+    )
+  ).toBeVisible();
+  await shot('projects-reorder-archived');
+
+  // Reload the app: custom order and archived state persist.
+  await page.reload();
+  const sideAfter = page.getByRole('navigation');
+  await expect
+    .poll(() =>
+      sideAfter
+        .getByRole('list', { name: 'Projects', exact: true })
+        .locator('.project-open > span')
+        .allTextContents()
+    )
+    .toEqual(['Gamma', 'Alpha']);
+  const archivedAfter = sideAfter.getByRole('button', { name: 'Archived' });
+  await expect(archivedAfter).toBeVisible();
+
+  // Restore Beta from the project page banner; it returns to its original slot
+  // and focus stays off document.body.
+  await page.getByRole('button', { name: 'Restore project' }).click();
+  await expect
+    .poll(() =>
+      sideAfter
+        .getByRole('list', { name: 'Projects', exact: true })
+        .locator('.project-open > span')
+        .allTextContents()
+    )
+    .toEqual(['Gamma', 'Beta', 'Alpha']);
+  await expect(archivedAfter).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.tagName))
+    .not.toBe('BODY');
+
+  // Archiving all projects shows the "No active project" state on Home.
+  await sideAfter.getByRole('button', { name: 'Home', exact: true }).click();
+  for (const name of ['Gamma', 'Beta', 'Alpha']) {
+    const row = sideAfter
+      .getByRole('list', { name: 'Projects', exact: true })
+      .locator('.project-row')
+      .filter({ has: page.getByRole('button', { name, exact: true }) });
+    await row.hover();
+    await sideAfter
+      .getByRole('list', { name: 'Projects', exact: true })
+      .getByRole('button', { name: `Actions for ${name}`, exact: true })
+      .click();
+    await page.getByRole('menuitem', { name: /^Archive project/ }).click();
+  }
+  await expect(
+    page.getByRole('heading', { name: 'No active project' })
+  ).toBeVisible();
+});

@@ -43,6 +43,11 @@ export const projectPause =
   ([project]: string[]) =>
     tool('project_update', { project, paused });
 
+export const projectArchive =
+  (archived: boolean) =>
+  ([project]: string[]) =>
+    tool('project_update', { project, archived });
+
 export const agentPause =
   (paused: boolean) =>
   ([agent]: string[]) =>

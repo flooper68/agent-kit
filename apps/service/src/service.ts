@@ -217,6 +217,7 @@ export async function startService(options: ServiceOptions) {
     removedProjects: projects.removed(),
     channels: true,
     channelChat: true,
+    projectArchive: true,
   });
   const changed = () => api.publish({ type: 'machine', machine: machine() });
   const settings = (): Settings => ({

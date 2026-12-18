@@ -67,9 +67,10 @@ export function step(
   return { before: rest[to] ?? null };
 }
 
-/** Stored on this computer: the threads of Threads, and those of Pinned. */
+/** Stored on this computer: the threads of Threads, Pinned, and Projects. */
 export const THREAD_ORDER = 'thread-order';
 export const PIN_ORDER = 'pin-order';
+export const PROJECT_ORDER = 'project-order';
 
 /**
  * The top level of the sidebar: the pinned threads in their order, the new

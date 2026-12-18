@@ -123,6 +123,14 @@ it('does what the app does with projects, from a terminal', async () => {
     'Changed Parser. Its agents go on.\n'
   );
   expect((await projects())[0]!.paused).toBeUndefined();
+  expect(await run('project', 'archive', 'Parser')).toBe(
+    'Changed Parser. Moved to Archived.\n'
+  );
+  expect((await projects())[0]!.archived).toBe(true);
+  expect(await run('project', 'restore', 'Parser')).toBe(
+    'Changed Parser. Restored from Archived.\n'
+  );
+  expect((await projects())[0]!.archived).toBeUndefined();
 
   expect(await run('project', 'lately', 'Parser')).toMatch(
     new RegExp(`^- \\S+ A terminal to Builder \\(test/${id}\\): role\\n`)
