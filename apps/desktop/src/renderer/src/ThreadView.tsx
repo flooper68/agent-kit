@@ -23,6 +23,7 @@ import {
   Gauge,
   Maximize2,
   Power,
+  Server,
   SquareTerminal,
   X,
 } from 'lucide-react';
@@ -195,13 +196,20 @@ function ElasticStatusPill({
 }) {
   useSignal(client.elasticChanged);
   if (!thread.elastic) return null;
-  const inst = client.elasticInstanceOf(thread.id);
+  const isManaged = thread.elastic.kind === 'managed';
+  const inst = client.elasticInstanceOf(
+    thread.id,
+    thread.elastic.machineId,
+    thread.elastic.kind
+  );
   const phase = inst?.phase ?? inst?.state ?? thread.elastic.state;
   const wakingLabel = WAKE_LABELS[phase];
   const running = phase === 'running';
+  const paused = phase === 'sleeping';
   const failed = phase === 'failed';
   const destroying = phase === 'destroying';
   const destroyed = phase === 'destroyed';
+  const Icon = isManaged ? Server : Box;
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground"
@@ -209,27 +217,38 @@ function ElasticStatusPill({
         wakingLabel
           ? `${thread.elastic.machineName} — ${wakingLabel}`
           : running
-            ? `Running in container on ${thread.elastic.machineName}`
+            ? isManaged
+              ? `Running on managed machine ${thread.elastic.machineName}`
+              : `Running in container on ${thread.elastic.machineName}`
             : failed
               ? `Container failed on ${thread.elastic.machineName}`
               : destroying
                 ? `Stopping container on ${thread.elastic.machineName}`
                 : destroyed
                   ? `Container stopped on ${thread.elastic.machineName}`
-                  : `Container sleeping on ${thread.elastic.machineName}`
+                  : isManaged
+                    ? `Paused — wakes automatically on next message (${thread.elastic.machineName})`
+                    : `Container sleeping on ${thread.elastic.machineName}`
       }
     >
       {wakingLabel ? (
         <Spin size={11} />
       ) : running ? (
-        <i className="h-1.5 w-1.5 rounded-full bg-success" />
+        <i aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />
       ) : failed ? (
-        <i className="h-1.5 w-1.5 rounded-full bg-destructive" />
+        <i
+          aria-hidden="true"
+          className="h-1.5 w-1.5 rounded-full bg-destructive"
+        />
       ) : (
-        <Box size={11} strokeWidth={1.75} />
+        <Icon size={11} strokeWidth={1.75} />
       )}
-      <span className="max-w-[140px] truncate">
-        {wakingLabel ?? thread.elastic.machineName}
+      <span className="max-w-[160px] truncate">
+        {wakingLabel
+          ? wakingLabel
+          : isManaged && paused
+            ? `${thread.elastic.machineName} · Paused`
+            : thread.elastic.machineName}
       </span>
     </span>
   );
