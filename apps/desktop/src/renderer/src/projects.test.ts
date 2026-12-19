@@ -12,6 +12,7 @@ globalThis.localStorage = {
 const {
   addChannel,
   changeChannel,
+  changeMember,
   changeProject,
   channelMembersOf,
   channelsOf,
@@ -296,12 +297,12 @@ it('preserves notesBudget (including 0) across older services without projectNot
   outbox.forget({ written: ['p_parser'] });
 });
 
-it('preserves project colour/icon and agent colour across older services without projectAppearance', () => {
+it('preserves project colour/icon and agent colour/icon across older services without projectAppearance', () => {
   const styled = project({
     updated: 2_000,
     color: 'emerald',
-    icon: 'terminal',
-    members: [{ ...project().members[0]!, color: 'rose' }],
+    icon: 'cpu',
+    members: [{ ...project().members[0]!, color: 'rose', icon: 'bot' }],
   });
   const strippedEdit = project({ name: 'Parser Styled', updated: 3_000 });
   const oldBox = machine('old-box', [strippedEdit]);
@@ -312,19 +313,24 @@ it('preserves project colour/icon and agent colour across older services without
     name: 'Parser Styled',
     updated: 3_000,
     color: 'emerald',
-    icon: 'terminal',
+    icon: 'cpu',
   });
   expect(merged[0]!.members[0]!.color).toBe('rose');
+  expect(merged[0]!.members[0]!.icon).toBe('bot');
 
-  // Tie-breaker prefers member.color even when project color/icon are unset.
-  const onlyMemberColor = project({
+  // Clearing an agent's icon with null falls back to initial letter.
+  const cleared = changeMember(styled, 'm_builder', { icon: null });
+  expect(cleared.members[0]!.icon).toBeUndefined();
+
+  // Tie-breaker prefers member.icon / member.color even when project color/icon are unset.
+  const onlyMemberIcon = project({
     updated: 3_500,
-    members: [{ ...project().members[0]!, color: 'amber' }],
+    members: [{ ...project().members[0]!, icon: 'wrench' }],
   });
   const plainSameTs = project({ updated: 3_500 });
   expect(
-    mergeProjects([[plainSameTs], [onlyMemberColor]])[0]!.members[0]!.color
-  ).toBe('amber');
+    mergeProjects([[plainSameTs], [onlyMemberIcon]])[0]!.members[0]!.icon
+  ).toBe('wrench');
 
   // Single older service: outbox retains appearance fields rather than forgetting them.
   const onlyOld = machine('only-old', [project({ updated: 4_000 })]);

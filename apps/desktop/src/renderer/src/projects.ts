@@ -4,6 +4,7 @@ import {
   type Channel,
   type Member,
   type Project,
+  type ProjectIcon,
   type Summary,
 } from '@agent-kit/protocol';
 export { mentionedMembers };
@@ -72,10 +73,14 @@ export function mergeProjects(
               known.notesBudget === undefined) ||
             ((project.color !== undefined ||
               project.icon !== undefined ||
-              project.members.some((m) => m.color !== undefined)) &&
+              project.members.some(
+                (m) => m.color !== undefined || m.icon !== undefined
+              )) &&
               known.color === undefined &&
               known.icon === undefined &&
-              !known.members.some((m) => m.color !== undefined))))
+              !known.members.some(
+                (m) => m.color !== undefined || m.icon !== undefined
+              ))))
       )
         newest.set(project.id, project);
     }
@@ -161,6 +166,9 @@ export function projectsOf(clients: Client[]): Project[] {
         memberColors: new Map(
           p.members.filter((m) => m.color).map((m) => [m.id, m.color!])
         ),
+        memberIcons: new Map(
+          p.members.filter((m) => m.icon).map((m) => [m.id, m.icon!])
+        ),
       },
     ])
   );
@@ -195,18 +203,26 @@ export function projectsOf(clients: Client[]): Project[] {
         next = { ...next, icon: app.icon };
       }
       if (
-        app.memberColors.size > 0 &&
-        next.members.some(
-          (m) => m.color === undefined && app.memberColors.has(m.id)
-        )
+        (app.memberColors.size > 0 &&
+          next.members.some(
+            (m) => m.color === undefined && app.memberColors.has(m.id)
+          )) ||
+        (app.memberIcons.size > 0 &&
+          next.members.some(
+            (m) => m.icon === undefined && app.memberIcons.has(m.id)
+          ))
       ) {
         next = {
           ...next,
-          members: next.members.map((m) =>
-            m.color === undefined && app.memberColors.has(m.id)
-              ? { ...m, color: app.memberColors.get(m.id)! }
-              : m
-          ),
+          members: next.members.map((m) => ({
+            ...m,
+            ...(m.color === undefined && app.memberColors.has(m.id)
+              ? { color: app.memberColors.get(m.id)! }
+              : {}),
+            ...(m.icon === undefined && app.memberIcons.has(m.id)
+              ? { icon: app.memberIcons.get(m.id)! }
+              : {}),
+          })),
         };
       }
     }
@@ -253,11 +269,13 @@ export function syncProjects(clients: Client[]) {
         there!.updated >= project.updated &&
         ((project.color !== undefined && there!.color !== project.color) ||
           (project.icon !== undefined && there!.icon !== project.icon) ||
-          project.members.some(
-            (m) =>
-              m.color !== undefined &&
-              there!.members.find((tm) => tm.id === m.id)?.color !== m.color
-          ));
+          project.members.some((m) => {
+            const tm = there!.members.find((x) => x.id === m.id);
+            return (
+              (m.color !== undefined && tm?.color !== m.color) ||
+              (m.icon !== undefined && tm?.icon !== m.icon)
+            );
+          }));
       if (
         there &&
         there.updated >= project.updated &&
@@ -305,11 +323,13 @@ export function syncProjects(clients: Client[]) {
           (!c.machine!.projectAppearance ||
             ((p.color === undefined || q.color === p.color) &&
               (p.icon === undefined || q.icon === p.icon) &&
-              p.members.every(
-                (m) =>
-                  m.color === undefined ||
-                  q.members.find((qm) => qm.id === m.id)?.color === m.color
-              )))
+              p.members.every((m) => {
+                const qm = q.members.find((x) => x.id === m.id);
+                return (
+                  (m.color === undefined || qm?.color === m.color) &&
+                  (m.icon === undefined || qm?.icon === m.icon)
+                );
+              })))
       );
     const anyChannelCapable = clients.some((c) => c.machine?.channels);
     const anyArchiveCapable = clients.some((c) => c.machine?.projectArchive);
@@ -320,7 +340,7 @@ export function syncProjects(clients: Client[]) {
     const hasAppearance = (p: Project) =>
       p.color !== undefined ||
       p.icon !== undefined ||
-      p.members.some((m) => m.color !== undefined);
+      p.members.some((m) => m.color !== undefined || m.icon !== undefined);
     outbox.forget({
       written: outbox.written
         .filter(
@@ -469,16 +489,21 @@ export function addMember(
 export const changeMember = (
   project: Project,
   id: string,
-  fields: Partial<Omit<Member, 'id'>>
+  fields: Partial<Omit<Member, 'id' | 'icon'>> & { icon?: ProjectIcon | null }
 ): Project => {
   const defined = Object.fromEntries(
-    Object.entries(fields).filter(([, v]) => v !== undefined)
+    Object.entries(fields).filter(
+      ([k, v]) => v !== undefined && !(k === 'icon' && v === null)
+    )
   ) as Partial<Omit<Member, 'id'>>;
   return {
     ...project,
-    members: project.members.map((m) =>
-      m.id === id ? { ...m, ...defined } : m
-    ),
+    members: project.members.map((m) => {
+      if (m.id !== id) return m;
+      const next: Member = { ...m, ...defined };
+      if (fields.icon === null) delete next.icon;
+      return next;
+    }),
     updated: later(project),
   };
 };

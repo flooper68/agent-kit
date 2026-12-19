@@ -787,14 +787,29 @@ const agentAdd = z.object({
     .enum(AGENT_COLORS)
     .optional()
     .describe(`Curated avatar colour: ${AGENT_COLORS.join(', ')}`),
+  icon: z
+    .enum(PROJECT_ICONS)
+    .optional()
+    .describe(`Optional curated avatar icon: ${PROJECT_ICONS.join(', ')}`),
 });
 const agentRef = z
   .string()
   .describe('The agent, by its id, its name, or "Project/Name"');
 const agentUpdate = agentAdd
-  .omit({ project: true })
+  .omit({ project: true, icon: true })
   .partial()
-  .extend({ agent: agentRef, program: agentAdd.shape.agent, paused: pause });
+  .extend({
+    agent: agentRef,
+    program: agentAdd.shape.agent,
+    paused: pause,
+    icon: z
+      .enum(PROJECT_ICONS)
+      .nullable()
+      .optional()
+      .describe(
+        `Curated avatar icon (${PROJECT_ICONS.join(', ')}), or null to use the agent's initial letter`
+      ),
+  });
 
 /** The thread that uses a tool, here or on another machine. */
 export interface Caller {
@@ -1853,6 +1868,7 @@ export function createTools({
           role: input.role,
           machine: machine().name,
           ...(input.color !== undefined && { color: input.color }),
+          ...(input.icon !== undefined && { icon: input.icon }),
           ...fields,
         });
         const next = input.head
@@ -1880,6 +1896,7 @@ export function createTools({
           head,
           paused,
           color,
+          icon,
           ...rest
         } = input;
         const where =
@@ -1912,6 +1929,7 @@ export function createTools({
           role,
           paused,
           color,
+          icon,
           ...fields,
         });
         const next = await projects.put(
@@ -1923,7 +1941,7 @@ export function createTools({
         const now = next.members.find((m) => m.id === member.id)!;
         tell(
           me,
-          `changed the agent “${now.name}”: ${changed(input, ['name', 'role', 'folder', 'program', 'model', 'effort', 'permission', 'paused', 'head', 'color'])}.`.replace(
+          `changed the agent “${now.name}”: ${changed(input, ['name', 'role', 'folder', 'program', 'model', 'effort', 'permission', 'paused', 'head', 'color', 'icon'])}.`.replace(
             /head\.$/,
             'now head of staff.'
           )

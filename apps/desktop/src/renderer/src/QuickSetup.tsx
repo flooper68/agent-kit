@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { Folder, FolderX } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
 import { fitting } from './choices.ts';
 import type { Client } from './client.ts';
 import { MachineIcon, type Place } from './places.tsx';
-import { Spin } from './ui.tsx';
+import { Button, Spin } from './ui.tsx';
 import {
   effortName,
   folderName,
@@ -20,12 +21,16 @@ export interface Setup {
   place: Place;
 }
 
+/** How many recent setups show at first, and how many each "Load more" adds. */
+export const INITIAL_SETUPS = 10;
+export const MORE_SETUPS_STEP = 10;
+
 /**
  * The latest places where a person started a thread, each with the model, the
  * effort and the permission it had last, if they are still there. Only those
  * that work now.
  */
-export function latestSetups(all: Entry[], most = 4): Setup[] {
+export function latestSetups(all: Entry[], most?: number): Setup[] {
   const setups = new Map<string, Setup>();
   const own = all
     .filter(({ client, thread }) => client.state === 'online' && !thread.parent)
@@ -46,7 +51,7 @@ export function latestSetups(all: Entry[], most = 4): Setup[] {
         ...fitting(agent, thread),
       },
     });
-    if (setups.size === most) break;
+    if (most !== undefined && setups.size === most) break;
   }
   return [...setups.values()];
 }
@@ -65,14 +70,17 @@ export function QuickSetup({
   working: (setup: Setup) => number;
   onChoose: (place: Place) => void;
 }) {
+  const [limit, setLimit] = useState(INITIAL_SETUPS);
   if (!setups.length) return null;
+  const visible = setups.slice(0, limit);
+  const remaining = setups.length - visible.length;
   return (
     <section className="mt-8" aria-labelledby="quick-setup">
       <h2 id="quick-setup" className="px-1 pb-2 text-xs text-muted-foreground">
         Quick setup
       </h2>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2">
-        {setups.map((setup) => {
+        {visible.map((setup) => {
           const { key, client, place } = setup;
           const { folder, agent, model, effort, permission } = place;
           const Icon = folder ? Folder : FolderX;
@@ -127,6 +135,17 @@ export function QuickSetup({
           );
         })}
       </div>
+      {remaining > 0 && (
+        <div className="mt-2.5 flex justify-center">
+          <Button
+            small
+            kind="quiet"
+            onClick={() => setLimit((n) => n + MORE_SETUPS_STEP)}
+          >
+            Load more ({remaining})
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

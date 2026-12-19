@@ -554,7 +554,7 @@ export const PROJECT_COLORS = [
 ] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 
-/** Curated project icons shown in the sidebar, page headers, and Home cards. */
+/** Curated icons shared by projects and agents across the sidebar, headers, and cards. */
 export const PROJECT_ICONS = [
   'braces',
   'mail',
@@ -566,6 +566,36 @@ export const PROJECT_ICONS = [
   'sparkles',
   'rocket',
   'globe',
+  'code',
+  'cpu',
+  'bug',
+  'wrench',
+  'git-branch',
+  'blocks',
+  'database',
+  'server',
+  'cloud',
+  'shield',
+  'palette',
+  'compass',
+  'layers',
+  'layout',
+  'pen-tool',
+  'lightbulb',
+  'target',
+  'flag',
+  'calendar',
+  'clipboard',
+  'bot',
+  'brain',
+  'chart',
+  'search',
+  'zap',
+  'activity',
+  'gauge',
+  'package',
+  'bell',
+  'briefcase',
 ] as const;
 export type ProjectIcon = (typeof PROJECT_ICONS)[number];
 
@@ -1077,6 +1107,8 @@ export interface Member {
   paused?: boolean;
   /** Optional curated avatar colour for this agent. */
   color?: AgentColor;
+  /** Optional curated avatar icon for this agent; omitted renders its initial letter. */
+  icon?: ProjectIcon;
 }
 
 /** One text of a description or a role, and who wrote it. */

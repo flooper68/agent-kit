@@ -236,10 +236,16 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
     page.getByRole('button', { name: 'Permission', exact: true })
   ).toBeVisible();
 
-  // Edit colour via avatar popover and role inline -> autosaves cleanly with no Save/Reset buttons.
-  const colourBtn = page.getByRole('button', { name: 'Change avatar colour' });
-  await colourBtn.click();
+  // Edit colour & icon via avatar popover and role inline -> autosaves cleanly with no Save/Reset buttons.
+  const appearanceBtn = page.getByRole('button', {
+    name: 'Change icon and colour',
+  });
+  await appearanceBtn.click();
   await page.getByRole('radio', { name: 'Emerald' }).click();
+  await page.getByRole('searchbox', { name: 'Filter agent icons' }).fill('bot');
+  await page.getByRole('radio', { name: 'bot' }).click();
+  await page.getByRole('searchbox', { name: 'Filter agent icons' }).fill('');
+  await shot('agent-setup-appearance');
   await page.keyboard.press('Escape');
   await roleBox.fill(
     'Writes the code of the parser. Small changes, each with a test. Keeps the examples working.'
@@ -251,13 +257,18 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
         'GET',
         'machine'
       );
-      return projects[0]?.members.find((m) => m.id === 'm_builder')?.role;
+      const saved = projects[0]?.members.find((m) => m.id === 'm_builder');
+      return `${saved?.color ?? ''}:${saved?.icon ?? ''}:${saved?.role ?? ''}`;
     })
     .toBe(
-      'Writes the code of the parser. Small changes, each with a test. Keeps the examples working.'
+      'emerald:bot:Writes the code of the parser. Small changes, each with a test. Keeps the examples working.'
     );
-  await colourBtn.click();
+  await appearanceBtn.click();
   await expect(page.getByRole('radio', { name: 'Emerald' })).toHaveAttribute(
+    'aria-checked',
+    'true'
+  );
+  await expect(page.getByRole('radio', { name: 'bot' })).toHaveAttribute(
     'aria-checked',
     'true'
   );

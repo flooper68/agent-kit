@@ -67,7 +67,13 @@ interface CardMsg {
   isHead?: boolean;
   text: string;
   at: number;
-  seenBy?: Array<{ id: string; name: string; color?: AgentColor; at?: number }>;
+  seenBy?: Array<{
+    id: string;
+    name: string;
+    color?: AgentColor;
+    icon?: Member['icon'];
+    at?: number;
+  }>;
 }
 
 interface ChannelTopicCard {
@@ -597,6 +603,7 @@ function InboxTopicCardView({
                 <AgentAvatar
                   name={card.member.name}
                   color={card.member.color}
+                  icon={card.member.icon}
                   size="xs"
                   online={memberOnline}
                 />
@@ -694,6 +701,7 @@ function InboxTopicCardView({
                   <AgentAvatar
                     name={msg.authorName}
                     color={msg.member?.color}
+                    icon={msg.member?.icon}
                     size="md"
                   />
                 )}
@@ -725,7 +733,12 @@ function InboxTopicCardView({
                         data-tip={`Seen by ${s.name}${s.at ? ` · ${clock(s.at)}` : ''}`}
                         className="inline-flex"
                       >
-                        <AgentAvatar name={s.name} color={s.color} size="xs" />
+                        <AgentAvatar
+                          name={s.name}
+                          color={s.color}
+                          icon={s.icon}
+                          size="xs"
+                        />
                       </span>
                     ))}
                   </div>
@@ -1078,6 +1091,7 @@ export function InboxPage({
                     id: s.id,
                     name: sm?.name ?? s.name,
                     color: sm?.color,
+                    icon: sm?.icon,
                     at: s.at,
                   };
                 }),
@@ -1175,6 +1189,7 @@ export function InboxPage({
                     id: member.id,
                     name: member.name,
                     color: member.color,
+                    icon: member.icon,
                     at: hasLaterAgentStep
                       ? undefined
                       : (thread.startedAt ?? undefined),

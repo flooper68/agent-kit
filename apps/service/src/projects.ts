@@ -94,6 +94,17 @@ const readMember = (input: unknown): Member => {
       );
     color = m.color as AgentColor;
   }
+  let icon: ProjectIcon | undefined;
+  if (m.icon !== undefined && m.icon !== null) {
+    if (
+      typeof m.icon !== 'string' ||
+      !(PROJECT_ICONS as readonly string[]).includes(m.icon)
+    )
+      throw new UserError(
+        `"icon" of an agent must be one of: ${PROJECT_ICONS.join(', ')}.`
+      );
+    icon = m.icon as ProjectIcon;
+  }
   return {
     id: id(m.id, 'The id of an agent'),
     name: name(m.name, 'The name of an agent'),
@@ -106,6 +117,7 @@ const readMember = (input: unknown): Member => {
     permission,
     ...(m.paused === true && { paused: true }),
     ...(color !== undefined && { color }),
+    ...(icon !== undefined && { icon }),
   };
 };
 
