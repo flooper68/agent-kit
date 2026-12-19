@@ -107,10 +107,12 @@ export function useCopied(text: string) {
 export function CopyButton({
   text,
   label,
+  size = 14,
   className,
 }: {
   text: string;
   label: string;
+  size?: number;
   className?: string;
 }) {
   const { copied, copy } = useCopied(text);
@@ -118,7 +120,7 @@ export function CopyButton({
     <IconButton
       icon={copied ? Check : Copy}
       label={copied ? 'Copied' : label}
-      size={14}
+      size={size}
       className={cn('h-[22px] w-[22px] rounded-md', className)}
       onClick={copy}
     />

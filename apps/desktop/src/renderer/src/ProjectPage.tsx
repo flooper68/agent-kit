@@ -26,7 +26,6 @@ import {
   Archive,
   ArchiveRestore,
   Copy,
-  Crown,
   Ellipsis,
   Folder,
   Hash,
@@ -70,6 +69,7 @@ import {
   projectAppearance,
   ProjectAppearancePicker,
   ProjectBadge,
+  shortFolderPath,
 } from './slack.tsx';
 import { Header } from './ThreadView.tsx';
 import {
@@ -88,6 +88,20 @@ import { useWorld } from './world.ts';
 // No summary, no mentions, no bottom message box.
 
 type ProjectTab = 'activity' | 'setup';
+
+/** Strip Markdown syntax for clean prose previews without mangling snake_case identifiers. */
+function plainPreview(md: string): string {
+  return md
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/(^|\s)[*_]([^*_]+)[*_](?=\s|[.,;:!?]|$)/g, '$1$2')
+    .replace(/^\s*[-*_]{3,}\s*$/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 const ACTIVITY_FILTERS: readonly [ActivityFilter, string][] = [
   ['all', 'All'],
@@ -372,7 +386,7 @@ function ProjectNotesView({
           <button
             type="button"
             aria-label={`Remove note: ${firstLine(note.text).slice(0, 40)}`}
-            title="Remove note"
+            data-tip="Remove note"
             className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
             onClick={() => {
               void onRemoveNote(note.id).catch((e: Error) =>
@@ -1741,13 +1755,18 @@ function ProjectSetupTab({
           <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
             {firstWithFolder ? (
               <>
-                <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[12.5px] text-foreground">
+                <span
+                  className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[12.5px] text-foreground"
+                  data-tip={firstWithFolder.folder}
+                >
                   <Folder
                     size={13}
                     strokeWidth={1.75}
                     className="shrink-0 text-muted-foreground"
                   />
-                  <span className="truncate">{firstWithFolder.folder}</span>
+                  <span className="truncate">
+                    {shortFolderPath(firstWithFolder.folder)}
+                  </span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                   <MachineBadge
@@ -1790,7 +1809,7 @@ function ProjectSetupTab({
             {lastChanged ? ` · ${lastChanged}` : ''}
           </p>
           <p className="mt-1.5 line-clamp-2 text-[13.5px] leading-5 text-foreground">
-            {project.description || (
+            {plainPreview(project.description) || (
               <span className="text-muted-foreground">
                 No instructions yet. Say what the project is, where things are,
                 and your rules.
@@ -1867,12 +1886,8 @@ function ProjectSetupTab({
                           {member.name}
                         </b>
                         {project.head === member.id && (
-                          <span
-                            className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
-                            data-tip="Head of staff"
-                          >
-                            <Crown size={12} strokeWidth={2} />
-                            <span className="sr-only">Head of staff</span>
+                          <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            Head of staff
                           </span>
                         )}
                         <MachineBadge
@@ -2043,20 +2058,23 @@ function ProjectSetupTab({
               Archive project
             </Button>
           )}
-          <Button
-            small
-            kind="danger"
-            disabled={project.members.length > 0}
-            title={
+          <span
+            data-tip={
               project.members.length > 0
                 ? 'Remove its agents first'
                 : `Remove ${project.name}`
             }
-            onClick={() => onAsk({ kind: 'remove', project })}
           >
-            <Trash2 size={13} strokeWidth={1.75} />
-            Remove project
-          </Button>
+            <Button
+              small
+              kind="danger"
+              disabled={project.members.length > 0}
+              onClick={() => onAsk({ kind: 'remove', project })}
+            >
+              <Trash2 size={13} strokeWidth={1.75} />
+              Remove project
+            </Button>
+          </span>
         </div>
         {project.members.length > 0 && (
           <span className="text-xs text-muted-foreground">
@@ -2371,7 +2389,7 @@ export function ProjectPage({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
-        <div className="mx-auto w-full max-w-[920px]">
+        <div className="w-full max-w-[920px]">
           {project.archived && (
             <div
               role="status"

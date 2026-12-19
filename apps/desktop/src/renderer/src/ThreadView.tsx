@@ -111,6 +111,8 @@ export function useReading(current: Entry | undefined) {
 export type InPanel = {
   /** The window is too narrow for both: the topic covers the feed. */
   narrow: boolean;
+  /** Optional back button label shown in PanelHead (e.g. "Back to topic"). */
+  backLabel?: string;
   onClose: () => void;
   /** Opens the thread's own page, and closes the panel. */
   onPage: () => void;
@@ -142,9 +144,21 @@ function PanelState({ thread }: { thread: Thread }) {
   );
 }
 
-/** The head of the panel: no window strip, the way out instead. */
-const PanelHead = ({ children }: { children?: ReactNode }) => (
-  <header className="topic-panel-head col-start-1 row-start-1">
+/** The head of the panel: full-height draggable strip, with traffic-light clearance when covering the pane. */
+const PanelHead = ({
+  before,
+  children,
+}: {
+  before?: ReactNode;
+  children?: ReactNode;
+}) => (
+  <header
+    className={cn(
+      'drag topic-panel-head col-start-1 row-start-1',
+      before && 'beside-lights'
+    )}
+  >
+    {before}
     {children}
   </header>
 );
@@ -551,8 +565,8 @@ export function ThreadView({
             }
           >
             {panel ? (
-              <PanelHead>
-                {panel.narrow && (
+              <PanelHead before={panel.narrow ? before : null}>
+                {(panel.narrow || panel.backLabel) && (
                   <Button
                     small
                     kind="quiet"
@@ -560,7 +574,7 @@ export function ThreadView({
                     onClick={panel.onClose}
                   >
                     <ChevronLeft size={14} strokeWidth={1.75} />
-                    Topics
+                    {panel.backLabel ?? 'Topics'}
                   </Button>
                 )}
                 <h2
@@ -741,13 +755,7 @@ export function ThreadView({
             )}
             {/* Never taller than the window below the head: a question that
               scrolls gives the room, the composer keeps its own. */}
-            <div
-              className={cn(
-                'column col-start-1 row-start-3 flex flex-col gap-2 pb-4',
-                // In the panel the page's head stands above its own.
-                panel ? 'max-h-[calc(100vh-6rem)]' : 'max-h-[calc(100vh-3rem)]'
-              )}
-            >
+            <div className="column col-start-1 row-start-3 flex max-h-[calc(100vh-3rem)] flex-col gap-2 pb-4">
               <ConnectionBanner client={client} />
               {closed && (
                 <ProviderOff

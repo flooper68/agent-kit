@@ -13,17 +13,18 @@ import type {
   Project,
   SendMessage,
 } from '@agent-kit/protocol';
-import { Popover } from '@agent-kit/ui';
+import { cn, DropdownMenu, Popover } from '@agent-kit/ui';
 import {
-  ArrowLeft,
   Check,
+  ChevronRight,
   CircleAlert,
   Copy,
-  Crown,
   Ellipsis,
+  EllipsisVertical,
   ExternalLink,
   Hash,
   MessageSquare,
+  MessageSquareText,
   Paperclip,
   SmilePlus,
   ThumbsUp,
@@ -34,13 +35,14 @@ import { escapes, PANEL } from './AgentPage.tsx';
 import { useRoom, useWindowWidth } from './Activity.tsx';
 import {
   PICKER_EMOJIS,
-  QUICK_EMOJIS,
   reactionSummary,
   useChannelChat,
+  type ReactionSummary,
 } from './channels.ts';
 import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
 import { FileChip, ShotButton } from './FileChip.tsx';
+import { useHoverCard } from './HoverCard.tsx';
 import { useStored } from './hooks.ts';
 import { Asked, ChannelMenu, type Ask } from './Projects.tsx';
 import {
@@ -53,8 +55,8 @@ import {
 import { Failed, Safe } from './Safe.tsx';
 import {
   AgentAvatar,
+  DayDivider,
   dayLabel,
-  elapsedOf,
   markChannelTopicRead,
   markChannelTopicsRead,
   PersonAvatar,
@@ -106,7 +108,7 @@ function EmojiPickerButton({
           aria-label="Add reaction"
           data-tip="Add reaction"
         >
-          <SmilePlus size={compact ? 13 : 14} strokeWidth={1.75} />
+          <SmilePlus size={compact ? 13 : 15} strokeWidth={1.75} />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -141,11 +143,63 @@ function EmojiPickerButton({
   );
 }
 
+function ReactionPill({
+  reaction,
+  colorByName,
+  onReact,
+}: {
+  reaction: ReactionSummary;
+  colorByName: Map<string, Member['color']>;
+  onReact: (emoji: string) => void;
+}) {
+  const hover = useHoverCard(() => ({
+    title: `${reaction.emoji}  ${
+      reaction.names.length === 1
+        ? reaction.names[0]!
+        : reaction.names.length === 2
+          ? `${reaction.names[0]} and ${reaction.names[1]}`
+          : `${reaction.names.slice(0, -1).join(', ')}, and ${reaction.names.at(-1)}`
+    }`,
+    state: {
+      label: reaction.count === 1 ? 'reacted' : `${reaction.count} reacted`,
+      tone: 'muted',
+    },
+    meta: reaction.names.map((who) => ({
+      icon:
+        who === 'You' ? (
+          <PersonAvatar size="xs" />
+        ) : (
+          <AgentAvatar
+            name={who}
+            color={colorByName.get(who.toLowerCase())}
+            size="xs"
+          />
+        ),
+      text: who,
+    })),
+  }));
+  return (
+    <button
+      type="button"
+      className="reaction-pill"
+      data-mine={reaction.mine || undefined}
+      aria-pressed={reaction.mine}
+      aria-label={`${reaction.emoji} ${reaction.count}, reacted by ${reaction.names.join(', ')}`}
+      onClick={() => onReact(reaction.emoji)}
+      {...hover}
+    >
+      <span className="emoji">{reaction.emoji}</span>
+      <span className="text-[11.5px] font-medium tabular-nums">
+        {reaction.count}
+      </span>
+    </button>
+  );
+}
+
 function ChannelMessageRow({
   message,
   compact,
   shown = false,
-  headId,
   membersById,
   memberNames,
   moreThanOne,
@@ -162,7 +216,6 @@ function ChannelMessageRow({
   message: ChannelMessage;
   compact: boolean;
   shown?: boolean;
-  headId?: string;
   membersById: Map<string, Member>;
   memberNames: string[];
   moreThanOne: boolean;
@@ -182,7 +235,6 @@ function ChannelMessageRow({
       ? membersById.get(message.author.id)
       : undefined;
   const [ctxAt, setCtxAt] = useState<{ x: number; y: number } | null>(null);
-  const isHead = Boolean(member && headId === member.id);
   const authorName =
     message.author.kind === 'person'
       ? 'You'
@@ -232,7 +284,7 @@ function ChannelMessageRow({
   const seenNode =
     seenBy.length > 0 ? (
       <div
-        className="ml-auto inline-flex shrink-0 items-center gap-0.5"
+        className="ml-2 inline-flex shrink-0 items-center gap-0.5 self-end pb-0.5"
         role="group"
         aria-label={`Seen by ${seenBy.map((s) => membersById.get(s.id)?.name ?? s.name).join(', ')}`}
       >
@@ -313,17 +365,6 @@ function ChannelMessageRow({
             <span className="text-[13.5px] font-semibold text-foreground">
               {authorName}
             </span>
-            {isHead && (
-              <span
-                role="img"
-                aria-label="Head of staff"
-                data-tip="Head of staff"
-                className="text-muted-foreground"
-              >
-                <Crown size={12} strokeWidth={1.75} />
-              </span>
-            )}
-            {!isPerson && <span className="agent-badge">AGENT</span>}
             {!isPerson && member && moreThanOne && (
               <span className="sr-only">{member.machine}</span>
             )}
@@ -345,19 +386,11 @@ function ChannelMessageRow({
                 <ExternalLink size={11} strokeWidth={1.75} />
               </button>
             )}
-            {seenNode}
           </header>
         )}
         {message.text && (
-          <div className="flex items-start gap-2">
-            <div className="channel-msg-body min-w-0 flex-1">
-              <SlackBody
-                content={message.text}
-                memberNames={memberNames}
-                math
-              />
-            </div>
-            {compact && seenNode}
+          <div className="channel-msg-body min-w-0">
+            <SlackBody content={message.text} memberNames={memberNames} math />
           </div>
         )}
         {attachments.length > 0 && (
@@ -416,42 +449,12 @@ function ChannelMessageRow({
           <div className="channel-msg-meta">
             <div className="reaction-bar" role="group" aria-label="Reactions">
               {reactions.map((r) => (
-                <button
+                <ReactionPill
                   key={r.emoji}
-                  type="button"
-                  className="reaction-pill"
-                  data-mine={r.mine || undefined}
-                  aria-pressed={r.mine}
-                  aria-label={`${r.emoji} ${r.count}, reacted by ${r.names.join(', ')}`}
-                  data-tip={r.names.join(', ')}
-                  onClick={() => onReact(r.emoji)}
-                >
-                  <span className="emoji">{r.emoji}</span>
-                  <span className="inline-flex items-center gap-0.5">
-                    {r.names.slice(0, 3).map((who) =>
-                      who === 'You' ? (
-                        <span
-                          key={who}
-                          className="inline-flex h-4 items-center rounded bg-accent px-1 text-[9.5px] font-medium text-foreground"
-                        >
-                          you
-                        </span>
-                      ) : (
-                        <AgentAvatar
-                          key={who}
-                          name={who}
-                          color={colorByName.get(who.toLowerCase())}
-                          size="xs"
-                        />
-                      )
-                    )}
-                    {r.count > 3 && (
-                      <span className="ml-0.5 text-[11px] tabular-nums">
-                        +{r.count - 3}
-                      </span>
-                    )}
-                  </span>
-                </button>
+                  reaction={r}
+                  colorByName={colorByName}
+                  onReact={onReact}
+                />
               ))}
               <EmojiPickerButton compact onPick={onReact} />
             </div>
@@ -461,7 +464,11 @@ function ChannelMessageRow({
           ((replies && replies.length > 0) ||
             (workingNames && workingNames.length > 0)) &&
           onReply && (
-            <button type="button" className="thread-bar" onClick={onReply}>
+            <button
+              type="button"
+              className="thread-bar group"
+              onClick={onReply}
+            >
               {replyParticipants.length > 0 && (
                 <span className="flex items-center gap-1" aria-hidden="true">
                   {replyParticipants.slice(0, 3).map((p) =>
@@ -484,7 +491,7 @@ function ChannelMessageRow({
                 </span>
               )}
               {replies && replies.length > 0 && (
-                <span className="font-medium text-info-text">
+                <span className="font-semibold text-info-text">
                   {count(replies.length, 'reply', 'replies')}
                 </span>
               )}
@@ -500,34 +507,21 @@ function ChannelMessageRow({
                   </span>
                 )
               )}
+              <ChevronRight
+                size={14}
+                strokeWidth={1.75}
+                className="ml-auto shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+              />
             </button>
           )}
       </div>
+      {seenNode}
       <div
         className="channel-msg-actions"
         role="toolbar"
         aria-label="Message actions"
       >
-        {QUICK_EMOJIS.map((emoji) => (
-          <button
-            key={emoji}
-            type="button"
-            className="channel-action-btn emoji"
-            aria-label={`React with ${emoji}`}
-            data-tip={`React ${emoji}`}
-            onClick={() => onReact(emoji)}
-          >
-            {emoji}
-          </button>
-        ))}
         <EmojiPickerButton onPick={onReact} />
-        {message.text && (
-          <CopyButton
-            text={message.text}
-            label="Copy message"
-            className="channel-action-btn h-6 w-auto"
-          />
-        )}
         {!inThreadPanel && onReply && (
           <button
             type="button"
@@ -536,9 +530,57 @@ function ChannelMessageRow({
             data-tip="Reply in topic"
             onClick={onReply}
           >
-            <MessageSquare size={14} strokeWidth={1.75} />
+            <MessageSquareText size={15} strokeWidth={1.75} />
           </button>
         )}
+        {message.text && (
+          <CopyButton
+            text={message.text}
+            label="Copy message"
+            size={15}
+            className="channel-action-btn h-7 w-7"
+          />
+        )}
+        <DropdownMenu>
+          <DropdownMenu.Trigger asChild>
+            <button
+              type="button"
+              className="channel-action-btn"
+              aria-label="More message actions"
+              data-tip="More actions"
+            >
+              <EllipsisVertical size={15} strokeWidth={1.75} />
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="end" className="min-w-[180px]">
+            {!inThreadPanel && onReply && (
+              <MenuItem icon={MessageSquareText} onSelect={onReply}>
+                Reply in topic
+              </MenuItem>
+            )}
+            <MenuItem icon={ThumbsUp} onSelect={() => onReact('👍')}>
+              React 👍
+            </MenuItem>
+            <MenuItem icon={Check} onSelect={() => onReact('✅')}>
+              React ✅
+            </MenuItem>
+            {message.text && (
+              <MenuItem
+                icon={Copy}
+                onSelect={() =>
+                  void navigator.clipboard.writeText(message.text)
+                }
+              >
+                Copy message
+              </MenuItem>
+            )}
+            {canInspect && onInspect && (
+              <MenuItem icon={ExternalLink} onSelect={onInspect}>
+                Inspect agent run
+              </MenuItem>
+            )}
+          </DropdownMenu.Content>
+        </DropdownMenu>
       </div>
     </article>
   );
@@ -571,6 +613,9 @@ export function ChannelPage({
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [alsoSendToChannel, setAlsoSendToChannel] = useState(false);
   const [draggingPane, setDraggingPane] = useState(false);
+  const [collapsedDays, setCollapsedDays] = useState<Set<string>>(
+    () => new Set()
+  );
   const feedBox = useRef<HTMLDivElement>(null);
   const threadBox = useRef<HTMLDivElement>(null);
   const panelBox = useRef<HTMLElement>(null);
@@ -602,6 +647,7 @@ export function ChannelPage({
     setInspectRef(null);
     setProblem(null);
     setAlsoSendToChannel(false);
+    setCollapsedDays(new Set());
   }, [channel.id]);
 
   useEffect(() => {
@@ -624,6 +670,26 @@ export function ChannelPage({
     }
     return { rootMessages: roots, repliesByRoot: byRoot };
   }, [chat.messages]);
+
+  const dayGroups = useMemo(() => {
+    const groups: { key: string; label: string; items: ChannelMessage[] }[] =
+      [];
+    for (const msg of rootMessages) {
+      const dl = dayLabel(msg.createdAt, now);
+      const last = groups.at(-1);
+      if (last && last.key === dl.key) last.items.push(msg);
+      else groups.push({ key: dl.key, label: dl.label, items: [msg] });
+    }
+    return groups;
+  }, [rootMessages, now]);
+
+  const toggleDay = (key: string) =>
+    setCollapsedDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   // Auto-scroll main stream only when near the bottom (or right after the user posts).
   const prevRootCount = useRef(0);
@@ -885,18 +951,6 @@ export function ChannelPage({
     [project.members]
   );
 
-  const activeChannelRun = useMemo(
-    () => channelEntries.find((e) => e.thread.status === 'working'),
-    [channelEntries]
-  );
-  const activeChannelMember = activeChannelRun?.thread.member
-    ? membersById.get(activeChannelRun.thread.member)
-    : undefined;
-  const activeChannelElapsed = elapsedOf(
-    activeChannelRun?.thread.startedAt,
-    now
-  );
-
   const onReact = (messageId: string, emoji: string) => {
     void chat.toggleReaction(messageId, emoji).catch((err: unknown) => {
       setProblem(err instanceof Error ? err.message : 'Reaction failed.');
@@ -918,71 +972,6 @@ export function ChannelPage({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Header before={before}>
-        <nav
-          aria-label="Way back"
-          className="flex min-w-0 flex-1 items-center gap-1.5"
-        >
-          <ProjectBadge project={project} size="sm" />
-          <button
-            type="button"
-            className="truncate text-muted-foreground hover:text-foreground"
-            onClick={() => showPage({ kind: 'project', id: project.id })}
-          >
-            {project.name}
-          </button>
-          <span className="text-muted-foreground">/</span>
-          <Hash
-            size={15}
-            strokeWidth={2}
-            className="shrink-0 text-muted-foreground"
-          />
-          <h1 className="truncate font-medium">{channel.name}</h1>
-          {channel.description && (
-            <span className="ml-2 hidden truncate text-[13px] text-muted-foreground md:inline">
-              {channel.description}
-            </span>
-          )}
-        </nav>
-        {participating.length > 0 && (
-          <div
-            className="mr-1 hidden items-center gap-1 rounded-lg border bg-card px-1.5 py-1 lg:flex"
-            aria-label="Channel members"
-            data-tip={participating
-              .map(
-                (m) =>
-                  `${m.name} (${m.machine}${isMemberOnline(m) ? '' : ', offline'})`
-              )
-              .join(', ')}
-          >
-            {participating.slice(0, 4).map((m) => (
-              <AgentAvatar key={m.id} name={m.name} color={m.color} size="xs" />
-            ))}
-            <span className="px-0.5 text-[11.5px] font-medium tabular-nums text-muted-foreground">
-              {participating.length + 1}
-            </span>
-          </div>
-        )}
-        {terminalClient && terminalMember && (
-          <TerminalButton
-            open={terminalOpen}
-            disabled={!terminalOnline}
-            onClick={() => setTerminalOpen((v) => !v)}
-          />
-        )}
-        <ChannelMenu
-          project={project}
-          channel={channel}
-          onAsk={setAsk}
-          trigger={
-            <IconButton
-              icon={Ellipsis}
-              label={`Actions for #${channel.name}`}
-            />
-          }
-        />
-      </Header>
-
       <div
         className="agent-page"
         data-panel={panelOpen ? (room ? 'beside' : 'over') : undefined}
@@ -1008,6 +997,75 @@ export function ChannelPage({
           }}
           onDrop={() => setDraggingPane(false)}
         >
+          <Header before={before}>
+            <nav
+              aria-label="Way back"
+              className="flex min-w-0 flex-1 items-center gap-1.5"
+            >
+              <ProjectBadge project={project} size="sm" />
+              <button
+                type="button"
+                className="truncate text-muted-foreground hover:text-foreground"
+                onClick={() => showPage({ kind: 'project', id: project.id })}
+              >
+                {project.name}
+              </button>
+              <span className="text-muted-foreground">/</span>
+              <Hash
+                size={15}
+                strokeWidth={2}
+                className="shrink-0 text-muted-foreground"
+              />
+              <h1 className="truncate font-medium">{channel.name}</h1>
+              {channel.description && (
+                <span className="ml-2 hidden truncate text-[13px] text-muted-foreground md:inline">
+                  {channel.description}
+                </span>
+              )}
+            </nav>
+            {participating.length > 0 && (
+              <div
+                className="mr-1 hidden items-center gap-1 rounded-lg border bg-card px-1.5 py-1 lg:flex"
+                aria-label="Channel members"
+                data-tip={participating
+                  .map(
+                    (m) =>
+                      `${m.name} (${m.machine}${isMemberOnline(m) ? '' : ', offline'})`
+                  )
+                  .join(', ')}
+              >
+                {participating.slice(0, 4).map((m) => (
+                  <AgentAvatar
+                    key={m.id}
+                    name={m.name}
+                    color={m.color}
+                    size="xs"
+                  />
+                ))}
+                <span className="px-0.5 text-[11.5px] font-medium tabular-nums text-muted-foreground">
+                  {participating.length + 1}
+                </span>
+              </div>
+            )}
+            {terminalClient && terminalMember && (
+              <TerminalButton
+                open={terminalOpen}
+                disabled={!terminalOnline}
+                onClick={() => setTerminalOpen((v) => !v)}
+              />
+            )}
+            <ChannelMenu
+              project={project}
+              channel={channel}
+              onAsk={setAsk}
+              trigger={
+                <IconButton
+                  icon={Ellipsis}
+                  label={`Actions for #${channel.name}`}
+                />
+              }
+            />
+          </Header>
           {draggingPane && (
             <div className="drop-overlay">
               <Paperclip
@@ -1025,16 +1083,16 @@ export function ChannelPage({
           )}
           <div
             ref={feedBox}
-            className="min-h-0 flex-1 overflow-y-auto px-6 pb-4 pt-3"
+            className="min-h-0 flex-1 overflow-y-auto pb-4 pt-3"
           >
-            <div className="mx-auto flex max-w-[760px] flex-col">
+            <div className="flex w-full flex-col">
               {problem && (
-                <p role="alert" className="mb-3 text-destructive-text">
+                <p role="alert" className="mb-3 px-5 text-destructive-text">
                   {problem}
                 </p>
               )}
               {!chat.supported && chat.loaded && (
-                <div className="mb-4">
+                <div className="mb-4 px-5">
                   <Banner icon={CircleAlert} tone="problem">
                     {hasOnlineMachine
                       ? `Update Agent Kit on your connected machines to use shared channel discussions, topics, and reactions in #${channel.name}.`
@@ -1043,8 +1101,8 @@ export function ChannelPage({
                 </div>
               )}
               {chat.supported && !rootMessages.length && chat.loaded && (
-                <div className="mx-auto max-w-[460px] py-14 text-center">
-                  <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-foreground">
+                <div className="max-w-[520px] px-5 py-10">
+                  <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-foreground">
                     <Hash size={18} strokeWidth={2} />
                   </div>
                   <h2 className="text-base font-semibold">#{channel.name}</h2>
@@ -1062,61 +1120,65 @@ export function ChannelPage({
               )}
 
               <div
-                className="flex flex-col gap-0.5"
+                className="flex flex-col"
                 role="log"
                 aria-label={`Messages in #${channel.name}`}
               >
-                {rootMessages.map((msg, i) => {
-                  const prev = rootMessages[i - 1];
-                  const day = dayLabel(msg.createdAt, now);
-                  const prevDay = prev ? dayLabel(prev.createdAt, now) : null;
-                  const showDay = !prevDay || prevDay.key !== day.key;
-                  const sameAuthor =
-                    prev &&
-                    !showDay &&
-                    prev.author.kind === msg.author.kind &&
-                    (prev.author.kind === 'person' ||
-                      (msg.author.kind === 'member' &&
-                        prev.author.id === msg.author.id));
-                  const compact = Boolean(
-                    sameAuthor &&
-                      msg.createdAt - prev!.createdAt < GROUP_WINDOW_MS &&
-                      !repliesByRoot.get(prev!.id)?.length &&
-                      !workingByTopic.get(prev!.id)?.length
-                  );
-                  const canInspect = Boolean(
-                    msg.threadRef && entryByRef.has(msg.threadRef)
-                  );
+                {dayGroups.map((group) => {
+                  const collapsed = collapsedDays.has(group.key);
                   return (
-                    <Fragment key={msg.id}>
-                      {showDay && (
-                        <div className="day-divider" role="separator">
-                          <span>{day.label}</span>
-                        </div>
-                      )}
-                      <ChannelMessageRow
-                        message={msg}
-                        compact={compact}
-                        shown={openRootId === msg.id}
-                        headId={project.head ?? undefined}
-                        membersById={membersById}
-                        memberNames={memberNames}
-                        moreThanOne={moreThanOne}
-                        replies={repliesByRoot.get(msg.id)}
-                        workingNames={workingByTopic.get(msg.id)}
-                        attachmentClient={(attId) =>
-                          attachmentClientFor(msg, attId)
-                        }
-                        onAttachmentProblem={setProblem}
-                        onReply={() => openThread(msg.id)}
-                        onReact={(emoji) => onReact(msg.id, emoji)}
-                        canInspect={canInspect}
-                        onInspect={
-                          msg.threadRef
-                            ? () => setInspectRef(msg.threadRef!)
-                            : undefined
-                        }
+                    <Fragment key={group.key}>
+                      <DayDivider
+                        label={group.label}
+                        collapsed={collapsed}
+                        hiddenCount={group.items.length}
+                        onToggle={() => toggleDay(group.key)}
                       />
+                      {!collapsed &&
+                        group.items.map((msg, i) => {
+                          const prev = group.items[i - 1];
+                          const sameAuthor =
+                            prev &&
+                            prev.author.kind === msg.author.kind &&
+                            (prev.author.kind === 'person' ||
+                              (msg.author.kind === 'member' &&
+                                prev.author.id === msg.author.id));
+                          const compact = Boolean(
+                            sameAuthor &&
+                              msg.createdAt - prev!.createdAt <
+                                GROUP_WINDOW_MS &&
+                              !repliesByRoot.get(prev!.id)?.length &&
+                              !workingByTopic.get(prev!.id)?.length
+                          );
+                          const canInspect = Boolean(
+                            msg.threadRef && entryByRef.has(msg.threadRef)
+                          );
+                          return (
+                            <ChannelMessageRow
+                              key={msg.id}
+                              message={msg}
+                              compact={compact}
+                              shown={openRootId === msg.id}
+                              membersById={membersById}
+                              memberNames={memberNames}
+                              moreThanOne={moreThanOne}
+                              replies={repliesByRoot.get(msg.id)}
+                              workingNames={workingByTopic.get(msg.id)}
+                              attachmentClient={(attId) =>
+                                attachmentClientFor(msg, attId)
+                              }
+                              onAttachmentProblem={setProblem}
+                              onReply={() => openThread(msg.id)}
+                              onReact={(emoji) => onReact(msg.id, emoji)}
+                              canInspect={canInspect}
+                              onInspect={
+                                msg.threadRef
+                                  ? () => setInspectRef(msg.threadRef!)
+                                  : undefined
+                              }
+                            />
+                          );
+                        })}
                     </Fragment>
                   );
                 })}
@@ -1125,20 +1187,7 @@ export function ChannelPage({
           </div>
 
           {composerClient && (
-            <div className="mx-auto w-full max-w-[780px] px-4 pb-4">
-              {activeChannelMember && activeChannelRun && (
-                <div
-                  className="mb-2 flex items-center gap-1.5 px-2 text-xs text-muted-foreground"
-                  role="status"
-                >
-                  <Spin size={11} />
-                  <span className="truncate">
-                    {activeChannelMember.name} is working on{' '}
-                    {activeChannelRun.thread.title}
-                    {activeChannelElapsed ? ` · ${activeChannelElapsed}` : ''}
-                  </span>
-                </div>
-              )}
+            <div className="w-full px-5 pb-4">
               <Composer
                 key={`channel:${channel.id}`}
                 client={composerClient}
@@ -1219,26 +1268,15 @@ export function ChannelPage({
                   />
                 }
               >
-                {openRoot && (
-                  <div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-3 text-xs text-muted-foreground">
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 hover:text-foreground"
-                      onClick={() => setInspectRef(null)}
-                    >
-                      <ArrowLeft size={13} strokeWidth={1.75} />
-                      Back to topic
-                    </button>
-                  </div>
-                )}
                 <ThreadView
                   entry={inspectEntry}
-                  before={null}
+                  before={!room ? before : null}
                   toRequest={0}
                   activity={NO_ACTIVITY}
                   moreThanOne={moreThanOne}
                   panel={{
                     narrow: !room,
+                    backLabel: openRoot ? 'Back to topic' : undefined,
                     onClose: () => setInspectRef(null),
                     onPage: () => {
                       setInspectRef(null);
@@ -1249,7 +1287,13 @@ export function ChannelPage({
               </Safe>
             ) : openRoot ? (
               <div className="flex min-h-0 flex-1 flex-col">
-                <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+                <header
+                  className={cn(
+                    'drag flex h-12 shrink-0 items-center gap-2 border-b pr-3',
+                    !room && before ? 'beside-lights' : 'pl-4'
+                  )}
+                >
+                  {!room && before}
                   <MessageSquare
                     size={15}
                     strokeWidth={1.75}
@@ -1260,6 +1304,38 @@ export function ChannelPage({
                     #{channel.name}
                   </span>
                   <span className="ml-auto" />
+                  <DropdownMenu>
+                    <DropdownMenu.Trigger asChild>
+                      <IconButton
+                        icon={Ellipsis}
+                        label={`Actions for topic in #${channel.name}`}
+                      />
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Content align="end" className="min-w-[196px]">
+                      {openRoot.text && (
+                        <MenuItem
+                          icon={Copy}
+                          onSelect={() =>
+                            void navigator.clipboard.writeText(openRoot.text)
+                          }
+                        >
+                          Copy topic message
+                        </MenuItem>
+                      )}
+                      {openRoot.threadRef &&
+                        entryByRef.has(openRoot.threadRef) && (
+                          <MenuItem
+                            icon={ExternalLink}
+                            onSelect={() => setInspectRef(openRoot.threadRef!)}
+                          >
+                            Inspect agent run
+                          </MenuItem>
+                        )}
+                      <MenuItem icon={X} onSelect={() => openThread(undefined)}>
+                        Close topic
+                      </MenuItem>
+                    </DropdownMenu.Content>
+                  </DropdownMenu>
                   <IconButton
                     icon={X}
                     label="Close topic"
@@ -1269,12 +1345,11 @@ export function ChannelPage({
                 </header>
                 <div
                   ref={threadBox}
-                  className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+                  className="min-h-0 flex-1 overflow-y-auto py-3"
                 >
                   <ChannelMessageRow
                     message={openRoot}
                     compact={false}
-                    headId={project.head ?? undefined}
                     membersById={membersById}
                     memberNames={memberNames}
                     moreThanOne={moreThanOne}
@@ -1293,15 +1368,7 @@ export function ChannelPage({
                         : undefined
                     }
                   />
-                  <div className="my-3 flex items-center gap-2 text-[11.5px] text-muted-foreground">
-                    <span>
-                      {openReplies.length > 0
-                        ? count(openReplies.length, 'reply', 'replies')
-                        : 'No replies yet'}
-                    </span>
-                    <span className="h-px flex-1 bg-border" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
+                  <div className="mt-1 flex flex-col">
                     {openReplies.map((reply, i) => {
                       const prev = openReplies[i - 1];
                       const sameAuthor =
@@ -1319,7 +1386,6 @@ export function ChannelPage({
                           key={reply.id}
                           message={reply}
                           compact={compact}
-                          headId={project.head ?? undefined}
                           membersById={membersById}
                           memberNames={memberNames}
                           moreThanOne={moreThanOne}
@@ -1342,7 +1408,7 @@ export function ChannelPage({
                     })}
                   </div>
                   {topicWorking.length > 0 && (
-                    <div className="channel-typing" role="status">
+                    <div className="channel-typing px-5" role="status">
                       <Spin size={12} />
                       <span>
                         {topicWorking.join(', ')}{' '}
@@ -1365,17 +1431,29 @@ export function ChannelPage({
                       off={!chat.supported}
                       agents={agentSuggestions}
                       left={
-                        <label className="inline-flex cursor-pointer select-none items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">
-                          <input
-                            type="checkbox"
-                            className="h-3.5 w-3.5 rounded border-border accent-foreground"
-                            checked={alsoSendToChannel}
-                            onChange={(e) =>
-                              setAlsoSendToChannel(e.target.checked)
-                            }
-                          />
-                          <span>Also send to #{channel.name}</span>
-                        </label>
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={alsoSendToChannel}
+                          className="inline-flex min-w-0 cursor-pointer select-none items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground"
+                          onClick={() => setAlsoSendToChannel((v) => !v)}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
+                              alsoSendToChannel
+                                ? 'border-foreground bg-foreground text-background'
+                                : 'border-border bg-card'
+                            }`}
+                          >
+                            {alsoSendToChannel && (
+                              <Check size={10} strokeWidth={3} />
+                            )}
+                          </span>
+                          <span className="truncate">
+                            Also send to #{channel.name}
+                          </span>
+                        </button>
                       }
                       onSend={sendReply}
                       onStop={() => {}}

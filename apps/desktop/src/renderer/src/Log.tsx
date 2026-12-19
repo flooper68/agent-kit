@@ -87,6 +87,7 @@ export function Log({
 
   const toEnd = () => {
     following.current = true;
+    setAway(false);
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
   };
 
@@ -95,8 +96,13 @@ export function Log({
     toEnd();
     const observer = new ResizeObserver(() => {
       room();
+      const b = box.current;
+      const c = content.current;
+      if (b?.clientHeight && c && c.scrollHeight <= b.clientHeight + 8) {
+        setAway(false);
+      }
       // A hidden conversation has no size and keeps its place.
-      if (following.current && box.current?.clientHeight) toEnd();
+      if (following.current && b?.clientHeight) toEnd();
     });
     observer.observe(box.current!);
     observer.observe(content.current!);
@@ -121,7 +127,9 @@ export function Log({
     if (distance <= 2 && atEnd) following.current = true;
     else if (scrollTop < last.current) following.current = false;
     last.current = scrollTop;
-    setAway((distance > 100 || !atEnd) && !following.current);
+    const overflows =
+      (content.current?.scrollHeight ?? scrollHeight) > clientHeight + 8;
+    setAway(overflows && (distance > 100 || !atEnd) && !following.current);
     if (!onNear) return;
     if (following.current) onNear('end');
     else if (scrollTop < NEAR || distance < NEAR) {

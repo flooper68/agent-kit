@@ -197,17 +197,44 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   );
   await expect(builderCard).toBeVisible();
 
-  // Hover Builder's message and add 👍 reaction interactively (owner keeps full emoji picker).
+  // Hover Builder's message: edge-to-edge zero-gap row with monochrome Slack action icons.
   await builderCard.hover();
-  await builderCard.getByRole('button', { name: 'React with 👍' }).click();
+  await expect(builderCard).toHaveCSS('border-radius', '0px');
+  await expect(
+    builderCard.getByRole('button', { name: 'React with 👍' })
+  ).toHaveCount(0);
+  await expect(
+    builderCard.getByRole('button', { name: 'More message actions' })
+  ).toBeVisible();
+  await builderCard.getByRole('button', { name: 'Add reaction' }).click();
+  await page.getByRole('button', { name: 'React with 👍' }).click();
   const thumbsPill = builderCard
     .locator('.reaction-pill')
     .filter({ hasText: '👍' });
   await expect(thumbsPill).toBeVisible();
   await expect(thumbsPill).toHaveAttribute('aria-pressed', 'true');
+
+  // Day divider pill collapses and expands the day's messages cleanly.
+  const todayPill = stream.getByRole('button', { name: /Today/ });
+  await expect(todayPill).toHaveAttribute('aria-expanded', 'true');
+  await todayPill.click();
+  await expect(todayPill).toHaveAttribute('aria-expanded', 'false');
+  await expect(builderCard).toHaveCount(0);
+  await todayPill.click();
+  await expect(todayPill).toHaveAttribute('aria-expanded', 'true');
+  await expect(builderCard).toBeVisible();
+  // Explicit @ mention button works even when inserting before existing text.
+  const mainComposer = page.getByRole('textbox', { name: 'Message' }).first();
+  await mainComposer.fill('check logs');
+  await mainComposer.evaluate((el: HTMLTextAreaElement) =>
+    el.setSelectionRange(0, 0)
+  );
+  await page.getByRole('button', { name: 'Mention an agent' }).click();
+  await expect(page.getByRole('option', { name: /Lead/ })).toBeVisible();
+  await mainComposer.fill('');
   await shot('channel-stream');
 
-  // Open a Topic panel on Builder's message via "Reply in topic" — root turns yellow (Board 2.2).
+  // Open a Topic panel on Builder's message via "Reply in topic" — runs full height to the top bar.
   await builderCard.hover();
   await builderCard.getByRole('button', { name: 'Reply in topic' }).click();
   const topicPanel = page.getByRole('complementary', {
@@ -215,6 +242,20 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   });
   await expect(topicPanel).toBeVisible();
   await expect(builderCard).toHaveAttribute('data-shown', 'true');
+  const [panelBox, mainBox] = await Promise.all([
+    topicPanel.boundingBox(),
+    page.getByRole('main').boundingBox(),
+  ]);
+  expect(Math.abs(panelBox!.y - mainBox!.y)).toBeLessThanOrEqual(2);
+  // Themed checkbox in Topic composer toggles cleanly.
+  const alsoBox = topicPanel.getByRole('checkbox', {
+    name: /Also send to #parser-rewrite/,
+  });
+  await expect(alsoBox).toHaveAttribute('aria-checked', 'false');
+  await alsoBox.click();
+  await expect(alsoBox).toHaveAttribute('aria-checked', 'true');
+  await alsoBox.click();
+  await expect(alsoBox).toHaveAttribute('aria-checked', 'false');
 
   // Reply inside the topic mentioning @Builder -> Builder replies inside the topic!
   const topicComposer = topicPanel.getByRole('textbox', { name: 'Message' });

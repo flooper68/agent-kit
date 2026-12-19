@@ -14,6 +14,7 @@ import { cn, MarkdownRenderer, type MarkdownParts } from '@agent-kit/ui';
 import {
   BookOpen,
   Braces,
+  ChevronDown,
   FileText,
   FlaskConical,
   FolderKanban,
@@ -37,7 +38,7 @@ import { channelsOf } from './projects.ts';
 // Agent Messages & Work (Boards 3.1–3.4), Inbox & Home (Boards 4.1–4.2), and
 // Project Activity & Setup (Boards 5.1–5.4).
 
-/** Calendar day key and label ("Today", "Yesterday", "12 Dec"). */
+/** Calendar day key and label ("Today", "Yesterday", "Thursday, Dec 17"). */
 export function dayLabel(
   at: number,
   now: number
@@ -56,10 +57,50 @@ export function dayLabel(
   return {
     key,
     label: d.toLocaleDateString(window.desktop.locale, {
-      day: 'numeric',
+      weekday: 'long',
       month: 'short',
+      day: 'numeric',
     }),
   };
+}
+
+/** Slack-style full-width day divider with a centered collapsible pill. */
+export function DayDivider({
+  label,
+  collapsed,
+  hiddenCount,
+  onToggle,
+}: {
+  label: string;
+  collapsed: boolean;
+  hiddenCount?: number;
+  onToggle: () => void;
+}) {
+  return (
+    <div className="day-divider" role="separator">
+      <button
+        type="button"
+        className="day-divider-pill"
+        aria-expanded={!collapsed}
+        onClick={onToggle}
+      >
+        <span>{label}</span>
+        {collapsed && hiddenCount && hiddenCount > 0 ? (
+          <span className="font-normal text-muted-foreground">
+            · {hiddenCount}
+          </span>
+        ) : null}
+        <ChevronDown
+          size={13}
+          strokeWidth={2}
+          className={cn(
+            'text-muted-foreground transition-transform',
+            collapsed && '-rotate-90'
+          )}
+        />
+      </button>
+    </div>
+  );
 }
 
 /** Short elapsed duration ("4m", "1h", "12s") for active work labels. */
