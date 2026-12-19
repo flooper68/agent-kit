@@ -43,6 +43,6 @@ To connect two services without the app, run `agent-kit pair` on one and `agent-
 
 Use `agent-kit devices` on a service to list its clients and `agent-kit devices revoke <name>` to revoke one. Use `agent-kit peers` to inspect cooperating machines and `agent-kit peers remove <machine>` to disconnect a peer. Check both ends. Removing one app’s access does not uninstall a service.
 
-## Scalable machines
+## Managed and scalable machines
 
-Need isolated containers instead of running directly on a host folder? Configure Docker or Kubernetes container pools on any connected machine with host-side proxy credentials and automatic session restore. See [Scalable machines](/docs/machines/elastic/).
+Need persistent pause-and-resume machines or on-demand isolated containers instead of running directly on a host folder? Configure Docker or Kubernetes managed machines (with persistent volumes/PVCs and folder browsing) or scalable container pools with host-side proxy credentials. See [Managed & scalable machines](/docs/machines/elastic/).

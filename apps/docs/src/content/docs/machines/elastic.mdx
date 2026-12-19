@@ -1,21 +1,38 @@
 ---
-title: 'Scalable machines'
-description: 'Run isolated Docker or Kubernetes agent containers on demand with host-side proxy credentials and automatic session restore.'
+title: 'Managed & scalable machines'
+description: 'Run persistent pause-and-resume machines or on-demand isolated containers on Docker or Kubernetes with host-side proxy credentials.'
 group: Machines
 order: 1
 parent: machines
 ---
 
-Scalable machines let you run agent threads and project agents inside isolated containers instead of directly on your host filesystem. Your host service starts containers on demand when a turn begins, keeps credentials off the container via an outbound egress proxy, and restores native Claude session history across container restarts.
+Agent Kit supports two container-backed machine models on top of Docker or Kubernetes:
+
+- **Managed machines** — a single persistent machine with its own disk (`/workspace` and `/var/lib/agent-kit`) that shares multiple threads, pauses automatically when idle (stopping the container or scaling the Kubernetes `StatefulSet` to `0` while keeping its volume/PVC), and wakes automatically on the next message, scheduled turn, `@mention`, terminal, or folder browse.
+- **Scalable machines** — an on-demand pool of fresh isolated containers (one per thread) that restores native Claude session history across container restarts and destroys containers when idle or settled.
 
 ## Full parity, zero extra workflow
 
-Once a scalable machine is configured, threads and project agents work the same way as on physical machines:
+Once configured, both managed and scalable machines behave like physical machines across the app:
 
-- **Threads and Project Agents** — pick the scalable machine from the machine picker in **New thread**, or assign it to any project agent in **Agent → Setup**.
-- **Works even when host providers are off** — container providers authenticate independently through the pool’s egress proxy using host-stored secrets, so elastic Claude threads run even if Claude is disabled or not installed on the host.
-- **Full MCP, terminals, and port forwards** — container agents get the same Agent Kit MCP tools, interactive MCP Apps, integrated terminal drawer (`⌘J` / `Ctrl+J`), and on-demand port forwards (`127.0.0.1`).
-- **Automatic session restore** — after each turn, the host saves a compressed Claude session bundle and restores it automatically if the container is destroyed and recreated later.
+- **Threads and Project Agents** — pick any managed or scalable machine from the machine picker in **New thread**, or assign it to a project agent in **Agent → Setup**.
+- **Works even when host providers are off** — container providers authenticate independently through the outbound egress proxy using host-stored secrets (or persistent login on disk for managed machines), so Claude threads run even if host Claude is disabled or not installed.
+- **Full MCP, terminals, and port forwards** — agents get the same Agent Kit MCP tools, interactive MCP Apps, integrated terminal drawer (`⌘J` / `Ctrl+J`), and on-demand port forwards (`127.0.0.1`).
+- **Unified folder picker vs workspace picker** — managed machines reuse the standard **Folder** picker (browsing and creating directories inside `/workspace` on the persistent disk, waking the machine if paused); scalable machines offer a **Workspace** picker in **New thread** (**Blank workspace** or **Git repository** shallow clone) and use `/workspace` in **Agent → Setup**.
+
+## Set up a managed machine
+
+<Steps>
+
+1. Open **Settings → Machines** (List view or the footer strip in Map view) and choose **Add managed machine**.
+2. Name the machine (for example, `Local Dev Box`) and choose **Docker** (named persistent volumes) or **Kubernetes** (`StatefulSet` + `PersistentVolumeClaim`, with optional `StorageClass`).
+3. Choose **Claude credentials**: **Setup token** (`claude setup-token`) or **API key** (both injected by the host outbound egress proxy), or **Persistent login** (signed in once and stored on the persistent disk).
+4. Set **Persistent disk (GB)** (used for Kubernetes PVC size), **Egress policy** (**Open** or **Allowlist**), **Pause after idle (minutes)**, **Keep awake**, and **Max permission**, then choose **Create managed machine**.
+5. On **Overview**, build the worker image if needed, or use **Start** / **Wake**, **Pause**, and **Keep awake** controls directly.
+
+</Steps>
+
+Reading threads, listing terminals, or deleting threads never wakes a paused managed machine. Sending a follow-up message, firing a scheduled turn, `@mention`ing a project agent, opening a terminal, or browsing folders wakes it automatically while keeping every file in `/workspace` and session state intact. Deleting a managed machine permanently deletes its persistent volumes or PVC.
 
 ## Set up a scalable machine
 
@@ -31,22 +48,18 @@ Once a scalable machine is configured, threads and project agents work the same 
 
 <Callout>
 
-For local Kubernetes testing, clusters such as `k3d` (which auto-imports built worker images) and Docker Desktop Kubernetes (which shares the local Docker daemon) work directly with your current `kubectl` context. For `kind` or remote clusters, load (`kind load docker-image`) or push the built worker image to a registry first. Agent Kit creates the namespace, proxy Deployment, `NetworkPolicy`, and worker Pods automatically and routes worker traffic through the Kubernetes Pod Proxy.
+For local Kubernetes testing, clusters such as `k3d` (which auto-imports built worker images) and Docker Desktop Kubernetes (which shares the local Docker daemon) work directly with your current `kubectl` context. For `kind` or remote clusters, load (`kind load docker-image`) or push the built worker image to a registry first. Agent Kit creates the namespace, worker Pods (scalable) or `StatefulSet` + `PVC` (managed) — plus the proxy Deployment and `NetworkPolicy` whenever allowlist egress or proxy credential rules are enabled — automatically and routes worker traffic through the Kubernetes Pod Proxy.
 
 </Callout>
 
 ## Security and isolation
 
-- **Host-side credential injection** — containers only receive realistic placeholder values in environment variables (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, or custom rule env vars). Outbound HTTPS requests pass through the pool’s egress proxy, which swaps the placeholder for the real secret only on matching host, method, and path rules.
-- **Network isolation** — Docker workers run on an `--internal` bridge network with no direct internet route; Kubernetes workers are confined by a `NetworkPolicy` that permits egress only to the pool proxy.
-- **Audit trail** — open **Activity & Audit** on any scalable machine to inspect outbound proxy allow, inject, and block decisions alongside turn usage history.
+- **Host-side credential injection** — when using proxy credentials (`Setup token`, `API key`, or custom egress rules), containers only receive realistic placeholder values in environment variables (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, or custom rule env vars). Outbound HTTPS requests pass through the outbound egress proxy, which swaps the placeholder for the real secret only on matching host, method, and path rules.
+- **Network isolation** — whenever allowlist egress or proxy credential injection rules are active, Docker workers run on an `--internal` bridge network with no direct internet route, and Kubernetes workers are confined by a `NetworkPolicy` that permits egress only to the pool proxy.
+- **Audit trail** — open **Activity & Audit** on any managed or scalable machine to inspect outbound proxy allow, inject, and block decisions alongside turn usage history.
 - **Sandbox-to-host boundary** — even a container thread running with `full` permission inside its sandbox is capped at `ask` when messaging host threads or `@mention`ing host project agents, so host actions still wait for your approval. Container threads cannot read host files or trigger host `service_update`.
 
-## Workspaces and limits
+## Workspaces, storage, and limits
 
-In **New thread**, selecting a scalable machine replaces the host folder browser with a **Workspace** picker:
-
-- **Blank workspace** — starts in a fresh `/workspace` directory inside the container.
-- **Git repository** — shallow-clones a repository (`owner/repo` or `https://…`) and optional branch, tag, or commit when the container boots, followed by any pool **Setup script**. When using **Allowlist** egress mode, add an outbound rule under **Environment & Egress → Outbound proxy & rules** allowing your git host (for example, `github.com`).
-
-Control resource consumption in **Environment & Egress** with per-container CPU and memory caps, `Idle destroy (sec)`, `Max lifetime (sec)`, and **Destroy on settle** (which destroys the container when you settle the thread while keeping its saved session ready to resume).
+- **Managed machines** mount persistent storage at `/workspace` and `/var/lib/agent-kit`, support multiple concurrent threads on one instance, and auto-pause only when no turns, background tasks, terminals, or port forwards are active (and **Keep awake** is off).
+- **Scalable machines** start each thread in a **Blank workspace** or shallow-cloned **Git repository** (plus optional **Setup script**), sync compressed Claude session bundles back to the host after each turn, and enforce `Idle destroy (sec)`, `Max lifetime (sec)`, and **Destroy on settle**. When using **Allowlist** egress mode with git clone, add an outbound rule under **Environment & Egress → Outbound proxy & rules** allowing your git host (for example, `github.com`).
