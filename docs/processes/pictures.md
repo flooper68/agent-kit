@@ -28,8 +28,10 @@ The repository is public. Pictures show machine names like `studio-mac`,
 folders like `~/projects/garden`, and threads and agents made up for the test.
 
 Never in a picture: the owner's real threads, machines, folders or user name;
-tokens, pairing codes or e-mail addresses. Look at every picture before it is
-uploaded. A picture that shows something real is not uploaded.
+tokens, pairing codes or e-mail addresses. Visually inspect every picture
+yourself before uploading it: check for layout overlap, clipping, alignment and
+theme contrast in both light and dark modes, and confirm nothing real appears.
+A picture that shows something real is not uploaded.
 
 ## Into the pull request
 
@@ -44,6 +46,8 @@ uploaded. A picture that shows something real is not uploaded.
    - `pr-media` is an orphan branch with no code.
    - Pictures stay under about 300 KB each. Videos do not go there.
    - Every clone downloads this branch, so keep it small.
+   - The same `pr-media` URLs can be reused in the Brain release note for the
+     version.
 
 The "Pictures" table of the template has one row per state and theme, with one
 line saying what changed.

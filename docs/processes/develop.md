@@ -16,10 +16,19 @@ record in Brain, and when to stop and ask the owner, is in Brain's page
 4. **Build the slice.** Nothing outside it.
 5. **Verify.** See the table below. Fix what fails. Do not move on with a
    failing check.
-6. **Open the pull request** as [git.md](git.md) says, with pictures
-   ([pictures.md](pictures.md)) and the review pass ([review.md](review.md)).
-7. **Record** in Brain, then report or continue. After a merge, tick the
-   feature in its version plan in Brain.
+6. **Open the pull request** as [git.md](git.md) says, with visually inspected
+   light and dark pictures ([pictures.md](pictures.md)) and the independent
+   review pass ([review.md](review.md)).
+7. **Merge, clean up and record.** After CI passes and review findings are
+   settled, squash-merge with `--match-head-commit`, remove the worktree and
+   branch, and update Brain (tick the feature in its plan, update current state
+   and journal).
+8. **Keep moving on an approved plan.** When a release plan has several
+   approved pull requests, move straight to the next pull request without
+   pausing between them (pausing only for an unapproved `!` breaking protocol
+   or database change, or before installing and deploying a finished release).
+   Before closing a release, update the public docs (`apps/docs/`),
+   `README.md`, and `apps/site/` and verify with `bun run build:site`.
 
 ## Your own worktree
 
@@ -46,16 +55,17 @@ cd ../agent-kit-worktrees/feat-0.x-slug && bun install
 
 ## Verification
 
-| You changed                                                  | Run                                                                          |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| Anything                                                     | `bun run check`                                                              |
-| Thread manager, database, HTTP or WebSocket interface        | The service tests against the fake adapter                                   |
-| An adapter's mapping                                         | Its fixture tests. Add a recording for the new case.                         |
-| An adapter's process handling or options                     | One tiny real turn with that agent                                           |
-| The app's interface                                          | The window tests that touch it, and look at it: a picture from a window test |
-| Title bar, menu bar icon, notifications, keychain, packaging | Only a Mac shows it. Say in the pull request that it was not seen.           |
-| Installation, start at login, restart recovery               | For real, when the owner asks for the update, and read the logs              |
-| A whole step                                                 | All window tests, and the step's acceptance list with real agents            |
+| You changed                                                  | Run                                                                                                                           |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Anything                                                     | `bun run check`                                                                                                               |
+| Thread manager, database, HTTP or WebSocket interface        | The service tests against the fake adapter                                                                                    |
+| An adapter's mapping                                         | Its fixture tests. Add a recording for the new case.                                                                          |
+| An adapter's process handling or options                     | One tiny real turn with that agent                                                                                            |
+| The app's interface                                          | The window tests that touch it, and visually inspect light and dark pictures from the window tests                            |
+| Public docs, `README.md`, or the static site                 | `bun run build:site` (Astro build, Pagefind index, and local reference verification; `bun run check` also runs `astro check`) |
+| Title bar, menu bar icon, notifications, keychain, packaging | Only a Mac shows it. Say in the pull request that it was not seen.                                                            |
+| Installation, start at login, restart recovery               | For real, when the owner asks for the update, and read the logs                                                               |
+| A whole step                                                 | All window tests, and the step's acceptance list with real agents                                                             |
 
 Say what you ran and what you saw. "Tests pass" with the command and the count.
 "Looked at it" with what you looked at. If you did not check something, say so.
@@ -71,10 +81,14 @@ A change is done when every line holds, and the pull request shows it:
 - [ ] `bun run check` passes, and the other checks of the table above ran. The
       commands and their results are in the pull request.
 - [ ] A changed rule has a test that fails without the change.
-- [ ] A visible change has its pictures, before and after, light and dark.
-- [ ] The review pass is settled ([review.md](review.md)).
-- [ ] The docs that describe what changed are updated, and `CHANGELOG.md` has
-      its line under `Unreleased`, or the pull request says why none.
+- [ ] A visible change has its pictures, before and after, light and dark,
+      visually inspected for layout issues and private data before upload.
+- [ ] The review pass is settled ([review.md](review.md)), with all Must fix
+      and Should fix findings addressed (or a written reason for a Should fix).
+- [ ] The docs that describe what changed are updated (and public docs,
+      `README.md`, and `apps/site` are verified with `bun run build:site`
+      before a release), and `CHANGELOG.md` has its line under `Unreleased`, or
+      the pull request says why none.
 - [ ] Brain is updated: the current state, and the feature ticked in its
       version plan after the merge.
 - [ ] The machine is clean: your processes stopped, temporary files deleted,
