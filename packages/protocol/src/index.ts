@@ -535,6 +535,8 @@ export interface Machine {
   projectNotes?: true;
   /** Supports custom project colours/icons and agent colours. */
   projectAppearance?: true;
+  /** Supports the expanded 40-icon catalog and per-agent `Member.icon`. */
+  expandedIcons?: true;
   /** Physical or hosting kind of this machine, used for its compact icon. */
   kind?: MachineKind;
   /** Operating system platform of this machine, shown in the machine hover card. */
@@ -554,8 +556,8 @@ export const PROJECT_COLORS = [
 ] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 
-/** Curated icons shared by projects and agents across the sidebar, headers, and cards. */
-export const PROJECT_ICONS = [
+/** Original 10 project icons supported by 0.6.1 services (`projectAppearance` without `expandedIcons`). */
+export const LEGACY_PROJECT_ICONS = [
   'braces',
   'mail',
   'document',
@@ -566,6 +568,11 @@ export const PROJECT_ICONS = [
   'sparkles',
   'rocket',
   'globe',
+] as const;
+
+/** Curated icons shared by projects and agents across the sidebar, headers, and cards. */
+export const PROJECT_ICONS = [
+  ...LEGACY_PROJECT_ICONS,
   'code',
   'cpu',
   'bug',

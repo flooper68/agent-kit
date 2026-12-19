@@ -2052,7 +2052,7 @@ function NewProject({ onClose }: { onClose: () => void }) {
             Name
           </label>
           <div className="flex items-center gap-2.5">
-            <Popover.Root>
+            <Popover.Root modal>
               <Popover.Trigger asChild>
                 <button
                   type="button"
@@ -2226,7 +2226,7 @@ function AgentDialog({
             Name
           </label>
           <div className="flex items-center gap-2.5">
-            <Popover.Root>
+            <Popover.Root modal>
               <Popover.Trigger asChild>
                 <button
                   type="button"

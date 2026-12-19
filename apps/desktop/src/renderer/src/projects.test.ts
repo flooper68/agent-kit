@@ -308,6 +308,7 @@ it('preserves project colour/icon and agent colour/icon across older services wi
   const oldBox = machine('old-box', [strippedEdit]);
   const newMac = machine('new-mac', [styled]);
   newMac.client.machine!.projectAppearance = true;
+  newMac.client.machine!.expandedIcons = true;
   const merged = projectsOf([oldBox.client, newMac.client]);
   expect(merged[0]).toMatchObject({
     name: 'Parser Styled',
@@ -396,4 +397,77 @@ it('serialises back-to-back project saves without losing the earlier edit', asyn
   expect(saved3?.icon).toBe('terminal');
   expect(saved3?.notesBudget).toBe(3200);
   outbox.forget({ written: [initial.id] });
+});
+
+it('keeps 0.7.0 expanded icons and member.icon safe alongside a 0.6.1 service', async () => {
+  const withExpanded = project({
+    updated: 2_000,
+    color: 'emerald',
+    icon: 'cpu',
+    members: [{ ...project().members[0]!, color: 'rose', icon: 'bot' }],
+  });
+  // 0.6.1 advertises projectAppearance (legacy 10 icons + member.color), NOT expandedIcons.
+  const v061 = machine('mac-061', [
+    project({
+      updated: 2_000,
+      color: 'emerald',
+      members: [{ ...project().members[0]!, color: 'rose' }],
+    }),
+  ]);
+  v061.client.machine!.projectAppearance = true;
+
+  const v070 = machine('mac-070', [withExpanded]);
+  v070.client.machine!.projectAppearance = true;
+  v070.client.machine!.expandedIcons = true;
+
+  // 1. Syncing must NOT bump updated on 0.6.1 or wipe member.icon / expanded project.icon.
+  syncProjects([v061.client, v070.client]);
+  expect(v061.calls).toEqual([]);
+  expect(v070.calls).toEqual([]);
+
+  // 2. When 0.6.1 later saves a newer record (without expanded icon / member.icon),
+  //    projectsOf preserves both from the 0.7.0 machine.
+  v061.client.machine!.projects = [
+    project({
+      name: 'Parser Edited on 0.6.1',
+      updated: 3_000,
+      color: 'emerald',
+      members: [{ ...project().members[0]!, color: 'rose' }],
+    }),
+  ];
+  const merged = projectsOf([v061.client, v070.client]);
+  expect(merged[0]).toMatchObject({
+    name: 'Parser Edited on 0.6.1',
+    color: 'emerald',
+    icon: 'cpu',
+  });
+  expect(merged[0]!.members[0]!.icon).toBe('bot');
+
+  // 3. When 0.7.0 saves an expanded icon and 0.6.1 is first in clients[],
+  //    the PUT to 0.6.1 strips the non-legacy project.icon and member.icon (no HTTP 400),
+  //    while the 0.7.0 service receives the full record.
+  const sentTo061: Project[] = [];
+  const sentTo070: Project[] = [];
+  v061.client.call = (async (_m: string, _p: string, body?: unknown) => {
+    sentTo061.push(body as Project);
+    return body;
+  }) as Client['call'];
+  v070.client.call = (async (_m: string, _p: string, body?: unknown) => {
+    sentTo070.push(body as Project);
+    return body;
+  }) as Client['call'];
+
+  const next = changeProject(withExpanded, { icon: 'palette' });
+  next.updated = 4_000;
+  await queueProjectSave([v061.client, v070.client], withExpanded, () => next);
+  expect(
+    sentTo070.some((p) => p.icon === 'palette' && p.members[0]?.icon === 'bot')
+  ).toBe(true);
+  expect(sentTo061.length).toBeGreaterThan(0);
+  expect(
+    sentTo061.every(
+      (p) => p.icon === undefined && p.members[0]?.icon === undefined
+    )
+  ).toBe(true);
+  outbox.forget({ written: [withExpanded.id] });
 });

@@ -884,6 +884,7 @@ it('archives and restores a project via PUT and project_update', async () => {
 it('persists and validates project colour, project icon, agent colour, and machine kind', async () => {
   const info = await call<Machine>('GET', 'machine');
   expect(info.projectAppearance).toBe(true);
+  expect(info.expandedIcons).toBe(true);
   expect(['desktop', 'laptop', 'server']).toContain(info.kind);
 
   const refused = async (p: unknown) =>

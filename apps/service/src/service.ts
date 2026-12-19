@@ -260,6 +260,7 @@ export async function startService(options: ServiceOptions) {
     mcpApps: true,
     projectNotes: true,
     projectAppearance: true,
+    expandedIcons: true,
     kind: getMachineKind(),
     platform: MACHINE_PLATFORM,
   });

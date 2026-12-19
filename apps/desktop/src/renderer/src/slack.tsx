@@ -902,7 +902,7 @@ export function AgentAppearancePicker({
   const visibleIcons = useMemo(() => filterIcons(query), [query]);
   const showLetter =
     !query.trim() ||
-    'letter initial default none'.includes(query.trim().toLowerCase());
+    'initial letter default none'.includes(query.trim().toLowerCase());
   const options: readonly ('__letter__' | ProjectIcon)[] = useMemo(
     () => (showLetter ? ['__letter__', ...visibleIcons] : visibleIcons),
     [showLetter, visibleIcons]
@@ -929,7 +929,7 @@ export function AgentAppearancePicker({
             Icon
           </span>
           <span className="text-[11px] tabular-nums text-muted-foreground">
-            {visibleIcons.length}
+            {options.length}
           </span>
         </div>
         <div className="relative mb-2">

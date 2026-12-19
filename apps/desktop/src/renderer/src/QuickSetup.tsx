@@ -31,6 +31,7 @@ export const MORE_SETUPS_STEP = 10;
  * that work now.
  */
 export function latestSetups(all: Entry[], most?: number): Setup[] {
+  if (most !== undefined && most <= 0) return [];
   const setups = new Map<string, Setup>();
   const own = all
     .filter(({ client, thread }) => client.state === 'online' && !thread.parent)
@@ -51,7 +52,7 @@ export function latestSetups(all: Entry[], most?: number): Setup[] {
         ...fitting(agent, thread),
       },
     });
-    if (most !== undefined && setups.size === most) break;
+    if (most !== undefined && setups.size >= most) break;
   }
   return [...setups.values()];
 }

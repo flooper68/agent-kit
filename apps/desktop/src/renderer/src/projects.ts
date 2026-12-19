@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import {
+  LEGACY_PROJECT_ICONS,
   mentionedMembers,
   type Channel,
   type Member,
@@ -52,6 +53,41 @@ class Outbox {
 }
 export const outbox = new Outbox();
 
+const LEGACY_ICON_SET = new Set<string>(LEGACY_PROJECT_ICONS);
+const isLegacyIcon = (icon: ProjectIcon | undefined) =>
+  icon !== undefined && LEGACY_ICON_SET.has(icon);
+const isExpandedIcon = (icon: ProjectIcon | undefined) =>
+  icon !== undefined && !LEGACY_ICON_SET.has(icon);
+
+/** Strips 0.7.0+ icon fields before PUTting to a 0.6.1 or older service. */
+function projectForClient(client: Client, project: Project): Project {
+  if (client.machine?.expandedIcons) return project;
+  const stripProjectIcon = isExpandedIcon(project.icon);
+  const stripMemberIcons = project.members.some((m) => m.icon !== undefined);
+  if (!stripProjectIcon && !stripMemberIcons) return project;
+  const next: Project = {
+    ...project,
+    ...(stripMemberIcons && {
+      members: project.members.map((m) => {
+        if (m.icon === undefined) return m;
+        const { icon: _icon, ...rest } = m;
+        return rest;
+      }),
+    }),
+  };
+  if (stripProjectIcon) delete next.icon;
+  return next;
+}
+
+const richness = (p: Project) =>
+  (p.channels !== undefined ? 1 : 0) +
+  (p.archived ? 1 : 0) +
+  (p.notesBudget !== undefined ? 1 : 0) +
+  (p.color !== undefined ? 1 : 0) +
+  (p.icon !== undefined ? 1 : 0) +
+  p.members.filter((m) => m.color !== undefined).length +
+  p.members.filter((m) => m.icon !== undefined).length;
+
 /** Of each project the newest record, without the removed ones, by name. */
 export function mergeProjects(
   lists: (Project[] | undefined)[],
@@ -67,20 +103,7 @@ export function mergeProjects(
         !known ||
         project.updated > known.updated ||
         (project.updated === known.updated &&
-          ((project.channels !== undefined && known.channels === undefined) ||
-            (project.archived && !known.archived) ||
-            (project.notesBudget !== undefined &&
-              known.notesBudget === undefined) ||
-            ((project.color !== undefined ||
-              project.icon !== undefined ||
-              project.members.some(
-                (m) => m.color !== undefined || m.icon !== undefined
-              )) &&
-              known.color === undefined &&
-              known.icon === undefined &&
-              !known.members.some(
-                (m) => m.color !== undefined || m.icon !== undefined
-              ))))
+          richness(project) > richness(known))
       )
         newest.set(project.id, project);
     }
@@ -166,6 +189,26 @@ export function projectsOf(clients: Client[]): Project[] {
         memberColors: new Map(
           p.members.filter((m) => m.color).map((m) => [m.id, m.color!])
         ),
+      },
+    ])
+  );
+  // 0.6.1 services advertise `projectAppearance` but reject the 30 expanded
+  // project icons and strip `member.icon`. Preserve those separately from
+  // `expandedIcons`-capable machines and outbox.
+  const expandedCapable = mergeProjects(
+    [
+      ...clients
+        .filter((c) => c.machine?.expandedIcons)
+        .map((c) => c.machine?.projects),
+      outbox.written,
+    ],
+    removed
+  );
+  const knownExpanded = new Map(
+    expandedCapable.map((p) => [
+      p.id,
+      {
+        icon: p.icon,
         memberIcons: new Map(
           p.members.filter((m) => m.icon).map((m) => [m.id, m.icon!])
         ),
@@ -199,30 +242,43 @@ export function projectsOf(clients: Client[]): Project[] {
       if (next.color === undefined && app.color !== undefined) {
         next = { ...next, color: app.color };
       }
-      if (next.icon === undefined && app.icon !== undefined) {
+      if (next.icon === undefined && isLegacyIcon(app.icon)) {
         next = { ...next, icon: app.icon };
       }
       if (
-        (app.memberColors.size > 0 &&
-          next.members.some(
-            (m) => m.color === undefined && app.memberColors.has(m.id)
-          )) ||
-        (app.memberIcons.size > 0 &&
-          next.members.some(
-            (m) => m.icon === undefined && app.memberIcons.has(m.id)
-          ))
+        app.memberColors.size > 0 &&
+        next.members.some(
+          (m) => m.color === undefined && app.memberColors.has(m.id)
+        )
       ) {
         next = {
           ...next,
-          members: next.members.map((m) => ({
-            ...m,
-            ...(m.color === undefined && app.memberColors.has(m.id)
-              ? { color: app.memberColors.get(m.id)! }
-              : {}),
-            ...(m.icon === undefined && app.memberIcons.has(m.id)
-              ? { icon: app.memberIcons.get(m.id)! }
-              : {}),
-          })),
+          members: next.members.map((m) =>
+            m.color === undefined && app.memberColors.has(m.id)
+              ? { ...m, color: app.memberColors.get(m.id)! }
+              : m
+          ),
+        };
+      }
+    }
+    const exp = knownExpanded.get(next.id);
+    if (exp) {
+      if (next.icon === undefined && exp.icon !== undefined) {
+        next = { ...next, icon: exp.icon };
+      }
+      if (
+        exp.memberIcons.size > 0 &&
+        next.members.some(
+          (m) => m.icon === undefined && exp.memberIcons.has(m.id)
+        )
+      ) {
+        next = {
+          ...next,
+          members: next.members.map((m) =>
+            m.icon === undefined && exp.memberIcons.has(m.id)
+              ? { ...m, icon: exp.memberIcons.get(m.id)! }
+              : m
+          ),
         };
       }
     }
@@ -268,13 +324,19 @@ export function syncProjects(clients: Client[]) {
         Boolean(there) &&
         there!.updated >= project.updated &&
         ((project.color !== undefined && there!.color !== project.color) ||
-          (project.icon !== undefined && there!.icon !== project.icon) ||
+          (isLegacyIcon(project.icon) && there!.icon !== project.icon) ||
           project.members.some((m) => {
             const tm = there!.members.find((x) => x.id === m.id);
-            return (
-              (m.color !== undefined && tm?.color !== m.color) ||
-              (m.icon !== undefined && tm?.icon !== m.icon)
-            );
+            return m.color !== undefined && tm?.color !== m.color;
+          }));
+      const missingExpandedIcons =
+        Boolean(machine.expandedIcons) &&
+        Boolean(there) &&
+        there!.updated >= project.updated &&
+        ((project.icon !== undefined && there!.icon !== project.icon) ||
+          project.members.some((m) => {
+            const tm = there!.members.find((x) => x.id === m.id);
+            return m.icon !== undefined && tm?.icon !== m.icon;
           }));
       if (
         there &&
@@ -282,21 +344,24 @@ export function syncProjects(clients: Client[]) {
         !missingChannels &&
         !missingArchived &&
         !missingNotesBudget &&
-        !missingAppearance
+        !missingAppearance &&
+        !missingExpandedIcons
       )
         continue;
       const payload =
         missingChannels ||
         missingArchived ||
         missingNotesBudget ||
-        missingAppearance
+        missingAppearance ||
+        missingExpandedIcons
           ? {
               ...project,
               updated: Math.max(project.updated, there?.updated ?? 0) + 1,
             }
           : project;
-      send(`${id}/${payload.id}/${payload.updated}`, () =>
-        client.call('PUT', `projects/${payload.id}`, payload)
+      const wire = projectForClient(client, payload);
+      send(`${id}/${wire.id}/${wire.updated}`, () =>
+        client.call('PUT', `projects/${wire.id}`, wire)
       );
     }
     for (const project of machine.projects)
@@ -322,14 +387,19 @@ export function syncProjects(clients: Client[]) {
             q.notesBudget === p.notesBudget) &&
           (!c.machine!.projectAppearance ||
             ((p.color === undefined || q.color === p.color) &&
-              (p.icon === undefined || q.icon === p.icon) &&
-              p.members.every((m) => {
-                const qm = q.members.find((x) => x.id === m.id);
-                return (
-                  (m.color === undefined || qm?.color === m.color) &&
-                  (m.icon === undefined || qm?.icon === m.icon)
-                );
-              })))
+              (!isLegacyIcon(p.icon) || q.icon === p.icon) &&
+              p.members.every(
+                (m) =>
+                  m.color === undefined ||
+                  q.members.find((x) => x.id === m.id)?.color === m.color
+              ))) &&
+          (!c.machine!.expandedIcons ||
+            ((p.icon === undefined || q.icon === p.icon) &&
+              p.members.every(
+                (m) =>
+                  m.icon === undefined ||
+                  q.members.find((x) => x.id === m.id)?.icon === m.icon
+              )))
       );
     const anyChannelCapable = clients.some((c) => c.machine?.channels);
     const anyArchiveCapable = clients.some((c) => c.machine?.projectArchive);
@@ -337,10 +407,13 @@ export function syncProjects(clients: Client[]) {
     const anyAppearanceCapable = clients.some(
       (c) => c.machine?.projectAppearance
     );
+    const anyExpandedCapable = clients.some((c) => c.machine?.expandedIcons);
     const hasAppearance = (p: Project) =>
       p.color !== undefined ||
-      p.icon !== undefined ||
-      p.members.some((m) => m.color !== undefined || m.icon !== undefined);
+      isLegacyIcon(p.icon) ||
+      p.members.some((m) => m.color !== undefined);
+    const hasExpandedIcons = (p: Project) =>
+      isExpandedIcon(p.icon) || p.members.some((m) => m.icon !== undefined);
     outbox.forget({
       written: outbox.written
         .filter(
@@ -349,6 +422,7 @@ export function syncProjects(clients: Client[]) {
             (!p.archived || anyArchiveCapable) &&
             (p.notesBudget === undefined || anyNotesCapable) &&
             (!hasAppearance(p) || anyAppearanceCapable) &&
+            (!hasExpandedIcons(p) || anyExpandedCapable) &&
             clients.every((c) => has(c, p))
         )
         .map((p) => p.id),
@@ -386,10 +460,8 @@ export function queueProjectSave(
   const prev = projectQueues.get(id) ?? Promise.resolve();
   const run = prev.then(async () => {
     let base = latestProjectOf(fallback);
-    for (const c of clients) {
-      const live = c.machine?.projects?.find((p) => p.id === id);
-      if (live && live.updated > base.updated) base = live;
-    }
+    const live = projectsOf(clients).find((p) => p.id === id);
+    if (live && live.updated > base.updated) base = live;
     const next = mutate(base);
     if (!next) return null;
     await saveProject(clients, next);
@@ -412,8 +484,16 @@ export function queueProjectSave(
  * of which checks it, and later to the others. Throws when it is refused.
  */
 export async function saveProject(clients: Client[], project: Project) {
-  const first = clients.find((c) => c.state === 'online');
-  if (first) await first.call('PUT', `projects/${project.id}`, project);
+  const first =
+    clients.find((c) => c.state === 'online' && c.machine?.expandedIcons) ??
+    clients.find((c) => c.state === 'online');
+  if (first) {
+    await first.call(
+      'PUT',
+      `projects/${project.id}`,
+      projectForClient(first, project)
+    );
+  }
   outbox.write(project);
   syncProjects(clients);
 }
