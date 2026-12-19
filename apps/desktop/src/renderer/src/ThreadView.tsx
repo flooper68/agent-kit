@@ -15,6 +15,7 @@ import type {
 import { cn } from '@agent-kit/ui';
 import {
   ArrowLeft,
+  Box,
   CirclePause,
   Clock,
   ChevronLeft,
@@ -49,6 +50,7 @@ import { addToDraft, type Written } from './drafts.ts';
 import { inOrder, isKind, type Message } from './messages.ts';
 import { ModelPicker } from './ModelPicker.tsx';
 import { ContextRing, PermissionPicker } from './Pickers.tsx';
+import { syntheticElasticAgent } from './places.tsx';
 import { Queue, writtenOf } from './Queue.tsx';
 import { EARLY_MS, LetThrough, nothingFocused, Request } from './Request.tsx';
 import { ConnectionBanner } from './Service.tsx';
@@ -174,6 +176,64 @@ const PanelHead = ({
     {children}
   </header>
 );
+
+const WAKE_LABELS: Record<string, string> = {
+  queued: 'Queued…',
+  creating: 'Creating container…',
+  waking: 'Waking…',
+  restoring: 'Restoring session…',
+  booting: 'Booting…',
+  connecting: 'Connecting…',
+};
+
+function ElasticStatusPill({
+  client,
+  thread,
+}: {
+  client: Client;
+  thread: Thread;
+}) {
+  useSignal(client.elasticChanged);
+  if (!thread.elastic) return null;
+  const inst = client.elasticInstanceOf(thread.id);
+  const phase = inst?.phase ?? inst?.state ?? thread.elastic.state;
+  const wakingLabel = WAKE_LABELS[phase];
+  const running = phase === 'running';
+  const failed = phase === 'failed';
+  const destroying = phase === 'destroying';
+  const destroyed = phase === 'destroyed';
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground"
+      data-tip={
+        wakingLabel
+          ? `${thread.elastic.machineName} — ${wakingLabel}`
+          : running
+            ? `Running in container on ${thread.elastic.machineName}`
+            : failed
+              ? `Container failed on ${thread.elastic.machineName}`
+              : destroying
+                ? `Stopping container on ${thread.elastic.machineName}`
+                : destroyed
+                  ? `Container stopped on ${thread.elastic.machineName}`
+                  : `Container sleeping on ${thread.elastic.machineName}`
+      }
+    >
+      {wakingLabel ? (
+        <Spin size={11} />
+      ) : running ? (
+        <i className="h-1.5 w-1.5 rounded-full bg-success" />
+      ) : failed ? (
+        <i className="h-1.5 w-1.5 rounded-full bg-destructive" />
+      ) : (
+        <Box size={11} strokeWidth={1.75} />
+      )}
+      <span className="max-w-[140px] truncate">
+        {wakingLabel ?? thread.elastic.machineName}
+      </span>
+    </span>
+  );
+}
 
 /** For a view that has no activity panel. */
 const NO_ACTIVITY: ActivityState = {
@@ -476,9 +536,17 @@ export function ThreadView({
   })();
   const { usage, limit, schedules } = thread;
   const resume = schedules.find((s) => s.resume);
-  const agent = client.machine?.agents.find((a) => a.kind === thread.agent);
-  /** The owner turned its provider off. A turn that works still finishes. */
-  const closed = online && Boolean(agent?.off);
+  const hostAgent = client.machine?.agents.find((a) => a.kind === thread.agent);
+  const elasticSummary = thread.elastic
+    ? client.machine?.elasticMachines?.find(
+        (m) => m.id === thread.elastic!.machineId
+      )
+    : undefined;
+  const agent = thread.elastic
+    ? syntheticElasticAgent(thread.agent, hostAgent)
+    : hostAgent;
+  /** The owner turned its provider off. Elastic threads run their own provider in-container. */
+  const closed = online && !thread.elastic && Boolean(hostAgent?.off);
   const choose = async (change: Partial<Choices>) => {
     const { permission } = change;
     const before = thread.permission;
@@ -495,9 +563,19 @@ export function ThreadView({
         );
   };
   // Another agent may take over; one that is off only if it works here.
-  const agents = (client.machine?.agents ?? []).filter(
-    (a) => !a.off || a.kind === thread.agent
-  );
+  const agents = thread.elastic
+    ? (elasticSummary?.agents.length
+        ? elasticSummary.agents
+        : [thread.agent]
+      ).map((kind) =>
+        syntheticElasticAgent(
+          kind,
+          client.machine?.agents.find((a) => a.kind === kind)
+        )
+      )
+    : (client.machine?.agents ?? []).filter(
+        (a) => !a.off || a.kind === thread.agent
+      );
   const here = agentName(thread.agent);
   const locked =
     working || thread.status === 'needs_you'
@@ -647,6 +725,7 @@ export function ThreadView({
                     {thread.title}
                   </h2>
                 )}
+                <ElasticStatusPill client={client} thread={thread} />
                 <PanelState thread={thread} />
                 {schedules[0] && (
                   <button
@@ -789,6 +868,7 @@ export function ThreadView({
                     </span>
                   </button>
                 )}
+                <ElasticStatusPill client={client} thread={thread} />
                 {!column && (
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {where}

@@ -202,4 +202,52 @@ describe('PortForwardManager', () => {
     mgr.stopForConnection('race');
     expect(await pending).toEqual({});
   });
+
+  it('supports async getConnection for local-remote elastic container port forwards', async () => {
+    const upstream = await startUpstream('elastic-container-app');
+    const mock = await startMockService('local-tok', upstream.port);
+    const localConn: Connection = {
+      id: 'local',
+      url: mock.url,
+      token: 'local-tok',
+    };
+    const mgr = new PortForwardManager(async (id) => {
+      await new Promise((r) => setTimeout(r, 10));
+      return id === 'local' ? localConn : null;
+    });
+    cleanups.push(() => mgr.stopAll());
+
+    const ports = await mgr.sync('local', [
+      { id: 'fwd_elastic', port: upstream.port },
+    ]);
+    expect(ports.fwd_elastic).toBeGreaterThan(0);
+    const body = await (
+      await fetch(`http://127.0.0.1:${ports.fwd_elastic}/`)
+    ).text();
+    expect(body).toBe('elastic-container-app');
+
+    mgr.stopForConnection('local');
+  });
+
+  it('does not cancel a queued sync when an earlier async getConnection returns null', async () => {
+    const upstream = await startUpstream('recovered-local');
+    const mock = await startMockService('tok2', upstream.port);
+    let calls = 0;
+    const mgr = new PortForwardManager(async (id) => {
+      const attempt = ++calls;
+      await new Promise((r) => setTimeout(r, 15));
+      return id === 'local' && attempt > 1
+        ? { id: 'local', url: mock.url, token: 'tok2' }
+        : null;
+    });
+    cleanups.push(() => mgr.stopAll());
+
+    const first = mgr.sync('local', [{ id: 'fwd_1', port: upstream.port }]);
+    const second = mgr.sync('local', [{ id: 'fwd_1', port: upstream.port }]);
+
+    expect(await first).toEqual({});
+    const ports = await second;
+    expect(ports.fwd_1).toBeGreaterThan(0);
+    mgr.stopForConnection('local');
+  });
 });

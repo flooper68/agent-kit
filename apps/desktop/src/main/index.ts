@@ -352,8 +352,8 @@ else {
   // Closing the window leaves the app in the menu bar.
   app.on('window-all-closed', () => {});
 
-  const portForwards = new PortForwardManager(
-    (id) => remoteConnection(id) ?? null
+  const portForwards = new PortForwardManager(async (id) =>
+    id === 'local' ? await localConnection() : (remoteConnection(id) ?? null)
   );
 
   sshTunnels.onReady((id) => window?.webContents.send('ssh-ready', id));

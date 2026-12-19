@@ -1,10 +1,17 @@
 import { useRef, useState } from 'react';
-import type { AgentKind } from '@agent-kit/protocol';
+import type {
+  AgentInfo,
+  AgentKind,
+  ElasticMachineSummary,
+  WorkspaceSource,
+} from '@agent-kit/protocol';
 import { DropdownMenu } from '@agent-kit/ui';
 import {
+  Box,
   Folder,
   FolderOpen,
   FolderX,
+  GitBranch,
   Laptop,
   Monitor,
   Plus,
@@ -14,26 +21,48 @@ import type { Client } from './client.ts';
 import { FolderDialog } from './FolderDialog.tsx';
 import { readStored, useStored } from './hooks.ts';
 import { ShortHint, shortOf } from './Short.tsx';
-import { MenuItem, Pick } from './ui.tsx';
+import { Button, Dialog, Field, Input, MenuItem, Pick } from './ui.tsx';
 import { agentName, clock, folderName, shortPath } from './words.ts';
 import { computer } from './computer.ts';
 
-// Where a new thread works: the machine, the folder, the agent and its model.
+// Where a new thread works: the machine (physical or scalable), the folder or
+// workspace source, the agent and its model.
 
 export interface Place extends Choices {
   machine: string | null;
+  elasticMachine?: string | null;
+  workspace?: WorkspaceSource | null;
   agent: AgentKind | null;
   folder: string | null;
 }
 
 const FIRST: Place = {
   machine: null,
+  elasticMachine: null,
+  workspace: null,
   agent: null,
   folder: null,
   model: null,
   effort: null,
   permission: 'ask',
 };
+
+export const syntheticElasticAgent = (
+  kind: AgentKind,
+  hostInfo?: AgentInfo
+): AgentInfo => ({
+  kind,
+  name: agentName(kind),
+  installed: true,
+  signedIn: true,
+  version: hostInfo?.version ?? null,
+  plan: null,
+  windows: [],
+  models: hostInfo?.models ?? [],
+  permissions: ['ask', 'edits', 'auto', 'full'],
+  commands: hostInfo?.commands ?? [],
+  problem: null,
+});
 
 /** What the last new thread was started with. */
 export const lastPlace = (): Place => ({
@@ -44,8 +73,14 @@ export const lastPlace = (): Place => ({
 /** The next new thread is on this machine. */
 export function choosePlace(machine: string) {
   const last = readStored<Place>('last-choices', FIRST);
-  if (last.machine === machine) return;
-  const next = { ...last, machine, folder: null };
+  if (last.machine === machine && !last.elasticMachine) return;
+  const next = {
+    ...last,
+    machine,
+    elasticMachine: null,
+    workspace: null,
+    folder: null,
+  };
   localStorage.setItem('last-choices', JSON.stringify(next));
 }
 
@@ -62,19 +97,46 @@ export function usePlace(
   const last = { ...FIRST, ...stored };
   const client =
     clients.find((c) => c.connection.id === last.machine) ?? clients[0];
-  // One that is off is not offered, as long as there is another.
-  const here = client?.machine?.agents ?? [];
+
+  const elasticList = client?.machine?.elasticMachines ?? [];
+  const elastic: ElasticMachineSummary | null = last.elasticMachine
+    ? (elasticList.find((m) => m.id === last.elasticMachine) ?? null)
+    : null;
+
+  // When targeting an elastic machine, bypass host provider off/uninstalled gates
+  // so elastic Claude works even when host Claude is disabled.
+  const hostAgents = client?.machine?.agents ?? [];
+  const here: AgentInfo[] = elastic
+    ? (elastic.agents.length
+        ? elastic.agents
+        : (['claude'] as AgentKind[])
+      ).map((kind) =>
+        syntheticElasticAgent(
+          kind,
+          hostAgents.find((a) => a.kind === kind)
+        )
+      )
+    : hostAgents;
+
   const on = here.filter((a) => !a.off);
   const agents = on.length ? on : here;
   const agent =
     agents.find((a) => a.kind === last.agent) ??
     agents.find((a) => !a.problem) ??
     agents[0];
-  const place = { ...last };
+  const place: Place = { ...last };
   if (client) {
     place.machine = client.connection.id;
     // The folder was on a machine that has been removed.
-    if (last.machine && last.machine !== place.machine) place.folder = null;
+    if (last.machine && last.machine !== place.machine) {
+      place.folder = null;
+      place.elasticMachine = null;
+      place.workspace = null;
+    }
+  }
+  if (last.elasticMachine && !elastic && client?.state === 'online') {
+    place.elasticMachine = null;
+    place.workspace = null;
   }
   if (agent) {
     if (last.agent && last.agent !== agent.kind)
@@ -84,6 +146,7 @@ export function usePlace(
   const change = (part: Partial<Place>) => setPlace({ ...place, ...part });
   return {
     client,
+    elastic,
     agents,
     agent,
     place,
@@ -93,7 +156,20 @@ export function usePlace(
       const choices = { ...place, model, effort: null };
       change({ agent: kind, ...(next ? fitting(next, choices) : choices) });
     },
-    chooseMachine: (id: string) => change({ machine: id, folder: null }),
+    chooseMachine: (id: string) =>
+      change({
+        machine: id,
+        elasticMachine: null,
+        workspace: null,
+        folder: null,
+      }),
+    chooseElastic: (clientId: string, summary: ElasticMachineSummary) =>
+      change({
+        machine: clientId,
+        elasticMachine: summary.id,
+        workspace: { kind: 'blank' },
+        folder: summary.defaultCwd || '/workspace',
+      }),
   };
 }
 export type Chosen = ReturnType<typeof usePlace>;
@@ -101,13 +177,157 @@ export type Chosen = ReturnType<typeof usePlace>;
 const menu = { align: 'start', side: 'bottom' } as const;
 const icon = { size: 14, strokeWidth: 1.75 };
 
+function GitWorkspaceDialog({
+  initial,
+  onChoose,
+  onClose,
+}: {
+  initial?: { repo: string; ref?: string };
+  onChoose: (ws: WorkspaceSource) => void;
+  onClose: () => void;
+}) {
+  const [repo, setRepo] = useState(initial?.repo ?? '');
+  const [ref, setRef] = useState(initial?.ref ?? '');
+  return (
+    <Dialog
+      title="Clone git repository into container"
+      onClose={onClose}
+      onSubmit={() => {
+        const cleanRepo = repo.trim();
+        if (!cleanRepo) return;
+        const cleanRef = ref.trim();
+        onChoose({
+          kind: 'git',
+          repo: cleanRepo,
+          ...(cleanRef && { ref: cleanRef }),
+        });
+        onClose();
+      }}
+      buttons={
+        <>
+          <Button kind="second" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!repo.trim()}>
+            Use repository
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3.5">
+        <Field
+          label="Repository"
+          help="GitHub owner/repo or https:// URL cloned shallowly into /workspace."
+        >
+          <Input
+            autoFocus
+            value={repo}
+            placeholder="owner/repo or https://github.com/owner/repo.git"
+            onChange={(e) => setRepo(e.target.value)}
+          />
+        </Field>
+        <Field
+          label="Branch, tag, or commit (optional)"
+          help="Leave blank to check out the repository default branch."
+        >
+          <Input
+            value={ref}
+            placeholder="main"
+            onChange={(e) => setRef(e.target.value)}
+          />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
 export function FolderPicker({
-  chosen: { client, place, change },
+  chosen: { client, elastic, place, change },
+  allowWorkspace = true,
 }: {
   chosen: Chosen;
+  /** False in Project Agent setup where `Member` only stores `folder`, not `workspace`. */
+  allowWorkspace?: boolean;
 }) {
   const [browsing, setBrowsing] = useState(false);
+  const [gitDialog, setGitDialog] = useState(false);
   const browse = useRef(false);
+  const openGit = useRef(false);
+
+  // Scalable machines without host folder browsing offer a Workspace picker (or fixed cwd for Project Agents).
+  if (elastic && !elastic.browseFolders) {
+    if (!allowWorkspace) {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2 text-xs text-muted-foreground">
+          <Folder {...icon} />
+          <span className="truncate font-mono">
+            {elastic.defaultCwd || '/workspace'}
+          </span>
+        </span>
+      );
+    }
+    const ws = place.workspace ?? { kind: 'blank' as const };
+    const isGit = ws.kind === 'git';
+    const label = isGit
+      ? `${ws.repo}${ws.ref ? `@${ws.ref}` : ''}`
+      : elastic.defaultCwd || '/workspace';
+    return (
+      <>
+        <DropdownMenu>
+          <DropdownMenu.Trigger asChild>
+            <Pick aria-label="Workspace">
+              {isGit ? <GitBranch {...icon} /> : <Folder {...icon} />}
+              <b className="max-w-[200px] truncate">{label}</b>
+            </Pick>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content
+            {...menu}
+            className="w-[340px]"
+            onCloseAutoFocus={() => {
+              if (openGit.current) setGitDialog(true);
+              openGit.current = false;
+            }}
+          >
+            <DropdownMenu.Label>Container workspace</DropdownMenu.Label>
+            <MenuItem
+              icon={Folder}
+              about={`Fresh empty directory at ${elastic.defaultCwd || '/workspace'}`}
+              chosen={!isGit}
+              onSelect={() =>
+                change({
+                  workspace: { kind: 'blank' },
+                  folder: elastic.defaultCwd || '/workspace',
+                })
+              }
+            >
+              Blank workspace
+            </MenuItem>
+            <MenuItem
+              icon={GitBranch}
+              about="Shallow clone a repository when the container boots"
+              chosen={isGit}
+              onSelect={() => (openGit.current = true)}
+            >
+              Git repository…
+            </MenuItem>
+          </DropdownMenu.Content>
+        </DropdownMenu>
+        {gitDialog && (
+          <GitWorkspaceDialog
+            initial={isGit ? ws : undefined}
+            onChoose={(nextWs) =>
+              change({
+                workspace: nextWs,
+                folder: elastic.defaultCwd || '/workspace',
+              })
+            }
+            onClose={() => setGitDialog(false)}
+          />
+        )}
+      </>
+    );
+  }
+
   const folders = client?.machine?.folders ?? [];
   const { folder } = place;
   const choose = (path: string | null) => change({ folder: path });
@@ -189,20 +409,31 @@ export function MachineIcon({
 
 export function MachinePicker({
   clients,
-  chosen: { client, chooseMachine },
+  chosen: { client, elastic, chooseMachine, chooseElastic },
   onAdd,
 }: {
   clients: Client[];
   chosen: Chosen;
   onAdd?: () => void;
 }) {
-  if (!client || (clients.length < 2 && !onAdd)) return null;
+  const elasticTargets = clients.flatMap((each) =>
+    each.state === 'online'
+      ? (each.machine?.elasticMachines ?? []).map((summary) => ({
+          host: each,
+          summary,
+        }))
+      : []
+  );
+
+  if (!client || (clients.length < 2 && elasticTargets.length === 0 && !onAdd))
+    return null;
+
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
         <Pick aria-label="Machine" className="shrink-0">
-          <MachineIcon client={client} />
-          <b>{client.name}</b>
+          {elastic ? <Box {...icon} /> : <MachineIcon client={client} />}
+          <b>{elastic ? elastic.name : client.name}</b>
         </Pick>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content {...menu} className="w-[340px]">
@@ -230,7 +461,7 @@ export function MachinePicker({
                       : 'Offline'
               }
               disabled={!online}
-              chosen={each === client}
+              chosen={each === client && !elastic}
               onSelect={() => chooseMachine(each.connection.id)}
             >
               {short ? (
@@ -244,6 +475,29 @@ export function MachinePicker({
             </MenuItem>
           );
         })}
+        {elasticTargets.length > 0 && (
+          <>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Label>Scalable machines</DropdownMenu.Label>
+            {elasticTargets.map(({ host, summary }) => (
+              <MenuItem
+                key={`${host.connection.id}:${summary.id}`}
+                icon={Box}
+                about={[
+                  summary.driver === 'kubernetes' ? 'Kubernetes' : 'Docker',
+                  clients.length > 1 && `on ${host.name}`,
+                  `${summary.activeInstances}/${summary.maxInstances} running`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                chosen={elastic?.id === summary.id && host === client}
+                onSelect={() => chooseElastic(host.connection.id, summary)}
+              >
+                {summary.name}
+              </MenuItem>
+            ))}
+          </>
+        )}
         {onAdd && (
           <>
             <DropdownMenu.Separator />

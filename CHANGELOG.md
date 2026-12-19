@@ -32,6 +32,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   across container restarts, sandbox-to-host permission/filesystem guards, host
   provider gate bypasses, `Member.elasticMachine` support, remote port-forward
   & container terminal WS bridging, and `/api/v1/elastic/*` endpoints.
+- **Elastic Machines desktop UI (T-12, PR 4):** added Scalable Machines
+  section and 3-tab detail view (`Overview`, `Environment & Egress`, `Activity &
+Audit`) under `Settings → Machines`, unified Machine & Workspace pickers with
+  host-disabled provider bypass in New Thread and Project Agent setup, live
+  `WakePhase` container status pill in thread headers, and async
+  `PortForwardManager` support for local-remote container port forwards.
 
 ## [0.7.1] - 2026-12-19
 
