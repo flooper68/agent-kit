@@ -1204,23 +1204,95 @@ export function createElasticWorker(
           }
         }
 
-        // GET & POST /folders — persistent/managed folder picker.
+        // GET & POST /folders — persistent/managed folder picker (strictly confined to workspaceRoot).
+        const resolveSafeFolderPath = (raw: string): string => {
+          if (raw.includes('\0'))
+            throw new UserError('Invalid folder path.', 400);
+          const rootReal = realpathSync.native(workspaceRoot);
+          const mapped =
+            raw === '/workspace'
+              ? workspaceRoot
+              : workspaceRoot !== '/workspace' && raw.startsWith('/workspace/')
+                ? resolve(workspaceRoot, raw.slice('/workspace/'.length))
+                : isAbsolute(raw)
+                  ? resolve(raw)
+                  : resolve(workspaceRoot, raw);
+          if (
+            mapped !== workspaceRoot &&
+            !mapped.startsWith(`${workspaceRoot}${sep}`)
+          ) {
+            throw new UserError(
+              'Folder path must stay inside the workspace.',
+              403
+            );
+          }
+          // Walk up to the nearest existing ancestor and verify its realpath stays inside rootReal.
+          let check = mapped;
+          while (!existsSync(check)) {
+            const parent = dirname(check);
+            if (parent === check) break;
+            check = parent;
+          }
+          if (existsSync(check)) {
+            const real = realpathSync.native(check);
+            if (real !== rootReal && !real.startsWith(`${rootReal}${sep}`)) {
+              throw new UserError(
+                'Folder path escapes the workspace via symlink.',
+                403
+              );
+            }
+          }
+          return mapped;
+        };
+
         if (req.method === 'GET' && path === '/folders') {
-          const wanted = parsed.searchParams.get('path') || workspaceRoot;
+          const rawPath = parsed.searchParams.get('path');
+          const wanted = rawPath
+            ? resolveSafeFolderPath(rawPath)
+            : workspaceRoot;
           const result = await listFolders(wanted, workerName, dataDir);
-          return sendJson(res, 200, result);
+          return sendJson(res, 200, { ...result, home: workspaceRoot });
         }
         if (req.method === 'POST' && path === '/folders') {
           const body = await readJson<{
-            path?: string;
-            parent?: string;
-            name?: string;
+            path?: unknown;
+            parent?: unknown;
+            name?: unknown;
           }>(req);
-          const wanted =
-            body.path ??
-            (body.name ? join(body.parent || workspaceRoot, body.name) : '');
+          if (body.path !== undefined && typeof body.path !== 'string') {
+            throw new UserError('path must be a string.', 400);
+          }
+          if (body.parent !== undefined && typeof body.parent !== 'string') {
+            throw new UserError('parent must be a string.', 400);
+          }
+          if (body.name !== undefined && typeof body.name !== 'string') {
+            throw new UserError('name must be a string.', 400);
+          }
+          let wanted = '';
+          if (typeof body.path === 'string' && body.path.trim()) {
+            wanted = resolveSafeFolderPath(body.path.trim());
+          } else if (typeof body.name === 'string') {
+            const name = body.name.trim();
+            if (
+              !name ||
+              name === '.' ||
+              name === '..' ||
+              name.includes('/') ||
+              name.includes('\\') ||
+              name.includes('\0')
+            ) {
+              throw new UserError('Invalid folder name.', 400);
+            }
+            const base =
+              typeof body.parent === 'string' && body.parent.trim()
+                ? resolveSafeFolderPath(body.parent.trim())
+                : workspaceRoot;
+            wanted = resolveSafeFolderPath(join(base, name));
+          } else {
+            throw new UserError('The folder needs a name.', 400);
+          }
           const folders = await makeFolder(wanted, workerName, dataDir);
-          return sendJson(res, 200, folders);
+          return sendJson(res, 200, { ...folders, home: workspaceRoot });
         }
 
         // Terminal REST management (pairs with WS /ws?kind=terminal).

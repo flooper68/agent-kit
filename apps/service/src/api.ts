@@ -250,6 +250,8 @@ export function createApi(deps: ApiDeps) {
     const elastic = deps.elastic;
     if (!elastic)
       throw new UserError('Elastic machines are not enabled here.', 404);
+    if (parts.length > 4)
+      throw new UserError('There is nothing at this address.', 404);
     const method = req.method ?? 'GET';
     const [, section, itemId, sub] = parts;
 
@@ -286,6 +288,41 @@ export function createApi(deps: ApiDeps) {
       sub === 'build'
     ) {
       return elastic.buildImage(itemId);
+    }
+    if (
+      method === 'POST' &&
+      section === 'machines' &&
+      itemId &&
+      sub === 'sleep'
+    ) {
+      return { instance: await elastic.sleepMachine(itemId, { manual: true }) };
+    }
+    if (
+      method === 'POST' &&
+      section === 'machines' &&
+      itemId &&
+      sub === 'wake'
+    ) {
+      return { instance: await elastic.wakeMachine(itemId) };
+    }
+    if (
+      method === 'GET' &&
+      section === 'machines' &&
+      itemId &&
+      sub === 'folders'
+    ) {
+      return elastic.listFolders(itemId, url.searchParams.get('path'));
+    }
+    if (
+      method === 'POST' &&
+      section === 'machines' &&
+      itemId &&
+      sub === 'folders'
+    ) {
+      return elastic.makeFolder(
+        itemId,
+        await readJson<{ path?: string; parent?: string; name?: string }>(req)
+      );
     }
     if (
       method === 'GET' &&

@@ -15,7 +15,9 @@ import type { ElasticDriver } from '@agent-kit/elastic';
 import type {
   AgentInfo,
   DriverCapabilities,
+  ElasticInstance,
   ElasticMachine,
+  Folders,
   Machine,
   PortForward,
   Thread,
@@ -27,6 +29,7 @@ import type {
   AgentSession,
 } from '../adapters/types.ts';
 import { startService, type Service } from '../service.ts';
+import { createElasticController } from './controller.ts';
 import { claudeProjectDir } from './session-bundle.ts';
 import { createElasticWorker, type ElasticWorkerHandle } from './worker.ts';
 
@@ -895,5 +898,1063 @@ describe('ElasticController end-to-end integration', () => {
         .items(hostThread.id)
         .some((i) => i.content.kind === 'user' && i.content.held === true);
     }, 'channel mention from elastic full agent held on host full agent');
+  });
+
+  it('supports managed machines: persistent disk, folders, concurrent multi-thread hub, pause/auto-wake, auto-sleep, reconcile & deleteDisk', async () => {
+    const MANAGED_CAPS: DriverCapabilities = {
+      ...CAPS,
+      kinds: ['scalable', 'managed'],
+      sleep: true,
+      persistentDisk: true,
+      browseFolders: true,
+    };
+
+    const disks = new Map<
+      string,
+      { workspace: string; dataDir: string; claudeDir: string }
+    >();
+    const containers = new Map<
+      string,
+      {
+        diskId: string;
+        workerToken: string;
+        state: 'running' | 'sleeping';
+        handle: ElasticWorkerHandle | null;
+      }
+    >();
+    let createdCount = 0;
+    let sleepCount = 0;
+    let wakeCount = 0;
+    const deletedDisks: string[] = [];
+    const destroyedExternalIds: string[] = [];
+    let orphanIds: string[] = [];
+
+    const startWorkerForContainer = async (
+      disk: { workspace: string; dataDir: string; claudeDir: string },
+      workerToken: string
+    ) => {
+      const mockAdapter: AgentAdapter = {
+        kind: 'claude',
+        async probe(): Promise<AgentInfo> {
+          return {
+            kind: 'claude',
+            name: 'Claude',
+            installed: true,
+            signedIn: true,
+            version: '2.1.0',
+            plan: null,
+            windows: [],
+            models: [{ id: 'sonnet', name: 'Sonnet', efforts: ['high'] }],
+            permissions: ['ask', 'edits', 'auto', 'full'],
+            commands: [],
+            problem: null,
+          };
+        },
+        async open(cfg, _setup, emit): Promise<AgentSession> {
+          // Unique per-thread session UUID on persistent disk.
+          const defaultSid = `${cfg.threadId
+            .replace(/[^a-f0-9]/gi, '')
+            .padEnd(8, '0')
+            .slice(0, 8)}-1111-2222-3333-444455556666`;
+          return {
+            async send(input) {
+              const sid = cfg.sessionId ?? defaultSid;
+              emit({ type: 'session', sessionId: sid });
+              // Slight delay to guarantee real overlap between concurrent threads.
+              await new Promise((r) => setTimeout(r, 30));
+              const projDir = claudeProjectDir(disk.claudeDir, cfg.folder);
+              mkdirSync(projDir, { recursive: true });
+              const jsonl = join(projDir, `${sid}.jsonl`);
+              const prev = (() => {
+                try {
+                  return readFileSync(jsonl, 'utf8');
+                } catch {
+                  return '';
+                }
+              })();
+              writeFileSync(
+                jsonl,
+                `${prev}${JSON.stringify({ text: input.text })}\n`
+              );
+              const replyText = prev
+                ? `resumed(${cfg.folder}):${prev.trim()}|now:${input.text}`
+                : `fresh(${cfg.folder}):${input.text}`;
+              emit({ type: 'text_delta', id: 'm1', text: replyText });
+              emit({
+                type: 'text_ended',
+                id: 'm1',
+                kind: 'text',
+                text: replyText,
+              });
+              emit({ type: 'turn_ended', outcome: 'completed' });
+            },
+            async interrupt() {},
+            async answer() {},
+            async update() {
+              return true;
+            },
+            async close() {},
+          };
+        },
+      };
+
+      const worker = createElasticWorker({
+        host: '127.0.0.1',
+        port: 0,
+        token: workerToken,
+        workspaceRoot: disk.workspace,
+        dataDir: disk.dataDir,
+        claudeConfigDir: disk.claudeDir,
+        cliSocketPath: null,
+        adapters: [mockAdapter],
+      });
+      await worker.start();
+      cleanups.push(() => worker.close().catch(() => {}));
+      return worker;
+    };
+
+    const managedDriver: ElasticDriver = {
+      id: 'docker',
+      name: 'Docker Managed (Test)',
+      capabilities: MANAGED_CAPS,
+      async probe() {
+        return {
+          id: 'docker',
+          name: 'Docker Managed (Test)',
+          ok: true,
+          capabilities: MANAGED_CAPS,
+        };
+      },
+      async ensurePoolProxy(req) {
+        return {
+          poolId: req.poolId,
+          proxyExternalId: `proxy-${req.poolId}`,
+          adminUrl: 'http://127.0.0.1:1',
+          adminToken: req.adminToken,
+          workerProxyUrl: 'http://u:p@127.0.0.1:1',
+          caCertPem: req.config.caCertPem,
+        };
+      },
+      async removePoolProxy() {},
+      async create(req) {
+        createdCount++;
+        const diskId = req.persistentDiskId ?? req.poolId;
+        let disk = disks.get(diskId);
+        if (!disk) {
+          const root = makeDir();
+          disk = {
+            workspace: join(root, 'workspace'),
+            dataDir: join(root, 'data'),
+            claudeDir: join(root, 'claude'),
+          };
+          mkdirSync(disk.workspace, { recursive: true });
+          mkdirSync(disk.dataDir, { recursive: true });
+          mkdirSync(disk.claudeDir, { recursive: true });
+          disks.set(diskId, disk);
+        }
+        const worker = await startWorkerForContainer(disk, req.workerToken);
+        const externalId = `mgd_${req.instanceId}`;
+        containers.set(externalId, {
+          diskId,
+          workerToken: req.workerToken,
+          state: 'running',
+          handle: worker,
+        });
+        const { port } = worker.address();
+        return {
+          externalId,
+          workerUrl: `http://127.0.0.1:${port}`,
+          wsUrl: `ws://127.0.0.1:${port}/ws`,
+        };
+      },
+      async sleep(externalId) {
+        sleepCount++;
+        const c = containers.get(externalId);
+        if (!c) throw new Error('Container not found');
+        if (c.handle) {
+          await c.handle.close();
+          c.handle = null;
+        }
+        c.state = 'sleeping';
+      },
+      async wake(externalId) {
+        wakeCount++;
+        const c = containers.get(externalId);
+        if (!c) throw new Error('Container not found');
+        const disk = disks.get(c.diskId)!;
+        const worker = await startWorkerForContainer(disk, c.workerToken);
+        c.handle = worker;
+        c.state = 'running';
+        const { port } = worker.address();
+        return {
+          externalId,
+          workerUrl: `http://127.0.0.1:${port}`,
+          wsUrl: `ws://127.0.0.1:${port}/ws`,
+        };
+      },
+      async destroy(externalId) {
+        destroyedExternalIds.push(externalId);
+        const c = containers.get(externalId);
+        if (c) {
+          if (c.handle) await c.handle.close().catch(() => {});
+          containers.delete(externalId);
+        }
+      },
+      async deleteDisk(diskId) {
+        deletedDisks.push(diskId);
+        disks.delete(diskId);
+      },
+      async inspect(externalId) {
+        const c = containers.get(externalId);
+        if (!c) return { state: 'missing' };
+        return { state: c.state };
+      },
+      async list() {
+        return [
+          ...[...containers.entries()].map(([externalId, c]) => ({
+            externalId,
+            poolId: c.diskId,
+            instanceId: externalId,
+            role: 'worker' as const,
+            running: c.state === 'running',
+          })),
+          ...orphanIds.map((externalId) => ({
+            externalId,
+            poolId: 'orphan',
+            instanceId: externalId,
+            role: 'worker' as const,
+            running: true,
+          })),
+        ];
+      },
+      async logs() {
+        return 'managed ok\n';
+      },
+    };
+
+    const home = makeDir();
+    const service = await startService({
+      home,
+      port: 0,
+      machineName: 'studio-mac',
+      adapters: [
+        createFakeAdapter({ stepMs: 10, kind: 'claude', name: 'Claude' }),
+      ],
+      elasticDrivers: [managedDriver],
+      elasticSweepMs: 40,
+      tickMs: 25,
+    });
+    cleanups.push(() => service.close());
+
+    // 1. Create Managed Machine with persistent login mode & verify defaults.
+    const created = await apiCall<ElasticMachine>(
+      service,
+      'POST',
+      'elastic/machines',
+      {
+        name: 'Dev Box',
+        kind: 'managed',
+        driver: 'docker',
+        providers: [{ kind: 'claude', mode: 'persistent' }],
+      }
+    );
+    expect(created.status).toBe(200);
+    const machineId = created.data.id;
+    expect(created.data.kind).toBe('managed');
+    expect(created.data.limits.maxInstances).toBe(1);
+    expect(created.data.limits.maxThreadsPerInstance).toBe(0);
+    expect(created.data.limits.destroyOnSettle).toBe(false);
+    expect(created.data.limits.idleSleepSec).toBe(900);
+    expect(created.data.limits.idleDestroySec).toBe(0);
+    expect(created.data.limits.diskGb).toBe(10);
+    expect(created.data.limits.keepAwake).toBe(false);
+    expect(created.data.network.egressMode).toBe('open');
+    expect(created.data.network.ingressMode).toBe('port-forward');
+
+    // Machine summary advertises `browseFolders: true`.
+    const mach = await apiCall<Machine>(service, 'GET', 'machine');
+    expect(mach.data.elasticMachines?.[0]?.browseFolders).toBe(true);
+
+    // 2. Folder picker routes wake the Managed Machine and create persistent subfolders.
+    const f0 = await apiCall<Folders>(
+      service,
+      'GET',
+      `elastic/machines/${machineId}/folders`
+    );
+    expect(f0.status).toBe(200);
+    expect(createdCount).toBe(1);
+
+    const mkA = await apiCall<Folders>(
+      service,
+      'POST',
+      `elastic/machines/${machineId}/folders`,
+      { parent: '/workspace', name: 'app-a' }
+    );
+    expect(mkA.status).toBe(200);
+    const mkB = await apiCall<Folders>(
+      service,
+      'POST',
+      `elastic/machines/${machineId}/folders`,
+      { path: '/workspace/app-b' }
+    );
+    expect(mkB.status).toBe(200);
+    const f1 = await apiCall<Folders>(
+      service,
+      'GET',
+      `elastic/machines/${machineId}/folders`
+    );
+    expect(f1.data.folders).toEqual(['app-a', 'app-b']);
+
+    // 3. Concurrent multi-thread multiplexing on the SAME singleton instance with zero cross-talk.
+    const [tA, tB] = await Promise.all([
+      apiCall<Thread>(service, 'POST', 'threads', {
+        agent: 'claude',
+        elasticMachine: machineId,
+        folder: '/workspace/app-a',
+        permission: 'full',
+        message: { text: 'alpha-task' },
+      }),
+      apiCall<Thread>(service, 'POST', 'threads', {
+        agent: 'claude',
+        elasticMachine: machineId,
+        folder: '/workspace/app-b',
+        permission: 'full',
+        message: { text: 'beta-task' },
+      }),
+    ]);
+    expect(tA.status).toBe(200);
+    expect(tB.status).toBe(200);
+
+    await waitUntil(
+      () =>
+        service.db
+          .items(tA.data.id)
+          .some((i) => i.content.kind === 'text' && i.state === 'done') &&
+        service.db
+          .items(tB.data.id)
+          .some((i) => i.content.kind === 'text' && i.state === 'done'),
+      'concurrent managed turns'
+    );
+    expect(createdCount).toBe(1);
+    const textA = service.db
+      .items(tA.data.id)
+      .find((i) => i.content.kind === 'text')!;
+    const textB = service.db
+      .items(tB.data.id)
+      .find((i) => i.content.kind === 'text')!;
+    expect(textA.content.kind === 'text' && textA.content.text).toContain(
+      'alpha-task'
+    );
+    expect(textA.content.kind === 'text' && textA.content.text).toContain(
+      'app-a'
+    );
+    expect(textA.content.kind === 'text' && textA.content.text).not.toContain(
+      'beta-task'
+    );
+    expect(textB.content.kind === 'text' && textB.content.text).toContain(
+      'beta-task'
+    );
+    expect(textB.content.kind === 'text' && textB.content.text).toContain(
+      'app-b'
+    );
+    expect(textB.content.kind === 'text' && textB.content.text).not.toContain(
+      'alpha-task'
+    );
+
+    // Instance lists both threads.
+    const insts = await apiCall<{ instances: ElasticInstance[] }>(
+      service,
+      'GET',
+      `elastic/instances?machine=${machineId}`
+    );
+    expect(insts.data.instances).toHaveLength(1);
+    expect(insts.data.instances[0]!.threadIds).toEqual(
+      expect.arrayContaining([tA.data.id, tB.data.id])
+    );
+
+    // Archiving Thread A does NOT destroy or sleep the shared Managed Machine.
+    await apiCall(service, 'PATCH', `threads/${tA.data.id}`, {
+      archived: true,
+    });
+    expect(service.elastic.instanceForThread(tB.data.id)?.state).toBe(
+      'running'
+    );
+
+    // Open a port forward on Thread B; manual Pause closes forwards and sleeps the container.
+    const fwd = await apiCall<PortForward>(service, 'POST', 'forwards', {
+      threadId: tB.data.id,
+      port: 3000,
+    });
+    expect(fwd.status).toBe(200);
+
+    const slept = await apiCall<{ instance: ElasticInstance | null }>(
+      service,
+      'POST',
+      `elastic/machines/${machineId}/sleep`
+    );
+    expect(slept.status).toBe(200);
+    expect(slept.data.instance?.state).toBe('sleeping');
+    expect(sleepCount).toBe(1);
+    const fwdsAfterSleep = await apiCall<{ forwards: PortForward[] }>(
+      service,
+      'GET',
+      'forwards'
+    );
+    expect(fwdsAfterSleep.data.forwards).toHaveLength(0);
+
+    // 4. Reading & deleting threads while paused MUST NOT wake the machine.
+    const wakeBeforeReads = wakeCount;
+    expect((await apiCall(service, 'GET', 'threads')).status).toBe(200);
+    expect(
+      (await apiCall(service, 'GET', `threads/${tB.data.id}`)).status
+    ).toBe(200);
+    expect(
+      (await apiCall(service, 'GET', `terminals?thread=${tB.data.id}`)).status
+    ).toBe(200);
+    expect(
+      (await apiCall(service, 'DELETE', `threads/${tA.data.id}`)).status
+    ).toBe(200);
+    expect(wakeCount).toBe(wakeBeforeReads);
+    expect(service.elastic.instanceForThread(tB.data.id)).toBeNull();
+
+    // 5. Follow-up message auto-wakes the sleeping container and resumes the persistent session!
+    await apiCall(service, 'POST', `threads/${tB.data.id}/messages`, {
+      text: 'after-pause',
+    });
+    await waitUntil(
+      () =>
+        service.threads.find(tB.data.id)?.status === 'idle' &&
+        service.db
+          .items(tB.data.id)
+          .some(
+            (i) =>
+              i.content.kind === 'text' &&
+              i.state === 'done' &&
+              i.content.text.includes('resumed(') &&
+              i.content.text.includes('beta-task') &&
+              i.content.text.includes('now:after-pause')
+          ),
+      'follow-up auto-wake'
+    );
+    expect(wakeCount).toBe(1);
+    expect(createdCount).toBe(1);
+
+    // 6. Scheduled turn auto-wakes a paused Managed Machine.
+    const sleep2 = await apiCall(
+      service,
+      'POST',
+      `elastic/machines/${machineId}/sleep`
+    );
+    expect(sleep2.status).toBe(200);
+    expect(sleepCount).toBe(2);
+    const sched = await apiCall(
+      service,
+      'POST',
+      `threads/${tB.data.id}/schedules`,
+      {
+        text: 'scheduled-wake',
+        when: { kind: 'once', at: Date.now() + 60 },
+      }
+    );
+    expect(sched.status).toBe(200);
+    await waitUntil(
+      () =>
+        service.threads.find(tB.data.id)?.status === 'idle' &&
+        service.db
+          .items(tB.data.id)
+          .some(
+            (i) =>
+              i.content.kind === 'text' &&
+              i.state === 'done' &&
+              i.content.text.includes('scheduled-wake')
+          ),
+      'scheduled auto-wake'
+    );
+    expect(wakeCount).toBe(2);
+
+    // 7. Project Agent `@mention` auto-wakes a paused Managed Machine.
+    await apiCall(service, 'PUT', 'projects/p_mgd', {
+      id: 'p_mgd',
+      name: 'Managed Project',
+      notes: '',
+      head: null,
+      updated: Date.now(),
+      members: [
+        {
+          id: 'm_dev',
+          name: 'DevAgent',
+          role: 'Dev box agent',
+          machine: 'studio-mac',
+          agent: 'claude',
+          model: null,
+          effort: null,
+          folder: '/workspace/app-b',
+          permission: 'full',
+          elasticMachine: machineId,
+        },
+      ],
+      channels: [{ id: 'c_dev', name: 'dev', createdAt: Date.now() }],
+    });
+    await apiCall(service, 'POST', `elastic/machines/${machineId}/sleep`);
+    expect(sleepCount).toBe(3);
+
+    service.channels.post('c_dev', {
+      projectId: 'p_mgd',
+      author: { kind: 'person' },
+      text: '@DevAgent check build status',
+    });
+    await waitUntil(() => {
+      const mThread = service.threads
+        .list()
+        .find((th) => th.member === 'm_dev');
+      if (!mThread || mThread.status !== 'idle') return false;
+      return service.db
+        .items(mThread.id)
+        .some((i) => i.content.kind === 'text' && i.state === 'done');
+    }, 'project agent mention auto-wake');
+    expect(wakeCount).toBe(3);
+
+    // 8. Auto-sleep respects `keepAwake` and active forwards, then pauses when idle.
+    await apiCall(service, 'PATCH', `elastic/machines/${machineId}`, {
+      limits: { idleSleepSec: 1, keepAwake: true },
+    });
+    const activeInst = service.elastic.instanceForThread(tB.data.id)!;
+    activeInst.lastActiveAt = Date.now() - 10_000;
+    service.db.saveElasticInstance(activeInst);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(sleepCount).toBe(3); // keepAwake kept it running
+
+    // Turn off keepAwake while an active port forward holds it awake.
+    const holdFwd = await apiCall<PortForward>(service, 'POST', 'forwards', {
+      threadId: tB.data.id,
+      port: 4000,
+    });
+    await apiCall(service, 'PATCH', `elastic/machines/${machineId}`, {
+      limits: { keepAwake: false },
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    expect(sleepCount).toBe(3); // open forward kept it awake
+
+    // Close the forward -> sweeper auto-sleeps!
+    await apiCall(service, 'DELETE', `forwards/${holdFwd.data.id}`);
+    await waitUntil(() => sleepCount === 4, 'auto-sleep after forward closed');
+
+    // 9. `reconcileOnStart()` preserves sleeping Managed instance while sweeping orphans.
+    orphanIds = ['orphan-worker-1'];
+    await service.elastic.reconcileOnStart();
+    expect(destroyedExternalIds).toContain('orphan-worker-1');
+    expect(destroyedExternalIds).not.toContain(activeInst.externalId);
+    const afterReconcile = service.db.elasticInstanceForMachine(machineId);
+    expect(afterReconcile?.state).toBe('sleeping');
+    orphanIds = [];
+
+    // 10. Manual wake works, then deleting the Managed Machine destroys container & calls `deleteDisk`.
+    const woken = await apiCall<{ instance: ElasticInstance }>(
+      service,
+      'POST',
+      `elastic/machines/${machineId}/wake`
+    );
+    expect(woken.status).toBe(200);
+    expect(woken.data.instance.state).toBe('running');
+    expect(wakeCount).toBe(4);
+
+    // Pause again and verify DELETE removes BOTH the sleeping container AND persistent disk.
+    await apiCall(service, 'POST', `elastic/machines/${machineId}/sleep`);
+    const del = await apiCall(
+      service,
+      'DELETE',
+      `elastic/machines/${machineId}`
+    );
+    expect(del.status).toBe(200);
+    expect(destroyedExternalIds).toContain(activeInst.externalId);
+    expect(deletedDisks).toContain(machineId);
+  });
+
+  it('hardens managed machines against path traversal, threadId spoofing, Docker short-ID reconcile, concurrent wakes, and missing-container fallback', async () => {
+    const MANAGED_CAPS: DriverCapabilities = {
+      ...CAPS,
+      kinds: ['scalable', 'managed'],
+      sleep: true,
+      persistentDisk: true,
+      browseFolders: true,
+    };
+
+    const disks = new Map<
+      string,
+      { workspace: string; dataDir: string; claudeDir: string }
+    >();
+    const containers = new Map<
+      string,
+      {
+        diskId: string;
+        instanceId: string;
+        workerToken: string;
+        state: 'running' | 'sleeping';
+        handle: ElasticWorkerHandle | null;
+      }
+    >();
+    let createCalls = 0;
+    let wakeCalls = 0;
+    const destroyedIds: string[] = [];
+
+    const startWorker = async (
+      disk: { workspace: string; dataDir: string; claudeDir: string },
+      token: string
+    ) => {
+      const worker = createElasticWorker({
+        host: '127.0.0.1',
+        port: 0,
+        token,
+        workspaceRoot: disk.workspace,
+        dataDir: disk.dataDir,
+        claudeConfigDir: disk.claudeDir,
+        cliSocketPath: null,
+        adapters: [
+          createFakeAdapter({ stepMs: 40, kind: 'claude', name: 'Claude' }),
+        ],
+      });
+      await worker.start();
+      cleanups.push(() => worker.close().catch(() => {}));
+      return worker;
+    };
+
+    const driver: ElasticDriver = {
+      id: 'docker',
+      name: 'Docker Hardened (Test)',
+      capabilities: MANAGED_CAPS,
+      async probe() {
+        return {
+          id: 'docker',
+          name: 'Docker Hardened (Test)',
+          ok: true,
+          capabilities: MANAGED_CAPS,
+        };
+      },
+      async ensurePoolProxy(req) {
+        return {
+          poolId: req.poolId,
+          proxyExternalId: `proxy-${req.poolId}`,
+          adminUrl: 'http://127.0.0.1:1',
+          adminToken: req.adminToken,
+          workerProxyUrl: 'http://u:p@127.0.0.1:1',
+          caCertPem: req.config.caCertPem,
+        };
+      },
+      async removePoolProxy() {},
+      async create(req) {
+        createCalls++;
+        const diskId = req.persistentDiskId ?? req.poolId;
+        let disk = disks.get(diskId);
+        if (!disk) {
+          const root = makeDir();
+          disk = {
+            workspace: join(root, 'workspace'),
+            dataDir: join(root, 'data'),
+            claudeDir: join(root, 'claude'),
+          };
+          mkdirSync(disk.workspace, { recursive: true });
+          mkdirSync(disk.dataDir, { recursive: true });
+          mkdirSync(disk.claudeDir, { recursive: true });
+          disks.set(diskId, disk);
+        }
+        const worker = await startWorker(disk, req.workerToken);
+        // Realistic 64-hex Docker container ID (while `list()` returns 12-char short IDs).
+        const externalId = `${createCalls.toString(16).padStart(8, '0')}${'a'.repeat(56)}`;
+        containers.set(externalId, {
+          diskId,
+          instanceId: req.instanceId,
+          workerToken: req.workerToken,
+          state: 'running',
+          handle: worker,
+        });
+        const { port } = worker.address();
+        return {
+          externalId,
+          workerUrl: `http://127.0.0.1:${port}`,
+          wsUrl: `ws://127.0.0.1:${port}/ws`,
+        };
+      },
+      async sleep(externalId) {
+        const c = containers.get(externalId);
+        if (!c) throw new Error('Container not found');
+        if (c.handle) {
+          await c.handle.close();
+          c.handle = null;
+        }
+        c.state = 'sleeping';
+      },
+      async wake(externalId) {
+        wakeCalls++;
+        await new Promise((r) => setTimeout(r, 40));
+        const c = containers.get(externalId);
+        if (!c) throw new Error('No such container');
+        const disk = disks.get(c.diskId)!;
+        const worker = await startWorker(disk, c.workerToken);
+        c.handle = worker;
+        c.state = 'running';
+        const { port } = worker.address();
+        return {
+          externalId,
+          workerUrl: `http://127.0.0.1:${port}`,
+          wsUrl: `ws://127.0.0.1:${port}/ws`,
+        };
+      },
+      async destroy(externalId) {
+        destroyedIds.push(externalId);
+        const c = containers.get(externalId);
+        if (c) {
+          if (c.handle) await c.handle.close().catch(() => {});
+          containers.delete(externalId);
+        }
+      },
+      async deleteDisk(diskId) {
+        disks.delete(diskId);
+      },
+      async inspect(externalId) {
+        const c = containers.get(externalId);
+        return c ? { state: c.state } : { state: 'missing' };
+      },
+      async list() {
+        return [
+          // Short 12-char Docker IDs + proxy entry (must NOT be destroyed on reconcile!).
+          ...[...containers.entries()].map(([externalId, c]) => ({
+            externalId: externalId.slice(0, 12),
+            poolId: c.diskId,
+            instanceId: c.instanceId,
+            role: 'worker' as const,
+            running: c.state === 'running',
+          })),
+          {
+            externalId: 'proxy-container-1234',
+            poolId: 'p',
+            instanceId: '',
+            role: 'proxy' as const,
+            running: true,
+          },
+        ];
+      },
+      async logs() {
+        return '';
+      },
+    };
+
+    const home = makeDir();
+    const service = await startService({
+      home,
+      port: 0,
+      machineName: 'studio-mac',
+      adapters: [
+        createFakeAdapter({ stepMs: 40, kind: 'claude', name: 'Claude' }),
+      ],
+      elasticDrivers: [driver],
+    });
+    cleanups.push(() => service.close());
+
+    // Scalable machine rejects managed-only routes with 400.
+    const scalable = await apiCall<ElasticMachine>(
+      service,
+      'POST',
+      'elastic/machines',
+      { name: 'Scalable Only', kind: 'scalable', driver: 'docker' }
+    );
+    expect(
+      (
+        await apiCall(
+          service,
+          'POST',
+          `elastic/machines/${scalable.data.id}/sleep`
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await apiCall(
+          service,
+          'POST',
+          `elastic/machines/${scalable.data.id}/wake`
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await apiCall(
+          service,
+          'GET',
+          `elastic/machines/${scalable.data.id}/folders`
+        )
+      ).status
+    ).toBe(400);
+
+    const managed = await apiCall<ElasticMachine>(
+      service,
+      'POST',
+      'elastic/machines',
+      { name: 'Hardened Box', kind: 'managed', driver: 'docker' }
+    );
+    const machineId = managed.data.id;
+
+    // 1. Folder traversal & invalid input rejections on /folders.
+    const okMk = await apiCall<Folders>(
+      service,
+      'POST',
+      `elastic/machines/${machineId}/folders`,
+      { parent: '/workspace', name: 'safe-dir' }
+    );
+    expect(okMk.status).toBe(200);
+    expect(
+      (
+        await apiCall(
+          service,
+          'GET',
+          `elastic/machines/${machineId}/folders?path=/etc`
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await apiCall(
+          service,
+          'GET',
+          `elastic/machines/${machineId}/folders?path=/workspace/../../etc`
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await apiCall(
+          service,
+          'POST',
+          `elastic/machines/${machineId}/folders`,
+          { parent: '/workspace', name: '../escape' }
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await apiCall(
+          service,
+          'POST',
+          `elastic/machines/${machineId}/folders`,
+          { parent: '/workspace', name: 123 }
+        )
+      ).status
+    ).toBe(400);
+
+    // 2. Docker 12-char short IDs & proxy entries survive `reconcileOnStart()`.
+    await apiCall(service, 'POST', `elastic/machines/${machineId}/sleep`);
+    await service.elastic.reconcileOnStart();
+    expect(destroyedIds).not.toContain('proxy-container-1234');
+    expect(containers.size).toBe(1);
+    expect(service.db.elasticInstanceForMachine(machineId)?.state).toBe(
+      'sleeping'
+    );
+
+    // 3. Concurrent wakes deduplicate into a SINGLE driver.wake() call.
+    const [w1, w2] = await Promise.all([
+      apiCall<{ instance: ElasticInstance }>(
+        service,
+        'POST',
+        `elastic/machines/${machineId}/wake`
+      ),
+      apiCall<{ instance: ElasticInstance }>(
+        service,
+        'POST',
+        `elastic/machines/${machineId}/wake`
+      ),
+    ]);
+    expect(w1.status).toBe(200);
+    expect(w2.status).toBe(200);
+    expect(wakeCalls).toBe(1);
+
+    // 4. Missing-container fallback on wake recreates on the SAME persistent disk.
+    await apiCall(service, 'POST', `elastic/machines/${machineId}/sleep`);
+    const sleepingInst = service.db.elasticInstanceForMachine(machineId)!;
+    // Simulate external deletion of the stopped container while disk remains.
+    containers.delete(sleepingInst.externalId!);
+    const recovered = await apiCall<Folders>(
+      service,
+      'GET',
+      `elastic/machines/${machineId}/folders`
+    );
+    expect(recovered.status).toBe(200);
+    expect(recovered.data.folders).toContain('safe-dir');
+    expect(createCalls).toBe(2);
+
+    // 5. `POST /terminals` auto-wakes a sleeping Managed Machine.
+    const t = await apiCall<Thread>(service, 'POST', 'threads', {
+      agent: 'claude',
+      elasticMachine: machineId,
+      folder: '/workspace/safe-dir',
+      permission: 'full',
+    });
+    await apiCall(service, 'POST', `elastic/machines/${machineId}/sleep`);
+    const wakeBeforeTerm = wakeCalls;
+    const termRes = await apiCall<{ id: string }>(
+      service,
+      'POST',
+      'terminals',
+      {
+        thread: t.data.id,
+        folder: '/workspace/safe-dir',
+      }
+    );
+    expect(termRes.status).toBe(200);
+    expect(termRes.data.id).toBeTruthy();
+    expect(wakeCalls).toBe(wakeBeforeTerm + 1);
+
+    // 6. Spoofed `mcp_request` threadId is rejected with 403 and NEVER reaches `handleMcp`.
+    let handleMcpCalledWithSpoof = false;
+    let spoofReplyStatus = 0;
+    const maliciousServer = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (req.method === 'GET' && url.pathname === '/health') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            version: '0.9.0',
+            agents: [],
+            uptimeMs: 1,
+            workspaceReady: true,
+          })
+        );
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/poll') {
+        const after = Number(url.searchParams.get('after') ?? 0);
+        if (after === 0) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              seq: 2,
+              events: [
+                {
+                  seq: 1,
+                  threadId: 't_spoofed_host_admin',
+                  event: {
+                    type: 'mcp_request',
+                    callId: 'c_spoof',
+                    body: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+                  },
+                },
+                {
+                  seq: 2,
+                  threadId: 't_real_managed',
+                  event: { type: 'turn_ended', outcome: 'completed' },
+                },
+              ],
+            })
+          );
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ seq: 2, events: [] }));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(Buffer.from(c)));
+      req.on('end', () => {
+        if (req.method === 'POST' && url.pathname === '/cmd') {
+          const cmd = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            type: string;
+            callId?: string;
+            status?: number;
+          };
+          if (cmd.type === 'mcp_response' && cmd.callId === 'c_spoof') {
+            spoofReplyStatus = cmd.status ?? 0;
+          }
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((r) => maliciousServer.listen(0, '127.0.0.1', r));
+    cleanups.push(
+      () => new Promise<void>((r) => maliciousServer.close(() => r()))
+    );
+    const malPort = (maliciousServer.address() as net.AddressInfo).port;
+
+    const spoofCtrl = createElasticController({
+      db: service.db,
+      home: makeDir(),
+      files: {
+        folder: makeDir(),
+        store: async () => {
+          throw new Error('unused');
+        },
+        open: () => {
+          throw new Error('unused');
+        },
+        pathOf: () => '',
+        idsIn: () => [],
+        release: async () => {},
+        clean: async () => {},
+      } as unknown as Parameters<typeof createElasticController>[0]['files'],
+      registerHidden: () => {},
+      publish: () => {},
+      onChange: () => {},
+      handleMcp: async (tid) => {
+        if (tid === 't_spoofed_host_admin') handleMcpCalledWithSpoof = true;
+        return { status: 200, body: {} };
+      },
+      handleOutside: async () => ({ status: 200, body: {} }),
+      drivers: [
+        {
+          ...driver,
+          async create() {
+            return {
+              externalId: 'mal-ext-1',
+              workerUrl: `http://127.0.0.1:${malPort}`,
+              wsUrl: `ws://127.0.0.1:${malPort}/ws`,
+            };
+          },
+          async destroy() {},
+        },
+      ],
+    });
+    cleanups.push(() => spoofCtrl.close());
+    const malMachine = spoofCtrl.create({
+      name: 'Mal Box',
+      kind: 'managed',
+      driver: 'docker',
+    });
+    let turnDone = false;
+    const sess = await spoofCtrl.openSession(
+      {
+        ...t.data,
+        id: 't_real_managed',
+        elastic: {
+          machineId: malMachine.id,
+          machineName: malMachine.name,
+          kind: 'managed',
+          state: 'sleeping',
+          cwd: '/workspace',
+        },
+      },
+      {
+        threadId: 't_real_managed',
+        folder: '/workspace',
+        model: null,
+        effort: null,
+        fast: false,
+        compactAt: null,
+        permission: 'full',
+        instructions: null,
+        sessionId: null,
+        tools: null,
+        attachments: makeDir(),
+        log: () => {},
+      },
+      (ev) => {
+        if (ev.type === 'turn_ended') turnDone = true;
+      }
+    );
+    await sess.send({ text: 'hi', images: [] }, 'turn');
+    await waitUntil(
+      () => turnDone && spoofReplyStatus === 403,
+      'spoof rejected'
+    );
+    expect(handleMcpCalledWithSpoof).toBe(false);
+    expect(spoofReplyStatus).toBe(403);
   });
 });
