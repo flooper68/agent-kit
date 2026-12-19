@@ -5,6 +5,7 @@ import type {
   StartThread,
   StopThread,
   ThreadChange,
+  WorkspaceSource,
 } from '@agent-kit/protocol';
 import { LEVELS, UserError } from './common.ts';
 
@@ -63,6 +64,59 @@ const CHOICES = {
   title: TEXT,
 };
 
+const SAFE_GIT_SLUG = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
+const SAFE_GIT_REF = /^[a-zA-Z0-9._/@][a-zA-Z0-9._/@+-]{0,255}$/;
+
+export const readWorkspace = (input: WorkspaceSource): WorkspaceSource => {
+  if (!isObject(input) || !isText((input as { kind?: unknown }).kind))
+    throw new UserError('"workspace" must name a kind.');
+  if (input.kind === 'blank') return { kind: 'blank' };
+  if (input.kind === 'git') {
+    const out = only(input, { kind: TEXT, repo: TEXT, ref: TEXT });
+    const repo = out.repo?.trim() ?? '';
+    if (!repo || /[\s\0]/.test(repo))
+      throw new UserError('"workspace.repo" must be a valid git repository.');
+    if (repo.startsWith('https://')) {
+      let parsed: URL;
+      try {
+        parsed = new URL(repo);
+      } catch {
+        throw new UserError('"workspace.repo" must be a valid https URL.');
+      }
+      if (parsed.protocol !== 'https:' || !parsed.hostname)
+        throw new UserError('"workspace.repo" must be a valid https URL.');
+    } else if (
+      !SAFE_GIT_SLUG.test(repo) ||
+      repo.includes('..') ||
+      repo.startsWith('-')
+    ) {
+      throw new UserError(
+        '"workspace.repo" must be "owner/repo" or an https:// URL.'
+      );
+    }
+    if (out.ref !== undefined) {
+      const ref = out.ref.trim();
+      if (
+        !ref ||
+        ref.startsWith('-') ||
+        ref.includes('..') ||
+        !SAFE_GIT_REF.test(ref)
+      )
+        throw new UserError('"workspace.ref" is not a valid git ref.');
+      out.ref = ref;
+    }
+    out.repo = repo;
+    return out;
+  }
+  if (input.kind === 'folder') {
+    const out = only(input, { kind: TEXT, path: TEXT });
+    if (!out.path?.trim() || out.path.includes('\0'))
+      throw new UserError('"workspace.path" must be a non-empty text.');
+    return out;
+  }
+  throw new UserError('"workspace.kind" must be one of: blank, git, folder.');
+};
+
 export const readStart = (input: StartThread): StartThread => {
   const start = only(input, {
     ...CHOICES,
@@ -73,6 +127,8 @@ export const readStart = (input: StartThread): StartThread => {
     member: TEXT,
     channel: TEXT,
     channelReplyTo: TEXT,
+    elasticMachine: TEXT,
+    workspace: OBJECT,
   });
   // An agent of a project brings its own program.
   if (!start.agent && start.member === undefined)
@@ -80,6 +136,7 @@ export const readStart = (input: StartThread): StartThread => {
   if (start.channel !== undefined && start.member === undefined)
     throw new UserError('Choose an agent for the channel.');
   if (start.message) start.message = readMessage(start.message);
+  if (start.workspace) start.workspace = readWorkspace(start.workspace);
   return start;
 };
 
