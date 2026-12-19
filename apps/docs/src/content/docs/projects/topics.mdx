@@ -42,17 +42,18 @@ To stop an agent or a whole project temporarily, choose **Pause** in its menu. A
 Instead of long per-agent summaries, a project keeps append-only **Notes** shared by all its agents:
 
 - Any project agent can append a short standing fact or decision with `note_add`.
-- You or the head of staff can add or remove notes from **Project → Activity → Notes** or with `note_remove`.
-- New threads include the newest notes that fit inside the project’s token budget (1,500 tokens by default, configurable in **Activity → Notes** or **Setup**). Notes past the dashed cutoff line stay stored and searchable without bloating every prompt, and **Activity → Session context** on any run shows exactly which notes were injected (and how many older ones were omitted).
+- You or the head of staff can add or remove Markdown-formatted notes from **Project → Notes** or with `note_remove`.
+- New threads include the newest notes that fit inside the project’s token budget (1,500 tokens by default, configurable in **Notes** or **Setup**). Notes past the dashed cutoff line stay stored and searchable without bloating every prompt, and **Activity → Session context** on any run shows exactly which notes were injected (and how many older ones were omitted).
 
 ## Search project history
 
-Use **Project → Activity** to filter and search messages, work, notes and changes across machines. Agents have matching tools (`search`, `topic_list`, `topic_read`, `activity_list`) to pull earlier channel discussions, topics or older notes only when needed.
+Use **Project → Activity** to filter and search messages, work and changes across machines, or **Project → Notes** to search standing notes. Agents have matching tools (`search`, `topic_list`, `topic_read`, `activity_list`) to pull earlier channel discussions, topics or older notes only when needed.
 
 ## Your Inbox
 
 **Inbox** in the sidebar brings every active topic, `@you` mention, direct question (`ask_owner`), approval request and failed topic across all projects into one unified Slack-style feed, with unread mentions and newest replies first:
 
 - Each card shows its channel or agent header above a full-width message box with **Seen by** receipts on follow-ups and the full composer (**+** attachments, live-highlighted **@** mentions, searchable emoji picker) so you can reply in place without leaving Inbox — plus quick-answer buttons for direct questions and **Start the topic again** / **Leave it** for failed topics.
-- Opening or replying to a topic marks it read automatically (thread read state syncs across machines via the service; channel topic read state stays local to each desktop app), and each Inbox topic card offers manual **Mark as read** / **Mark as unread** in its hover bar and right-click menu.
+- When unread threads sit off-screen above or below, a floating blue unread pill (`↑/↓ N unread … ×`) lets you jump straight to the next unread item or dismiss the indicator.
+- Opening or replying to a topic marks it read automatically (thread read state syncs across machines via the service; channel topic read state stays local to each desktop app), each Inbox topic card offers manual **Mark as read** / **Mark as unread** in its hover bar and right-click menu, and right-clicking **Inbox** in the sidebar (or the Inbox header) offers **Mark all as read**.
 - Press ⌘⇧J (Ctrl Shift J) to jump directly to the next thread waiting for your answer, approval or retry.

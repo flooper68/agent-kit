@@ -176,4 +176,85 @@ test('marks agents and a folded project, reads a topic on screen, and marks all 
   await expect.poll(async () => (await thread(third.id)).unread).toBe(true);
   await expect(builder).toHaveAttribute('data-unread', 'true');
   await shot('topic-new');
+
+  // Floating Slack-style unread jump pill: appears when an unread item is off-screen,
+  // scrolls straight to it on click, and closes on ×.
+  const fillers: { id: string }[] = [];
+  for (let i = 0; i < 6; i++) {
+    fillers.push(
+      await topic(
+        'm_builder',
+        `Filler topic ${i + 1}\n\nLine two of filler topic ${i + 1}\n\nLine three of filler topic ${i + 1}`
+      )
+    );
+  }
+  for (const f of fillers) {
+    await expect.poll(async () => (await thread(f.id)).status).toBe('idle');
+    await h.call('PATCH', `threads/${f.id}`, { unread: false });
+  }
+  await h.call('PATCH', `threads/${third.id}`, { unread: false });
+  // Open Inbox so multiple topic cards overflow vertically, with an unread card scrolled off-screen.
+  await side()
+    .getByRole('button', { name: /^Inbox/ })
+    .click();
+  const inboxCards = main.locator('article.inbox-topic-card');
+  await expect.poll(() => inboxCards.count()).toBeGreaterThanOrEqual(6);
+  await expect(
+    main.locator('article.inbox-topic-card[data-unread="true"]')
+  ).toHaveCount(0);
+  // Mark the bottom-most card unread, then scroll to the top so it sits off-screen below.
+  const lastCard = inboxCards.last();
+  await lastCard.scrollIntoViewIfNeeded();
+  await lastCard.hover();
+  await lastCard.getByRole('button', { name: 'Mark as unread' }).click();
+  await expect(lastCard).toHaveAttribute('data-unread', 'true');
+  await main
+    .locator('.overflow-y-auto')
+    .first()
+    .evaluate((el) => {
+      el.scrollTop = 0;
+    });
+  const belowPill = main.getByRole('region', { name: 'Unread items below' });
+  await expect(belowPill).toBeVisible();
+  await expect(belowPill).toContainText(/1 unread thread/);
+  await shot('unread-pill');
+
+  // Clicking × closes the pill without losing the unread state.
+  await belowPill
+    .getByRole('button', { name: 'Dismiss unread indicator' })
+    .click();
+  await expect(belowPill).toHaveCount(0);
+  await expect(lastCard).toHaveAttribute('data-unread', 'true');
+
+  // Marking another card unread updates the unread set and restores the pill; clicking jumps to it.
+  const secondLast = inboxCards.nth((await inboxCards.count()) - 2);
+  await secondLast.scrollIntoViewIfNeeded();
+  await secondLast.hover();
+  await secondLast.getByRole('button', { name: 'Mark as unread' }).click();
+  await main
+    .locator('.overflow-y-auto')
+    .first()
+    .evaluate((el) => {
+      el.scrollTop = 0;
+    });
+  await expect(belowPill).toBeVisible();
+  await expect(belowPill).toContainText(/2 unread threads/);
+  await belowPill.getByRole('button', { name: /2 unread threads/ }).click();
+  await expect
+    .poll(async () => {
+      const box = await secondLast.boundingBox();
+      const vp = await main.locator('.overflow-y-auto').first().boundingBox();
+      if (!box || !vp) return false;
+      return box.y < vp.y + vp.height && box.y + box.height > vp.y;
+    })
+    .toBe(true);
+
+  // Right-clicking Inbox in the sidebar offers "Mark all as read" and clears all unread items.
+  const inboxNav = side().getByRole('button', { name: /^Inbox/ });
+  await inboxNav.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark all as read' }).click();
+  await expect(
+    main.locator('article.inbox-topic-card[data-unread="true"]')
+  ).toHaveCount(0);
+  await expect(builder).not.toHaveAttribute('data-unread');
 });

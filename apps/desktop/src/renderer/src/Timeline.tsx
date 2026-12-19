@@ -1578,9 +1578,17 @@ function reveal(range: Range) {
 const NO_ASKING: Asking = {};
 
 /** Above what came since the person last read the thread. */
-export function NewLine() {
+export function NewLine({ unreadCount }: { unreadCount?: number } = {}) {
   return (
-    <div role="separator" aria-label="New" className="new-line">
+    <div
+      role="separator"
+      aria-label="New"
+      className="new-line"
+      data-unread={unreadCount && unreadCount > 0 ? 'true' : undefined}
+      data-unread-count={
+        unreadCount && unreadCount > 0 ? unreadCount : undefined
+      }
+    >
       New
     </div>
   );
@@ -1666,11 +1674,15 @@ export function Timeline({
   const [fresh, setFresh] = useState<string | null | undefined>(undefined);
   if (fresh === undefined && since !== undefined && rows.length > 0)
     setFresh(newFrom(rows, since));
+  const [caughtUp, setCaughtUp] = useState(false);
+  const [jumpFresh, setJumpFresh] = useState(false);
   // It is where the thread opens, once; later only Find and search move it.
   const shownNew = useRef(false);
   const target = resolvedFound
     ? line?.key
-    : (goTo ?? (shownNew.current ? undefined : (fresh ?? undefined)));
+    : jumpFresh && fresh
+      ? fresh
+      : (goTo ?? (shownNew.current ? undefined : (fresh ?? undefined)));
   const shown = useMemo(
     () => ({
       keys: new Set(
@@ -1724,10 +1736,24 @@ export function Timeline({
     [rows.length]
   );
   const drawn = rows.slice(start, stop);
+  const freshIndex = fresh ? rows.findIndex((row) => row.key === fresh) : -1;
+  const freshUnreadCount =
+    freshIndex >= 0 && !caughtUp
+      ? Math.max(
+          1,
+          rows.slice(freshIndex).filter((row) => row.kind !== 'steps').length
+        )
+      : 0;
+  const freshAboveWindow =
+    freshUnreadCount > 0 && freshIndex < start ? freshUnreadCount : 0;
+  const freshBelowWindow =
+    freshUnreadCount > 0 && freshIndex >= stop ? freshUnreadCount : 0;
   useMarks(resolvedFound, version);
   useEffect(() => {
-    if (fresh && drawn.some((row) => row.key === fresh))
+    if (fresh && drawn.some((row) => row.key === fresh)) {
       shownNew.current = true;
+      if (jumpFresh) setJumpFresh(false);
+    }
   });
 
   return (
@@ -1735,6 +1761,19 @@ export function Timeline({
       follow={follow}
       goTo={drawn.some((row) => row.key === target) ? target : undefined}
       atEnd={stop === rows.length}
+      unreadSignature={
+        fresh && freshUnreadCount > 0 ? `${fresh}:${freshUnreadCount}` : ''
+      }
+      unreadExtraAbove={freshAboveWindow}
+      unreadExtraBelow={freshBelowWindow}
+      onJumpUnreadOutside={() => {
+        if (!fresh) return;
+        setJumpFresh(true);
+        setPart({ from: null, to: null });
+      }}
+      onReachedBottom={() => {
+        if (fresh && shownNew.current && !caughtUp) setCaughtUp(true);
+      }}
       onNear={onNear}
       onEnd={onEnd}
       onStart={onStart}
@@ -1753,7 +1792,11 @@ export function Timeline({
               )}
             {drawn.map((row, i) => (
               <Fragment key={row.key}>
-                {row.key === fresh && <NewLine />}
+                {row.key === fresh && (
+                  <NewLine
+                    unreadCount={freshUnreadCount > 0 ? freshUnreadCount : 0}
+                  />
+                )}
                 <RowView
                   row={row}
                   foundHere={row.key === found?.item}

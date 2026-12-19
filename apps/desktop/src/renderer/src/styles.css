@@ -1106,13 +1106,19 @@ input:focus-visible,
   .channel-msg:focus-within .channel-msg-compact-time {
     @apply opacity-100;
   }
-  .channel-msg-body .md {
+  .channel-msg-body .md,
+  .markdown-field-body .md,
+  .note-md.md {
     @apply text-[13.5px] leading-[21px];
   }
-  .channel-msg-body .md > :first-child {
+  .channel-msg-body .md > :first-child,
+  .markdown-field-body .md > :first-child,
+  .note-md.md > :first-child {
     @apply mt-0;
   }
-  .channel-msg-body .md > :last-child {
+  .channel-msg-body .md > :last-child,
+  .markdown-field-body .md > :last-child,
+  .note-md.md > :last-child {
     @apply mb-0;
   }
   .channel-msg-actions {
@@ -1247,14 +1253,20 @@ input:focus-visible,
   .dm-quote {
     @apply mt-1.5 rounded-lg border border-l-[3px] border-l-border bg-card/60 px-3 py-2 text-[13px];
   }
-  .work-day {
-    @apply pb-1.5 pt-3 text-[12px] font-medium text-muted-foreground first:pt-0;
-  }
   .work-list {
-    @apply divide-y divide-border/70;
+    @apply flex flex-col;
   }
   .work-row {
-    @apply -mx-2 flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-accent/40;
+    @apply relative flex w-full items-start gap-3 rounded-none px-5 py-2 text-left transition-colors hover:bg-accent/40;
+  }
+  .unread-jump-pill {
+    @apply pointer-events-auto absolute left-1/2 z-20 inline-flex -translate-x-1/2 items-center overflow-hidden rounded-full bg-[#1264a3] text-[12.5px] font-medium text-white shadow-pop dark:bg-[#1d74b8];
+  }
+  .unread-jump-pill-go {
+    @apply inline-flex items-center gap-1.5 py-1.5 pl-3 pr-2 transition-colors hover:bg-black/15;
+  }
+  .unread-jump-pill-close {
+    @apply inline-flex items-center justify-center py-1.5 pl-1 pr-2.5 text-white/85 transition-colors hover:bg-black/15 hover:text-white;
   }
   .work-row[data-shown],
   .channel-msg[data-shown] {

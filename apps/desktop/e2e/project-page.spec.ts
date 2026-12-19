@@ -171,6 +171,15 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
   const activityLog = page.getByRole('region', { name: 'Activity log' });
   await expect(activityLog).toContainText('grammar is built once');
   await expect(activityLog).toContainText('#unit-8');
+  // Activity rows span edge-to-edge full width under collapsible day dividers, matching channel messages & Work.
+  const firstActivityRow = activityLog.locator('.work-row').first();
+  const actBounds = await activityLog.boundingBox();
+  const actRowBounds = await firstActivityRow.boundingBox();
+  expect(actBounds).not.toBeNull();
+  expect(actRowBounds).not.toBeNull();
+  expect(Math.abs(actRowBounds!.width - actBounds!.width)).toBeLessThanOrEqual(
+    2
+  );
   await shot('project-activity');
 
   // Filter Activity by Messages and search.
@@ -187,8 +196,8 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
     'You changed the instructions for agents'
   );
 
-  // Board 5.2: Switch to Notes filter -> inline autosave budget input + dashed cutoff divider.
-  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  // Top-level Notes tab -> Markdown-rendered notes + inline autosave budget input + dashed cutoff divider.
+  await page.getByRole('tab', { name: 'Notes' }).click();
   const notesRegion = page.getByRole('region', { name: 'Project notes' });
   await expect(notesRegion).toContainText('In every new thread now:');
   await expect(notesRegion).toContainText('of 5 notes');
@@ -197,16 +206,16 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
   await expect(notesRegion).toContainText('not in new threads');
   await shot('project-notes');
 
-  // Add a note inline and remove it.
+  // Add a Markdown note inline, verify rich rendering, and remove it.
   await notesRegion.getByRole('button', { name: 'Add note' }).click();
   await notesRegion
     .getByLabel('New project note')
-    .fill('Decided by the owner: units 4 and 8 become one change.');
+    .fill('Decided by the owner: **units 4 and 8** become one change.');
   await notesRegion.getByRole('button', { name: 'Save' }).click();
   await expect(notesRegion).toContainText('of 6 notes');
-  await expect(notesRegion).toContainText(
-    'Decided by the owner: units 4 and 8 become one change.'
-  );
+  await expect(
+    notesRegion.locator('strong', { hasText: 'units 4 and 8' })
+  ).toBeVisible();
   await notesRegion
     .getByRole('button', { name: /Remove note: Decided by the owner/ })
     .click({ force: true });
@@ -232,13 +241,19 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
     page.getByRole('region', { name: 'Agents', exact: true })
   ).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Channels' })).toHaveCount(0);
+  const instructionsPreview = page.getByRole('button', {
+    name: /Instructions for agents \(Markdown preview/,
+  });
+  await expect(instructionsPreview).toBeVisible();
+  await expect(page.getByLabel('Notes token budget')).toHaveValue('1500');
+  await shot('project-setup');
+  await instructionsPreview.click();
   const instructionsBox = page.getByRole('textbox', {
     name: 'Instructions for agents',
   });
   await expect(instructionsBox).toBeVisible();
   await expect(instructionsBox).toHaveCSS('resize', 'vertical');
-  await expect(page.getByLabel('Notes token budget')).toHaveValue('1500');
-  await shot('project-setup');
+  await instructionsBox.blur();
 
   // Change project colour & icon back-to-back via badge popover and verify both persist.
   const appearanceBtn = page.getByRole('button', {

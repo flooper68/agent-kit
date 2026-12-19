@@ -6,6 +6,41 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Added
+
+- **Dedicated Project `Notes` tab & Markdown rendering for Notes, Project
+  instructions, and Agent roles:** promoted standing project notes to a
+  top-level `Notes` tab (`Activity | Notes | Setup`) with Markdown-rendered
+  note items and a resizable Markdown note composer (`Write` / `Preview`);
+  upgraded Project `Instructions for agents` and Agent `Role` to click-to-edit
+  Markdown fields so formatted headings, lists, and code read cleanly while
+  keeping instant inline autosave.
+- **Inbox context menu with `Mark all as read`:** right-clicking `Inbox` in
+  the sidebar (or the Inbox page header) opens a context menu with
+  `Mark all as read` to clear all unread threads and channel topics at once.
+- **Slack-style floating unread jump pill:** added a centered blue unread
+  indicator (`↑/↓ N unread … ×`) across Inbox, Channels, Agent Messages, Agent
+  Work, and Threads whenever unread items are scrolled above or below the
+  viewport (including collapsed day groups); clicking scrolls directly to the
+  nearest off-screen unread and clicking `×` dismisses it until new unreads
+  arrive.
+
+### Changed
+
+- **Full-width channel-style Agent Work & Project Activity lists:** restyled
+  both Agent `Work` and Project `Activity` rows to match channel messages
+  edge-to-edge (full width without rounded inset cards or row dividers,
+  top-aligned `32px` avatars, bold author header with channel/DM context and
+  right-aligned status, normal-weight `13.5px` body text, and full-width
+  collapsible day dividers).
+- **Project row click expands without collapsing:** clicking a project row in
+  the sidebar now opens Project home and expands the project if folded (never
+  collapsing it); collapsing is handled exclusively by the inline chevron
+  button.
+- **Removed duplicate "is working in the topic" composer banner:** dropped the
+  redundant working status line above the Agent `Messages` composer (active work
+  already shows in the header, sidebar, and transient `👀` reaction).
+
 ## [0.7.0] - 2026-12-19
 
 ### Changed

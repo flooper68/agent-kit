@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
 import {
   AGENT_COLORS,
   PROJECT_COLORS,
@@ -13,6 +20,8 @@ import {
 import { cn, MarkdownRenderer, type MarkdownParts } from '@agent-kit/ui';
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   BarChart3,
   Bell,
   Blocks,
@@ -55,11 +64,13 @@ import {
   Terminal,
   User,
   Wrench,
+  X,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
 import { mergeChannelStreams } from './channels.ts';
 import type { Client } from './client.ts';
+import { TextArea } from './ui.tsx';
 import { FILES } from './opening.tsx';
 import { channelsOf } from './projects.ts';
 
@@ -98,15 +109,28 @@ export function DayDivider({
   label,
   collapsed,
   hiddenCount,
+  unreadCount,
+  dayKey,
   onToggle,
 }: {
   label: string;
   collapsed: boolean;
   hiddenCount?: number;
+  unreadCount?: number;
+  dayKey?: string;
   onToggle: () => void;
 }) {
+  const hasCollapsedUnread = Boolean(
+    collapsed && unreadCount && unreadCount > 0
+  );
   return (
-    <div className="day-divider" role="separator">
+    <div
+      className="day-divider"
+      role="separator"
+      data-unread={hasCollapsedUnread ? 'true' : undefined}
+      data-unread-count={hasCollapsedUnread ? unreadCount : undefined}
+      data-unread-day={hasCollapsedUnread ? dayKey : undefined}
+    >
       <button
         type="button"
         className="day-divider-pill"
@@ -128,6 +152,372 @@ export function DayDivider({
           )}
         />
       </button>
+    </div>
+  );
+}
+
+/**
+ * Slack-style floating pill showing off-screen unread items above or below the
+ * scroll viewport. Clicking jumps smoothly to the nearest off-screen unread;
+ * clicking × dismisses the pill until the unread set changes.
+ */
+export function UnreadJumpPill({
+  scrollerRef,
+  signature,
+  singular,
+  plural,
+  extraAbove = 0,
+  extraBelow = 0,
+  onJumpOutside,
+  onBeforeJump,
+  onBottomVisible,
+}: {
+  scrollerRef: RefObject<HTMLElement | null>;
+  signature: string;
+  singular: string;
+  plural: string;
+  /** Off-window unread count above the rendered slice (e.g. windowed Timeline). */
+  extraAbove?: number;
+  /** Off-window unread count below the rendered slice (e.g. windowed Timeline). */
+  extraBelow?: number;
+  /** Called when jumping to an off-window unread count above/below the rendered slice. */
+  onJumpOutside?: (dir: 'up' | 'down') => void;
+  onBeforeJump?: (el: HTMLElement) => void;
+  onBottomVisible?: (visible: boolean) => void;
+}) {
+  const [counts, setCounts] = useState<{ above: number; below: number }>({
+    above: 0,
+    below: 0,
+  });
+  const [dismissedUp, setDismissedUp] = useState<string | null>(null);
+  const [dismissedDown, setDismissedDown] = useState<string | null>(null);
+  const onBottomVisibleRef = useRef(onBottomVisible);
+  onBottomVisibleRef.current = onBottomVisible;
+  const jumpRafRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (jumpRafRef.current) cancelAnimationFrame(jumpRafRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!signature) {
+      setDismissedUp(null);
+      setDismissedDown(null);
+      setCounts((prev) =>
+        prev.above === 0 && prev.below === 0 ? prev : { above: 0, below: 0 }
+      );
+      return;
+    }
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      const box = scroller.getBoundingClientRect();
+      if (!box.height) return;
+      const nodes = scroller.querySelectorAll<HTMLElement>(
+        '[data-unread="true"]'
+      );
+      let above = extraAbove;
+      let below = extraBelow;
+      for (const el of nodes) {
+        const r = el.getBoundingClientRect();
+        if (r.height === 0 && r.width === 0) continue;
+        const n = Math.max(1, Number(el.dataset.unreadCount) || 1);
+        if (r.bottom <= box.top + 8) above += n;
+        else if (r.top >= box.bottom - 8) below += n;
+      }
+      setCounts((prev) =>
+        prev.above === above && prev.below === below ? prev : { above, below }
+      );
+    };
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(measure);
+    };
+
+    schedule();
+    scroller.addEventListener('scroll', schedule, { passive: true });
+    const ro = new ResizeObserver(schedule);
+    ro.observe(scroller);
+    if (scroller.firstElementChild) ro.observe(scroller.firstElementChild);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      scroller.removeEventListener('scroll', schedule);
+      ro.disconnect();
+    };
+  }, [scrollerRef, signature, extraAbove, extraBelow]);
+
+  const showUp = counts.above > 0 && dismissedUp !== signature;
+  const showDown = counts.below > 0 && dismissedDown !== signature;
+
+  useEffect(() => {
+    onBottomVisibleRef.current?.(showDown);
+  }, [showDown]);
+
+  const jump = (dir: 'up' | 'down') => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const box = scroller.getBoundingClientRect();
+    const nodes = Array.from(
+      scroller.querySelectorAll<HTMLElement>('[data-unread="true"]')
+    );
+    const matches = nodes.filter((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.height === 0 && r.width === 0) return false;
+      return dir === 'up' ? r.bottom <= box.top + 8 : r.top >= box.bottom - 8;
+    });
+    const target = dir === 'up' ? matches.at(-1) : matches[0];
+    if (!target) {
+      if (
+        (dir === 'up' && extraAbove > 0) ||
+        (dir === 'down' && extraBelow > 0)
+      ) {
+        onJumpOutside?.(dir);
+      }
+      return;
+    }
+    const expandedDay = target.dataset.unreadDay;
+    onBeforeJump?.(target);
+    if (expandedDay) {
+      if (jumpRafRef.current) cancelAnimationFrame(jumpRafRef.current);
+      jumpRafRef.current = requestAnimationFrame(() => {
+        jumpRafRef.current = 0;
+        const section = scroller.querySelector<HTMLElement>(
+          `[data-day-key="${CSS.escape(expandedDay)}"]`
+        );
+        const firstUnread =
+          section?.querySelector<HTMLElement>('[data-unread="true"]') ??
+          section ??
+          target;
+        firstUnread.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    } else {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
+  return (
+    <>
+      {showUp && (
+        <div
+          className="unread-jump-pill top-3"
+          role="region"
+          aria-label="Unread items above"
+        >
+          <button
+            type="button"
+            className="unread-jump-pill-go"
+            onClick={() => jump('up')}
+          >
+            <ArrowUp size={13} strokeWidth={2.25} />
+            <span>
+              {counts.above} unread {counts.above === 1 ? singular : plural}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="unread-jump-pill-close"
+            aria-label="Dismiss unread indicator"
+            onClick={() => setDismissedUp(signature)}
+          >
+            <X size={13} strokeWidth={2.25} />
+          </button>
+        </div>
+      )}
+      {showDown && (
+        <div
+          className="unread-jump-pill bottom-3"
+          role="region"
+          aria-label="Unread items below"
+        >
+          <button
+            type="button"
+            className="unread-jump-pill-go"
+            onClick={() => jump('down')}
+          >
+            <ArrowDown size={13} strokeWidth={2.25} />
+            <span>
+              {counts.below} unread {counts.below === 1 ? singular : plural}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="unread-jump-pill-close"
+            aria-label="Dismiss unread indicator"
+            onClick={() => setDismissedDown(signature)}
+          >
+            <X size={13} strokeWidth={2.25} />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Rich Markdown field that renders formatted Markdown by default so long
+ * instructions, roles and descriptions read cleanly, and switches seamlessly
+ * into a resizable autosaving textarea on click or via the Edit toggle.
+ */
+export function MarkdownField({
+  id,
+  entityKey,
+  label,
+  value,
+  placeholder,
+  rows = 5,
+  minHeightClass = 'min-h-[112px]',
+  focusSeq = 0,
+  onChange,
+  onBlur,
+  hint,
+}: {
+  id: string;
+  /** Resets back to preview mode when switching between projects or agents. */
+  entityKey?: string;
+  label: string;
+  value: string;
+  placeholder?: string;
+  rows?: number;
+  minHeightClass?: string;
+  /** Increment to open in edit mode and focus the textarea reliably. */
+  focusSeq?: number;
+  onChange: (next: string) => void;
+  onBlur?: () => void;
+  hint?: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const focusNextRef = useRef<'area' | 'preview' | null>(null);
+  const focusRafRef = useRef(0);
+  const prevFocusSeq = useRef(0);
+
+  useEffect(() => {
+    setEditing(false);
+  }, [entityKey]);
+
+  useEffect(() => {
+    if (focusSeq > 0 && focusSeq !== prevFocusSeq.current) {
+      focusNextRef.current = 'area';
+      setEditing(true);
+    }
+    prevFocusSeq.current = focusSeq;
+  }, [focusSeq]);
+
+  const hasContent = value.trim().length > 0;
+  const isEditing = editing || !hasContent;
+
+  useEffect(() => {
+    const target = focusNextRef.current;
+    if (!target) return;
+    if (target === 'area' && !isEditing) return;
+    if (target === 'preview' && isEditing) return;
+    focusNextRef.current = null;
+    if (focusRafRef.current) cancelAnimationFrame(focusRafRef.current);
+    focusRafRef.current = requestAnimationFrame(() => {
+      focusRafRef.current = 0;
+      if (target === 'area') areaRef.current?.focus();
+      else previewRef.current?.focus();
+    });
+  }, [isEditing, focusSeq]);
+
+  useEffect(() => {
+    return () => {
+      if (focusRafRef.current) cancelAnimationFrame(focusRafRef.current);
+    };
+  }, []);
+
+  const enterEdit = () => {
+    focusNextRef.current = 'area';
+    setEditing(true);
+    if (isEditing) {
+      focusNextRef.current = null;
+      areaRef.current?.focus();
+    }
+  };
+
+  const exitEdit = (returnFocus = false) => {
+    onBlur?.();
+    if (hasContent) {
+      if (returnFocus) focusNextRef.current = 'preview';
+      setEditing(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label
+          htmlFor={id}
+          className="cursor-pointer font-medium"
+          onClick={(e) => {
+            if (!isEditing) {
+              e.preventDefault();
+              enterEdit();
+            }
+          }}
+        >
+          {label}
+        </label>
+        {hasContent && (
+          <button
+            type="button"
+            className="rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => (isEditing ? exitEdit(true) : enterEdit())}
+          >
+            {isEditing ? 'Preview' : 'Edit'}
+          </button>
+        )}
+      </div>
+      {isEditing ? (
+        <TextArea
+          ref={areaRef}
+          id={id}
+          rows={rows}
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={() => exitEdit(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && hasContent) {
+              e.preventDefault();
+              exitEdit(true);
+            }
+          }}
+          className={cn(minHeightClass, 'resize-y')}
+        />
+      ) : (
+        <div
+          ref={previewRef}
+          id={id}
+          role="button"
+          tabIndex={0}
+          aria-label={`${label} (Markdown preview, click to edit)`}
+          className={cn(
+            'markdown-field-body cursor-text rounded-lg border bg-card/40 px-3.5 py-2.5 text-left transition-colors hover:border-foreground/25',
+            minHeightClass
+          )}
+          onClick={(e) => {
+            if (window.getSelection()?.toString()) return;
+            if ((e.target as Element).closest('a')) return;
+            enterEdit();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              enterEdit();
+            }
+          }}
+        >
+          <MarkdownRenderer content={value} parts={FILES} className="md" />
+        </div>
+      )}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
