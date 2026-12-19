@@ -1317,7 +1317,7 @@ function AgentSetup({
           </div>
 
           <MarkdownField
-            key={member.id}
+            entityKey={member.id}
             id={`role-${member.id}`}
             label="Role"
             rows={5}

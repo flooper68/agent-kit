@@ -185,7 +185,6 @@ test('calm Slack sidebar: project toggle, bold unread, merged status, hover card
   await projectBtn.click();
   await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
   await expect(unit8Row).toBeVisible();
-  await expect(unit8Row).toBeVisible();
 
   // Empty Threads section stays hidden when active projects exist with no standalone threads.
   await expect(side.getByRole('button', { name: 'Threads' })).toHaveCount(0);

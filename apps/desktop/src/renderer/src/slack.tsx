@@ -166,6 +166,9 @@ export function UnreadJumpPill({
   signature,
   singular,
   plural,
+  extraAbove = 0,
+  extraBelow = 0,
+  onJumpOutside,
   onBeforeJump,
   onBottomVisible,
 }: {
@@ -173,6 +176,12 @@ export function UnreadJumpPill({
   signature: string;
   singular: string;
   plural: string;
+  /** Off-window unread count above the rendered slice (e.g. windowed Timeline). */
+  extraAbove?: number;
+  /** Off-window unread count below the rendered slice (e.g. windowed Timeline). */
+  extraBelow?: number;
+  /** Called when jumping to an off-window unread count above/below the rendered slice. */
+  onJumpOutside?: (dir: 'up' | 'down') => void;
   onBeforeJump?: (el: HTMLElement) => void;
   onBottomVisible?: (visible: boolean) => void;
 }) {
@@ -184,6 +193,13 @@ export function UnreadJumpPill({
   const [dismissedDown, setDismissedDown] = useState<string | null>(null);
   const onBottomVisibleRef = useRef(onBottomVisible);
   onBottomVisibleRef.current = onBottomVisible;
+  const jumpRafRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (jumpRafRef.current) cancelAnimationFrame(jumpRafRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!signature) {
@@ -205,8 +221,8 @@ export function UnreadJumpPill({
       const nodes = scroller.querySelectorAll<HTMLElement>(
         '[data-unread="true"]'
       );
-      let above = 0;
-      let below = 0;
+      let above = extraAbove;
+      let below = extraBelow;
       for (const el of nodes) {
         const r = el.getBoundingClientRect();
         if (r.height === 0 && r.width === 0) continue;
@@ -232,7 +248,7 @@ export function UnreadJumpPill({
       scroller.removeEventListener('scroll', schedule);
       ro.disconnect();
     };
-  }, [scrollerRef, signature]);
+  }, [scrollerRef, signature, extraAbove, extraBelow]);
 
   const showUp = counts.above > 0 && dismissedUp !== signature;
   const showDown = counts.below > 0 && dismissedDown !== signature;
@@ -254,11 +270,21 @@ export function UnreadJumpPill({
       return dir === 'up' ? r.bottom <= box.top + 8 : r.top >= box.bottom - 8;
     });
     const target = dir === 'up' ? matches.at(-1) : matches[0];
-    if (!target) return;
+    if (!target) {
+      if (
+        (dir === 'up' && extraAbove > 0) ||
+        (dir === 'down' && extraBelow > 0)
+      ) {
+        onJumpOutside?.(dir);
+      }
+      return;
+    }
     const expandedDay = target.dataset.unreadDay;
     onBeforeJump?.(target);
     if (expandedDay) {
-      requestAnimationFrame(() => {
+      if (jumpRafRef.current) cancelAnimationFrame(jumpRafRef.current);
+      jumpRafRef.current = requestAnimationFrame(() => {
+        jumpRafRef.current = 0;
         const section = scroller.querySelector<HTMLElement>(
           `[data-day-key="${CSS.escape(expandedDay)}"]`
         );
@@ -338,67 +364,117 @@ export function UnreadJumpPill({
  */
 export function MarkdownField({
   id,
+  entityKey,
   label,
   value,
   placeholder,
   rows = 5,
   minHeightClass = 'min-h-[112px]',
-  forceEdit = false,
+  focusSeq = 0,
   onChange,
   onBlur,
   hint,
 }: {
   id: string;
+  /** Resets back to preview mode when switching between projects or agents. */
+  entityKey?: string;
   label: string;
   value: string;
   placeholder?: string;
   rows?: number;
   minHeightClass?: string;
-  forceEdit?: boolean;
+  /** Increment to open in edit mode and focus the textarea reliably. */
+  focusSeq?: number;
   onChange: (next: string) => void;
   onBlur?: () => void;
   hint?: string;
 }) {
-  const [editing, setEditing] = useState(
-    () => forceEdit || value.trim().length === 0
-  );
+  const [editing, setEditing] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const focusNextRef = useRef<'area' | 'preview' | null>(null);
+  const focusRafRef = useRef(0);
+  const prevFocusSeq = useRef(0);
 
   useEffect(() => {
-    if (!forceEdit) return;
-    setEditing(true);
-    const frame = requestAnimationFrame(() => areaRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [forceEdit]);
+    setEditing(false);
+  }, [entityKey]);
+
+  useEffect(() => {
+    if (focusSeq > 0 && focusSeq !== prevFocusSeq.current) {
+      focusNextRef.current = 'area';
+      setEditing(true);
+    }
+    prevFocusSeq.current = focusSeq;
+  }, [focusSeq]);
+
+  const hasContent = value.trim().length > 0;
+  const isEditing = editing || !hasContent;
+
+  useEffect(() => {
+    const target = focusNextRef.current;
+    if (!target) return;
+    if (target === 'area' && !isEditing) return;
+    if (target === 'preview' && isEditing) return;
+    focusNextRef.current = null;
+    if (focusRafRef.current) cancelAnimationFrame(focusRafRef.current);
+    focusRafRef.current = requestAnimationFrame(() => {
+      focusRafRef.current = 0;
+      if (target === 'area') areaRef.current?.focus();
+      else previewRef.current?.focus();
+    });
+  }, [isEditing, focusSeq]);
+
+  useEffect(() => {
+    return () => {
+      if (focusRafRef.current) cancelAnimationFrame(focusRafRef.current);
+    };
+  }, []);
 
   const enterEdit = () => {
+    focusNextRef.current = 'area';
     setEditing(true);
-    requestAnimationFrame(() => areaRef.current?.focus());
+    if (isEditing) {
+      focusNextRef.current = null;
+      areaRef.current?.focus();
+    }
   };
 
-  const exitEdit = () => {
+  const exitEdit = (returnFocus = false) => {
     onBlur?.();
-    if (value.trim().length > 0) setEditing(false);
+    if (hasContent) {
+      if (returnFocus) focusNextRef.current = 'preview';
+      setEditing(false);
+    }
   };
 
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor={id} className="font-medium">
+        <label
+          htmlFor={id}
+          className="cursor-pointer font-medium"
+          onClick={(e) => {
+            if (!isEditing) {
+              e.preventDefault();
+              enterEdit();
+            }
+          }}
+        >
           {label}
         </label>
-        {value.trim().length > 0 && (
+        {hasContent && (
           <button
             type="button"
             className="rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => (editing ? exitEdit() : enterEdit())}
+            onClick={() => (isEditing ? exitEdit(true) : enterEdit())}
           >
-            {editing ? 'Preview' : 'Edit'}
+            {isEditing ? 'Preview' : 'Edit'}
           </button>
         )}
       </div>
-      {editing ? (
+      {isEditing ? (
         <TextArea
           ref={areaRef}
           id={id}
@@ -406,17 +482,18 @@ export function MarkdownField({
           value={value}
           placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)}
-          onBlur={exitEdit}
+          onBlur={() => exitEdit(false)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && value.trim().length > 0) {
+            if (e.key === 'Escape' && hasContent) {
               e.preventDefault();
-              exitEdit();
+              exitEdit(true);
             }
           }}
           className={cn(minHeightClass, 'resize-y')}
         />
       ) : (
         <div
+          ref={previewRef}
           id={id}
           role="button"
           tabIndex={0}

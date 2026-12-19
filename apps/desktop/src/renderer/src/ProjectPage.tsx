@@ -735,7 +735,6 @@ function ProjectActivityTab({
   );
 
   useEffect(() => {
-    if (filter === 'notes') return;
     if (!onlineProjectClients.length) {
       setRecentEntries([]);
       setOlderEntries([]);
@@ -1308,14 +1307,12 @@ function ProjectActivityTab({
 /** Unified Project Setup tab: centered inline-autosave editor matching Agent Setup. */
 function ProjectSetupTab({
   project,
-  focusInstructions,
-  onClearFocusInstructions,
+  focusInstructionsSeq,
   onAsk,
   onChangeBudget,
 }: {
   project: Project;
-  focusInstructions: boolean;
-  onClearFocusInstructions: () => void;
+  focusInstructionsSeq: number;
   onAsk: (ask: Ask) => void;
   onChangeBudget: (next: number) => Promise<void>;
 }) {
@@ -1558,15 +1555,6 @@ function ProjectSetupTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- unmount cleanup only
   }, []);
 
-  useEffect(() => {
-    if (!focusInstructions) return;
-    const id = requestAnimationFrame(() => {
-      document.getElementById(`project-instructions-${project.id}`)?.focus();
-    });
-    onClearFocusInstructions();
-    return () => cancelAnimationFrame(id);
-  }, [focusInstructions, onClearFocusInstructions, project.id]);
-
   const scheduleTextSave = (nextName: string, nextDescription: string) => {
     clearTimeout(textTimer.current);
     setProblem(null);
@@ -1672,12 +1660,12 @@ function ProjectSetupTab({
         </div>
 
         <MarkdownField
-          key={project.id}
+          entityKey={project.id}
           id={`project-instructions-${project.id}`}
           label="Instructions for agents"
           rows={6}
           minHeightClass="min-h-[140px]"
-          forceEdit={focusInstructions}
+          focusSeq={focusInstructionsSeq}
           value={description}
           placeholder="Describe what this project is, where plans and docs live, and any standing rules for its agents."
           onChange={(next) => {
@@ -1824,7 +1812,7 @@ function ProjectSetupTab({
   );
 }
 
-/** Project Page: Activity (including Notes) and unified Setup. */
+/** Project Page: Activity, Notes, and unified Setup. */
 export function ProjectPage({
   project,
   before,
@@ -1870,8 +1858,8 @@ export function ProjectPage({
       ? storedTab
       : (defaultByProject[project.id] ??
         (project.members.length === 0 ? 'setup' : 'activity'));
-  const [focusInstructions, setFocusInstructions] = useState(
-    Boolean(editInstructions)
+  const [focusInstructionsSeq, setFocusInstructionsSeq] = useState(
+    editInstructions ? 1 : 0
   );
   const [noteTick, setNoteTick] = useState(0);
   const [notesLoaded, setNotesLoaded] = useState(false);
@@ -1881,15 +1869,12 @@ export function ProjectPage({
       if (tabs[project.id] !== 'setup') {
         setTabs({ ...tabs, [project.id]: 'setup' });
       }
-      setFocusInstructions(true);
-    } else {
-      setFocusInstructions(false);
+      setFocusInstructionsSeq((n) => n + 1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only respond to project switch or explicit editInstructions
   }, [project.id, editInstructions]);
 
   const setTab = (next: ProjectTab) => {
-    setFocusInstructions(false);
     setTabs({ ...tabs, [project.id]: next });
   };
 
@@ -2044,16 +2029,11 @@ export function ProjectPage({
     if (next.kind === 'description') {
       pendingDescriptionFocusRef.current = true;
       setTabs({ ...tabs, [project.id]: 'setup' });
-      setFocusInstructions(true);
+      setFocusInstructionsSeq((n) => n + 1);
       return;
     }
     setAsk(next);
   };
-
-  const clearFocusInstructions = useCallback(
-    () => setFocusInstructions(false),
-    []
-  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -2168,6 +2148,7 @@ export function ProjectPage({
             <ProjectActivityTab project={project} now={now} notes={notes} />
           ) : tab === 'notes' ? (
             <ProjectNotesView
+              key={project.id}
               project={project}
               now={now}
               notes={notes}
@@ -2178,8 +2159,7 @@ export function ProjectPage({
           ) : (
             <ProjectSetupTab
               project={project}
-              focusInstructions={focusInstructions}
-              onClearFocusInstructions={clearFocusInstructions}
+              focusInstructionsSeq={focusInstructionsSeq}
               onAsk={onAsk}
               onChangeBudget={changeBudget}
             />

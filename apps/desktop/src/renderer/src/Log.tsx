@@ -26,6 +26,10 @@ export function Log({
   goTo,
   atEnd = true,
   unreadSignature = '',
+  unreadExtraAbove = 0,
+  unreadExtraBelow = 0,
+  onJumpUnreadOutside,
+  onReachedBottom,
   onNear,
   onEnd,
   onStart,
@@ -38,6 +42,11 @@ export function Log({
   atEnd?: boolean;
   /** Changes when unread markers in the conversation change. */
   unreadSignature?: string;
+  unreadExtraAbove?: number;
+  unreadExtraBelow?: number;
+  onJumpUnreadOutside?: (dir: 'up' | 'down') => void;
+  /** Called once the user reaches the bottom of the full conversation. */
+  onReachedBottom?: () => void;
   /**
    * What is drawn comes near its top or bottom: draw more there. At the end,
    * while it follows, what is far above may go.
@@ -129,8 +138,10 @@ export function Log({
     const { scrollTop, scrollHeight, clientHeight } = box.current!;
     if (!clientHeight) return;
     const distance = scrollHeight - scrollTop - clientHeight;
-    if (distance <= 2 && atEnd) following.current = true;
-    else if (scrollTop < last.current) following.current = false;
+    if (distance <= 2 && atEnd) {
+      following.current = true;
+      onReachedBottom?.();
+    } else if (scrollTop < last.current) following.current = false;
     last.current = scrollTop;
     const overflows =
       (content.current?.scrollHeight ?? scrollHeight) > clientHeight + 8;
@@ -191,6 +202,9 @@ export function Log({
         signature={unreadSignature}
         singular="message"
         plural="messages"
+        extraAbove={unreadExtraAbove}
+        extraBelow={unreadExtraBelow}
+        onJumpOutside={onJumpUnreadOutside}
         onBottomVisible={setUnreadBottomVisible}
       />
       {away && !unreadBottomVisible && (

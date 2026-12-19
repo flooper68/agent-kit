@@ -686,9 +686,17 @@ export function Sidebar({
   const markRead = useMarkRead();
   const unreadInboxThreads = everything.filter(
     (e) =>
+      e.client.state === 'online' &&
       !e.thread.archived &&
       !(e.thread.member && archivedMembers.has(e.thread.member)) &&
       isUnread(e.thread)
+  );
+  const informationalAsks = everything.filter(
+    (e) =>
+      e.client.state === 'online' &&
+      !e.thread.archived &&
+      !(e.thread.member && archivedMembers.has(e.thread.member)) &&
+      Boolean(e.thread.ask && !e.thread.ask.wanted)
   );
   const activeChannelIds = projects
     .filter((p) => !p.archived)
@@ -698,20 +706,14 @@ export function Sidebar({
     activeChannelIds
   );
   const hasUnreadInbox =
-    unreadInboxThreads.length > 0 || unreadInboxChannels.length > 0;
+    unreadInboxThreads.length > 0 ||
+    unreadInboxChannels.length > 0 ||
+    informationalAsks.length > 0;
   const markAllInboxRead = () => {
     if (unreadInboxThreads.length) markRead(unreadInboxThreads);
     if (unreadInboxChannels.length) markChannelTopicsRead(unreadInboxChannels);
-    for (const { client, thread } of everything) {
-      if (
-        !thread.archived &&
-        !(thread.member && archivedMembers.has(thread.member)) &&
-        thread.ask &&
-        !thread.ask.wanted &&
-        client.state === 'online'
-      ) {
-        void client.call('DELETE', `threads/${thread.id}/ask`).catch(() => {});
-      }
+    for (const { client, thread } of informationalAsks) {
+      void client.call('DELETE', `threads/${thread.id}/ask`).catch(() => {});
     }
   };
   const showThreadsSection =

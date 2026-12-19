@@ -34,6 +34,7 @@ import {
 } from './projects.ts';
 import {
   AgentAvatar,
+  clearThreadManuallyUnread,
   getChannelReadAt,
   hasYouMention,
   isChannelTopicManualUnread,
@@ -1286,21 +1287,23 @@ export function InboxPage({
   const markCardRead = (card: InboxCardItem) => {
     if (card.kind === 'channel') {
       markChannelTopicRead(card.root.id, Math.max(Date.now(), card.updatedAt));
-      for (const { client, thread } of all) {
+      for (const { client, thread, key } of all) {
         if (
           thread.unread &&
           client.state === 'online' &&
           thread.channel === card.channel.id &&
           thread.channelReplyTo === card.root.id
         ) {
+          clearThreadManuallyUnread(key);
           void client
             .call('PATCH', `threads/${thread.id}`, { unread: false })
             .catch(() => {});
         }
       }
     } else {
-      const { client, thread } = card.entry;
+      const { client, thread, key } = card.entry;
       if (isUnread(thread)) {
+        clearThreadManuallyUnread(key);
         void client
           .call('PATCH', `threads/${thread.id}`, { unread: false })
           .catch(() => {});
@@ -1338,7 +1341,19 @@ export function InboxPage({
   };
 
   const unreadCards = useMemo(() => cards.filter((c) => c.unread), [cards]);
+  const markableCards = useMemo(
+    () =>
+      cards.filter((c) =>
+        c.kind === 'channel'
+          ? c.unread
+          : c.entry.client.state === 'online' &&
+            (isUnread(c.entry.thread) ||
+              Boolean(c.entry.thread.ask && !c.entry.thread.ask.wanted))
+      ),
+    [cards]
+  );
   const anyUnread = unreadCards.length > 0;
+  const anyMarkable = markableCards.length > 0;
   const unreadSig = unreadCards.map((c) => c.id).join(',');
   const feedBox = useRef<HTMLDivElement>(null);
   const [headerMenuAt, setHeaderMenuAt] = useState<{
@@ -1347,7 +1362,7 @@ export function InboxPage({
   } | null>(null);
 
   const markAllRead = () => {
-    for (const card of unreadCards) markCardRead(card);
+    for (const card of markableCards) markCardRead(card);
   };
 
   const jumpNextUnread = () => {
@@ -1392,8 +1407,8 @@ export function InboxPage({
       <PointMenu at={headerMenuAt} onClose={() => setHeaderMenuAt(null)}>
         <MenuItem
           icon={CheckCheck}
-          about={anyUnread ? undefined : 'Nothing new to read'}
-          disabled={!anyUnread}
+          about={anyMarkable ? undefined : 'Nothing new to read'}
+          disabled={!anyMarkable}
           onSelect={markAllRead}
         >
           Mark all as read
