@@ -35,8 +35,11 @@ import {
   MessageSquare,
   MessageSquareText,
   Paperclip,
+  Pause,
   Pencil,
+  Play,
   Plus,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -53,13 +56,7 @@ import {
   usePlace,
   type Place,
 } from './places.tsx';
-import {
-  Asked,
-  historyOf,
-  MemberMenu,
-  Versions,
-  type Ask,
-} from './Projects.tsx';
+import { Asked, MemberMenu, type Ask } from './Projects.tsx';
 import {
   changeChannel,
   changeMember,
@@ -68,8 +65,9 @@ import {
   channelMembersOf,
   channelsOf,
   clientOf,
+  latestProjectOf,
   pausedOf,
-  saveProject,
+  queueProjectSave,
   threadsOf,
   useProjects,
 } from './projects.ts';
@@ -119,10 +117,10 @@ import { canSignIn, setsOf } from './standing.ts';
 import { keyOf, useWorld, type Entry } from './world.ts';
 
 // An agent's page (T-11 Row 3): three tabs — Messages (Slack-like direct
-// message stream where each piece of work is a topic and channel work posts
-// appear as shared messages), Work (all topics newest-first grouped by day
-// with the full session opening in the side panel), and About (reusing the
-// exact fields and pickers of "Add an agent").
+// message stream where each direct conversation is a topic), Work (all topics
+// newest-first grouped by day with All / Direct / Channels filters and the
+// session opening in the side panel), and Setup (centered inline-autosave
+// editor matching Project Setup).
 
 /** How a topic card shows: kept for compatibility. */
 export type Fold = 'folded' | 'last' | 'all';
@@ -136,7 +134,8 @@ export const PANEL = { usual: 430, least: 360, feed: 400 };
 /** Initial number of rows shown in the Work tab before "Show older topics". */
 const WORK_PAGE = 20;
 
-type AgentTab = 'messages' | 'work' | 'about';
+type AgentTab = 'messages' | 'work' | 'setup';
+type WorkFilter = 'all' | 'direct' | 'channels';
 
 /** The topic open in the panel, per agent, while the app runs. */
 const openTopics = new Map<string, string>();
@@ -445,8 +444,6 @@ function DirectMessageItem({
   client,
   shown,
   onShow,
-  channel,
-  onChannel,
 }: {
   topic: Topic;
   member: Member;
@@ -454,8 +451,6 @@ function DirectMessageItem({
   client: Client;
   shown: boolean;
   onShow: () => void;
-  channel?: Channel;
-  onChannel?: () => void;
 }) {
   const { open } = useWorld();
   const thread = client.threads.get(topic.thread.id) ?? topic.thread;
@@ -572,92 +567,7 @@ function DirectMessageItem({
     </div>
   );
 
-  // 1. Work done in a channel: rendered as a shared message ("I answered in #channel").
-  if (channel) {
-    const quoteText =
-      (lastOut && 'text' in lastOut ? lastOut.text : null) ??
-      (firstIn?.kind === 'in' ? firstIn.text : null) ??
-      thread.title;
-    const at = lastOut?.at ?? thread.updatedAt;
-    return (
-      <article
-        ref={rowRef}
-        className="channel-msg"
-        data-shown={shown || undefined}
-        data-thread={thread.id}
-        aria-label={`${member.name} in #${channel.name}`}
-        onContextMenu={handleCtx}
-      >
-        {ctxMenu}
-        <div className="channel-msg-gutter">
-          <AgentAvatar name={member.name} color={member.color} />
-        </div>
-        <div className="min-w-0 flex-1">
-          <header className="mb-0.5 flex flex-wrap items-center gap-1.5">
-            <span className="text-[13.5px] font-semibold text-foreground">
-              {member.name}
-            </span>
-            <time className="text-[11.5px] tabular-nums text-muted-foreground">
-              {clock(at)}
-            </time>
-          </header>
-          <p className="text-[13.5px] text-foreground">
-            I answered in{' '}
-            {onChannel ? (
-              <button
-                type="button"
-                className="font-medium text-info-text hover:underline"
-                onClick={onChannel}
-              >
-                #{channel.name}
-              </button>
-            ) : (
-              `#${channel.name}`
-            )}
-            :
-          </p>
-          <div className="dm-quote">
-            <div className="mb-1 flex items-center gap-1.5">
-              <AgentAvatar name={member.name} color={member.color} size="xs" />
-              <span className="text-xs font-semibold text-foreground">
-                {member.name}
-              </span>
-              <time className="text-[11px] tabular-nums text-muted-foreground">
-                {clock(at)}
-              </time>
-            </div>
-            <div className="line-clamp-4 text-[13px] leading-[19px] text-foreground">
-              <SlackBody content={quoteText} memberNames={memberNames} />
-            </div>
-            <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-              {onChannel ? (
-                <button
-                  type="button"
-                  className="hover:text-foreground hover:underline"
-                  onClick={onChannel}
-                >
-                  In #{channel.name}
-                </button>
-              ) : (
-                <span>In #{channel.name}</span>
-              )}
-              <span>·</span>
-              <button
-                type="button"
-                className="font-medium text-info-text hover:underline"
-                onClick={openTarget}
-              >
-                View topic
-              </button>
-            </div>
-          </div>
-        </div>
-        {hoverActions}
-      </article>
-    );
-  }
-
-  // 2. Direct work given by another agent ("Lead gave me Unit 10...").
+  // 1. Direct work given by another agent ("Lead gave me Unit 10...").
   if (firstIn?.kind === 'in' && firstIn.from !== null) {
     const senderName = firstIn.from;
     return (
@@ -824,47 +734,85 @@ function DirectMessageItem({
   );
 }
 
-/** About tab (Board 3.4): reuses the exact fields and pickers of "Add an agent". */
-function AgentAbout({
+/** Setup tab: unified centered inline-autosave editor matching Project Setup. */
+function AgentSetup({
   project,
   member,
   client,
+  onAsk,
 }: {
   project: Project;
   member: Member;
   client: Client | undefined;
+  onAsk: (ask: Ask) => void;
 }) {
   const { clients, showPage } = useProjects();
-  const attempt = useAttempt();
-  const isHead = project.head === member.id;
-  const headMember = project.members.find((m) => m.id === project.head);
-  const initialPlace = (): Partial<Place> => ({
-    machine: client?.connection.id ?? null,
-    folder: member.folder,
-    agent: member.agent,
-    model: member.model,
-    effort: member.effort,
-    permission: member.permission,
+  const latestBase = latestProjectOf(project);
+  const latestMember =
+    latestBase.members.find((m) => m.id === member.id) ?? member;
+  const isHead = latestBase.head === member.id;
+  const headMember = latestBase.members.find((m) => m.id === latestBase.head);
+  const initialPlace = (m: Member = latestMember): Partial<Place> => ({
+    machine:
+      clients.find((c) => c.name === m.machine)?.connection.id ??
+      client?.connection.id ??
+      null,
+    folder: m.folder,
+    agent: m.agent,
+    model: m.model,
+    effort: m.effort,
+    permission: m.permission,
   });
 
-  const [name, setName] = useState(member.name);
-  const [role, setRole] = useState(member.role);
-  const [color, setColor] = useState<AgentColor | undefined>(member.color);
-  const [head, setHead] = useState(isHead);
-  const [placeState, setPlaceState] = useState<Partial<Place>>(initialPlace);
+  const [name, setName] = useState(latestMember.name);
+  const [role, setRole] = useState(latestMember.role);
+  const [colorDraft, setColorDraft] = useState<AgentColor | undefined>(
+    undefined
+  );
+  const [colorDraftSet, setColorDraftSet] = useState(false);
+  const [placeState, setPlaceState] = useState<Partial<Place>>(() =>
+    initialPlace(latestMember)
+  );
   const [placeTouched, setPlaceTouched] = useState(false);
-  const [versions, setVersions] = useState(false);
   const [channelsOpen, setChannelsOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [busyMeta, setBusyMeta] = useState(false);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>(
+    'idle'
+  );
   const [problem, setProblem] = useState<string | null>(null);
 
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const memberRef = useRef(member);
+  memberRef.current = member;
+  const clientsRef = useRef(clients);
+  clientsRef.current = clients;
+  const mountedRef = useRef(true);
+  const genRef = useRef(0);
+  const pendingSavesRef = useRef(0);
+  const pendingTextSavesRef = useRef(0);
+  const pendingColorRef = useRef(0);
+  const pendingPlaceRef = useRef(0);
+  const textTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  );
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  );
+  const pendingTextRef = useRef<{
+    project: Project;
+    memberId: string;
+    name: string;
+    role: string;
+  } | null>(null);
+  const committedTextRef = useRef({
+    id: member.id,
+    name: latestMember.name,
+    role: latestMember.role,
+  });
   const prevBaseline = useRef({
     id: member.id,
     name: member.name,
     role: member.role,
-    color: member.color,
-    isHead,
   });
 
   const memberSig = [
@@ -882,36 +830,252 @@ function AgentAbout({
     String(isHead),
   ].join('\0');
 
+  const enqueueSave = (
+    targetProject: Project,
+    targetMemberId: string,
+    mutate: (latestProject: Project, latestMember: Member) => Project | null,
+    opts?: {
+      kind?: 'text' | 'color' | 'place';
+      silent?: boolean;
+      onError?: () => void;
+    }
+  ) => {
+    const gen = genRef.current;
+    const isCurrent = () => mountedRef.current && genRef.current === gen;
+    if (!opts?.silent && isCurrent()) {
+      pendingSavesRef.current += 1;
+      if (opts?.kind === 'text') pendingTextSavesRef.current += 1;
+      if (opts?.kind === 'color') pendingColorRef.current += 1;
+      if (opts?.kind === 'place') pendingPlaceRef.current += 1;
+      setSaveState('saving');
+      setProblem(null);
+      clearTimeout(savedTimer.current);
+    }
+    let failed = false;
+    void queueProjectSave(clientsRef.current, targetProject, (base) => {
+      const m = base.members.find((x) => x.id === targetMemberId);
+      if (!m) return null;
+      return mutate(base, m);
+    })
+      .then((saved) => {
+        if (!saved) return;
+        const savedMember = saved.members.find((x) => x.id === targetMemberId);
+        if (savedMember && !opts?.silent && isCurrent()) {
+          committedTextRef.current = {
+            id: savedMember.id,
+            name: savedMember.name,
+            role: savedMember.role,
+          };
+        }
+      })
+      .catch((e: unknown) => {
+        failed = true;
+        opts?.onError?.();
+        if (!opts?.silent && isCurrent()) {
+          setProblem(
+            e instanceof Error ? e.message : 'Could not save changes.'
+          );
+        }
+      })
+      .finally(() => {
+        if (opts?.silent || !isCurrent()) return;
+        pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1);
+        if (opts?.kind === 'text') {
+          pendingTextSavesRef.current = Math.max(
+            0,
+            pendingTextSavesRef.current - 1
+          );
+        }
+        if (opts?.kind === 'color') {
+          pendingColorRef.current = Math.max(0, pendingColorRef.current - 1);
+          if (pendingColorRef.current === 0) {
+            setColorDraftSet(false);
+            setColorDraft(undefined);
+          }
+        }
+        if (opts?.kind === 'place') {
+          pendingPlaceRef.current = Math.max(0, pendingPlaceRef.current - 1);
+          if (pendingPlaceRef.current === 0) {
+            setPlaceTouched(false);
+            if (failed) {
+              const latestM =
+                latestProjectOf(projectRef.current).members.find(
+                  (x) => x.id === memberRef.current.id
+                ) ?? memberRef.current;
+              setPlaceState(initialPlace(latestM));
+            }
+          }
+        }
+        if (pendingSavesRef.current === 0) {
+          if (failed) {
+            setSaveState('idle');
+          } else {
+            setSaveState('saved');
+            clearTimeout(savedTimer.current);
+            savedTimer.current = setTimeout(() => {
+              if (isCurrent() && pendingSavesRef.current === 0) {
+                setSaveState('idle');
+              }
+            }, 1600);
+          }
+        }
+      });
+  };
+
+  const commitText = (
+    nextName: string,
+    nextRole: string,
+    targetProject: Project = projectRef.current,
+    targetMemberId: string = memberRef.current.id,
+    silent = false
+  ) => {
+    clearTimeout(textTimer.current);
+    textTimer.current = undefined;
+    pendingTextRef.current = null;
+    const cleanName = nextName.trim();
+    const latestP = latestProjectOf(targetProject);
+    const latestM = latestP.members.find((m) => m.id === targetMemberId);
+    const committed =
+      committedTextRef.current.id === targetMemberId
+        ? committedTextRef.current
+        : {
+            id: targetMemberId,
+            name: latestM?.name ?? '',
+            role: latestM?.role ?? '',
+          };
+    if (cleanName === committed.name && nextRole === committed.role) return;
+    if (!cleanName) {
+      if (!silent) setProblem('Give the agent a name.');
+      return;
+    }
+    const taken = latestP.members.some(
+      (m) =>
+        m.id !== targetMemberId &&
+        m.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (taken) {
+      if (!silent) {
+        setProblem(`${latestP.name} already has an agent ${cleanName}.`);
+      }
+      return;
+    }
+    const prevCommitted = { ...committedTextRef.current };
+    if (!silent && committedTextRef.current.id === targetMemberId) {
+      committedTextRef.current = {
+        id: targetMemberId,
+        name: cleanName,
+        role: nextRole,
+      };
+    }
+    enqueueSave(
+      targetProject,
+      targetMemberId,
+      (base, latest) => {
+        if (cleanName === latest.name && nextRole === latest.role) return null;
+        return changeMember(base, latest.id, {
+          name: cleanName,
+          role: nextRole,
+        });
+      },
+      {
+        kind: 'text',
+        silent,
+        onError: () => {
+          if (
+            !silent &&
+            committedTextRef.current.id === targetMemberId &&
+            committedTextRef.current.name === cleanName &&
+            committedTextRef.current.role === nextRole
+          ) {
+            committedTextRef.current = prevCommitted;
+          }
+        },
+      }
+    );
+  };
+
   useEffect(() => {
     const prev = prevBaseline.current;
     const sameMember = prev.id === member.id;
     if (!sameMember) {
-      setName(member.name);
-      setRole(member.role);
-      setColor(member.color);
-      setHead(isHead);
-      setPlaceState(initialPlace());
+      if (pendingTextRef.current) {
+        const p = pendingTextRef.current;
+        commitText(p.name, p.role, p.project, p.memberId, true);
+      }
+      genRef.current += 1;
+      pendingSavesRef.current = 0;
+      pendingTextSavesRef.current = 0;
+      pendingColorRef.current = 0;
+      pendingPlaceRef.current = 0;
+      clearTimeout(textTimer.current);
+      textTimer.current = undefined;
+      clearTimeout(savedTimer.current);
+      const latestP = latestProjectOf(project);
+      const latestM = latestP.members.find((m) => m.id === member.id) ?? member;
+      setName(latestM.name);
+      setRole(latestM.role);
+      setColorDraftSet(false);
+      setColorDraft(undefined);
+      setPlaceState(initialPlace(latestM));
       setPlaceTouched(false);
-      setVersions(false);
+      setSaveState('idle');
       setProblem(null);
+      committedTextRef.current = {
+        id: latestM.id,
+        name: latestM.name,
+        role: latestM.role,
+      };
     } else {
-      setName((cur) => (cur === prev.name ? member.name : cur));
-      setRole((cur) => (cur === prev.role ? member.role : cur));
-      setColor((cur) => (cur === prev.color ? member.color : cur));
-      setHead((cur) => (cur === prev.isHead ? isHead : cur));
-      if (!placeTouched) {
-        setPlaceState(initialPlace());
+      if (
+        pendingTextSavesRef.current === 0 &&
+        textTimer.current === undefined
+      ) {
+        setName((cur) => (cur === prev.name ? member.name : cur));
+        setRole((cur) => (cur === prev.role ? member.role : cur));
+        committedTextRef.current = {
+          id: member.id,
+          name: member.name,
+          role: member.role,
+        };
+      }
+      if (!placeTouched && pendingPlaceRef.current === 0) {
+        setPlaceState(initialPlace(member));
       }
     }
     prevBaseline.current = {
       id: member.id,
       name: member.name,
       role: member.role,
-      color: member.color,
-      isHead,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync unchanged fields when stored member updates
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- flush old member and sync unchanged fields
   }, [memberSig]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (pendingTextRef.current) {
+        const p = pendingTextRef.current;
+        commitText(p.name, p.role, p.project, p.memberId, true);
+      }
+      clearTimeout(textTimer.current);
+      textTimer.current = undefined;
+      clearTimeout(savedTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- unmount cleanup only
+  }, []);
+
+  const scheduleTextSave = (nextName: string, nextRole: string) => {
+    clearTimeout(textTimer.current);
+    setProblem(null);
+    pendingTextRef.current = {
+      project: projectRef.current,
+      memberId: memberRef.current.id,
+      name: nextName,
+      role: nextRole,
+    };
+    textTimer.current = setTimeout(() => commitText(nextName, nextRole), 450);
+  };
 
   const setPlaceTracked: typeof setPlaceState = (next) => {
     setPlaceTouched(true);
@@ -927,6 +1091,58 @@ function AgentAbout({
     chooseAgent,
   } = chosen;
 
+  // Autosave machine / folder / model / effort / permission as soon as they change.
+  const placeChangeSig = placeTouched
+    ? [
+        pickedClient?.name ?? '',
+        place.folder ?? '',
+        place.agent ?? '',
+        place.model ?? '',
+        place.effort ?? '',
+        place.permission ?? '',
+      ].join('\0')
+    : '';
+  const lastPlaceQueuedRef = useRef('');
+  useEffect(() => {
+    if (!placeTouched) {
+      lastPlaceQueuedRef.current = '';
+      return;
+    }
+    if (!pickedClient || !place.agent || !place.folder) return;
+    if (lastPlaceQueuedRef.current === placeChangeSig) return;
+    const latestM =
+      latestProjectOf(projectRef.current).members.find(
+        (m) => m.id === memberRef.current.id
+      ) ?? memberRef.current;
+    const changed =
+      pickedClient.name !== latestM.machine ||
+      place.folder !== latestM.folder ||
+      place.agent !== latestM.agent ||
+      place.model !== latestM.model ||
+      place.effort !== latestM.effort ||
+      place.permission !== latestM.permission;
+    if (!changed) {
+      setPlaceTouched(false);
+      return;
+    }
+    lastPlaceQueuedRef.current = placeChangeSig;
+    enqueueSave(
+      projectRef.current,
+      memberRef.current.id,
+      (base, latest) =>
+        changeMember(base, latest.id, {
+          machine: pickedClient.name,
+          folder: place.folder!,
+          agent: place.agent!,
+          model: place.model,
+          effort: place.effort,
+          permission: place.permission,
+        }),
+      { kind: 'place' }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- driven by placeChangeSig
+  }, [placeChangeSig]);
+
   const picker = {
     agent,
     value: place,
@@ -935,123 +1151,61 @@ function AgentAbout({
     disabled: pickedClient?.state !== 'online',
   } as const;
 
-  const placeDirty =
-    placeTouched &&
-    ((pickedClient ? pickedClient.name !== member.machine : false) ||
-      (place.folder ?? '') !== member.folder ||
-      (place.agent ?? member.agent) !== member.agent ||
-      place.model !== member.model ||
-      place.effort !== member.effort ||
-      place.permission !== member.permission);
-
-  const dirty =
-    name.trim() !== member.name ||
-    role !== member.role ||
-    color !== member.color ||
-    head !== isHead ||
-    placeDirty;
-
-  const reset = () => {
-    setName(member.name);
-    setRole(member.role);
-    setColor(member.color);
-    setHead(isHead);
-    setPlaceState(initialPlace());
-    setPlaceTouched(false);
-    setProblem(null);
-  };
-
-  const save = async () => {
-    setSaving(true);
-    setProblem(null);
-    try {
-      const cleanName = name.trim();
-      if (!cleanName) throw new Error('Give the agent a name.');
-      const taken = project.members.some(
-        (m) =>
-          m.id !== member.id && m.name.toLowerCase() === cleanName.toLowerCase()
-      );
-      if (taken) {
-        throw new Error(`${project.name} already has an agent ${cleanName}.`);
-      }
-      const runtimeFields = placeTouched
-        ? (() => {
-            if (!pickedClient || !place.agent)
-              throw new Error('Choose a machine.');
-            if (!place.folder) throw new Error('Choose a folder.');
-            return {
-              machine: pickedClient.name,
-              folder: place.folder,
-              agent: place.agent,
-              model: place.model,
-              effort: place.effort,
-              permission: place.permission,
-            };
-          })()
-        : {
-            machine: member.machine,
-            folder: member.folder,
-            agent: member.agent,
-            model: member.model,
-            effort: member.effort,
-            permission: member.permission,
-          };
-      let next = changeMember(project, member.id, {
-        name: cleanName,
-        role,
-        color,
-        ...runtimeFields,
-      });
-      if (head && next.head !== member.id) {
-        next = changeProject(next, { head: member.id });
-      }
-      await saveProject(clients, next);
-      setPlaceTouched(false);
-    } catch (e) {
-      setProblem((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const channels = channelsOf(project);
+  const channels = channelsOf(latestBase);
   const memberChannels = channels.filter(
     (ch) => ch.members === undefined || ch.members.includes(member.id)
   );
   const explicitChannels = channels.filter((ch) => ch.members !== undefined);
 
   const toggleChannel = (ch: Channel) => {
-    if (ch.members === undefined || busyMeta) return;
-    const inChannel = ch.members.includes(member.id);
-    if (inChannel && channelMembersOf(project, ch).length <= 1) return;
-    const nextMembers = inChannel
-      ? ch.members.filter((id) => id !== member.id)
-      : [...ch.members, member.id];
-    setBusyMeta(true);
-    void attempt(
-      saveProject(
-        clients,
-        changeChannel(project, ch.id, { members: nextMembers })
-      )
-    ).finally(() => setBusyMeta(false));
+    if (ch.members === undefined) return;
+    enqueueSave(projectRef.current, memberRef.current.id, (base) => {
+      const liveCh = channelsOf(base).find((c) => c.id === ch.id);
+      if (!liveCh || liveCh.members === undefined) return null;
+      const inChannel = liveCh.members.includes(member.id);
+      if (inChannel && channelMembersOf(base, liveCh).length <= 1) return null;
+      const nextMembers = inChannel
+        ? liveCh.members.filter((id) => id !== member.id)
+        : [...liveCh.members, member.id];
+      return changeChannel(base, liveCh.id, { members: nextMembers });
+    });
+  };
+
+  const togglePause = () => {
+    enqueueSave(projectRef.current, memberRef.current.id, (base, latest) =>
+      changeMember(base, latest.id, { paused: !latest.paused })
+    );
+  };
+
+  const makeHead = () => {
+    if (isHead) return;
+    enqueueSave(projectRef.current, memberRef.current.id, (base, latest) =>
+      changeProject(base, { head: latest.id })
+    );
   };
 
   const box = 'flex h-[34px] items-center rounded-lg border px-1';
+  const effectiveColor = colorDraftSet ? colorDraft : latestMember.color;
+  const memberPaused = Boolean(latestMember.paused);
+  const needsFolderForMachine = Boolean(
+    placeTouched && pickedClient && !place.folder
+  );
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-      <div className="flex max-w-[680px] flex-col gap-5 pb-8">
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+      <div className="mx-auto flex w-full max-w-[640px] flex-col gap-5 pb-10">
+        <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <label htmlFor={`name-${member.id}`} className="font-medium">
-              Name
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={`name-${member.id}`} className="font-medium">
+                Name
+              </label>
+              {saveState !== 'idle' && (
+                <span role="status" className="text-xs text-muted-foreground">
+                  {saveState === 'saving' ? 'Saving…' : 'Saved'}
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-2.5">
               <Popover.Root>
                 <Popover.Trigger asChild>
@@ -1063,7 +1217,7 @@ function AgentAbout({
                   >
                     <AgentAvatar
                       name={name.trim() || member.name}
-                      color={color}
+                      color={effectiveColor}
                       size="md"
                     />
                   </button>
@@ -1079,8 +1233,18 @@ function AgentAbout({
                     </div>
                     <AgentColorPicker
                       name={name.trim() || member.name}
-                      color={color}
-                      onChange={setColor}
+                      color={effectiveColor}
+                      onChange={(nextColor) => {
+                        setColorDraft(nextColor);
+                        setColorDraftSet(true);
+                        enqueueSave(
+                          projectRef.current,
+                          memberRef.current.id,
+                          (base, latest) =>
+                            changeMember(base, latest.id, { color: nextColor }),
+                          { kind: 'color' }
+                        );
+                      }}
                     />
                   </Popover.Content>
                 </Popover.Portal>
@@ -1088,7 +1252,12 @@ function AgentAbout({
               <Input
                 id={`name-${member.id}`}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setName(next);
+                  scheduleTextSave(next, role);
+                }}
+                onBlur={() => commitText(name, role)}
                 className="flex-1"
               />
             </div>
@@ -1100,53 +1269,20 @@ function AgentAbout({
             </label>
             <TextArea
               id={`role-${member.id}`}
-              rows={4}
+              rows={5}
               value={role}
-              onChange={(e) => setRole(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setRole(next);
+                scheduleTextSave(name, next);
+              }}
+              onBlur={() => commitText(name, role)}
+              className="min-h-[112px] resize-y"
             />
-            <div className="flex items-center gap-2">
-              <p className="text-xs text-muted-foreground">
-                Goes into every thread of this agent, whole.
-              </p>
-              <IconButton
-                icon={History}
-                size={14}
-                label="Earlier roles"
-                className="ml-auto h-6 w-6"
-                onClick={() => setVersions((v) => !v)}
-              />
-            </div>
-            {versions && (
-              <Versions
-                project={project}
-                what="the role"
-                load={async (all) =>
-                  (await historyOf(all, project)).roles[member.id] ?? []
-                }
-                after={`${member.name} gets it with its next thread.`}
-                onUse={(old) => {
-                  setSaving(true);
-                  setProblem(null);
-                  void saveProject(
-                    clients,
-                    changeMember(project, member.id, { role: old })
-                  )
-                    .then(() => {
-                      setRole(old);
-                      setVersions(false);
-                    })
-                    .catch((err: unknown) => {
-                      setProblem(
-                        err instanceof Error
-                          ? err.message
-                          : 'Could not restore role.'
-                      );
-                    })
-                    .finally(() => setSaving(false));
-                }}
-                onClose={() => setVersions(false)}
-              />
-            )}
+            <p className="text-xs text-muted-foreground">
+              Goes into every thread of this agent, whole. Changes save
+              automatically and apply from its next thread.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3 max-[560px]:grid-cols-1">
@@ -1174,6 +1310,12 @@ function AgentAbout({
               <div className={box}>
                 <FolderPicker chosen={chosen} />
               </div>
+              {needsFolderForMachine && (
+                <p className="text-xs text-muted-foreground">
+                  Choose a folder on {pickedClient!.name} to save the machine
+                  change.
+                </p>
+              )}
             </div>
             <div className="flex flex-col gap-1.5">
               <span className="font-medium">Model</span>
@@ -1197,7 +1339,7 @@ function AgentAbout({
 
           <Option
             role="checkbox"
-            on={head}
+            on={isHead}
             disabled={isHead}
             about={
               isHead
@@ -1207,7 +1349,7 @@ function AgentAbout({
                   : 'Can update project instructions, channels, and notes.'
             }
             className="!border-transparent !bg-transparent !p-0"
-            onClick={() => !isHead && setHead(!head)}
+            onClick={makeHead}
           >
             Head of staff
           </Option>
@@ -1217,18 +1359,7 @@ function AgentAbout({
               {problem}
             </p>
           )}
-
-          {dirty && (
-            <div className="flex items-center justify-end gap-2">
-              <Button kind="second" disabled={saving} onClick={reset}>
-                Reset
-              </Button>
-              <Button type="submit" disabled={!name.trim() || saving}>
-                {saving ? 'Saving…' : 'Save changes'}
-              </Button>
-            </div>
-          )}
-        </form>
+        </div>
 
         <section
           aria-label="Channels"
@@ -1278,11 +1409,10 @@ function AgentAbout({
                                 role="checkbox"
                                 aria-checked={inChannel}
                                 aria-label={`Member of #${ch.name}`}
-                                disabled={soleMember || busyMeta}
+                                disabled={soleMember}
                                 className={cn(
                                   'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-accent',
-                                  (soleMember || busyMeta) &&
-                                    'cursor-not-allowed opacity-50'
+                                  soleMember && 'cursor-not-allowed opacity-50'
                                 )}
                                 onClick={() => toggleChannel(ch)}
                               >
@@ -1339,10 +1469,64 @@ function AgentAbout({
           )}
         </section>
 
-        <p className="text-xs text-muted-foreground">
-          Changes apply from its next thread. Pause, Make head of staff and
-          Remove are in its menu (•••).
-        </p>
+        <section
+          aria-label="Agent actions"
+          className="flex flex-col gap-3 border-t pt-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card/50 px-3.5 py-3">
+            <div className="min-w-0">
+              <div className="text-[13.5px] font-medium text-foreground">
+                {memberPaused ? 'Agent is paused' : 'Pause agent'}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {project.paused
+                  ? `${project.name} is paused as a whole. Resume the project to resume its agents.`
+                  : memberPaused
+                    ? 'New messages wait in the queue until you resume.'
+                    : 'Finishes its current turn and holds new messages until resumed.'}
+              </p>
+            </div>
+            <Button
+              small
+              kind="second"
+              disabled={Boolean(project.paused)}
+              onClick={togglePause}
+            >
+              {memberPaused ? (
+                <>
+                  <Play size={13} strokeWidth={2} />
+                  Resume agent
+                </>
+              ) : (
+                <>
+                  <Pause size={13} strokeWidth={2} />
+                  Pause agent
+                </>
+              )}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-card/50 px-3.5 py-3">
+            <div className="min-w-0">
+              <div className="text-[13.5px] font-medium text-foreground">
+                Remove from project
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Removes {member.name} from {project.name}. Past threads stay in
+                history.
+              </p>
+            </div>
+            <Button
+              small
+              kind="second"
+              className="text-destructive-text hover:text-destructive-text"
+              onClick={() => onAsk({ kind: 'remove-member', project, member })}
+            >
+              <Trash2 size={13} strokeWidth={1.75} />
+              Remove agent…
+            </Button>
+          </div>
+        </section>
 
         {!client && (
           <p className="text-xs text-muted-foreground">
@@ -1374,6 +1558,7 @@ export function AgentPage({
   const { clients, showPage } = useProjects();
   const client = clientOf(clients, member);
   const [tab, setTab] = useState<AgentTab>('messages');
+  const [workFilter, setWorkFilter] = useState<WorkFilter>('all');
   const [ask, setAsk] = useState<Ask | null>(null);
   const [workMenu, setWorkMenu] = useState<{
     entry: Entry;
@@ -1402,6 +1587,7 @@ export function AgentPage({
     setLoadingOlder(false);
     setQueue([]);
     setWorkLimit(WORK_PAGE);
+    setWorkFilter('all');
     setProblem(null);
     setAsk(null);
     setTerminalOpen(false);
@@ -1433,7 +1619,7 @@ export function AgentPage({
   }, [shownId]);
 
   const shown = shownId ? mine.find((e) => e.thread.id === shownId) : undefined;
-  const panelVisible = Boolean(shown && tab !== 'about');
+  const panelVisible = Boolean(shown && tab !== 'setup');
   const room = useRoom(sidebar);
   const [panelWidth, setPanelWidth] = useStored('topic-panel', PANEL.usual);
   const most = Math.max(PANEL.least, useWindowWidth() - sidebar - PANEL.feed);
@@ -1571,8 +1757,11 @@ export function AgentPage({
     localStorage.removeItem(key);
   };
 
-  // Chronological DM list (oldest first) with collapsible day dividers and initial unread divider.
-  const orderedTopics = useMemo(() => [...topics].reverse(), [topics]);
+  // Chronological DM list (oldest first), direct messages only (channel answers live in Work).
+  const orderedTopics = useMemo(
+    () => [...topics].reverse().filter((t) => !t.thread.channel),
+    [topics]
+  );
   const [collapsedDays, setCollapsedDays] = useState<Set<string>>(
     () => new Set()
   );
@@ -1628,8 +1817,20 @@ export function AgentPage({
     );
   }, [mine, topics]);
 
-  const visibleWork = allWork.slice(0, workLimit);
-  const hasMoreWork = allWork.length > workLimit;
+  const filteredWork = useMemo(
+    () =>
+      allWork.filter(({ thread }) =>
+        workFilter === 'all'
+          ? true
+          : workFilter === 'channels'
+            ? Boolean(thread.channel)
+            : !thread.channel
+      ),
+    [allWork, workFilter]
+  );
+
+  const visibleWork = filteredWork.slice(0, workLimit);
+  const hasMoreWork = filteredWork.length > workLimit;
 
   const showOlderWork = () => {
     const nextLimit = workLimit + WORK_PAGE;
@@ -1739,7 +1940,7 @@ export function AgentPage({
               [
                 ['messages', 'Messages'],
                 ['work', 'Work'],
-                ['about', 'About'],
+                ['setup', 'Setup'],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -1830,7 +2031,9 @@ export function AgentPage({
                         ? `${member.machine} is not one of the machines of this app.`
                         : !online
                           ? `${member.machine} is offline. Reconnect to load messages.`
-                          : `No messages yet. Message ${member.name} to start a topic.`}
+                          : more
+                            ? `No direct messages in recent topics. Show older topics to check earlier ones.`
+                            : `No messages yet. Message ${member.name} to start a topic.`}
                     </p>
                   )}
                   {client && (
@@ -1852,10 +2055,6 @@ export function AgentPage({
                             {!collapsed &&
                               group.items.map((topic) => {
                                 const id = topic.thread.id;
-                                const ch = channelById(
-                                  project,
-                                  topic.thread.channel
-                                );
                                 const showNew = id === firstUnreadId;
                                 return (
                                   <Fragment key={id}>
@@ -1872,17 +2071,6 @@ export function AgentPage({
                                             ? undefined
                                             : id
                                         )
-                                      }
-                                      channel={ch}
-                                      onChannel={
-                                        ch
-                                          ? () =>
-                                              showPage({
-                                                kind: 'channel',
-                                                project: project.id,
-                                                id: ch.id,
-                                              })
-                                          : undefined
                                       }
                                     />
                                   </Fragment>
@@ -1999,11 +2187,47 @@ export function AgentPage({
                     </p>
                   )}
 
+                  {allWork.length > 0 && (
+                    <div
+                      role="group"
+                      aria-label="Work filter"
+                      className="mb-1 flex flex-wrap items-center gap-1.5"
+                    >
+                      {(
+                        [
+                          ['all', 'All'],
+                          ['direct', 'Direct'],
+                          ['channels', 'Channels'],
+                        ] as const
+                      ).map(([key, label]) => {
+                        const active = workFilter === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            aria-pressed={active}
+                            className={cn(
+                              'rounded-full px-3 py-1 text-[13px] transition-colors',
+                              active
+                                ? 'bg-foreground font-medium text-background'
+                                : 'border bg-background text-foreground hover:bg-accent'
+                            )}
+                            onClick={() => setWorkFilter(key)}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {!visibleWork.length && !problem ? (
                     <p className="pt-14 text-center text-muted-foreground">
                       {!client
                         ? `${member.machine} is not one of the machines of this app.`
-                        : `No work yet. Topics started in channels or Messages will appear here.`}
+                        : allWork.length > 0
+                          ? `No ${workFilter === 'channels' ? 'channel answers' : 'direct topics'} yet.`
+                          : `No work yet. Topics started in channels or Messages will appear here.`}
                     </p>
                   ) : (
                     <div aria-label="Work">
@@ -2177,8 +2401,13 @@ export function AgentPage({
             </div>
           )}
 
-          {tab === 'about' && (
-            <AgentAbout project={project} member={member} client={client} />
+          {tab === 'setup' && (
+            <AgentSetup
+              project={project}
+              member={member}
+              client={client}
+              onAsk={setAsk}
+            />
           )}
         </div>
 

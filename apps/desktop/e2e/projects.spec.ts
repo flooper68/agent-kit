@@ -59,8 +59,10 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   await expect(row.locator('.when-time')).toBeHidden();
   await shot('project-new-hover');
 
-  // The first agent is the head of staff.
-  await page.getByRole('button', { name: 'Add an agent' }).click();
+  // The first agent is the head of staff (added via sidebar quick-add + menu).
+  await row.hover();
+  await side.getByRole('button', { name: 'Add to Parser 3' }).click();
+  await page.getByRole('menuitem', { name: 'Add an agent…' }).click();
   const add = page.getByRole('dialog', { name: 'Add an agent to Parser 3' });
   await add.getByLabel('Name').fill('Lead');
   await add.getByLabel('Role').fill('Keeps the plan and gives out the work.');
@@ -99,8 +101,6 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   await shot('add-first');
   await add.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(add).toBeHidden();
-  const agents = page.getByRole('region', { name: 'Agents', exact: true });
-  await expect(agents).toContainText('LeadHead of staff');
   await expect(side.getByRole('button', { name: /^Lead/ })).toBeVisible();
   const [first] = await projectsOf();
   expect(first).toMatchObject({
@@ -113,14 +113,19 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   await shot('project-first');
 
   // The second starts where the first works, and is no head of staff.
-  await agents.getByRole('button', { name: 'Add an agent' }).click();
+  await row.hover();
+  await side.getByRole('button', { name: 'Add to Parser 3' }).click();
+  await page.getByRole('menuitem', { name: 'Add an agent…' }).click();
   await add.getByLabel('Name').fill('Builder');
   await expect(add.getByRole('button', { name: 'Folder' })).toHaveText(/work/);
   await expect(head).not.toBeChecked();
   await add.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(agents.getByRole('listitem')).toHaveCount(2);
+  await expect(side.getByRole('button', { name: /^Builder/ })).toBeVisible();
 
-  await agents.getByRole('button', { name: 'Actions for Builder' }).click();
+  await side
+    .locator('.member-row')
+    .filter({ hasText: 'Builder' })
+    .click({ button: 'right' });
   await shot('agent-menu');
   await page.getByRole('menuitem', { name: /^Make head of staff/ }).click();
   await expect
@@ -130,30 +135,20 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
     })
     .toBe('Builder');
 
-  // A new description (instructions for agents), and back to the one before.
-  await page
-    .getByRole('region', { name: 'Instructions for agents' })
-    .getByRole('button', { name: 'Open' })
-    .click();
-  await page.getByRole('button', { name: 'Edit the instructions' }).click();
-  await page
-    .getByRole('textbox', { name: 'Instructions for agents' })
-    .fill('Only tests.');
-  await page.getByRole('button', { name: 'Save' }).click();
-  await expect(
-    page.getByRole('region', { name: 'Instructions for agents' })
-  ).toContainText('Only tests.');
-  await page.getByRole('button', { name: 'Earlier versions' }).click();
-  const versions = page.getByRole('region', { name: 'Versions' });
-  await versions
-    .getByRole('button', { name: /by you$/ })
-    .last()
-    .click();
-  await shot('description-versions');
-  await versions.getByRole('button', { name: 'Use this version' }).click();
-  await expect(
-    page.getByRole('region', { name: 'Instructions for agents' })
-  ).toContainText('Small changes, each with a test.');
+  // Instructions edit inline on Project Setup with autosave (no separate subview or history UI).
+  const instructionsBox = page.getByRole('textbox', {
+    name: 'Instructions for agents',
+  });
+  await instructionsBox.fill('Only tests.');
+  await instructionsBox.blur();
+  await expect
+    .poll(async () => (await projectsOf())[0]?.description)
+    .toBe('Only tests.');
+  await instructionsBox.fill('Small changes, each with a test.');
+  await instructionsBox.blur();
+  await expect
+    .poll(async () => (await projectsOf())[0]?.description)
+    .toBe('Small changes, each with a test.');
   const { description } = await h.call<ProjectHistory>(
     'GET',
     `projects/${first!.id}/history`
@@ -176,23 +171,20 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   const builder = (await projectsOf())[0]!.members[1]!;
   expect(threads.map((t) => t.member)).toEqual([builder.id]);
   await expect(side.getByText('No threads yet')).toHaveCount(0);
-  await side
-    .getByRole('button', { name: 'Parser 3', exact: true })
-    .click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Open the project' }).click();
-  await page.getByRole('tab', { name: 'Setup' }).click();
 
-  // Removing an agent leaves its threads; a project goes once it has none.
-  await agents.getByRole('button', { name: 'Actions for Lead' }).click();
+  // Removing an agent via sidebar context menu leaves its threads; a project goes once it has none.
+  await side
+    .locator('.member-row')
+    .filter({ hasText: 'Lead' })
+    .click({ button: 'right' });
   await page
     .getByRole('menuitem', { name: 'Remove from the project…' })
     .click();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  await expect(agents.getByRole('listitem')).toHaveCount(1);
-  await page
-    .getByRole('button', { name: 'Actions for Parser 3' })
-    .last()
-    .click();
+  await expect(side.getByRole('button', { name: /^Lead/ })).toHaveCount(0);
+  await side
+    .getByRole('button', { name: 'Parser 3', exact: true })
+    .click({ button: 'right' });
   await expect(
     page.getByRole('menuitem', { name: /^Remove the project…/ })
   ).toContainText('Remove its agent first');
@@ -240,15 +232,9 @@ test('is one project on two machines: the newer wins, and a change waits for a m
     // Changed while one machine is away, it gets the change when it is back.
     await linux.stopService();
     await side.getByRole('button', { name: 'Parser', exact: true }).click();
-    await page
-      .getByRole('region', { name: 'Instructions for agents' })
-      .getByRole('button', { name: 'Open' })
-      .click();
-    await page.getByRole('button', { name: 'Edit the instructions' }).click();
-    await page
-      .getByRole('textbox', { name: 'Instructions for agents' })
-      .fill('Changed.');
-    await page.getByRole('button', { name: 'Save' }).click();
+    const inst = page.getByRole('textbox', { name: 'Instructions for agents' });
+    await inst.fill('Changed.');
+    await inst.blur();
     await expect
       .poll(async () => (await projectsOf())[0]?.description)
       .toBe('Changed.');
@@ -301,8 +287,8 @@ test('shows the life of an agent: its topics, role, and what each thread started
   await side.getByRole('button', { name: 'Builder', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Builder' })).toBeVisible();
   await expect(page.getByText('No messages yet.')).toBeVisible();
-  // Role lives on the About tab alongside the reused pickers (no summary rail).
-  await page.getByRole('tab', { name: 'About' }).click();
+  // Role lives on the Setup tab alongside the reused pickers (no summary rail).
+  await page.getByRole('tab', { name: 'Setup' }).click();
   await expect(page.getByRole('textbox', { name: 'Role' })).toHaveValue(
     /Builds the parser/
   );
@@ -572,17 +558,6 @@ test('keeps the agents in the order given, by dragging or by the menu, the head 
       )
     )
     .toBe('member/m_writer');
-
-  // The page of the project shows the same order.
-  await page
-    .getByRole('navigation', { name: 'Threads' })
-    .getByRole('button', { name: 'Garden planner', exact: true })
-    .click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Open the project' }).click();
-  await page.getByRole('tab', { name: 'Setup' }).click();
-  await expect(
-    page.getByRole('region', { name: 'Agents', exact: true }).locator('li b')
-  ).toHaveText(['Planner', 'Tester', 'Writer']);
 });
 
 test('reorders projects by drag and menu, and archives and restores them', async () => {
@@ -680,11 +655,7 @@ test('reorders projects by drag and menu, and archives and restores them', async
     'Beta',
   ]);
   await archivedList.getByRole('button', { name: 'Beta', exact: true }).click();
-  await expect(
-    page.getByText(
-      'This project is archived. Its agents and threads stay intact.'
-    )
-  ).toBeVisible();
+  await expect(page.getByText('Project is archived')).toBeVisible();
   await shot('projects-reorder-archived');
 
   // Reload the app: custom order and archived state persist.

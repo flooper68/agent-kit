@@ -152,21 +152,28 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
     'true'
   );
   const log = page.getByRole('log', { name: 'Messages with Builder' });
-  await expect(log.locator('article.channel-msg')).toHaveCount(3);
-  await expect(log).toContainText('I answered in #general:');
+  await expect(log.locator('article.channel-msg')).toHaveCount(2);
+  await expect(log).not.toContainText('I answered in #general:');
   await expect(log).toContainText('See if the tests can start faster.');
   await expect(page.getByPlaceholder('Message Builder')).toBeVisible();
   await shot('agent-messages');
 
-  // Switch to Work tab (Board 3.2): day-grouped list newest first, session in side panel.
+  // Switch to Work tab: day-grouped list newest first with All / Direct / Channels filters, session in side panel.
   await tabs.getByRole('tab', { name: 'Work' }).click();
-  const workRegion = page.getByLabel('Work');
+  const workRegion = page.getByLabel('Work', { exact: true });
   const workRows = workRegion.locator('button.work-row');
   await expect(workRows).toHaveCount(3);
   await expect(workRows.first()).toContainText(
     'See if the tests can start faster.'
   );
   await expect(workRegion).toContainText('#general');
+  await page.getByRole('button', { name: 'Channels', exact: true }).click();
+  await expect(workRows).toHaveCount(1);
+  await expect(workRows.first()).toContainText('#general');
+  await page.getByRole('button', { name: 'Direct', exact: true }).click();
+  await expect(workRows).toHaveCount(2);
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(workRows).toHaveCount(3);
 
   // Clicking a Work row highlights it yellow and opens the full session beside it.
   const firstWorkBtn = workRows.first();
@@ -181,8 +188,8 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
   ).toBeVisible();
   await shot('agent-work-panel');
 
-  // Switching to About hides the side panel; switching back restores it.
-  await tabs.getByRole('tab', { name: 'About' }).click();
+  // Switching to Setup hides the side panel; switching back restores it.
+  await tabs.getByRole('tab', { name: 'Setup' }).click();
   await expect(panel).toHaveCount(0);
   await tabs.getByRole('tab', { name: 'Work' }).click();
   await expect(panel).toBeVisible();
@@ -203,14 +210,21 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
   ).toBeVisible();
   await side.getByRole('button', { name: 'Builder', exact: true }).click();
 
-  // Switch to About tab (Board 3.4): reused pickers, role edit + history, head of staff, channels.
-  await tabs.getByRole('tab', { name: 'About' }).click();
+  // Switch to Setup tab: centered inline-autosave form, resizable Role (no history), direct Pause/Resume & Remove actions.
+  await tabs.getByRole('tab', { name: 'Setup' }).click();
   await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue(
     'Builder'
   );
   const roleBox = page.getByRole('textbox', { name: 'Role' });
   await expect(roleBox).toHaveValue(
     'Writes the code of the parser. Small changes, each with a test.'
+  );
+  await expect(roleBox).toHaveCSS('resize', 'vertical');
+  await expect(page.getByRole('button', { name: 'Earlier roles' })).toHaveCount(
+    0
+  );
+  await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(
+    0
   );
   await expect(
     page.getByRole('button', { name: 'Folder', exact: true })
@@ -222,26 +236,26 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
     page.getByRole('button', { name: 'Permission', exact: true })
   ).toBeVisible();
 
-  // Edit colour via avatar popover and role, test Reset restores original values, then edit and save.
+  // Edit colour via avatar popover and role inline -> autosaves cleanly with no Save/Reset buttons.
   const colourBtn = page.getByRole('button', { name: 'Change avatar colour' });
-  await colourBtn.click();
-  await page.getByRole('radio', { name: 'Rose' }).click();
-  await page.keyboard.press('Escape');
-  await roleBox.fill('Temporary unsaved role.');
-  await page.getByRole('button', { name: 'Reset' }).click();
-  await expect(roleBox).toHaveValue(
-    'Writes the code of the parser. Small changes, each with a test.'
-  );
   await colourBtn.click();
   await page.getByRole('radio', { name: 'Emerald' }).click();
   await page.keyboard.press('Escape');
   await roleBox.fill(
     'Writes the code of the parser. Small changes, each with a test. Keeps the examples working.'
   );
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(
-    0
-  );
+  await roleBox.blur();
+  await expect
+    .poll(async () => {
+      const { projects } = await h.call<{ projects: Project[] }>(
+        'GET',
+        'machine'
+      );
+      return projects[0]?.members.find((m) => m.id === 'm_builder')?.role;
+    })
+    .toBe(
+      'Writes the code of the parser. Small changes, each with a test. Keeps the examples working.'
+    );
   await colourBtn.click();
   await expect(page.getByRole('radio', { name: 'Emerald' })).toHaveAttribute(
     'aria-checked',
@@ -249,12 +263,14 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
   );
   await page.keyboard.press('Escape');
 
-  // Earlier roles history shows previous version.
-  await page.getByRole('button', { name: 'Earlier roles' }).click();
-  await expect(page.getByRole('region', { name: 'Versions' })).toContainText(
-    'by you'
-  );
-  await page.getByRole('button', { name: 'Earlier roles' }).click();
+  // Direct Pause / Resume actions on the Setup page.
+  await page.getByRole('button', { name: 'Pause agent' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Resume agent' })
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Resume agent' }).click();
+  await expect(page.getByRole('button', { name: 'Pause agent' })).toBeVisible();
+  await shot('agent-setup');
 
   // Channels section shows compact chips + popover for explicit channels.
   const channelsSection = page.getByRole('region', { name: 'Channels' });
@@ -278,6 +294,5 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
   const headCheck = page.getByRole('checkbox', { name: /Head of staff/ });
   await expect(headCheck).toHaveAttribute('aria-checked', 'false');
   await headCheck.click();
-  await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(headCheck).toBeDisabled();
 });

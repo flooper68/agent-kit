@@ -339,6 +339,54 @@ export function syncProjects(clients: Client[]) {
   }
 }
 
+const projectQueues = new Map<string, Promise<void>>();
+const latestSaved = new Map<string, Project>();
+
+/**
+ * Most recent known snapshot of `project`, preferring a locally completed save
+ * from `queueProjectSave` when it is at least as new as the prop (before the
+ * WebSocket echo triggers a React re-render).
+ */
+export function latestProjectOf(project: Project): Project {
+  const saved = latestSaved.get(project.id);
+  return saved && saved.updated >= project.updated ? saved : project;
+}
+
+/**
+ * Serialises writes to the same project so back-to-back autosaves (e.g. colour
+ * then icon, or text blur immediately followed by budget/pause/archive) always
+ * build on the latest saved snapshot instead of overwriting each other.
+ */
+export function queueProjectSave(
+  clients: Client[],
+  fallback: Project,
+  mutate: (base: Project) => Project | null
+): Promise<Project | null> {
+  const id = fallback.id;
+  const prev = projectQueues.get(id) ?? Promise.resolve();
+  const run = prev.then(async () => {
+    let base = latestProjectOf(fallback);
+    for (const c of clients) {
+      const live = c.machine?.projects?.find((p) => p.id === id);
+      if (live && live.updated > base.updated) base = live;
+    }
+    const next = mutate(base);
+    if (!next) return null;
+    await saveProject(clients, next);
+    latestSaved.set(id, next);
+    return next;
+  });
+  const tail = run.then(
+    () => undefined,
+    () => undefined
+  );
+  projectQueues.set(id, tail);
+  void tail.finally(() => {
+    if (projectQueues.get(id) === tail) projectQueues.delete(id);
+  });
+  return run;
+}
+
 /**
  * Writes a project to every machine: now to those that are online, the first
  * of which checks it, and later to the others. Throws when it is refused.
@@ -354,6 +402,7 @@ export async function saveProject(clients: Client[], project: Project) {
 export async function removeProject(clients: Client[], id: string) {
   const first = clients.find((c) => c.state === 'online');
   if (first) await first.call('DELETE', `projects/${id}`);
+  latestSaved.delete(id);
   outbox.remove(id);
   syncProjects(clients);
 }

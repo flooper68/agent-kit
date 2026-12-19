@@ -373,9 +373,13 @@ export const Input = forwardRef<
   <input ref={ref} className={cn('field', className)} {...props} />
 ));
 Input.displayName = 'Input';
-export const TextArea = (
-  props: TextareaHTMLAttributes<HTMLTextAreaElement>
-) => <textarea className="field" {...props} />;
+export const TextArea = forwardRef<
+  HTMLTextAreaElement,
+  TextareaHTMLAttributes<HTMLTextAreaElement>
+>(({ className, ...props }, ref) => (
+  <textarea ref={ref} className={cn('field', className)} {...props} />
+));
+TextArea.displayName = 'TextArea';
 
 /** A quiet line on a page about what happened or what to know. */
 export const Strip = ({
