@@ -716,7 +716,8 @@ export function createElasticController(deps: ElasticControllerDeps) {
         kind: m.kind,
         driver: m.driver,
         agents,
-        browseFolders: drv?.capabilities.browseFolders ?? false,
+        browseFolders:
+          m.kind === 'managed' && (drv?.capabilities.browseFolders ?? false),
         defaultCwd: m.defaultCwd || '/workspace',
         activeInstances: active,
         sleepingInstances: sleeping,

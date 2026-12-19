@@ -244,4 +244,138 @@ describe('createDockerDriver', () => {
     await driver.removePoolProxy('pool-a');
     expect(existsSync(caFile)).toBe(false);
   });
+
+  it('supports managed persistent volumes, sleep/wake lifecycle, sleeping inspect state, and deleteDisk', async () => {
+    const calls: string[][] = [];
+    let running = true;
+
+    const exec: DockerExec = async (args) => {
+      calls.push(args);
+      if (args[0] === 'run') return { stdout: 'cid_managed_1\n', stderr: '' };
+      if (args[0] === 'stop') {
+        running = false;
+        return { stdout: 'cid_managed_1\n', stderr: '' };
+      }
+      if (args[0] === 'start') {
+        running = true;
+        return { stdout: 'cid_managed_1\n', stderr: '' };
+      }
+      if (args[0] === 'inspect' && args[2] === '{{json .State}}') {
+        return {
+          stdout: JSON.stringify({
+            Running: running,
+            OOMKilled: false,
+            ExitCode: 0,
+          }),
+          stderr: '',
+        };
+      }
+      if (
+        args[0] === 'inspect' &&
+        args[2] === '{{index .Config.Labels "agent-kit.elastic-kind"}}'
+      ) {
+        return { stdout: 'managed\n', stderr: '' };
+      }
+      if (args[0] === 'inspect' && args[2] === '{{.Name}}') {
+        return { stdout: '/ak-worker-ins-m1\n', stderr: '' };
+      }
+      if (args[0] === 'port')
+        return { stdout: '127.0.0.1:49201\n', stderr: '' };
+      return { stdout: '', stderr: '' };
+    };
+
+    const stateDir = makeDir();
+    const driver = createDockerDriver({ exec, stateDir });
+    expect(driver.capabilities.kinds).toEqual(['scalable', 'managed']);
+    expect(driver.capabilities.sleep).toBe(true);
+    expect(driver.capabilities.persistentDisk).toBe(true);
+    expect(driver.capabilities.browseFolders).toBe(true);
+
+    const inst = await driver.create({
+      poolId: 'el_mgr_1',
+      instanceId: 'ins_m1',
+      kind: 'managed',
+      persistentDiskId: 'el_mgr_1',
+      image: 'agent-kit-worker:base',
+      workerToken: 'wtok-m1',
+      limits: LIMITS,
+      env: {},
+    });
+    expect(inst.externalId).toBe('cid_managed_1');
+    expect(inst.workerUrl).toBe('http://127.0.0.1:49201');
+
+    // Both named persistent volumes were created and mounted at /workspace and /var/lib/agent-kit.
+    const volCreates = calls.filter(
+      (c) => c[0] === 'volume' && c[1] === 'create'
+    );
+    expect(volCreates).toHaveLength(2);
+    const runCall = calls.find((c) => c[0] === 'run')!;
+    expect(runCall).toContain('agent-kit.elastic-kind=managed');
+    expect(runCall.some((a) => a.endsWith(':/workspace'))).toBe(true);
+    expect(runCall.some((a) => a.endsWith(':/var/lib/agent-kit'))).toBe(true);
+
+    // Sleep stops the container and inspect reports `sleeping`.
+    await driver.sleep!(inst.externalId);
+    expect((await driver.inspect(inst.externalId)).state).toBe('sleeping');
+
+    // Wake without poolProxy uses loopback port lookup.
+    const wokenDirect = await driver.wake!(inst.externalId);
+    expect(wokenDirect.workerUrl).toBe('http://127.0.0.1:49201');
+
+    // Wake with poolProxy recreates the CA cert file on disk before `docker start` and reconnects the network.
+    const caPath = join(stateDir, 'ca', 'el-mgr-1-53ff20.crt');
+    expect(existsSync(caPath)).toBe(false);
+    const woken = await driver.wake!(inst.externalId, {
+      poolProxy: {
+        poolId: 'el_mgr_1',
+        proxyExternalId: 'proxy-1',
+        adminUrl: 'http://127.0.0.1:49155',
+        adminToken: 'adm-tok',
+        workerProxyUrl: 'http://u:p@egress-proxy:3128',
+        networkId: 'ak-internal-el-mgr-1',
+        caCertPem: 'RECREATED-CA',
+      },
+    });
+    expect((await driver.inspect(inst.externalId)).state).toBe('running');
+    expect(woken.workerUrl).toBe(
+      'http://127.0.0.1:49155/admin/tunnel/ak-worker-ins-m1/4780'
+    );
+    expect(
+      calls.some(
+        (c) =>
+          c[0] === 'network' &&
+          c[1] === 'connect' &&
+          c[2] === '--' &&
+          c[3] === 'ak-internal-el-mgr-1'
+      )
+    ).toBe(true);
+
+    // Rejects flag injection in persistentDiskId / diskId / sleep / wake.
+    await expect(
+      driver.wake!(inst.externalId, {
+        poolProxy: {
+          poolId: 'el_mgr_1',
+          proxyExternalId: 'proxy-1',
+          adminUrl: 'http://127.0.0.1:49155',
+          adminToken: 'adm-tok',
+          workerProxyUrl: 'http://u:p@egress-proxy:3128',
+          caCertPem: 'CA',
+        },
+      })
+    ).rejects.toThrow(/requires poolProxy\.networkId/);
+    await expect(driver.deleteDisk!('--bad')).rejects.toThrow(/Invalid diskId/);
+    await expect(driver.sleep!('--bad')).rejects.toThrow(/Invalid externalId/);
+
+    // deleteDisk removes both named volumes.
+    await driver.deleteDisk!('el_mgr_1');
+    expect(
+      calls.some(
+        (c) =>
+          c[0] === 'volume' &&
+          c[1] === 'rm' &&
+          c.some((a) => a.endsWith('-ws')) &&
+          c.some((a) => a.endsWith('-data'))
+      )
+    ).toBe(true);
+  });
 });

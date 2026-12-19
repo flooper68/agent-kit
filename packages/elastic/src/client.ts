@@ -10,6 +10,7 @@ import type {
   DriverListedInstance,
   DriverPoolProxyHandle,
   DriverPoolProxyRequest,
+  DriverWakeOptions,
   ElasticDriver,
 } from './driver.ts';
 import {
@@ -82,6 +83,21 @@ export interface ElasticSidecarClient {
     tail?: number,
     driverConfig?: Record<string, unknown>
   ): Promise<string>;
+  sleep(
+    driver: string,
+    externalId: string,
+    driverConfig?: Record<string, unknown>
+  ): Promise<void>;
+  wake(
+    driver: string,
+    externalId: string,
+    opts?: DriverWakeOptions
+  ): Promise<DriverInstanceHandle>;
+  deleteDisk(
+    driver: string,
+    diskId: string,
+    driverConfig?: Record<string, unknown>
+  ): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -168,6 +184,14 @@ export function createSidecarClient(
         invoke('list', driver, { poolId, driverConfig }),
       logs: (driver, externalId, tail, driverConfig) =>
         invoke('logs', driver, { externalId, tail, driverConfig }),
+      sleep: async (driver, externalId, driverConfig) => {
+        await invoke('sleep', driver, { externalId, driverConfig });
+      },
+      wake: (driver, externalId, opts) =>
+        invoke('wake', driver, { externalId, opts }),
+      deleteDisk: async (driver, diskId, driverConfig) => {
+        await invoke('deleteDisk', driver, { diskId, driverConfig });
+      },
       close: async () => {},
     };
   }
@@ -387,6 +411,14 @@ export function createSidecarClient(
       rpc('list', driver, { poolId, driverConfig }),
     logs: (driver, externalId, tail, driverConfig) =>
       rpc('logs', driver, { externalId, tail, driverConfig }),
+    sleep: async (driver, externalId, driverConfig) => {
+      await rpc('sleep', driver, { externalId, driverConfig });
+    },
+    wake: (driver, externalId, opts) =>
+      rpc('wake', driver, { externalId, opts }),
+    deleteDisk: async (driver, diskId, driverConfig) => {
+      await rpc('deleteDisk', driver, { diskId, driverConfig });
+    },
     async close() {
       closed = true;
       if (backoffTimer) {
