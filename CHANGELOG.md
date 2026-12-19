@@ -6,50 +6,47 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-19
+
 ### Changed
 
-- **Slack-style Inbox, full searchable emoji picker, channel member popover & bottom-anchored streams:**
-  unified Inbox into a single combined feed (dropping the extra `Topics / Mentions / All` tab strip and `@ Mentions you` badge), made cards full-width
-  with channel/agent titles outside the card box, and replaced bare reply inputs
-  with the unified full composer (`+` attachments, `@` mentions, searchable
-  emoji picker, multiline) across Channels, Topics, Agent DMs, Inbox, and
-  Threads; upgraded the
-  reaction picker to a full searchable Unicode emoji picker with category tabs,
-  frequently used history, and hover previews; made the channel header member
-  chip an interactive popover listing online/offline participants with quick
-  access to edit members and added hover tooltips for truncated channel
-  descriptions; added rich hover detail cards for Project Activity and Agent
-  Work rows; added a hover `+` quick-add menu on sidebar projects and hid the
-  empty `Threads` section when active projects exist; bottom-anchored short
-  Channel and Agent DM streams above the composer with compact welcome headers;
-  and made the `New` unread divider span full width edge-to-edge with its label
-  on the left.
-- **Full-width Slack streams, zero-gap hover rows & full-height panels:**
-  removed horizontal centering across Channels, Agent DMs, and Threads so
-  every stream and composer fills the full pane width; channel and DM messages
-  run edge-to-edge with zero vertical gap between adjacent rows on hover; Topic
-  and Work side panels run full height to the top edge (eliminating stacked
-  headers and the extra reply-count divider); switched message hover toolbars
-  to Slack-style monochrome line icons, simplified reaction pills to emoji +
-  count with reactor hover cards, moved seen-by receipts to bottom-right so
-  they never collide with hover actions, styled reply bars with hover card
-  borders and a reveal chevron, added full-width collapsible day dividers,
-  dropped redundant channel working banners and inline lead/machine/agent
-  badges, and added an `@` mention button in the composer; aligned Inbox,
-  Project, and Agent tabs flush-left with their content; tucked the Agent About
-  colour picker into a clickable avatar popover; stripped raw Markdown from
-  Project Setup's instructions preview; fixed `.start-box` wrapping and
-  dark-mode controls; and suppressed spurious `↓ Latest` buttons when a thread
-  does not overflow.
 - **Calm Slack-style sidebar, hover detail cards & right-click menus:**
   removed `•••` hover buttons, machine icons, timestamps, and always-on dots
   from sidebar project, channel, and agent rows; unread channels and agents use
   high-contrast bold typography, agents show a single merged status slot only
   when working or paused, collapse chevrons sit inline beside titles (clicking
-  a project row toggles collapse/expand), hovering shows rich detail cards with
-  machine/folder/model/runs, right-click context menus work across the sidebar,
-  messages, Inbox, Home, and Project Setup, and Inbox counts stay unified across
-  views.
+  a project row toggles collapse/expand), hovering reveals rich detail cards
+  with machine/folder/model/runs, right-click menus work across the sidebar,
+  messages, Inbox, Home, and Project Setup, hover `+` quick-add sits on project
+  rows, empty `Threads` stays hidden when active projects exist, and Inbox
+  counts stay unified across views.
+- **Full-width Slack streams, zero-gap hover rows & full-height panels:**
+  removed horizontal centering across Channels, Agent DMs, and Threads so every
+  stream and composer fills the full pane width; messages run edge-to-edge with
+  zero vertical gap on hover; short Channel and Agent DM streams bottom-anchor
+  above the composer with compact welcome headers; Topic and Work side panels
+  run full height to the top bar without stacked headers or extra reply-count
+  dividers; and the `New` unread divider spans edge-to-edge with its label on
+  the left.
+- **Slack-native message chrome, unified composers & full emoji picker:**
+  switched message hover toolbars to monochrome line icons, simplified reaction
+  pills to emoji + count with reactor hover cards, upgraded the reaction picker
+  to a lazy-loaded searchable Unicode emoji picker with category tabs and
+  frequently used history, moved seen-by receipts to bottom-right so they never
+  collide with hover actions, styled reply bars with bordered hover cards and a
+  reveal chevron, added full-width collapsible day dividers, dropped redundant
+  channel working banners and inline lead/machine/agent badges, and unified the
+  full composer (`+` attach, `@` mention, searchable emoji picker) across
+  Channels, Topics, Agent DMs, Inbox, and Threads.
+- **Unified Slack-style Inbox, interactive channel popover & polish:**
+  merged Inbox into a single combined feed without extra tabs, `@ Mentions you`
+  pills, or header unread dots, with channel/agent titles outside full-width
+  card boxes; turned the channel header member chip into an interactive popover
+  with `Edit channel members` and added tooltips for truncated descriptions;
+  added rich hover detail cards for Project Activity and Agent Work rows;
+  tucked the Agent About colour picker into a clickable avatar popover;
+  stripped raw Markdown from Project Setup's instructions preview; fixed thread
+  start-box wrapping and dark-mode controls; and suppressed spurious `↓ Latest` buttons when a thread does not overflow.
 
 ## [0.6.0] - 2026-12-18
 
@@ -386,7 +383,8 @@ pause` / `project pause`, or with `paused` in `agent_update` and
 - Scheduled messages, usage limits and going on after a limit, control from
   outside the app, and search.
 
-[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/flooper68/agent-kit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/flooper68/agent-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/flooper68/agent-kit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/flooper68/agent-kit/compare/v0.3.1...v0.4.0
