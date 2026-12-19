@@ -23,10 +23,12 @@ import {
   type EgressRule,
   type ElasticDriverInfo,
   type ElasticInstance,
+  type ElasticKind,
   type ElasticLimits,
   type ElasticMachine,
   type ElasticMachineSummary,
   type ElasticProviderConfig,
+  type Folders,
   type McpAppResource,
   type McpAppToolInfo,
   type McpAppToolResult,
@@ -78,9 +80,30 @@ const DEFAULT_LIMITS: ElasticLimits = {
   maxPermission: 'full',
 };
 
+const DEFAULT_MANAGED_LIMITS: ElasticLimits = {
+  maxInstances: 1,
+  maxThreadsPerInstance: 0,
+  whenFull: 'queue',
+  cpu: 2,
+  memoryMb: 2048,
+  diskGb: 10,
+  idleSleepSec: 900,
+  idleDestroySec: 0,
+  destroyOnSettle: false,
+  maxLifetimeSec: 0,
+  keepAwake: false,
+  maxPermission: 'full',
+};
+
 const DEFAULT_NETWORK: NetworkConfig = {
   ingressMode: 'none',
   egressMode: 'allowlist',
+  egressRules: [],
+};
+
+const DEFAULT_MANAGED_NETWORK: NetworkConfig = {
+  ingressMode: 'port-forward',
+  egressMode: 'open',
   egressRules: [],
 };
 
@@ -127,8 +150,10 @@ export interface ElasticControllerDeps {
   defaultServiceBundlePath?: string;
   /** Optional sweep interval override for tests. */
   sweepMs?: number;
-  /** Called when an elastic instance is destroyed so host-side forwards for its thread are closed. */
+  /** Called when an elastic instance is destroyed or paused so host-side forwards for its thread are closed. */
   onInstanceDestroyed?: (threadId: string) => void;
+  /** Returns true if any active port forward exists for this instance (`threadId` for scalable, `null` for managed machine). */
+  hasActiveForwards?: (machineId: string, threadId: string | null) => boolean;
   log?: (line: string) => void;
 }
 
@@ -298,13 +323,14 @@ const streamFileUpload = (
 
 const toPublicInstance = (
   inst: StoredElasticInstance,
+  threadIds?: string[],
   liveMetrics?: { cpuPercent?: number; memoryMb?: number },
   phase?: WakePhase
 ): ElasticInstance => ({
   id: inst.id,
   machineId: inst.machineId,
   providerId: inst.externalId ?? '',
-  threadIds: inst.threadId ? [inst.threadId] : [],
+  threadIds: threadIds ?? (inst.threadId ? [inst.threadId] : []),
   state: inst.state,
   ...(phase && { phase }),
   createdAt: inst.startedAt,
@@ -325,9 +351,18 @@ const toPublicInstance = (
 
 const validateLimits = (
   base: ElasticLimits,
-  patch?: Partial<ElasticLimits>
+  patch?: Partial<ElasticLimits>,
+  kind: ElasticKind = 'scalable'
 ): ElasticLimits => {
   const next: ElasticLimits = { ...base, ...(patch ?? {}) };
+  if (kind === 'managed') {
+    if (patch?.maxInstances !== undefined && patch.maxInstances !== 1) {
+      throw new UserError('Managed machines always run a single instance.');
+    }
+    next.maxInstances = 1;
+    next.maxThreadsPerInstance = 0;
+    next.destroyOnSettle = false;
+  }
   if (
     !Number.isInteger(next.maxInstances) ||
     next.maxInstances < 1 ||
@@ -337,11 +372,13 @@ const validateLimits = (
   }
   if (
     !Number.isInteger(next.maxThreadsPerInstance) ||
-    next.maxThreadsPerInstance < 0 ||
+    next.maxThreadsPerInstance < (kind === 'managed' ? 0 : 1) ||
     next.maxThreadsPerInstance > 100
   ) {
     throw new UserError(
-      'maxThreadsPerInstance must be an integer from 0 to 100.'
+      kind === 'managed'
+        ? 'maxThreadsPerInstance must be an integer from 0 to 100.'
+        : 'maxThreadsPerInstance must be an integer between 1 and 100.'
     );
   }
   if (next.whenFull !== 'reject' && next.whenFull !== 'queue') {
@@ -363,6 +400,18 @@ const validateLimits = (
       next.memoryMb > 262_144)
   ) {
     throw new UserError('memoryMb must be an integer between 128 and 262144.');
+  }
+  if (
+    next.diskGb !== undefined &&
+    (typeof next.diskGb !== 'number' ||
+      !Number.isFinite(next.diskGb) ||
+      next.diskGb < 1 ||
+      next.diskGb > 10_000)
+  ) {
+    throw new UserError('diskGb must be a number between 1 and 10000.');
+  }
+  if (next.keepAwake !== undefined && typeof next.keepAwake !== 'boolean') {
+    throw new UserError('keepAwake must be a boolean.');
   }
   for (const field of [
     'idleSleepSec',
@@ -596,6 +645,40 @@ interface WaitQueueEntry {
   reject: (err: Error) => void;
 }
 
+interface ThreadSubscriber {
+  threadId: string;
+  agent: AgentKind;
+  model: string | null;
+  folder: string;
+  syncSessionOnTurnEnd: boolean;
+  getSessionId: () => string | null;
+  setSessionId: (sid: string | null) => void;
+  isTurnActive: () => boolean;
+  setTurnActive: (active: boolean) => void;
+  getBackgroundTasks: () => number;
+  setBackgroundTasks: (count: number) => void;
+  getLastTurnUsage: () => ContextUse | null;
+  setLastTurnUsage: (usage: ContextUse | null) => void;
+  onResumeMissed?: (sessionId: string) => void;
+  emit: (ev: AgentEvent) => void;
+  onClosed: (reason?: string) => void;
+}
+
+interface InstanceHub {
+  inst: StoredElasticInstance;
+  subscribers: Map<string, ThreadSubscriber>;
+  stop: () => void;
+  kick: () => void;
+  isActive: () => boolean;
+  notifyAllClosed: (reason?: string) => void;
+}
+
+interface ManagedWakeEntry {
+  promise: Promise<StoredElasticInstance>;
+  abort: AbortController;
+  waiters: Set<AbortController>;
+}
+
 export function createElasticController(deps: ElasticControllerDeps) {
   const log = deps.log ?? (() => {});
   const secrets = createElasticSecrets({
@@ -620,22 +703,67 @@ export function createElasticController(deps: ElasticControllerDeps) {
   const reservedSlots = new Map<string, number>();
   const activeWakeAborts = new Map<
     string,
-    { machineId: string; abort: AbortController }
+    Set<{ machineId: string; abort: AbortController }>
   >();
   const inFlightWakes = new Map<string, Promise<StoredElasticInstance>>();
-  const destroyingInstances = new Set<string>();
+  const inFlightManagedWakes = new Map<string, ManagedWakeEntry>();
+  const destroyingInstances = new Map<string, Promise<void>>();
+  const sleepingInstances = new Set<string>();
   const removingMachines = new Set<string>();
-  const livePolls = new Map<
-    string,
-    {
-      stop: () => void;
-      kick: () => void;
-      isActive: () => boolean;
-      onDestroy: (reason?: string) => void;
-      instId: string;
-    }
-  >();
+  const instanceHubs = new Map<string, InstanceHub>();
+  const activeTerminalsByInstance = new Map<string, Set<WebSocket>>();
   let closed = false;
+
+  const registerWakeAbort = (
+    threadId: string,
+    machineId: string,
+    abort: AbortController
+  ) => {
+    const entry = { machineId, abort };
+    let set = activeWakeAborts.get(threadId);
+    if (!set) {
+      set = new Set();
+      activeWakeAborts.set(threadId, set);
+    }
+    set.add(entry);
+    return () => {
+      set!.delete(entry);
+      if (set!.size === 0) activeWakeAborts.delete(threadId);
+    };
+  };
+
+  const closeInstanceTerminals = (instanceId: string) => {
+    const sockets = activeTerminalsByInstance.get(instanceId);
+    if (!sockets) return;
+    activeTerminalsByInstance.delete(instanceId);
+    for (const ws of [...sockets]) {
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.close(1000, 'Elastic instance stopped');
+        } else {
+          ws.terminate();
+        }
+      } catch {
+        ws.terminate();
+      }
+    }
+  };
+
+  const safeParseJson = <T>(body: Buffer): Partial<T> & { error?: string } => {
+    if (!body.byteLength)
+      return { error: 'Empty worker response' } as Partial<T> & {
+        error?: string;
+      };
+    try {
+      return JSON.parse(body.toString('utf8')) as Partial<T> & {
+        error?: string;
+      };
+    } catch {
+      return {
+        error: body.toString('utf8').trim().slice(0, 200),
+      } as Partial<T> & { error?: string };
+    }
+  };
 
   const registerInstanceSecrets = (inst: StoredElasticInstance) => {
     if (inst.workerToken) deps.registerHidden(inst.workerToken);
@@ -659,25 +787,72 @@ export function createElasticController(deps: ElasticControllerDeps) {
     inst.tls = null;
   };
 
-  const hydrateMachine = (m: ElasticMachine): ElasticMachine => ({
-    ...m,
-    providers: m.providers.map((p) => ({
-      ...p,
-      hasSecret: p.secretKey ? secrets.has(p.secretKey) : false,
-    })),
-    network: {
-      ...m.network,
-      egressRules: m.network.egressRules.map((r) => ({
-        ...r,
-        ...(r.inject && {
-          inject: {
-            ...r.inject,
-            hasSecret: secrets.has(r.inject.secretKey),
-          },
-        }),
+  const instanceThreadIds = (inst: StoredElasticInstance): string[] => {
+    if (inst.threadId) return [inst.threadId];
+    return deps.db.threadIdsForElasticMachine(inst.machineId);
+  };
+
+  const resolveInstanceForThread = (
+    threadId: string
+  ): StoredElasticInstance | null => {
+    const direct = deps.db.elasticInstanceForThread(threadId);
+    if (direct) {
+      return direct.state === 'running' &&
+        !sleepingInstances.has(direct.id) &&
+        !destroyingInstances.has(direct.id)
+        ? direct
+        : null;
+    }
+    const thread = deps.db.thread(threadId);
+    const machineId = thread?.elastic?.machineId;
+    if (!machineId) return null;
+    const machine = deps.db.elasticMachine(machineId);
+    if (machine?.kind !== 'managed') return null;
+    const inst = deps.db.elasticInstanceForMachine(machineId);
+    return inst &&
+      inst.state === 'running' &&
+      !sleepingInstances.has(inst.id) &&
+      !destroyingInstances.has(inst.id)
+      ? inst
+      : null;
+  };
+
+  const hydrateMachine = (m: ElasticMachine): ElasticMachine => {
+    const insts = deps.db.elasticInstances(m.id);
+    const activeInstances = insts.filter(
+      (i) =>
+        i.state !== 'destroyed' &&
+        i.state !== 'failed' &&
+        i.state !== 'sleeping'
+    ).length;
+    const sleepingInstancesCount = insts.filter(
+      (i) => i.state === 'sleeping'
+    ).length;
+    const drv = cachedDrivers?.find((d) => d.id === m.driver);
+    return {
+      ...m,
+      activeInstances,
+      sleepingInstances: sleepingInstancesCount,
+      ready: drv ? drv.ok : true,
+      ...(drv && !drv.ok && drv.error && { error: drv.error }),
+      providers: m.providers.map((p) => ({
+        ...p,
+        hasSecret: p.secretKey ? secrets.has(p.secretKey) : false,
       })),
-    },
-  });
+      network: {
+        ...m.network,
+        egressRules: m.network.egressRules.map((r) => ({
+          ...r,
+          ...(r.inject && {
+            inject: {
+              ...r.inject,
+              hasSecret: secrets.has(r.inject.secretKey),
+            },
+          }),
+        })),
+      },
+    };
+  };
 
   const listMachines = (): ElasticMachine[] =>
     deps.db.elasticMachines().map(hydrateMachine);
@@ -717,7 +892,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
         driver: m.driver,
         agents,
         browseFolders:
-          m.kind === 'managed' && (drv?.capabilities.browseFolders ?? false),
+          m.kind === 'managed' && (drv ? drv.capabilities.browseFolders : true),
         defaultCwd: m.defaultCwd || '/workspace',
         activeInstances: active,
         sleepingInstances: sleeping,
@@ -735,7 +910,12 @@ export function createElasticController(deps: ElasticControllerDeps) {
   ) => {
     deps.publish({
       type: 'elastic_instance',
-      instance: toPublicInstance(inst, liveMetrics, phase),
+      instance: toPublicInstance(
+        inst,
+        instanceThreadIds(inst),
+        liveMetrics,
+        phase
+      ),
     });
   };
 
@@ -758,7 +938,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
         providerId: '',
         state: phase,
         phase,
-        threadIds: [threadId],
+        threadIds: threadId ? [threadId] : [],
         createdAt: Date.now(),
         lastActiveAt: Date.now(),
         tokensIn: 0,
@@ -777,6 +957,11 @@ export function createElasticController(deps: ElasticControllerDeps) {
           i.state !== 'failed' &&
           i.state !== 'sleeping'
       );
+
+  const nonTerminalInstancesForMachine = (machineId: string) =>
+    deps.db
+      .elasticInstances(machineId)
+      .filter((i) => i.state !== 'destroyed' && i.state !== 'failed');
 
   const usedSlotsForMachine = (machineId: string) =>
     activeInstancesForMachine(machineId).length +
@@ -918,10 +1103,11 @@ export function createElasticController(deps: ElasticControllerDeps) {
   const syncSessionFromWorker = async (
     inst: StoredElasticInstance,
     threadId: string,
-    sessionId: string
+    sessionId: string,
+    cwdOverride?: string
   ) => {
     if (!inst.workerUrl || !sessionId) return;
-    const cwd = inst.cwd || '/workspace';
+    const cwd = cwdOverride || inst.cwd || '/workspace';
     try {
       const res = await rawHttpRequest(
         `${inst.workerUrl}/session/${encodeURIComponent(threadId)}?cwd=${encodeURIComponent(cwd)}&sessionId=${encodeURIComponent(sessionId)}`,
@@ -984,7 +1170,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
   };
 
   const notifyInstanceDestroyed = (threadId: string | null | undefined) => {
-    if (!threadId || deps.db.elasticInstanceForThread(threadId)) return;
+    if (!threadId || resolveInstanceForThread(threadId)) return;
     try {
       deps.onInstanceDestroyed?.(threadId);
     } catch (err) {
@@ -994,40 +1180,529 @@ export function createElasticController(deps: ElasticControllerDeps) {
     }
   };
 
-  const destroyInstance = async (instanceId: string, reason?: string) => {
-    if (destroyingInstances.has(instanceId)) return;
-    const inst = deps.db.elasticInstance(instanceId);
-    if (!inst || inst.state === 'destroyed' || inst.state === 'failed') return;
-    destroyingInstances.add(instanceId);
-    try {
-      const poll = livePolls.get(instanceId);
-      if (poll) {
-        poll.stop();
-        livePolls.delete(instanceId);
-        poll.onDestroy(reason);
-      }
-      const machine = deps.db.elasticMachine(inst.machineId);
-      if (inst.externalId && machine) {
-        await sidecar
-          .destroy(machine.driver, inst.externalId, machine.driverConfig)
-          .catch(() => {});
-      }
-      inst.state = reason ? 'failed' : 'destroyed';
-      inst.stoppedAt = Date.now();
-      if (reason) inst.error = reason;
-      scrubInstanceSecrets(inst);
-      deps.db.saveElasticInstance(inst);
-      emitInstance(inst);
+  const notifyMachineInstanceStopped = (inst: StoredElasticInstance) => {
+    if (inst.threadId) {
       notifyInstanceDestroyed(inst.threadId);
-      deps.onChange();
-      wakeNextInQueue(inst.machineId);
-    } finally {
-      destroyingInstances.delete(instanceId);
+      return;
+    }
+    for (const tid of deps.db.threadIdsForElasticMachine(inst.machineId)) {
+      notifyInstanceDestroyed(tid);
     }
   };
 
+  const destroyInstance = async (
+    instanceId: string,
+    reason?: string
+  ): Promise<void> => {
+    const inFlight = destroyingInstances.get(instanceId);
+    if (inFlight) return inFlight;
+    const inst = deps.db.elasticInstance(instanceId);
+    if (!inst || inst.state === 'destroyed' || inst.state === 'failed') return;
+    const run = (async () => {
+      try {
+        const hub = instanceHubs.get(instanceId);
+        if (hub) {
+          hub.stop();
+          instanceHubs.delete(instanceId);
+          hub.notifyAllClosed(reason ?? 'Elastic container stopped.');
+        }
+        closeInstanceTerminals(instanceId);
+        const machine = deps.db.elasticMachine(inst.machineId);
+        if (inst.externalId && machine) {
+          await sidecar
+            .destroy(machine.driver, inst.externalId, machine.driverConfig)
+            .catch(() => {});
+        }
+        inst.state = reason ? 'failed' : 'destroyed';
+        inst.stoppedAt = Date.now();
+        if (reason) inst.error = reason;
+        scrubInstanceSecrets(inst);
+        deps.db.saveElasticInstance(inst);
+        emitInstance(inst);
+        notifyMachineInstanceStopped(inst);
+        deps.onChange();
+        wakeNextInQueue(inst.machineId);
+      } finally {
+        destroyingInstances.delete(instanceId);
+      }
+    })();
+    destroyingInstances.set(instanceId, run);
+    return run;
+  };
+
   const abortWake = (threadId: string) => {
-    activeWakeAborts.get(threadId)?.abort.abort();
+    const entries = activeWakeAborts.get(threadId);
+    if (!entries) return;
+    for (const entry of [...entries]) entry.abort.abort();
+  };
+
+  const inFlightManagedSleeps = new Map<
+    string,
+    Promise<ElasticInstance | null>
+  >();
+
+  const sleepMachine = async (
+    machineId: string,
+    opts: { manual?: boolean } = {}
+  ): Promise<ElasticInstance | null> => {
+    if (removingMachines.has(machineId)) {
+      if (opts.manual) {
+        throw new UserError('Managed machine is being removed.', 409);
+      }
+      return null;
+    }
+    const machine = requireMachine(machineId);
+    if (machine.kind !== 'managed') {
+      throw new UserError('Only managed machines can be paused.', 400);
+    }
+    const existingSleep = inFlightManagedSleeps.get(machineId);
+    if (existingSleep) return existingSleep;
+
+    if (inFlightManagedWakes.has(machineId)) {
+      if (opts.manual) {
+        throw new UserError('Managed machine is currently waking up.', 409);
+      }
+      return null;
+    }
+
+    const inst = deps.db.elasticInstanceForMachine(machineId);
+    if (!inst) return null;
+    if (inst.state === 'sleeping') {
+      return toPublicInstance(inst, instanceThreadIds(inst));
+    }
+    if (inst.state !== 'running') {
+      if (opts.manual) {
+        throw new UserError(
+          'Managed machine is busy starting or stopping.',
+          409
+        );
+      }
+      return null;
+    }
+    if (destroyingInstances.has(inst.id) || sleepingInstances.has(inst.id)) {
+      if (opts.manual) {
+        throw new UserError('Managed machine is already stopping.', 409);
+      }
+      return null;
+    }
+
+    const hub = instanceHubs.get(inst.id);
+    if (hub?.isActive()) {
+      if (opts.manual) {
+        throw new UserError(
+          'Cannot pause while a thread is working on this machine.',
+          409
+        );
+      }
+      return null;
+    }
+
+    const runSleep = (async (): Promise<ElasticInstance | null> => {
+      sleepingInstances.add(inst.id);
+      try {
+        const currentHub = instanceHubs.get(inst.id);
+        if (currentHub) {
+          currentHub.stop();
+          instanceHubs.delete(inst.id);
+          // Notify idle subscribers without an error so `threads.ts` clears `t.session`
+          // cleanly and the next turn auto-wakes the machine.
+          currentHub.notifyAllClosed();
+        }
+        closeInstanceTerminals(inst.id);
+        if (inst.externalId) {
+          try {
+            await sidecar.sleep(
+              machine.driver,
+              inst.externalId,
+              machine.driverConfig
+            );
+          } catch (err) {
+            const inspected = await sidecar
+              .inspect(machine.driver, inst.externalId, machine.driverConfig)
+              .catch(() => ({ state: 'missing' as const }));
+            if (inspected.state !== 'sleeping') {
+              if (inspected.state === 'missing') {
+                await destroyInstance(inst.id, (err as Error).message);
+              }
+              throw err;
+            }
+          }
+        }
+        inst.state = 'sleeping';
+        inst.workerUrl = null;
+        inst.wsUrl = null;
+        inst.workerHeaders = null;
+        inst.wsHeaders = null;
+        inst.tls = null;
+        inst.lastAckedSeq = 0;
+        inst.stoppedAt = Date.now();
+        inst.error = null;
+        deps.db.saveElasticInstance(inst);
+        emitInstance(inst);
+        notifyMachineInstanceStopped(inst);
+        deps.onChange();
+        return toPublicInstance(inst, instanceThreadIds(inst));
+      } finally {
+        sleepingInstances.delete(inst.id);
+      }
+    })();
+
+    inFlightManagedSleeps.set(machineId, runSleep);
+    try {
+      return await runSleep;
+    } finally {
+      if (inFlightManagedSleeps.get(machineId) === runSleep) {
+        inFlightManagedSleeps.delete(machineId);
+      }
+    }
+  };
+
+  const ensureManagedRunningImpl = async (
+    machineId: string,
+    signal: AbortSignal
+  ): Promise<StoredElasticInstance> => {
+    const pendingSleep = inFlightManagedSleeps.get(machineId);
+    if (pendingSleep) {
+      await pendingSleep.catch(() => {});
+    }
+
+    const checkAborted = () => {
+      if (signal.aborted || removingMachines.has(machineId)) {
+        throw new UserError('Stopped while waking managed machine.', 499);
+      }
+    };
+    checkAborted();
+
+    const machine = requireMachine(machineId);
+    if (machine.kind !== 'managed') {
+      throw new UserError('Machine is not a managed machine.', 400);
+    }
+
+    let existing = deps.db.elasticInstanceForMachine(machineId);
+
+    // Reuse already running instance if healthy.
+    if (existing && existing.state === 'running' && existing.workerUrl) {
+      try {
+        const h = await rawHttpRequest(`${existing.workerUrl}/health`, {
+          method: 'GET',
+          headers: workerHeadersFor(existing),
+          tls: existing.tls,
+          timeoutMs: 3_000,
+          signal,
+        });
+        if (h.status === 200) {
+          const now = Date.now();
+          existing.lastActiveAt = now;
+          deps.db.touchElasticInstance(existing.id, now);
+          return existing;
+        }
+      } catch {
+        checkAborted();
+      }
+      // Inspect actual container/pod state before deciding whether to wake or recreate.
+      const inspected = existing.externalId
+        ? await sidecar
+            .inspect(machine.driver, existing.externalId, machine.driverConfig)
+            .catch(() => ({ state: 'missing' as const }))
+        : { state: 'missing' as const };
+      if (inspected.state === 'sleeping') {
+        existing.state = 'sleeping';
+        existing.workerUrl = null;
+        existing.wsUrl = null;
+        existing.workerHeaders = null;
+        existing.wsHeaders = null;
+        existing.tls = null;
+        existing.lastAckedSeq = 0;
+        deps.db.saveElasticInstance(existing);
+      } else {
+        await destroyInstance(existing.id);
+        existing = null;
+      }
+    } else if (
+      existing &&
+      !(existing.state === 'sleeping' && existing.externalId)
+    ) {
+      // Clean up any stuck non-running/non-sleeping row (e.g. crashed mid-boot)
+      // so we never create a duplicate singleton row.
+      const inspected = existing.externalId
+        ? await sidecar
+            .inspect(machine.driver, existing.externalId, machine.driverConfig)
+            .catch(() => ({ state: 'missing' as const }))
+        : { state: 'missing' as const };
+      if (inspected.state === 'sleeping' && existing.externalId) {
+        existing.state = 'sleeping';
+        existing.workerUrl = null;
+        existing.wsUrl = null;
+        existing.workerHeaders = null;
+        existing.wsHeaders = null;
+        existing.tls = null;
+        existing.lastAckedSeq = 0;
+        deps.db.saveElasticInstance(existing);
+      } else {
+        await destroyInstance(existing.id);
+        existing = null;
+      }
+    }
+
+    // Wake existing sleeping instance while preserving its persistent disk.
+    if (existing && existing.state === 'sleeping' && existing.externalId) {
+      checkAborted();
+      existing.state = 'waking';
+      existing.error = null;
+      deps.db.saveElasticInstance(existing);
+      emitInstance(existing, undefined, 'waking');
+      deps.onChange();
+
+      let shouldRecreate = false;
+      try {
+        // Keep proxy attached if a pool proxy is already registered for this machine
+        // (e.g. when switched from allowlist -> open while sleeping on Docker `--internal`).
+        const proxyHandle = await ensureProxy(
+          machine,
+          poolProxies.has(machine.id)
+        );
+        checkAborted();
+        const handle = await sidecar.wake(machine.driver, existing.externalId, {
+          poolProxy: proxyHandle,
+          driverConfig: machine.driverConfig,
+        });
+        existing.externalId = handle.externalId;
+        existing.workerUrl = handle.workerUrl;
+        existing.wsUrl = handle.wsUrl;
+        existing.workerHeaders = handle.workerHeaders ?? null;
+        existing.wsHeaders = handle.wsHeaders ?? null;
+        existing.tls = handle.tls ?? null;
+        existing.lastAckedSeq = 0;
+        registerInstanceSecrets(existing);
+        existing.state = 'booting';
+        deps.db.saveElasticInstance(existing);
+        checkAborted();
+        emitInstance(existing, undefined, 'booting');
+
+        await waitForWorkerHealth(existing, signal);
+        checkAborted();
+
+        existing.state = 'running';
+        existing.lastActiveAt = Date.now();
+        existing.stoppedAt = null;
+        existing.error = null;
+        deps.db.saveElasticInstance(existing);
+        emitInstance(existing, undefined, 'running');
+        deps.onChange();
+        return existing;
+      } catch (err) {
+        const inspected = existing.externalId
+          ? await sidecar
+              .inspect(
+                machine.driver,
+                existing.externalId,
+                machine.driverConfig
+              )
+              .catch(() => ({ state: 'missing' as const }))
+          : { state: 'missing' as const };
+        if (inspected.state === 'missing' && !signal.aborted) {
+          await destroyInstance(existing.id);
+          existing = null;
+          shouldRecreate = true;
+        } else if (
+          signal.aborted &&
+          existing.externalId &&
+          (inspected.state === 'running' || inspected.state === 'creating')
+        ) {
+          // User stopped a wake after container started — put it back to sleep
+          // rather than destroying the managed container and scrubbing its token.
+          await sidecar
+            .sleep(machine.driver, existing.externalId, machine.driverConfig)
+            .catch(() => {});
+          existing.state = 'sleeping';
+          existing.workerUrl = null;
+          existing.wsUrl = null;
+          existing.workerHeaders = null;
+          existing.wsHeaders = null;
+          existing.tls = null;
+          existing.lastAckedSeq = 0;
+          existing.error = null;
+          deps.db.saveElasticInstance(existing);
+          emitInstance(existing);
+          deps.onChange();
+          throw err;
+        } else {
+          if (inspected.state === 'sleeping') {
+            existing.state = 'sleeping';
+            existing.workerUrl = null;
+            existing.wsUrl = null;
+            existing.workerHeaders = null;
+            existing.wsHeaders = null;
+            existing.tls = null;
+            existing.lastAckedSeq = 0;
+            existing.error = signal.aborted ? null : (err as Error).message;
+            deps.db.saveElasticInstance(existing);
+            emitInstance(existing);
+            deps.onChange();
+          } else {
+            await destroyInstance(existing.id, (err as Error).message);
+          }
+          throw err;
+        }
+      }
+      if (!shouldRecreate) {
+        throw new UserError('Managed machine failed to wake.', 500);
+      }
+    }
+
+    // Create fresh singleton managed instance attached to persistent disk `machine.id`.
+    checkAborted();
+    const instanceId = newId('ins');
+    const workerToken = randomBytes(32).toString('hex');
+    const now = Date.now();
+    const cwd = machine.defaultCwd || '/workspace';
+    const inst: StoredElasticInstance = {
+      id: instanceId,
+      machineId,
+      threadId: null,
+      externalId: null,
+      state: 'creating',
+      workerUrl: null,
+      wsUrl: null,
+      workerHeaders: null,
+      wsHeaders: null,
+      tls: null,
+      workerToken,
+      lastAckedSeq: 0,
+      cwd,
+      startedAt: now,
+      lastActiveAt: now,
+      stoppedAt: null,
+      error: null,
+    };
+    registerInstanceSecrets(inst);
+    deps.db.saveElasticInstance(inst);
+    emitInstance(inst, undefined, 'creating');
+    deps.onChange();
+
+    try {
+      const proxyHandle = await ensureProxy(machine);
+      checkAborted();
+      const { containerEnv } = resolveEffectiveRulesAndEnv(machine, (k) =>
+        secrets.has(k)
+      );
+      const image = machine.image || DEFAULT_WORKER_IMAGE;
+      const handle: DriverInstanceHandle = await sidecar.create(
+        machine.driver,
+        {
+          kind: 'managed',
+          poolId: machine.id,
+          instanceId,
+          image,
+          workerToken,
+          limits: machine.limits,
+          env: containerEnv,
+          persistentDiskId: machine.id,
+          poolProxy: proxyHandle,
+          machineName: machine.name,
+          driverConfig: machine.driverConfig,
+        }
+      );
+
+      inst.externalId = handle.externalId;
+      inst.workerUrl = handle.workerUrl;
+      inst.wsUrl = handle.wsUrl;
+      inst.workerHeaders = handle.workerHeaders ?? null;
+      inst.wsHeaders = handle.wsHeaders ?? null;
+      inst.tls = handle.tls ?? null;
+      registerInstanceSecrets(inst);
+      inst.state = 'booting';
+      deps.db.saveElasticInstance(inst);
+      checkAborted();
+      emitInstance(inst, undefined, 'booting');
+
+      await waitForWorkerHealth(inst, signal);
+      checkAborted();
+
+      if (machine.setupScript?.trim()) {
+        await workerCommand(inst, {
+          idempotencyKey: `ws-${instanceId}`,
+          threadId: '',
+          type: 'workspace_prepare',
+          cwd,
+          setupScript: machine.setupScript,
+        });
+        checkAborted();
+      }
+
+      inst.state = 'running';
+      inst.lastActiveAt = Date.now();
+      deps.db.saveElasticInstance(inst);
+      emitInstance(inst, undefined, 'running');
+      deps.onChange();
+      return inst;
+    } catch (err) {
+      await destroyInstance(instanceId, (err as Error).message);
+      throw err;
+    }
+  };
+
+  const ensureManagedRunning = (
+    machineId: string,
+    opts: { threadId?: string } = {}
+  ): Promise<StoredElasticInstance> => {
+    let entry = inFlightManagedWakes.get(machineId);
+    if (!entry || entry.abort.signal.aborted) {
+      // Never join an already-aborted wake; chain a fresh wake after the old one settles.
+      const prior = entry?.promise;
+      const abort = new AbortController();
+      const waiters = new Set<AbortController>();
+      const promise = (async () => {
+        if (prior) await prior.catch(() => {});
+        return ensureManagedRunningImpl(machineId, abort.signal);
+      })().finally(() => {
+        if (inFlightManagedWakes.get(machineId)?.promise === promise) {
+          inFlightManagedWakes.delete(machineId);
+        }
+      });
+      entry = { promise, abort, waiters };
+      inFlightManagedWakes.set(machineId, entry);
+    }
+
+    const waiterAbort = new AbortController();
+    entry.waiters.add(waiterAbort);
+    const unregisterAbort = opts.threadId
+      ? registerWakeAbort(opts.threadId, machineId, waiterAbort)
+      : null;
+
+    const currentEntry = entry;
+    return new Promise<StoredElasticInstance>((resolveWake, rejectWake) => {
+      const cleanup = () => {
+        currentEntry.waiters.delete(waiterAbort);
+        unregisterAbort?.();
+      };
+      const onWaiterAbort = () => {
+        cleanup();
+        // Only abort the underlying wake if no other waiters remain.
+        if (currentEntry.waiters.size === 0) {
+          currentEntry.abort.abort();
+          if (inFlightManagedWakes.get(machineId) === currentEntry) {
+            inFlightManagedWakes.delete(machineId);
+          }
+        }
+        rejectWake(new UserError('Stopped while waking managed machine.', 499));
+      };
+      waiterAbort.signal.addEventListener('abort', onWaiterAbort, {
+        once: true,
+      });
+      currentEntry.promise.then(
+        (inst) => {
+          waiterAbort.signal.removeEventListener('abort', onWaiterAbort);
+          cleanup();
+          resolveWake(inst);
+        },
+        (err) => {
+          waiterAbort.signal.removeEventListener('abort', onWaiterAbort);
+          cleanup();
+          rejectWake(err);
+        }
+      );
+    });
   };
 
   const wakeForThreadImpl = async (
@@ -1036,6 +1711,9 @@ export function createElasticController(deps: ElasticControllerDeps) {
     opts: { workspace?: WorkspaceSource; cwd?: string } = {}
   ): Promise<StoredElasticInstance> => {
     const machine = requireMachine(machineId);
+    if (machine.kind === 'managed') {
+      return ensureManagedRunning(machineId, { threadId });
+    }
 
     // Reuse existing live instance for this thread if still healthy.
     const existing = deps.db.elasticInstanceForThread(threadId);
@@ -1053,8 +1731,9 @@ export function createElasticController(deps: ElasticControllerDeps) {
           timeoutMs: 3_000,
         });
         if (h.status === 200) {
-          existing.lastActiveAt = Date.now();
-          deps.db.saveElasticInstance(existing);
+          const now = Date.now();
+          existing.lastActiveAt = now;
+          deps.db.touchElasticInstance(existing.id, now);
           return existing;
         }
       } catch {
@@ -1064,7 +1743,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
     }
 
     const abort = new AbortController();
-    activeWakeAborts.set(threadId, { machineId, abort });
+    const unregisterAbort = registerWakeAbort(threadId, machineId, abort);
     let hasReservedSlot = false;
     const checkAborted = () => {
       if (abort.signal.aborted || removingMachines.has(machineId)) {
@@ -1160,6 +1839,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
         const handle: DriverInstanceHandle = await sidecar.create(
           machine.driver,
           {
+            kind: 'scalable',
             poolId: machine.id,
             instanceId,
             image,
@@ -1233,9 +1913,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
         releaseReservedSlot(machineId);
         wakeNextInQueue(machineId);
       }
-      if (activeWakeAborts.get(threadId)?.abort === abort) {
-        activeWakeAborts.delete(threadId);
-      }
+      unregisterAbort();
     }
   };
 
@@ -1244,6 +1922,10 @@ export function createElasticController(deps: ElasticControllerDeps) {
     threadId: string,
     opts: { workspace?: WorkspaceSource; cwd?: string } = {}
   ): Promise<StoredElasticInstance> => {
+    const machine = deps.db.elasticMachine(machineId);
+    if (machine?.kind === 'managed') {
+      return ensureManagedRunning(machineId, { threadId });
+    }
     const existing = inFlightWakes.get(threadId);
     if (existing) return existing;
     const p = wakeForThreadImpl(machineId, threadId, opts).finally(() => {
@@ -1254,51 +1936,66 @@ export function createElasticController(deps: ElasticControllerDeps) {
   };
 
   /**
-   * Opens a virtual `AgentSession` backed by an Elastic Worker container/pod.
-   * Plugs directly into `threads.ts:openSession()` with 100% AgentEvent & MCP parity.
+   * Shared per-instance poll hub so Managed Machines can multiplex many
+   * concurrent threads over a single `/poll` + `/ack` loop with strict
+   * `WorkerEventEnvelope.threadId` isolation.
    */
-  const openSession = async (
-    thread: Thread,
-    config: SessionConfig,
-    emit: (event: AgentEvent) => void,
-    hooks?: { onResumeMissed?: (sessionId: string) => void }
-  ): Promise<AgentSession> => {
-    const machineId = thread.elastic?.machineId;
-    if (!machineId) {
-      throw new UserError('Thread is not bound to an elastic machine.', 400);
+  const getOrCreateHub = (inst: StoredElasticInstance): InstanceHub => {
+    const existing = instanceHubs.get(inst.id);
+    if (existing) {
+      existing.inst = inst;
+      return existing;
     }
-    const inst = await wakeForThread(machineId, thread.id, {
-      workspace: thread.elastic?.workspace,
-      cwd: thread.folder || '/workspace',
-    });
 
-    let active = true;
+    const subscribers = new Map<string, ThreadSubscriber>();
+    let hubAlive = true;
     let polling = false;
-    let sessionClosed = false;
-    let currentSessionId = config.sessionId;
     let lastAcked = inst.lastAckedSeq;
-    let pollWanted = false;
-    let backgroundTasks = 0;
-    let lastTurnUsage: ContextUse | null = null;
     const pollAbort = new AbortController();
+
+    const isActive = (): boolean => {
+      for (const sub of subscribers.values()) {
+        if (sub.isTurnActive() || sub.getBackgroundTasks() > 0) return true;
+      }
+      return false;
+    };
 
     const handleWorkerEvent = async (
       ev: WorkerPollResponse['events'][number]
     ) => {
-      if (ev.threadId && ev.threadId !== thread.id) return;
+      const currentInst = hub.inst;
       const e = ev.event;
 
       if (e.type === 'mcp_request') {
+        const allowed = Boolean(
+          ev.threadId &&
+            subscribers.has(ev.threadId) &&
+            (!currentInst.threadId || ev.threadId === currentInst.threadId)
+        );
+        if (!allowed) {
+          log(
+            `elastic: rejected spoofed mcp_request for thread ${ev.threadId || '(empty)'} on instance ${currentInst.id}`
+          );
+          void workerCommand(currentInst, {
+            idempotencyKey: `mcp-${e.callId}`,
+            threadId: ev.threadId,
+            type: 'mcp_response',
+            callId: e.callId,
+            status: 403,
+            body: { error: 'Forbidden thread identity.' },
+          }).catch(() => {});
+          return;
+        }
         void deps
-          .handleMcp(thread.id, e.body)
+          .handleMcp(ev.threadId, e.body)
           .catch((err: Error) => ({
             status: 500,
             body: { error: err.message },
           }))
           .then((reply) =>
-            workerCommand(inst, {
+            workerCommand(currentInst, {
               idempotencyKey: `mcp-${e.callId}`,
-              threadId: thread.id,
+              threadId: ev.threadId,
               type: 'mcp_response',
               callId: e.callId,
               status: reply.status,
@@ -1312,6 +2009,27 @@ export function createElasticController(deps: ElasticControllerDeps) {
       }
 
       if (e.type === 'outside_request') {
+        // Empty `ev.threadId` is emitted by multi-thread workers and maps to
+        // `{ kind: 'unknown' }` in `service.ts`; any non-empty `threadId` MUST
+        // belong to an active subscriber on this instance.
+        const allowed =
+          ev.threadId === '' ||
+          (subscribers.has(ev.threadId) &&
+            (!currentInst.threadId || ev.threadId === currentInst.threadId));
+        if (!allowed) {
+          log(
+            `elastic: rejected spoofed outside_request for thread ${ev.threadId} on instance ${currentInst.id}`
+          );
+          void workerCommand(currentInst, {
+            idempotencyKey: `out-${e.callId}`,
+            threadId: ev.threadId,
+            type: 'outside_response',
+            callId: e.callId,
+            status: 403,
+            body: { error: 'Forbidden thread identity.' },
+          }).catch(() => {});
+          return;
+        }
         void deps
           .handleOutside(ev.threadId, e.body)
           .catch((err: Error) => ({
@@ -1319,7 +2037,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
             body: { error: err.message },
           }))
           .then((reply) =>
-            workerCommand(inst, {
+            workerCommand(currentInst, {
               idempotencyKey: `out-${e.callId}`,
               threadId: ev.threadId,
               type: 'outside_response',
@@ -1334,54 +2052,65 @@ export function createElasticController(deps: ElasticControllerDeps) {
         return;
       }
 
+      const sub = subscribers.get(ev.threadId);
+      if (!sub) return;
+
       if (e.type === 'resume_missed') {
-        hooks?.onResumeMissed?.(e.sessionId);
+        sub.onResumeMissed?.(e.sessionId);
         return;
       }
 
       if (e.type === 'session') {
-        currentSessionId = e.sessionId;
+        sub.setSessionId(e.sessionId);
       }
 
       if (e.type === 'usage') {
-        lastTurnUsage = e.usage;
+        sub.setLastTurnUsage(e.usage);
       }
 
       if (e.type === 'background') {
-        backgroundTasks = e.tasks.length;
-        if (backgroundTasks > 0) pollWanted = true;
+        sub.setBackgroundTasks(e.tasks.length);
       }
 
       if (e.type === 'turn_ended') {
-        // Record elastic usage into SQLite for per-machine History & Usage.
+        const usage = sub.getLastTurnUsage();
         deps.db.recordElasticUsage({
           id: newId('eu'),
-          machineId,
-          threadId: thread.id,
-          instanceId: inst.id,
-          agent: thread.agent,
-          model: thread.model,
-          inputTokens: lastTurnUsage?.used ?? 0,
+          machineId: currentInst.machineId,
+          threadId: sub.threadId,
+          instanceId: currentInst.id,
+          agent: sub.agent,
+          model: sub.model,
+          inputTokens: usage?.used ?? 0,
           outputTokens: 0,
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
           costUsd: 0,
           recordedAt: Date.now(),
         });
-        lastTurnUsage = null;
-        // Sync native Claude session bundle back before emitting turn_ended.
-        if (currentSessionId) {
-          await syncSessionFromWorker(inst, thread.id, currentSessionId);
+        sub.setLastTurnUsage(null);
+        const sid = sub.getSessionId();
+        if (sid && sub.syncSessionOnTurnEnd) {
+          await syncSessionFromWorker(
+            currentInst,
+            sub.threadId,
+            sid,
+            sub.folder
+          );
         }
-        if (backgroundTasks === 0) pollWanted = false;
+        sub.setTurnActive(false);
+        const now = Date.now();
+        currentInst.lastActiveAt = now;
+        deps.db.touchElasticInstance(currentInst.id, now);
       }
 
       if (e.type === 'closed') {
-        sessionClosed = true;
-        pollWanted = false;
+        sub.setTurnActive(false);
+        sub.setBackgroundTasks(0);
+        subscribers.delete(sub.threadId);
       }
 
-      emit(e);
+      sub.emit(e);
     };
 
     const runPollLoop = async () => {
@@ -1389,14 +2118,15 @@ export function createElasticController(deps: ElasticControllerDeps) {
       polling = true;
       let consecutiveErrors = 0;
       try {
-        while (active && !sessionClosed && pollWanted && !closed) {
+        while (hubAlive && !closed && isActive()) {
+          const currentInst = hub.inst;
           try {
             const res = await rawHttpRequest(
-              `${inst.workerUrl}/poll?after=${lastAcked}&wait=25000`,
+              `${currentInst.workerUrl}/poll?after=${lastAcked}&wait=25000`,
               {
                 method: 'GET',
-                headers: workerHeadersFor(inst),
-                tls: inst.tls,
+                headers: workerHeadersFor(currentInst),
+                tls: currentInst.tls,
                 timeoutMs: 32_000,
                 signal: pollAbort.signal,
               }
@@ -1414,34 +2144,33 @@ export function createElasticController(deps: ElasticControllerDeps) {
             }
             if (polled.seq > lastAcked) lastAcked = polled.seq;
             if (polled.events.length > 0) {
-              inst.lastAckedSeq = lastAcked;
-              inst.lastActiveAt = Date.now();
-              deps.db.saveElasticInstance(inst);
-              await rawHttpRequest(`${inst.workerUrl}/ack`, {
+              const now = Date.now();
+              currentInst.lastAckedSeq = lastAcked;
+              currentInst.lastActiveAt = now;
+              deps.db.touchElasticInstance(currentInst.id, now, lastAcked);
+              await rawHttpRequest(`${currentInst.workerUrl}/ack`, {
                 method: 'POST',
                 headers: {
-                  ...workerHeadersFor(inst),
+                  ...workerHeadersFor(currentInst),
                   'content-type': 'application/json',
                 },
                 body: JSON.stringify({ seq: lastAcked }),
-                tls: inst.tls,
+                tls: currentInst.tls,
                 timeoutMs: 5_000,
                 signal: pollAbort.signal,
               }).catch(() => {});
             }
           } catch (err) {
-            if (!active || sessionClosed || closed || pollAbort.signal.aborted)
-              break;
+            if (!hubAlive || closed || pollAbort.signal.aborted) break;
             consecutiveErrors++;
             if (consecutiveErrors >= 5) {
-              // Check container/pod state for OOMKilled vs crashed.
-              const machine = deps.db.elasticMachine(machineId);
+              const machine = deps.db.elasticMachine(currentInst.machineId);
               let reason = `Lost connection to elastic worker: ${(err as Error).message}`;
-              if (machine && inst.externalId) {
+              if (machine && currentInst.externalId) {
                 const inspected = await sidecar
                   .inspect(
                     machine.driver,
-                    inst.externalId,
+                    currentInst.externalId,
                     machine.driverConfig
                   )
                   .catch(() => null);
@@ -1451,9 +2180,11 @@ export function createElasticController(deps: ElasticControllerDeps) {
                     'Elastic container ran out of memory (OOMKilled).';
                 }
               }
-              sessionClosed = true;
-              pollWanted = false;
-              emit({ type: 'closed', error: reason });
+              hubAlive = false;
+              if (instanceHubs.get(currentInst.id) === hub) {
+                instanceHubs.delete(currentInst.id);
+              }
+              hub.notifyAllClosed(reason);
               break;
             }
             await new Promise((r) => setTimeout(r, 500 * consecutiveErrors));
@@ -1464,31 +2195,97 @@ export function createElasticController(deps: ElasticControllerDeps) {
       }
     };
 
-    const kickPoll = () => {
-      if (!active || sessionClosed) return;
-      pollWanted = true;
-      void runPollLoop();
-    };
-
-    livePolls.set(inst.id, {
+    const hub: InstanceHub = {
+      inst,
+      subscribers,
       stop: () => {
-        active = false;
-        pollWanted = false;
+        hubAlive = false;
         pollAbort.abort();
       },
-      kick: kickPoll,
-      isActive: () => polling || pollWanted || backgroundTasks > 0,
-      onDestroy: (reason) => {
-        if (!sessionClosed) {
-          sessionClosed = true;
-          emit({
-            type: 'closed',
-            error: reason ?? 'Elastic container stopped.',
-          });
+      kick: () => {
+        if (!hubAlive || closed) return;
+        if (isActive()) void runPollLoop();
+      },
+      isActive,
+      notifyAllClosed: (reason) => {
+        const list = [...subscribers.values()];
+        subscribers.clear();
+        for (const sub of list) {
+          sub.setTurnActive(false);
+          sub.setBackgroundTasks(0);
+          sub.onClosed(reason);
         }
       },
-      instId: inst.id,
+    };
+
+    instanceHubs.set(inst.id, hub);
+    return hub;
+  };
+
+  /**
+   * Opens a virtual `AgentSession` backed by an Elastic Worker container/pod.
+   * Plugs directly into `threads.ts:openSession()` with 100% AgentEvent & MCP parity.
+   */
+  const openSession = async (
+    thread: Thread,
+    config: SessionConfig,
+    emit: (event: AgentEvent) => void,
+    hooks?: { onResumeMissed?: (sessionId: string) => void }
+  ): Promise<AgentSession> => {
+    const machineId = thread.elastic?.machineId;
+    if (!machineId) {
+      throw new UserError('Thread is not bound to an elastic machine.', 400);
+    }
+    const machine = requireMachine(machineId);
+    const threadFolder = thread.folder || machine.defaultCwd || '/workspace';
+    const inst = await wakeForThread(machineId, thread.id, {
+      workspace: thread.elastic?.workspace,
+      cwd: threadFolder,
     });
+
+    const hub = getOrCreateHub(inst);
+    let sessionClosed = false;
+    let currentSessionId = config.sessionId;
+    let turnActive = false;
+    let backgroundTasks = 0;
+    let lastTurnUsage: ContextUse | null = null;
+
+    const subscriber: ThreadSubscriber = {
+      threadId: thread.id,
+      agent: thread.agent,
+      model: thread.model,
+      folder: threadFolder,
+      syncSessionOnTurnEnd: machine.kind === 'scalable',
+      getSessionId: () => currentSessionId,
+      setSessionId: (sid) => {
+        currentSessionId = sid;
+      },
+      isTurnActive: () => turnActive,
+      setTurnActive: (v) => {
+        turnActive = v;
+      },
+      getBackgroundTasks: () => backgroundTasks,
+      setBackgroundTasks: (n) => {
+        backgroundTasks = n;
+      },
+      getLastTurnUsage: () => lastTurnUsage,
+      setLastTurnUsage: (u) => {
+        lastTurnUsage = u;
+      },
+      onResumeMissed: hooks?.onResumeMissed,
+      emit,
+      onClosed: (reason) => {
+        if (!sessionClosed) {
+          sessionClosed = true;
+          emit(
+            reason !== undefined
+              ? { type: 'closed', error: reason }
+              : { type: 'closed' }
+          );
+        }
+      },
+    };
+    hub.subscribers.set(thread.id, subscriber);
 
     const stageAttachments = async (
       input: Parameters<AgentSession['send']>[0]
@@ -1550,33 +2347,41 @@ export function createElasticController(deps: ElasticControllerDeps) {
     const session: AgentSession = {
       async send(input, how = 'turn') {
         const stagedInput = await stageAttachments(input);
-        inst.lastActiveAt = Date.now();
-        deps.db.saveElasticInstance(inst);
-        kickPoll();
-        if (how === 'steer') {
+        const now = Date.now();
+        inst.lastActiveAt = now;
+        deps.db.touchElasticInstance(inst.id, now);
+        const wasActive = turnActive;
+        turnActive = true;
+        hub.kick();
+        try {
+          if (how === 'steer') {
+            await workerCommand(inst, {
+              idempotencyKey: newId('cmd'),
+              threadId: thread.id,
+              type: 'steer',
+              input: stagedInput,
+            });
+            return;
+          }
           await workerCommand(inst, {
             idempotencyKey: newId('cmd'),
             threadId: thread.id,
-            type: 'steer',
+            type: 'turn_start',
+            agent: thread.agent,
+            folder: threadFolder,
+            model: config.model,
+            effort: config.effort,
+            fast: config.fast,
+            compactAt: config.compactAt,
+            permission: config.permission,
+            instructions: config.instructions,
+            sessionId: currentSessionId,
             input: stagedInput,
           });
-          return;
+        } catch (err) {
+          turnActive = wasActive;
+          throw err;
         }
-        await workerCommand(inst, {
-          idempotencyKey: newId('cmd'),
-          threadId: thread.id,
-          type: 'turn_start',
-          agent: thread.agent,
-          folder: inst.cwd || '/workspace',
-          model: config.model,
-          effort: config.effort,
-          fast: config.fast,
-          compactAt: config.compactAt,
-          permission: config.permission,
-          instructions: config.instructions,
-          sessionId: currentSessionId,
-          input: stagedInput,
-        });
       },
       async interrupt() {
         abortWake(thread.id);
@@ -1595,7 +2400,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
         });
       },
       async answer(requestId, answer) {
-        kickPoll();
+        hub.kick();
         await workerCommand(inst, {
           idempotencyKey: newId('cmd'),
           threadId: thread.id,
@@ -1614,15 +2419,26 @@ export function createElasticController(deps: ElasticControllerDeps) {
         return Boolean(res.taken);
       },
       async close() {
-        active = false;
-        pollWanted = false;
-        pollAbort.abort();
-        livePolls.delete(inst.id);
-        await workerCommand(inst, {
-          idempotencyKey: newId('cmd'),
-          threadId: thread.id,
-          type: 'session_close',
-        }).catch(() => {});
+        sessionClosed = true;
+        turnActive = false;
+        backgroundTasks = 0;
+        const owned = hub.subscribers.get(thread.id) === subscriber;
+        if (owned) {
+          hub.subscribers.delete(thread.id);
+        }
+        if (hub.subscribers.size === 0) {
+          hub.stop();
+          if (instanceHubs.get(inst.id) === hub) {
+            instanceHubs.delete(inst.id);
+          }
+        }
+        if (owned) {
+          await workerCommand(inst, {
+            idempotencyKey: newId('cmd'),
+            threadId: thread.id,
+            type: 'session_close',
+          }).catch(() => {});
+        }
       },
       async restart() {
         await workerCommand(inst, {
@@ -1846,11 +2662,39 @@ export function createElasticController(deps: ElasticControllerDeps) {
         if (inst.state !== 'running') continue;
         const idleMs = now - inst.lastActiveAt;
         const lifeMs = now - inst.startedAt;
-        const pollActive = livePolls.get(inst.id)?.isActive() ?? false;
+        const hubActive = instanceHubs.get(inst.id)?.isActive() ?? false;
+        const termActive =
+          (activeTerminalsByInstance.get(inst.id)?.size ?? 0) > 0;
+        const fwdActive =
+          deps.hasActiveForwards?.(machine.id, inst.threadId) ?? false;
+
+        if (machine.kind === 'managed') {
+          const hitAutoSleep =
+            !machine.limits.keepAwake &&
+            machine.limits.idleSleepSec > 0 &&
+            idleMs > machine.limits.idleSleepSec * 1000 &&
+            !hubActive &&
+            !termActive &&
+            !fwdActive;
+          if (hitAutoSleep) {
+            log(
+              `elastic: auto-sleeping managed machine ${machine.id} (${inst.id})`
+            );
+            await sleepMachine(machine.id, { manual: false }).catch((err) =>
+              log(
+                `elastic: auto-sleep failed for ${machine.id}: ${(err as Error).message}`
+              )
+            );
+          }
+          continue;
+        }
+
         const hitIdle =
           machine.limits.idleDestroySec > 0 &&
           idleMs > machine.limits.idleDestroySec * 1000 &&
-          !pollActive;
+          !hubActive &&
+          !termActive &&
+          !fwdActive;
         const hitLife =
           machine.limits.maxLifetimeSec > 0 &&
           lifeMs > machine.limits.maxLifetimeSec * 1000;
@@ -1875,9 +2719,10 @@ export function createElasticController(deps: ElasticControllerDeps) {
     get: getMachine,
     summaries,
     instances: (machineId?: string): ElasticInstance[] =>
-      deps.db.elasticInstances(machineId).map((i) => toPublicInstance(i)),
-    instanceForThread: (threadId: string) =>
-      deps.db.elasticInstanceForThread(threadId),
+      deps.db
+        .elasticInstances(machineId)
+        .map((i) => toPublicInstance(i, instanceThreadIds(i))),
+    instanceForThread: (threadId: string) => resolveInstanceForThread(threadId),
 
     create(input: ElasticMachineInput): ElasticMachine {
       const name = typeof input.name === 'string' ? input.name.trim() : '';
@@ -1891,8 +2736,19 @@ export function createElasticController(deps: ElasticControllerDeps) {
       if (kind !== 'scalable' && kind !== 'managed') {
         throw new UserError('kind must be "scalable" or "managed".');
       }
+      const cachedDriver = cachedDrivers?.find((d) => d.id === driver);
+      if (cachedDriver && !cachedDriver.capabilities.kinds.includes(kind)) {
+        throw new UserError(
+          `Driver "${driver}" does not support ${kind} machines.`,
+          400
+        );
+      }
       const id = newId('el');
       const now = Date.now();
+      const baseNetwork =
+        kind === 'managed' ? DEFAULT_MANAGED_NETWORK : DEFAULT_NETWORK;
+      const baseLimits =
+        kind === 'managed' ? DEFAULT_MANAGED_LIMITS : DEFAULT_LIMITS;
       const machine: ElasticMachine = {
         id,
         name,
@@ -1909,8 +2765,8 @@ export function createElasticController(deps: ElasticControllerDeps) {
             ? input.defaultCwd.trim()
             : '/workspace',
         env: input.env !== undefined ? validateEnvMap(input.env) : {},
-        network: validateNetwork(DEFAULT_NETWORK, input.network),
-        limits: validateLimits(DEFAULT_LIMITS, input.limits),
+        network: validateNetwork(baseNetwork, input.network),
+        limits: validateLimits(baseLimits, input.limits, kind),
         providers:
           input.providers !== undefined
             ? validateProviders(input.providers)
@@ -1956,7 +2812,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
         }),
         ...(patch.env !== undefined && { env: validateEnvMap(patch.env) }),
         network: validateNetwork(existing.network, patch.network),
-        limits: validateLimits(existing.limits, patch.limits),
+        limits: validateLimits(existing.limits, patch.limits, existing.kind),
         ...(patch.providers !== undefined && {
           providers: validateProviders(patch.providers),
         }),
@@ -1976,7 +2832,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
         const { needsProxy } = resolveEffectiveRulesAndEnv(next, (k) =>
           secrets.has(k)
         );
-        if (!needsProxy && activeInstancesForMachine(id).length === 0) {
+        if (!needsProxy && nonTerminalInstancesForMachine(id).length === 0) {
           poolProxies.delete(id);
           await sidecar
             .removePoolProxy(next.driver, id, next.driverConfig)
@@ -2014,16 +2870,37 @@ export function createElasticController(deps: ElasticControllerDeps) {
             entry.reject(new UserError('Elastic machine was removed.', 410));
           }
         }
-        for (const [, info] of activeWakeAborts) {
-          if (info.machineId === id) info.abort.abort();
+        const managedWake = inFlightManagedWakes.get(id);
+        if (managedWake) {
+          managedWake.abort.abort();
+          for (const w of [...managedWake.waiters]) w.abort();
+          await managedWake.promise.catch(() => {});
         }
-        for (const inst of activeInstancesForMachine(id)) {
+        const pendingSleep = inFlightManagedSleeps.get(id);
+        if (pendingSleep) {
+          await pendingSleep.catch(() => {});
+        }
+        for (const [, set] of activeWakeAborts) {
+          for (const info of [...set]) {
+            if (info.machineId === id) info.abort.abort();
+          }
+        }
+        for (const inst of nonTerminalInstancesForMachine(id)) {
           await destroyInstance(inst.id);
         }
         poolProxies.delete(id);
         await sidecar
           .removePoolProxy(existing.driver, id, existing.driverConfig)
           .catch(() => {});
+        if (existing.kind === 'managed') {
+          await sidecar
+            .deleteDisk(existing.driver, existing.id, existing.driverConfig)
+            .catch((err) =>
+              log(
+                `elastic: failed to delete persistent disk for ${id}: ${(err as Error).message}`
+              )
+            );
+        }
         secrets.removePool(id);
         deps.db.deleteElasticMachine(id);
         deps.publish({
@@ -2087,6 +2964,87 @@ export function createElasticController(deps: ElasticControllerDeps) {
       }
     },
 
+    sleepMachine,
+
+    async wakeMachine(machineId: string): Promise<ElasticInstance> {
+      const machine = requireMachine(machineId);
+      if (machine.kind !== 'managed') {
+        throw new UserError(
+          'Only managed machines can be woken directly.',
+          400
+        );
+      }
+      const inst = await ensureManagedRunning(machineId);
+      return toPublicInstance(inst, instanceThreadIds(inst));
+    },
+
+    async listFolders(
+      machineId: string,
+      folderPath?: string | null
+    ): Promise<Folders> {
+      const machine = requireMachine(machineId);
+      if (machine.kind !== 'managed') {
+        throw new UserError(
+          'Folder browsing is only available on managed machines.',
+          400
+        );
+      }
+      const inst = await ensureManagedRunning(machineId);
+      const qs = folderPath ? `?path=${encodeURIComponent(folderPath)}` : '';
+      const res = await rawHttpRequest(`${inst.workerUrl}/folders${qs}`, {
+        method: 'GET',
+        headers: workerHeadersFor(inst),
+        tls: inst.tls,
+        timeoutMs: 15_000,
+      });
+      const now = Date.now();
+      inst.lastActiveAt = now;
+      deps.db.touchElasticInstance(inst.id, now);
+      const parsed = safeParseJson<Folders>(res.body);
+      if (res.status < 200 || res.status >= 300) {
+        throw new UserError(
+          parsed.error || `Could not browse folders (HTTP ${res.status}).`,
+          res.status >= 400 && res.status < 500 ? res.status : 502
+        );
+      }
+      return parsed as Folders;
+    },
+
+    async makeFolder(
+      machineId: string,
+      body: { path?: string; parent?: string; name?: string }
+    ): Promise<Folders> {
+      const machine = requireMachine(machineId);
+      if (machine.kind !== 'managed') {
+        throw new UserError(
+          'Folder creation is only available on managed machines.',
+          400
+        );
+      }
+      const inst = await ensureManagedRunning(machineId);
+      const res = await rawHttpRequest(`${inst.workerUrl}/folders`, {
+        method: 'POST',
+        headers: {
+          ...workerHeadersFor(inst),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        tls: inst.tls,
+        timeoutMs: 15_000,
+      });
+      const now = Date.now();
+      inst.lastActiveAt = now;
+      deps.db.touchElasticInstance(inst.id, now);
+      const parsed = safeParseJson<Folders>(res.body);
+      if (res.status < 200 || res.status >= 300) {
+        throw new UserError(
+          parsed.error || `Could not create folder (HTTP ${res.status}).`,
+          res.status >= 400 && res.status < 500 ? res.status : 502
+        );
+      }
+      return parsed as Folders;
+    },
+
     async audit(
       machineId: string,
       since = 0,
@@ -2128,7 +3086,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
       const inst = deps.db.elasticInstanceForThread(threadId);
       if (!inst) return;
       const machine = deps.db.elasticMachine(inst.machineId);
-      if (machine?.limits.destroyOnSettle) {
+      if (machine?.kind === 'scalable' && machine.limits.destroyOnSettle) {
         await destroyInstance(inst.id);
       }
     },
@@ -2154,7 +3112,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
       guestPath: string,
       cwd?: string
     ): Promise<{ data: Buffer; status: number }> {
-      const inst = deps.db.elasticInstanceForThread(threadId);
+      const inst = resolveInstanceForThread(threadId);
       if (!inst?.workerUrl) {
         throw new UserError('Elastic instance is not running.', 409);
       }
@@ -2180,11 +3138,15 @@ export function createElasticController(deps: ElasticControllerDeps) {
       threadId: string,
       q: string
     ): Promise<WorkspaceSearch> {
-      const inst = deps.db.elasticInstanceForThread(threadId);
+      const inst = resolveInstanceForThread(threadId);
       if (!inst?.workerUrl) {
         return { entries: [], truncated: false };
       }
-      const qs = new URLSearchParams({ q, cwd: inst.cwd || '/workspace' });
+      const threadFolder = deps.db.thread(threadId)?.folder;
+      const qs = new URLSearchParams({
+        q,
+        cwd: threadFolder || inst.cwd || '/workspace',
+      });
       const res = await rawHttpRequest(`${inst.workerUrl}/workspace?${qs}`, {
         method: 'GET',
         headers: workerHeadersFor(inst),
@@ -2198,7 +3160,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
     },
 
     async listTerminals(threadId: string): Promise<Terminal[]> {
-      const inst = deps.db.elasticInstanceForThread(threadId);
+      const inst = resolveInstanceForThread(threadId);
       if (!inst?.workerUrl) return [];
       const res = await rawHttpRequest(
         `${inst.workerUrl}/terminals?thread=${encodeURIComponent(threadId)}`,
@@ -2220,10 +3182,21 @@ export function createElasticController(deps: ElasticControllerDeps) {
       threadId: string,
       body: CreateTerminal
     ): Promise<Terminal> {
-      const inst = deps.db.elasticInstanceForThread(threadId);
+      let inst = resolveInstanceForThread(threadId);
+      if (!inst?.workerUrl) {
+        const thread = deps.db.thread(threadId);
+        const machineId = thread?.elastic?.machineId;
+        const machine = machineId ? deps.db.elasticMachine(machineId) : null;
+        if (machine?.kind === 'managed') {
+          inst = await ensureManagedRunning(machine.id, { threadId });
+        }
+      }
       if (!inst?.workerUrl) {
         throw new UserError('Elastic instance is not running.', 409);
       }
+      const now = Date.now();
+      inst.lastActiveAt = now;
+      deps.db.touchElasticInstance(inst.id, now);
       const res = await rawHttpRequest(`${inst.workerUrl}/terminals`, {
         method: 'POST',
         headers: {
@@ -2241,7 +3214,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
     },
 
     async closeTerminal(threadId: string, termId: string): Promise<void> {
-      const inst = deps.db.elasticInstanceForThread(threadId);
+      const inst = resolveInstanceForThread(threadId);
       if (!inst?.workerUrl) return;
       await rawHttpRequest(
         `${inst.workerUrl}/terminals/${encodeURIComponent(termId)}`,
@@ -2259,14 +3232,37 @@ export function createElasticController(deps: ElasticControllerDeps) {
       termId: string,
       clientWs: WebSocket
     ): boolean {
-      const inst = deps.db.elasticInstanceForThread(threadId);
+      const inst = resolveInstanceForThread(threadId);
       if (!inst) return false;
-      return bridgeWorkerWs(
+      const ok = bridgeWorkerWs(
         inst,
         `/terminal/${encodeURIComponent(termId)}`,
         `kind=terminal&id=${encodeURIComponent(termId)}`,
         clientWs
       );
+      if (ok) {
+        const instId = inst.id;
+        let sockets = activeTerminalsByInstance.get(instId);
+        if (!sockets) {
+          sockets = new Set();
+          activeTerminalsByInstance.set(instId, sockets);
+        }
+        sockets.add(clientWs);
+        let released = false;
+        const releaseTerm = () => {
+          if (released) return;
+          released = true;
+          const set = activeTerminalsByInstance.get(instId);
+          if (set) {
+            set.delete(clientWs);
+            if (set.size === 0) activeTerminalsByInstance.delete(instId);
+          }
+          deps.db.touchElasticInstance(instId, Date.now());
+        };
+        clientWs.once('close', releaseTerm);
+        clientWs.once('error', releaseTerm);
+      }
+      return ok;
     },
 
     attachForwardWs(
@@ -2274,7 +3270,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
       port: number,
       clientWs: WebSocket
     ): boolean {
-      const inst = deps.db.elasticInstanceForThread(threadId);
+      const inst = resolveInstanceForThread(threadId);
       if (!inst) return false;
       return bridgeWorkerWs(
         inst,
@@ -2286,13 +3282,22 @@ export function createElasticController(deps: ElasticControllerDeps) {
 
     /** Non-blocking startup reconciliation of persisted instances & orphaned containers/pods. */
     async reconcileOnStart(): Promise<void> {
+      await probeDrivers().catch(() => {});
       const machines = deps.db.elasticMachines();
       if (!machines.length) return;
       const liveExternalIds = new Set<string>();
-      const driversUsed = new Map<string, Record<string, unknown>>();
+      const liveInstanceIds = new Set<string>();
+      const driversUsed = new Map<
+        string,
+        { driverId: string; driverConfig: Record<string, unknown> }
+      >();
       for (const machine of machines) {
-        driversUsed.set(machine.driver, machine.driverConfig);
-        const stored = activeInstancesForMachine(machine.id);
+        const cfgKey = `${machine.driver}:${JSON.stringify(machine.driverConfig ?? {})}`;
+        driversUsed.set(cfgKey, {
+          driverId: machine.driver,
+          driverConfig: machine.driverConfig,
+        });
+        const stored = nonTerminalInstancesForMachine(machine.id);
         let surviving = 0;
         for (const inst of stored) {
           if (!inst.externalId) {
@@ -2300,24 +3305,43 @@ export function createElasticController(deps: ElasticControllerDeps) {
             inst.stoppedAt = Date.now();
             scrubInstanceSecrets(inst);
             deps.db.saveElasticInstance(inst);
-            notifyInstanceDestroyed(inst.threadId);
+            notifyMachineInstanceStopped(inst);
             continue;
           }
           const status = await sidecar
             .inspect(machine.driver, inst.externalId, machine.driverConfig)
             .catch(() => ({ state: 'missing' as const }));
-          if (status.state !== 'running') {
+          if (status.state === 'sleeping' && machine.kind === 'managed') {
+            const wasRunning = inst.state === 'running';
+            inst.state = 'sleeping';
+            inst.workerUrl = null;
+            inst.wsUrl = null;
+            inst.workerHeaders = null;
+            inst.wsHeaders = null;
+            inst.tls = null;
+            inst.lastAckedSeq = 0;
+            registerInstanceSecrets(inst);
+            deps.db.saveElasticInstance(inst);
+            liveExternalIds.add(inst.externalId);
+            liveInstanceIds.add(inst.id);
+            if (wasRunning) notifyMachineInstanceStopped(inst);
+          } else if (status.state === 'running') {
+            if (inst.state !== 'running') {
+              inst.state = 'running';
+              deps.db.saveElasticInstance(inst);
+            }
+            registerInstanceSecrets(inst);
+            liveExternalIds.add(inst.externalId);
+            liveInstanceIds.add(inst.id);
+            surviving++;
+          } else {
             inst.state = status.state === 'oom' ? 'failed' : 'destroyed';
             inst.stoppedAt = Date.now();
             if (status.state === 'oom')
               inst.error = status.message ?? 'OOMKilled';
             scrubInstanceSecrets(inst);
             deps.db.saveElasticInstance(inst);
-            notifyInstanceDestroyed(inst.threadId);
-          } else {
-            registerInstanceSecrets(inst);
-            liveExternalIds.add(inst.externalId);
-            surviving++;
+            notifyMachineInstanceStopped(inst);
           }
         }
         if (surviving > 0) {
@@ -2329,12 +3353,43 @@ export function createElasticController(deps: ElasticControllerDeps) {
         }
       }
       // Sweep orphaned worker containers left behind by crashes before DB persist.
-      for (const [driverId, driverConfig] of driversUsed) {
+      // Never sweep proxies (`role !== 'worker'`), match Docker 12-char/64-char IDs
+      // and instance IDs, and skip anything created concurrently after startup.
+      const matchesExternalId = (a: string, b: string) =>
+        a === b ||
+        (a.length >= 12 && b.startsWith(a)) ||
+        (b.length >= 12 && a.startsWith(b));
+
+      for (const { driverId, driverConfig } of driversUsed.values()) {
         const listed = await sidecar
           .list(driverId, undefined, driverConfig)
           .catch(() => []);
+        // Refresh current DB live rows to avoid sweeping containers spawned while reconciling.
+        const currentLive = deps.db
+          .elasticInstances()
+          .filter((i) => i.state !== 'destroyed' && i.state !== 'failed');
         for (const item of listed) {
-          if (!liveExternalIds.has(item.externalId)) {
+          if (item.role !== 'worker') continue;
+          const knownByInstance =
+            Boolean(item.instanceId) &&
+            (liveInstanceIds.has(item.instanceId) ||
+              currentLive.some((i) => i.id === item.instanceId));
+          const knownByExternal =
+            [...liveExternalIds].some((ext) =>
+              matchesExternalId(ext, item.externalId)
+            ) ||
+            currentLive.some(
+              (i) =>
+                Boolean(i.externalId) &&
+                matchesExternalId(i.externalId!, item.externalId)
+            );
+          const wakingPool =
+            Boolean(item.poolId) &&
+            (inFlightManagedWakes.has(item.poolId) ||
+              [...activeWakeAborts.values()].some((set) =>
+                [...set].some((a) => a.machineId === item.poolId)
+              ));
+          if (!knownByInstance && !knownByExternal && !wakingPool) {
             await sidecar
               .destroy(driverId, item.externalId, driverConfig)
               .catch(() => {});
@@ -2359,10 +3414,20 @@ export function createElasticController(deps: ElasticControllerDeps) {
     async close(): Promise<void> {
       closed = true;
       clearInterval(sweepTimer);
-      for (const [, info] of activeWakeAborts) info.abort.abort();
+      for (const [, entry] of inFlightManagedWakes) {
+        entry.abort.abort();
+        for (const w of [...entry.waiters]) w.abort();
+      }
+      inFlightManagedWakes.clear();
+      for (const [, set] of activeWakeAborts) {
+        for (const info of [...set]) info.abort.abort();
+      }
       activeWakeAborts.clear();
-      for (const poll of livePolls.values()) poll.stop();
-      livePolls.clear();
+      for (const hub of instanceHubs.values()) hub.stop();
+      instanceHubs.clear();
+      for (const instId of [...activeTerminalsByInstance.keys()]) {
+        closeInstanceTerminals(instId);
+      }
       await sidecar.close();
     },
   };

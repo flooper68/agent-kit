@@ -390,6 +390,17 @@ export function openDb(path: string) {
         thread: toThread(row),
         secret: JSON.parse(row.secret as string) as ThreadSecret,
       })),
+    thread: (id: string): Thread | null => {
+      const row = one('SELECT data FROM threads WHERE id = ?', id);
+      return row ? toThread(row) : null;
+    },
+    threadIdsForElasticMachine: (machineId: string): string[] =>
+      all(
+        `SELECT id FROM threads
+         WHERE json_extract(data, '$.elastic.machineId') = ?
+         ORDER BY seq DESC`,
+        machineId
+      ).map((r) => r.id as string),
     deleteThread(id: string) {
       run('DELETE FROM threads WHERE id = ?', id);
       run('INSERT INTO deleted_threads VALUES (?, ?)', id, ++seq);
@@ -639,6 +650,17 @@ export function openDb(path: string) {
       );
       return row ? toElasticInstance(row) : null;
     },
+    elasticInstanceForMachine: (
+      machineId: string
+    ): StoredElasticInstance | null => {
+      const row = one(
+        `SELECT * FROM elastic_instances
+         WHERE machine_id = ? AND state NOT IN ('destroyed', 'failed')
+         ORDER BY started_at DESC LIMIT 1`,
+        machineId
+      );
+      return row ? toElasticInstance(row) : null;
+    },
     saveElasticInstance(inst: StoredElasticInstance) {
       run(
         `INSERT INTO elastic_instances VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -678,6 +700,20 @@ export function openDb(path: string) {
     },
     deleteElasticInstance: (id: string) =>
       run('DELETE FROM elastic_instances WHERE id = ?', id),
+    touchElasticInstance(
+      id: string,
+      lastActiveAt: number,
+      lastAckedSeq?: number
+    ) {
+      run(
+        `UPDATE elastic_instances
+         SET last_active_at = ?, last_acked_seq = COALESCE(?, last_acked_seq)
+         WHERE id = ? AND state = 'running'`,
+        lastActiveAt,
+        lastAckedSeq ?? null,
+        id
+      );
+    },
 
     getSessionBundle: (
       threadId: string

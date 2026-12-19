@@ -124,6 +124,8 @@ export interface ServiceOptions {
   updates?: { allowed: boolean; launch?: Launch; everyMs?: number };
   /** Optional custom elastic drivers (used in tests instead of forking the real sidecar). */
   elasticDrivers?: ElasticDriver[];
+  /** Optional sweep interval for elastic instances (used in tests). */
+  elasticSweepMs?: number;
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -441,6 +443,10 @@ export async function startService(options: ServiceOptions) {
   });
 
   let closeThreadForwards: (id: string) => void = () => {};
+  let hasActiveForwards: (
+    machineId: string,
+    threadId: string | null
+  ) => boolean = () => false;
 
   const elastic = createElasticController({
     db,
@@ -450,6 +456,8 @@ export async function startService(options: ServiceOptions) {
     publish: (ev) => api.publish(ev),
     onChange: () => changed(),
     onInstanceDestroyed: (threadId) => closeThreadForwards(threadId),
+    hasActiveForwards: (machineId, threadId) =>
+      hasActiveForwards(machineId, threadId),
     handleMcp: async (threadId, body) => {
       const answer = await tools.handleThread(
         threadId,
@@ -467,6 +475,7 @@ export async function startService(options: ServiceOptions) {
       return { status: 200, body: { answer } };
     },
     drivers: options.elasticDrivers,
+    sweepMs: options.elasticSweepMs,
     sidecarPath: process.argv[1],
     sidecarArgs: ['elastic-sidecar'],
     defaultDockerfilePath: fileURLToPath(
@@ -579,6 +588,14 @@ export async function startService(options: ServiceOptions) {
     log,
   });
   closeThreadForwards = (id) => forwards.closeForThread(id);
+  hasActiveForwards = (machineId, threadId) =>
+    forwards
+      .list()
+      .some((f) =>
+        threadId
+          ? f.threadId === threadId
+          : threads.find(f.threadId)?.elastic?.machineId === machineId
+      );
   const tools = createTools({
     updates,
     threads,
