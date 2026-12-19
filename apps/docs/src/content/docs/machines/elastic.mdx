@@ -1,0 +1,52 @@
+---
+title: 'Scalable machines'
+description: 'Run isolated Docker or Kubernetes agent containers on demand with host-side proxy credentials and automatic session restore.'
+group: Machines
+order: 1
+parent: machines
+---
+
+Scalable machines let you run agent threads and project agents inside isolated containers instead of directly on your host filesystem. Your host service starts containers on demand when a turn begins, keeps credentials off the container via an outbound egress proxy, and restores native Claude session history across container restarts.
+
+## Full parity, zero extra workflow
+
+Once a scalable machine is configured, threads and project agents work the same way as on physical machines:
+
+- **Threads and Project Agents** — pick the scalable machine from the machine picker in **New thread**, or assign it to any project agent in **Agent → Setup**.
+- **Works even when host providers are off** — container providers authenticate independently through the pool’s egress proxy using host-stored secrets, so elastic Claude threads run even if Claude is disabled or not installed on the host.
+- **Full MCP, terminals, and port forwards** — container agents get the same Agent Kit MCP tools, interactive MCP Apps, integrated terminal drawer (`⌘J` / `Ctrl+J`), and on-demand port forwards (`127.0.0.1`).
+- **Automatic session restore** — after each turn, the host saves a compressed Claude session bundle and restores it automatically if the container is destroyed and recreated later.
+
+## Set up a scalable machine
+
+<Steps>
+
+1. Open **Settings → Machines** (List view or the footer strip in Map view) and choose **Add scalable machine**.
+2. Name the pool (for example, `Local Docker Sandbox`) and choose the runtime driver (**Docker** or **Kubernetes**).
+3. Under **Claude credentials**, choose **Setup token** (from `claude setup-token`) or **API key** and paste your token. Secrets are saved only on the host in `~/.agent-kit/elastic-secrets.json` (`0600`) and are never returned by the API or placed inside container environment variables.
+4. Choose an **Egress policy** (**Allowlist** recommended, or **Open**), set concurrency and permission limits (`Max running instances`, `When at capacity`, `Max permission`, `Destroy container when settled`), and select **Create scalable machine**.
+5. On the **Overview** tab, choose **Build worker image** to build the non-root `agent-kit-worker` image from the bundled `Dockerfile.worker` (or supply a custom Dockerfile or pre-built image tag in **Environment & Egress**).
+
+</Steps>
+
+<Callout>
+
+For local Kubernetes testing, clusters such as `k3d` (which auto-imports built worker images) and Docker Desktop Kubernetes (which shares the local Docker daemon) work directly with your current `kubectl` context. For `kind` or remote clusters, load (`kind load docker-image`) or push the built worker image to a registry first. Agent Kit creates the namespace, proxy Deployment, `NetworkPolicy`, and worker Pods automatically and routes worker traffic through the Kubernetes Pod Proxy.
+
+</Callout>
+
+## Security and isolation
+
+- **Host-side credential injection** — containers only receive realistic placeholder values in environment variables (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, or custom rule env vars). Outbound HTTPS requests pass through the pool’s egress proxy, which swaps the placeholder for the real secret only on matching host, method, and path rules.
+- **Network isolation** — Docker workers run on an `--internal` bridge network with no direct internet route; Kubernetes workers are confined by a `NetworkPolicy` that permits egress only to the pool proxy.
+- **Audit trail** — open **Activity & Audit** on any scalable machine to inspect outbound proxy allow, inject, and block decisions alongside turn usage history.
+- **Sandbox-to-host boundary** — even a container thread running with `full` permission inside its sandbox is capped at `ask` when messaging host threads or `@mention`ing host project agents, so host actions still wait for your approval. Container threads cannot read host files or trigger host `service_update`.
+
+## Workspaces and limits
+
+In **New thread**, selecting a scalable machine replaces the host folder browser with a **Workspace** picker:
+
+- **Blank workspace** — starts in a fresh `/workspace` directory inside the container.
+- **Git repository** — shallow-clones a repository (`owner/repo` or `https://…`) and optional branch, tag, or commit when the container boots, followed by any pool **Setup script**. When using **Allowlist** egress mode, add an outbound rule under **Environment & Egress → Outbound proxy & rules** allowing your git host (for example, `github.com`).
+
+Control resource consumption in **Environment & Egress** with per-container CPU and memory caps, `Idle destroy (sec)`, `Max lifetime (sec)`, and **Destroy on settle** (which destroys the container when you settle the thread while keeping its saved session ready to resume).
