@@ -21,9 +21,9 @@ All walkthroughs and short previews include English narration, captions and tran
 
 In _Night Routes_, a guide to overnight trains, the researcher works on the computer with the interview notes. The editor works on the laptop with the draft. Both appear in the same window.
 
-Connect machines over Tailscale or built-in SSH (`~/.ssh/config`), then decide separately whether agents can send work between hosts. Open an integrated terminal (`⌘J` / `Ctrl+J`) or forward a remote dev server port on demand (`port_forward`) right from the app. Work continues when you close the window, as long as the machine stays awake.
+Connect machines over Tailscale or built-in SSH (`~/.ssh/config`), or spin up isolated **Scalable machines** in Docker or Kubernetes with host-side proxy credentials and automatic session restore. Decide separately whether agents can send work between hosts, open an integrated terminal (`⌘J` / `Ctrl+J`), or forward a remote or container dev server port on demand (`port_forward`) right from the app. Work continues when you close the window, as long as the machine stays awake.
 
-[Connect machines](https://agent-kit.flooper.me/docs/machines/) · [Watch a cross-machine handoff](apps/site/public/media/handoff.mp4)
+[Connect machines](https://agent-kit.flooper.me/docs/machines/) · [Scalable machines](https://agent-kit.flooper.me/docs/machines/elastic/) · [Watch a cross-machine handoff](apps/site/public/media/handoff.mp4)
 
 ## Cross Providers
 
@@ -103,6 +103,7 @@ MCP clients can use `agent-kit mcp` over standard input and output. An external 
 | [apps/desktop](apps/desktop)                                    | Electron and React window             |
 | [apps/service](apps/service)                                    | Background service, CLI and MCP tools |
 | [packages/protocol](packages/protocol)                          | Shared types and commands             |
+| [packages/elastic](packages/elastic)                            | Elastic sidecar & Docker/K8s drivers  |
 | [packages/ui](packages/ui) and [apps/storybook](apps/storybook) | Components and examples               |
 | [apps/docs](apps/docs) and [apps/site](apps/site)               | Public guides, homepage and media     |
 
