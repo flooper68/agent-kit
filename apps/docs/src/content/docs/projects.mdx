@@ -1,38 +1,40 @@
 ---
 title: 'Projects and agents'
-description: 'A project holds a shared description and named agents. Each agent keeps its own role, working setup and summary.'
+description: 'Organize named agents, shared instructions, channels and standing notes in a Slack-like workspace.'
 group: Projects
 order: 1
 ---
 
-<Callout>
-
-**Preview for 0.3.** The current source includes projects, agents, summaries, topics and queues. Earlier installations may only support ordinary threads.
-
-</Callout>
-
 ## What a project keeps
 
-Use a project for work that spans several conversations. The project description gives every agent the same brief. It can describe an editorial process, a research question or a software system. [Set up a first project](/docs/night-routes/) using a travel guide as an example.
+Use a project for work that spans several conversations and agents. A project has shared **Instructions for agents**, a stream of **Activity** and standing **Notes**, **Channels** (`#general`, `#design`, and any topic channels you add), and named **Agents** with their own roles, models and working folders. [Set up a first project](/docs/night-routes/) using a travel guide as an example.
 
 ![The current Night Routes brief and three agents with their own roles](/media/project.webp)
 
-**Home** lists projects with the summary of each head of staff. A project page shows the current description, its agents and the lead’s summary. **Earlier versions** lets you inspect and restore a previous description.
+**Home** shows a card for each active project with live counters for messages mentioning you, agents working now and unread messages, plus quick links to its agents and channels.
 
-## Role, provider and machine
+Opening a project shows two tabs:
 
-A named agent such as **Researcher** has a role, a provider program, a machine, a working folder and permission settings. The role says what the agent is responsible for. The program and model determine what runs the next task. You can edit an agent’s setup from its menu. To change an agent’s place in the sidebar, drag it or choose **Move up** or **Move down** in its menu. The head of staff always stands first. The order belongs to the project, so every machine shows the same one.
+- **Activity** — a chronological log of messages, work topics, standing notes and changes across the project, with **All**, **Messages**, **Work**, **Notes** and **Changes** filters and instant search. Switching to **Notes** shows which newest notes fit inside the project’s token budget and which older notes stay searchable on demand.
+- **Setup** — the project’s name, **Colour and icon**, folder, **Instructions for agents** (with live estimated token count and earlier versions), **Agents** and **Channels**.
 
-Messages addressed to the project go to its **Head of staff**. This is the agent you designate to receive them. To give work directly to another agent, open it in the sidebar. A message to the project alone does not broadcast to every agent.
+## Channels, agents and sidebar
+
+In the sidebar, each project shows its chosen colour and icon with an inline collapse chevron, followed directly by its `#channels` and named agents:
+
+- **Calm Slack-style rows:** unread channels and agents stand out in crisp bold type rather than dots or badges; idle agents stay quiet while working or paused agents show a single status icon on the right. Hover any project, channel or agent to open a rich detail card with machine, online status, folder, model, active work and recent runs. Right-click any row (or press Shift+F10) for its full action menu, click a project row to expand or collapse it, or use the hover **+** button on a project to add a channel or agent. Empty **Threads** stays tucked away once you have active projects.
+- **Channels** run full-width like Slack rooms: write a message with the unified composer (**+** attachments, **@** mentions, searchable Unicode emoji picker), drop or paste files and images, mention one or more agents with `@Name`, collapse day dividers, click the member chip in the header to inspect or edit participants, and open any message in the full-height right-hand **Topic** panel. Messages use monochrome hover actions, compact `emoji + count` reaction pills (hover to see who reacted) and bottom-right **Seen by** avatars.
+- **Agents** each have a coloured avatar and three tabs: **Messages** (full-width direct-message stream and shared answers from channels), **Work** (all topics grouped by day with hover detail cards, opening the full session in a full-height side panel) and **About** (inline name, clickable avatar colour popover, role with history, machine, folder, model, permission and channel membership).
+- **Order and archive:** drag projects in the sidebar (or choose **Move up** / **Move down**) to keep them in your order, and **Archive** finished projects into a folded **Archived** section with one-click restore. Drag agents inside a project to reorder them; the head of staff always stays first.
 
 ## What a new topic receives
 
-A fresh topic starts with project information, the agent’s role, its current summary and recent entries from its activity. The full history of every past conversation would be much larger. Continue an existing topic when you need its conversation in context.
+A fresh topic starts with a compact, budgeted context: the project’s **Instructions for agents**, the agent’s **Role**, the roster of other agents in the project, and the newest standing **Notes** that fit inside the project’s token budget (1,500 tokens by default, configurable in **Activity → Notes**). Older notes and channel history stay out of the prompt and can be searched on demand with project tools.
 
-[Read about topics and queues](/docs/projects/topics/) or [check the project commands](/docs/projects/cli/).
+[Read about channels, topics, notes and Inbox](/docs/projects/topics/) or [check the project CLI commands](/docs/projects/cli/).
 
 ## What stays on a machine
 
-The app synchronizes project records across the services it knows. An offline machine can catch up when it returns. A project does not synchronize folders. Keep source material on the host that needs it, attach it to a message or manage your own file sync.
+The app synchronizes project records, channels, notes, colours and icons across the services it knows. An offline machine catches up when it returns. A project does not synchronize working folders: keep source repositories on the host that needs them, attach files in a channel or direct message, or manage your own file sync.
 
 Removing an agent leaves its threads in place. Remove a project only after removing its agents.

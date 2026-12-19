@@ -9,7 +9,27 @@ order: 1
 
 The sidebar lists the work you started and nests any threads it started in turn. Read the machine and provider beside a thread before sending more work. Select a row to inspect the conversation. Expand a folded step to see the command and its output.
 
+Hover or focus any completed message to reveal its **Copy** button and full timestamp tooltip without cluttering the conversation stream.
+
 ![A thread and its remote child in the sidebar](/media/remote.webp)
+
+## Commands, skills, `@` mentions and emoji
+
+Every chat input — Channels, Topic panels, Agent DMs, Inbox cards and standalone Threads — shares one unified composer bar with **+** (files & folders), **@** (mentions) and a searchable Unicode emoji picker.
+
+Type `/` at the start of a message for ranked slash commands, or `/` mid-message to trigger provider skills (including Claude, Codex and Antigravity skills). Type `@` (or click **@**) to autocomplete workspace files and folders (`@file`, `@folder`), link another thread (`@thread`), or mention project agents in a channel (`@Agent`). Press Esc to dismiss the menu without clearing your draft.
+
+## Integrated terminal
+
+Press ⌘ J (Ctrl J on Linux) or click the terminal button in the header of any thread, agent page or project channel to open an interactive shell in that working folder — locally or on a remote machine. The drawer supports multiple tabs, side-by-side split view, clear, restart and resizable height.
+
+## On-demand port forwarding
+
+When an agent starts a dev server on a remote machine, it can expose the port on demand with `port_forward` (or you can open **Forward port…** from the thread menu). Agent Kit tunnels the port over your authenticated connection (Tailscale or SSH) to `127.0.0.1` and shows **Open**, **Copy** and **Stop** pills above the composer. Forwards are never opened automatically and clean up when a thread is settled or deleted.
+
+## Interactive MCP Apps
+
+When an MCP tool returns an interactive `ui://` app resource, Agent Kit renders it inline in a sandboxed frame matched to your light or dark theme, with tool calls scoped strictly to the producing MCP server. You can hide interactive apps for a specific MCP server from the widget header or under **Settings → Providers** to show normal tool output instead.
 
 ## Keep threads in order
 
@@ -17,7 +37,7 @@ Threads stay where you put them. A new thread goes on top, and work in a thread 
 
 ## See what is new
 
-A thread whose turn ended while you were elsewhere has a bold name and a blue dot in the sidebar. An agent shows the same when any of its topics is unread, and a folded project shows the strongest mark of its agents: amber for one that needs you, red for a failure, blue for something unread. Open the thread and it begins at a blue **New** line above what came since you last read it; the line stays until you leave. On an agent's page, an open topic card counts as read once it has been on screen for a moment. **Mark as read** in the menu of a thread, an agent or a project reads them without opening them. Reading on one computer reads it on all of them.
+An unread standalone thread has a bold title in the sidebar; unread project channels and agents use crisp bold typography without extra dots, while folded projects highlight in bold when anything inside has unread activity and **Inbox** keeps a single top-level badge for items waiting on you. Open a thread or DM and a full-width blue **New** divider marks where unread messages begin. Right-click a thread, channel, agent or project and choose **Mark as read** to clear it without opening. Reading on one computer reads it on all of them.
 
 ## Send a correction
 
@@ -27,7 +47,7 @@ A normal finish starts the next queued message. After a stop or failure, review 
 
 ## Find older work
 
-Use **Search** in the sidebar to locate a thread or words in a message. Open the result to return to the conversation. In a long thread, use Find to move between occurrences.
+Use **Search** in the sidebar to locate a thread or words in a message. Open the result to return to the conversation. In a long thread, use Find (⌘ F / Ctrl F) to move between occurrences.
 
 ![Looking for a phrase in the conversation history](/media/query.webp)
 

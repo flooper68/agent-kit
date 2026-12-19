@@ -19,22 +19,54 @@ An external client runs as your local user. It can ask for a thread with full ac
 
 </Callout>
 
-## Thread tools
+## Thread and port-forwarding tools
 
-| Tool                | Purpose                                                   |
-| ------------------- | --------------------------------------------------------- |
-| `thread_start`      | Start a conversation with a first message                 |
-| `thread_list`       | Find thread references and states                         |
-| `thread_send`       | Give a thread another message                             |
-| `thread_unsend`     | Take back your message while it still waits in the queue  |
-| `thread_schedule`   | Schedule a message for a thread; a thread only for itself |
-| `thread_unschedule` | Remove a schedule made with `thread_schedule`             |
-| `thread_read`       | Read status and recent messages                           |
-| `thread_stop`       | Interrupt the current turn                                |
-| `thread_settle`     | Remove eligible finished work from the active list        |
-| `thread_update`     | Rename a thread the caller started                        |
-| `thread_context`    | Read how full the context is; set Claude's compact window |
-| `thread_search`     | Find threads by words in their title or messages          |
+| Tool                | Purpose                                                             |
+| ------------------- | ------------------------------------------------------------------- |
+| `thread_start`      | Start a conversation with a first message                           |
+| `thread_list`       | Find thread references and states                                   |
+| `thread_send`       | Give a thread another message                                       |
+| `thread_unsend`     | Take back your message while it still waits in the queue            |
+| `thread_schedule`   | Schedule a message for a thread; a thread only for itself           |
+| `thread_unschedule` | Remove a schedule made with `thread_schedule`                       |
+| `thread_read`       | Read status and recent messages                                     |
+| `thread_stop`       | Interrupt the current turn                                          |
+| `thread_settle`     | Remove eligible finished work from the active list                  |
+| `thread_update`     | Rename a thread the caller started                                  |
+| `thread_context`    | Read how full the context is; set Claude's compact window           |
+| `thread_search`     | Find threads by words in their title or messages                    |
+| `port_forward`      | Expose a local dev server port on demand (inside Agent Kit threads) |
+| `port_unforward`    | Close a previously opened port forward (inside Agent Kit threads)   |
+
+## Project, channel and notes tools
+
+| Tool                 | Purpose                                                           |
+| -------------------- | ----------------------------------------------------------------- |
+| `project_list`       | List projects, channels and agents                                |
+| `project_create`     | Create a project with description, colour and icon                |
+| `project_update`     | Update project metadata, `notes_budget`, colour, icon or archive  |
+| `search`             | Search channel messages, topics and standing notes in a project   |
+| `activity_list`      | Read the project activity log (messages, work, notes, changes)    |
+| `instructions_read`  | Read project instructions and their estimated token count         |
+| `instructions_write` | Update project instructions (owner or head of staff)              |
+| `note_list`          | List standing project notes and their token-budget status         |
+| `note_add`           | Append a short standing note to the project                       |
+| `note_remove`        | Remove a project note by ID (owner or head of staff)              |
+| `channel_create`     | Create a `#channel` in a project (owner or head of staff)         |
+| `channel_update`     | Update a channel’s description, members or archive (owner/head)   |
+| `channel_remove`     | Remove a project channel (owner or head of staff)                 |
+| `channel_history`    | Read recent messages in a `#channel`                              |
+| `message_post`       | Post a channel message or topic reply, optionally with files      |
+| `message_react`      | Add or toggle a reaction on a channel message                     |
+| `topic_list`         | List topics in a project or channel                               |
+| `topic_read`         | Read messages in a channel topic (`cm_...`)                       |
+| `agent_add`          | Add a named agent to a project with role, model, colour and setup |
+| `agent_update`       | Update an agent’s role, model, permission, colour or pause state  |
+| `agent_send`         | Send work to another agent of the same project                    |
+
+## Interactive MCP Apps
+
+MCP servers whose tools return a `ui://` resource render inline in a sandboxed iframe inside the desktop thread timeline. Tool and resource calls from the frame are scoped to the producing MCP server and never wake a stopped session. Hide interactive apps per MCP server from the widget header or under **Settings → Providers**.
 
 ## Results and permissions
 

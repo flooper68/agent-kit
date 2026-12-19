@@ -21,7 +21,7 @@ Agent Kit turns on Claude Code's Artifact tools, so a Claude thread can publish 
 
 <Tab id="codex" label="Codex">
 
-Run `codex`. Use `codex login` if it needs an account, then check that it can open your folder.
+Run `codex`. Use `codex login` if it needs an account, then check that it can open your folder. Codex skills installed on the machine are also surfaced in the composer when you type `/`.
 
 </Tab>
 
@@ -42,6 +42,10 @@ agent-kit status
 In **Settings → Providers**, select the machine. Check the program, version and sign-in state. A service started at login can have a different search path from your interactive shell. Check the program location if the CLI works in Terminal but the service cannot find it.
 
 A program you disable on one computer is still available on other computers where it is enabled. Signing in to an agent on your laptop does not sign it in on your desktop.
+
+## Interactive MCP Apps toggle
+
+Under **Settings → Providers**, you can hide or re-enable sandboxed interactive MCP Apps per MCP server if you prefer plain tool output for a specific server.
 
 ## Choose a model
 

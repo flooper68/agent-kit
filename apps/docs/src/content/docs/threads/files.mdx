@@ -1,6 +1,6 @@
 ---
 title: 'Files and previews'
-description: 'Give a thread a file, an image or a folder from the computer running the app.'
+description: 'Give a thread or channel a file, an image or a folder, and inspect images an agent viewed.'
 group: Threads
 order: 3
 parent: threads
@@ -8,13 +8,17 @@ parent: threads
 
 ## Attach a file
 
-Choose **Attach** or drop a file into the composer. Review the attachments before sending. If the thread is on another machine, the service there receives the attachment. For a folder, check for hidden configuration or credentials before sharing it.
+Choose **Attach**, paste from the clipboard, or drop files and images into the composer in a thread, direct message or project `#channel`. Review the attachments before sending. If the target agent runs on another machine, its service receives a copy of the attachment. For a folder, check for hidden configuration or credentials before sharing it.
 
 If the repository already exists on the target, choose it as the working folder. Attaching files gives the thread a copy. Edits to that copy do not keep the original in sync.
 
+## Images the agent viewed
+
+When Claude, Codex or Antigravity reads screenshots or image files during a turn, Agent Kit groups consecutive image reads into a collapsible **Viewed N images** thumbnail strip directly in the timeline. Click any thumbnail to open the full-window lightbox viewer, step through images with `←` / `→`, and click the dark overlay or press Esc to close it. The service snapshots viewed images (up to 25 MB) so temporary screenshots stay viewable in history and clean up with the thread.
+
 ## Inspect the result
 
-Click a linked file in a reply to open it. Pictures and videos can be previewed in the window. An agent can also include a chart or diagram directly in a reply.
+Click a linked file in a reply to open it. Pictures and videos can be previewed in the window. An agent can also include a chart, diagram or interactive MCP App directly in a reply.
 
 ## If an attachment fails
 

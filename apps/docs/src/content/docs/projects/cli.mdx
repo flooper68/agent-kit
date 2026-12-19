@@ -1,64 +1,72 @@
 ---
 title: 'Manage a project from the CLI'
-description: 'Create named agents, send work and inspect the queue without opening the desktop window.'
+description: 'Create projects, channels, notes and named agents without opening the desktop window.'
 group: Projects
 order: 2
 parent: projects
 ---
 
-## Create a local project
+## Create a project and agents
 
-Run this example once from the folder containing the project documents. It keeps both agents on the current machine. Replace the provider names with programs available there.
+Run this example from the folder containing the project files. Replace the provider names with programs available on that machine.
 
 ```sh
-agent-kit project create "Night Routes" --description "Write a guide to overnight trains. Cite every source."
-agent-kit agent add "Night Routes" Editor --agent claude --role "Plan each edition and edit route notes" --permission ask --head
-agent-kit agent add "Night Routes" Researcher --agent codex --role "Compare interviews and timetables" --permission ask
+agent-kit project create "Night Routes" \
+  --description "Write a guide to overnight trains. Cite every source." \
+  --color indigo --icon book
+agent-kit agent add "Night Routes" Editor --agent claude --role "Plan each edition and edit route notes" --permission ask --color sky --head
+agent-kit agent add "Night Routes" Researcher --agent codex --role "Compare interviews and timetables" --permission ask --color emerald
 agent-kit project list
 ```
 
-The first agent becomes head of staff. Use a qualified name such as `Night Routes/Researcher` if a name occurs in several projects. Quote names containing spaces in the shell.
+The first agent becomes head of staff. Use a qualified name such as `Night Routes/Researcher` when an agent name appears in several projects. Quote names containing spaces in the shell.
 
-## Give the researcher a topic
+## Channels, messages and topics
 
 ```sh
-agent-kit agent send "Night Routes/Researcher" "Check the cabin notes."
-agent-kit agent feed "Night Routes/Researcher"
-agent-kit agent search "Night Routes/Researcher" "Zurich"
-agent-kit summary "Night Routes/Researcher"
+agent-kit channel create "Night Routes" timetables --description "Verify station times"
+agent-kit message post "Night Routes" timetables "@Researcher Check the Zurich connections." --file notes/zurich.md
+agent-kit message react <message-id> "👍"
+agent-kit topic list "Night Routes"
+agent-kit topic read <topic-id>
+agent-kit search "Night Routes" "Zurich"
 ```
 
-Each `agent send` opens a new topic. The feed lists recent work, newest first; `agent search` finds the lines of its topics that have the words. For a follow-up in an existing conversation, open its topic in the app or use [thread commands](/docs/cli/).
+You can also message an agent directly (`agent-kit agent send "Night Routes/Researcher" "Check the cabin notes."`), inspect its feed (`agent-kit agent feed "Night Routes/Researcher"`), or search its topics (`agent-kit agent search "Night Routes/Researcher" "Zurich"`).
 
-## Change a role or summary
+## Standing notes and instructions
 
 ```sh
-agent-kit agent update "Night Routes/Researcher" --role "Compare dated sources and flag conflicts"
-agent-kit summary write "Night Routes/Researcher" "Six interviews reviewed. Check the Zurich timetable."
+agent-kit note list "Night Routes"
+agent-kit note add "Night Routes" "Prefer official railway PDFs over secondary blogs."
+agent-kit note remove "Night Routes" <note-id>
+agent-kit instructions "Night Routes"
+agent-kit instructions write "Night Routes" "Write a concise guide to overnight trains. Cite every source."
 ```
 
-The summary command replaces the whole text. Read the current summary before overwriting it. To change the project’s recipient, use `agent-kit agent update "Night Routes/Editor" --head`.
-
-## Pause agents
+## Update, pause and archive
 
 ```sh
+agent-kit project update "Night Routes" --color teal --icon globe --notes-budget 2000
+agent-kit agent update "Night Routes/Researcher" --role "Compare dated sources and flag conflicts" --color amber
 agent-kit agent pause "Night Routes/Researcher"
 agent-kit project pause "Night Routes"
-agent-kit agent resume "Night Routes/Researcher"
 agent-kit project resume "Night Routes"
+agent-kit project archive "Night Routes"
+agent-kit project restore "Night Routes"
 ```
 
-A paused agent finishes the turn it is in and starts nothing more. Messages to it wait in its queue, and it starts the oldest when it is resumed. Pausing a project pauses all its agents; an agent that was paused on its own stays paused when the project goes on.
+Pausing an agent or project finishes active turns and queues new messages until resumed. Archiving moves a project into the folded **Archived** sidebar section while keeping its agents and history intact.
 
-## See what happened lately
+## Inspect project activity and history
 
 ```sh
-agent-kit project lately "Night Routes"
+agent-kit activity "Night Routes"
 agent-kit project history "Night Routes"
 ```
 
-`project lately` lists who wrote to whom in the topics of the project on this machine, and what agents changed in it, the newest first. The page of the project in the app shows the same from all machines. `project history` gives the versions of the description and of each role, with who wrote them.
+`activity` lists messages, work topics, notes and changes in the project, newest first. `project history` shows earlier versions of the project instructions and each agent’s role, with who wrote them.
 
 ## Keep agents on different machines
 
-Choose the destination machine when adding an agent in the app. For the CLI, run `agent add` on the service that should own the agent once the app has synchronized the project there. Each machine needs its own [provider configuration](/docs/providers/).
+Choose the destination machine when adding an agent in the app. From the CLI, run `agent add` on the machine that should own the agent once the app has synchronized the project there. Each machine needs its own [provider configuration](/docs/providers/).

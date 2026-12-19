@@ -15,36 +15,36 @@ Manage your agent fleet from one desktop window. Choose the computer, folder and
 
 **[Watch Projects](apps/site/public/media/projects.mp4)** · 42 seconds · [Transcript](apps/site/public/media/projects.txt)
 
-All walkthroughs and short previews include English narration, captions and transcripts. The screenshots and videos use the desktop app with scripted replies, fictional computers and example usage data. Projects are in development for 0.3.
+All walkthroughs and short previews include English narration, captions and transcripts. The screenshots and videos use the desktop app with scripted replies, fictional computers and example usage data.
 
 ## Cross Machine
 
 In _Night Routes_, a guide to overnight trains, the researcher works on the computer with the interview notes. The editor works on the laptop with the draft. Both appear in the same window.
 
-Pair each service with the desktop app. Connect the services to each other when you want an agent to start work on another host and get a reply. Work continues when you close the window, as long as the machine stays awake.
+Connect machines over Tailscale or built-in SSH (`~/.ssh/config`), then decide separately whether agents can send work between hosts. Open an integrated terminal (`⌘J` / `Ctrl+J`) or forward a remote dev server port on demand (`port_forward`) right from the app. Work continues when you close the window, as long as the machine stays awake.
 
-[Pair a machine](docs/running.md#more-machines) · [Watch a cross-machine handoff](apps/site/public/media/handoff.mp4)
+[Connect machines](https://agent-kit.flooper.me/docs/machines/) · [Watch a cross-machine handoff](apps/site/public/media/handoff.mp4)
 
 ## Cross Providers
 
 The editor uses Claude Code, the researcher uses Codex, and the fact checker uses Antigravity. Use the same provider everywhere if you prefer. Each program uses the sign-in and configuration on its own machine.
 
-You can also change the provider of a standalone thread. The next program receives conversation messages. The previous program’s reasoning and command history stay out of the handoff.
+Use ranked `/command` and mid-message `/skill` triggers, `@file`/`@folder`/`@Agent` mentions, and sandboxed interactive MCP Apps (`ui://`). You can also change the provider of a standalone thread — the next program receives conversation messages while reasoning and command history stay out of the handoff.
 
 [What transfers when you switch](https://agent-kit.flooper.me/docs/threads/switch/) · [Watch a provider switch](apps/site/public/media/start.mp4)
 
 ## Projects
 
-A project gives its agents a shared brief. Each agent has its own role, summary and queue. Write to the project’s head of staff or go directly to the agent responsible.
+A project brings named agents together in a Slack-style workspace with shared **Instructions for agents**, append-only standing **Notes** inside a configurable token budget, `#channels` with full-height **Topic** panels, searchable emoji reactions, and a unified **Inbox** across all projects.
 
-The researcher is comparing two timetables. Send a correction into that topic, or queue the cabin notes as a separate assignment. The next topic starts with the project description, the agent’s role, summary and recent activity.
+Each agent has its own role, working folder, machine, provider and topic queue. Mention `@Agent` in a channel or message an agent directly; fresh topics start with the project brief, the agent’s role and the newest budgeted notes while older history stays searchable on demand.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/media/queue-dark.webp">
-  <img alt="The researcher's active timetable comparison and queued cabin assignment, with a summary and role alongside." src="apps/site/public/media/queue.webp" width="100%">
+  <img alt="The researcher's active timetable comparison and queued cabin assignment alongside its role." src="apps/site/public/media/queue.webp" width="100%">
 </picture>
 
-[Set up the example project](https://agent-kit.flooper.me/docs/night-routes/) · [Project commands](docs/running.md#projects-and-their-agents)
+[Set up the example project](https://agent-kit.flooper.me/docs/night-routes/) · [Project commands](https://agent-kit.flooper.me/docs/projects/cli/)
 
 ## Try it locally
 
@@ -77,18 +77,19 @@ flowchart LR
   b --> codex[Codex]
 ```
 
-A service stores its own threads and starts programs in local folders. You manage your checkouts and file synchronization. The desktop app can reach other machines over Tailscale. There is no hosted Agent Kit account. Provider requests can leave your network, including older messages if you switch programs.
+A service stores its own threads and starts programs in local folders. You manage your checkouts and file synchronization. The desktop app reaches other machines over Tailscale or built-in SSH. There is no hosted Agent Kit account. Provider requests can leave your network, including older messages if you switch programs.
 
-[Data and permissions](https://agent-kit.flooper.me/docs/privacy/) · [Pair a machine](docs/running.md#more-machines) · [Setup walkthrough](apps/site/public/media/setup.mp4)
+[Data and permissions](https://agent-kit.flooper.me/docs/privacy/) · [Connect machines](https://agent-kit.flooper.me/docs/machines/) · [Setup walkthrough](apps/site/public/media/setup.mp4)
 
 ## CLI and MCP
 
-With the service installed and the project set up, address an agent by its project and name.
+With the service installed and the project set up, address agents, channels, standing notes and project history from any terminal.
 
 ```sh
 agent-kit agent send "Night Routes/Researcher" "Check the cabin notes."
-agent-kit agent feed "Night Routes/Researcher"
-agent-kit summary "Night Routes/Researcher"
+agent-kit message post "Night Routes" general "@Researcher verify the Sunday departures."
+agent-kit note list "Night Routes"
+agent-kit search "Night Routes" "Zurich"
 ```
 
 For a one-off conversation, run `agent-kit thread start "Summarize the interview notes" --permission ask --wait` in the folder containing the notes.
@@ -115,4 +116,4 @@ bun run build:site
 
 ## Status
 
-A personal project for one owner. The desktop app targets macOS. The service runs on macOS and Linux, including WSL. Projects and their agents are in development on the way to 0.3. The source is public, with no packaged release, support commitment or compatibility guarantee.
+A personal project for one owner (currently at `0.6.1`). The desktop app targets macOS. The service runs on macOS and Linux, including WSL. The source is public, with no public installer, support commitment or compatibility guarantee.

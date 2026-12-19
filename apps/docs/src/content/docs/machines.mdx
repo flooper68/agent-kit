@@ -1,13 +1,13 @@
 ---
 title: 'Add a machine'
-description: 'Pair the desktop app with a service, then choose which services may work together.'
+description: 'Pair the desktop app with a service over Tailscale or SSH, then choose which services may work together.'
 group: Machines
 order: 1
 ---
 
 ## Prepare the other computer
 
-Install [the service](/docs/install/) there. Sign in to Tailscale on both machines and check they can reach each other. Use a distinct name for each service. On the other computer, run these commands.
+Install [the service](/docs/install/) there and use a distinct name for each service. You can connect over **Tailscale** or over an **SSH tunnel** (no Tailscale required between the app and that host). On the other computer, run these commands.
 
 ```sh
 agent-kit status
@@ -16,17 +16,22 @@ agent-kit pair
 
 The first command reports the service address. The second prints a one-time code valid for ten minutes. Keep it out of messages, screenshots and logs.
 
-## Pair the app
+## Pair over Tailscale or SSH
 
 <Steps>
 
 1. Open **Settings → Machines → Add a machine**.
-2. Enter the other machine’s Tailscale address and the one-time code. Choose **Add**.
-3. Select **Not now** to use it from this app alone, or select the other services that may work with it and choose **Connect**.
+2. Choose **Tailscale** (enter the machine’s **Address**) or **SSH** (pick a host from `~/.ssh/config` or enter `user@host[:port]`). Agent Kit supervises a local loopback SSH tunnel automatically with reconnect and clean shutdown.
+3. Enter the one-time code and choose **Add**.
+4. Select **Not now** to use it from this app alone, or select the other services that may work with it and choose **Connect**.
 
 </Steps>
 
 ![Two machines and their connection to the app](/media/machines.webp)
+
+## Identify machines at a glance
+
+Hover any agent, channel or project in the sidebar to see its machine name, online/offline state, working folder, model and active work in a detail card. On **Project → Setup** and **Agent → About**, each machine also shows a compact coloured icon representing its form factor (desktop, laptop or server).
 
 ## Check the connections
 

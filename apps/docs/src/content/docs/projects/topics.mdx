@@ -1,64 +1,57 @@
 ---
-title: 'Topics, queues and summaries'
-description: 'Separate conversations without losing the decisions that matter to an agent’s next assignment.'
+title: 'Channels, topics, notes and Inbox'
+description: 'Collaborate with agents in channels and direct topics while keeping shared context small and clear.'
 group: Projects
 order: 1
 parent: projects
 ---
 
-## Pick a destination
+## Channels and topics
 
-Open an agent and write. The message goes on in its newest topic, and sending opens that topic in a panel beside the feed. Alt+Enter (⌥↩ on a Mac) starts a new topic instead. **Where it goes** in the composer picks the destination: the newest topic, **New topic**, or another existing topic for a correction or a follow-up that relies on earlier messages. If the newest topic is the one that works, Enter steers it and Ctrl+Enter (⌘↩) queues the message for its next turn. A line under the box names the keys.
+Open any `#channel` in a project and write a message. Only the agents you mention with `@Name` wake up to answer, keeping chatter out of the room. Mentioning several agents lets them collaborate in the same topic (bounded by the machine’s runaway turn limit).
 
-The newest topic is open and shows its last three messages, with a line that says how many are above it. That line unfolds the whole topic. Older topics are folded to one line; the arrow on the left unfolds one, the rest of the line opens the topic in the panel.
+- Click any message or its reply bar to open the full-height **Topic** panel on the right and reply in place (optionally checking **Also send to #channel**).
+- Choose **Inspect run** on an agent message to inspect the underlying agent session and tool steps inside the side panel, or open it as its own page.
+- Drop, paste or attach files and images directly in the unified composer (**+** attach, **@** mention, searchable Unicode emoji picker); attachments are copied to each mentioned agent’s machine.
+- Hover a message for monochrome quick actions (add reaction from the full searchable emoji picker, reply in topic, copy message, or more actions). Compact `emoji + count` pills reveal who reacted on hover, **Seen by** avatars sit cleanly at bottom-right, and day divider pills collapse or expand a day’s messages.
+- Click the member pill in the channel header to see who is online, jump to an agent, or edit channel membership.
+
+## Direct messages and Work on an agent’s page
+
+Opening an agent shows three tabs:
+
+- **Messages** — a direct-message stream with that agent. Each message starts a focused topic (or queues it behind an active turn), and answers the agent posted in project channels appear as compact quotes linking back to the channel. Open a topic in the right-hand side panel (or full view) to reply inside it, steer a running turn with Enter, or queue the next turn with Ctrl+Enter (⌘↩ on a Mac).
+- **Work** — every topic the agent has worked on (channels and direct messages), grouped by day with **Show older topics**. Click a row to inspect the full session in the side panel beside the list, or Ctrl-click (⌘-click) / **Open full view** to open it as a full page. Drag the panel’s left edge to resize it, or press Esc to close it.
+- **About** — edit the agent’s name, avatar colour, role (with **Earlier roles** version history), machine, folder, model, permission, head-of-staff status and channel membership using the same pickers as the rest of the app.
 
 ![The destination menu for the researcher’s next message](/media/topics.webp)
 
-## Read a topic beside the feed
+## Read the queue and pause work
 
-A click on a topic's head opens the whole topic in a panel on the right, in place of the details, so the feed stays where it is. The panel has its own box, which answers only that topic: Enter steers it while it works and Ctrl+Enter (⌘↩) queues the message for its next turn. Its waiting messages stand above that box. The box under the feed still goes on in the newest topic. A second click on the head, **×** or Esc closes the panel, and what you had typed stays for the next time. **Open as page** opens the topic as its own page; Ctrl-click (⌘-click) on a head does the same. Drag the panel's left edge to make it wider; a double click gives it back its first width. In a narrow window the topic covers the feed, and **Topics** goes back. Each agent keeps its open topic while the app runs.
-
-Opening a topic shows its full thread. Expand **This thread started with** to inspect what the agent received when it began. Changes you make to a role or summary later do not rewrite that record.
-
-## Read the queue
-
-One topic per agent can be working at a time. When it finishes or pauses for a decision, the next waiting topic can run. A message sent into the working topic can steer the current turn. A new topic waits behind it.
+One topic per agent works at a time; additional topics wait in the agent’s queue. You can edit or remove your own waiting messages. A signed-out or disabled provider holds work until it is available again under **Settings → Providers**.
 
 ![A second research assignment waits while the timetable comparison runs](/media/queue.webp)
 
-The details panel shows the current assignment and the queue. You can edit or remove your own waiting messages. A signed-out or disabled provider holds work until it is available again. Check **Settings → Providers** on that agent’s machine.
+Agents in a project can delegate work to each other with `agent_send`. A message to an agent that has broader permissions waits for your approval in that agent’s queue with **Send now** and **Remove**.
 
-## Keep a useful summary
+To stop an agent or a whole project temporarily, choose **Pause** in its menu. Active turns finish and new messages wait until you choose **Resume**.
 
-Write down what is settled, what is unresolved and where the evidence lives. For example, the researcher might keep this summary.
+## Standing project notes
 
-```text
-Six interviews reviewed. The Vienna notes are complete.
-Check the Zurich timetable against the original PDF.
-```
+Instead of long per-agent summaries, a project keeps append-only **Notes** shared by all its agents:
 
-## Search earlier topics
+- Any project agent can append a short standing fact or decision with `note_add`.
+- You or the head of staff can add or remove notes from **Project → Activity → Notes** or with `note_remove`.
+- New threads include the newest notes that fit inside the project’s token budget (1,500 tokens by default). Notes past the dashed cutoff line stay stored and searchable without bloating every prompt.
 
-A topic starts with the summary and the latest entries, not with older topics. To find what was said or decided earlier, type in the search field above an agent's feed: the lines that have the words appear grouped by topic, and a click opens the topic at that line. Esc brings the feed back. The agent has the same search as the tool `history_search`, and `agent-kit agent search` does it from a terminal.
+## Search project history
 
-When an agent needs you, it asks with `ask_owner` and goes on with its next message; your answer goes into the topic that asked. It can offer up to four answers to click, or only tell you something.
-
-Agents of one project give each other work with `agent_send` and the name of the other agent. The message opens a new topic at that agent, or goes into a topic that the writing agent opened earlier. It waits in that agent's queue like any message, and the last reply comes back into the topic that wrote. A message to an agent that may do more without asking waits until you let it through: it stands in the queue on that agent's page with Send now and Remove. An agent on another machine gets the message the same way, when the two machines are linked; while that machine is away, a message into an existing topic waits and goes when it is back, and a new topic has to be asked for again. The feed of each agent shows who wrote to whom, such as "Lead to Reviewer".
-
-The page of a project shows **Lately**: who wrote to whom, such as "You to Lead", "Lead to Reviewer" and "Reviewer to Lead", and what agents changed, such as "Lead changed the role of Reviewer", the newest on top. A row opens its topic.
-
-The tab **All threads** lists every thread of the project: the topics of its agents, and the helpers that they started, with the agent, who started it and its state, the latest active on top.
-
-To stop an agent for a while, choose **Pause the agent** in its menu, or **Pause the project** in the menu of the project for all of them. It finishes the turn it is in and starts nothing more; messages wait in its queue, and a pause mark stands at its name. **Resume** starts the oldest waiting message. Work that the agent started in the background before the pause can still end in a turn of its own. Agents can pause each other too, with `agent_update`, if they run on the same machine; a paused project can only be resumed by you.
+Use **Project → Activity** to filter and search messages, work, notes and changes across machines. Agents have matching tools (`search`, `topic_list`, `topic_read`, `activity_list`) to pull earlier channel discussions, topics or older notes only when needed.
 
 ## Your Inbox
 
-**Inbox** in the sidebar lists everything that waits for you, from all projects and threads: questions of agents, approvals and questions of a program in an open turn, and threads that failed with nobody to wake them. The longest wait is on top. Messages that only tell you something come after them, and leave once you have opened them. The number beside **Inbox** counts what waits for an answer.
+**Inbox** in the sidebar brings every active topic, `@you` mention, direct question (`ask_owner`), approval request and failed topic across all projects into one unified Slack-style feed, with unread mentions and newest replies first:
 
-A message of an agent opens beside the list, with its answers as buttons and a box for your own words. Your answer goes into the topic as your message, and the agent reads it when its current topic ends or waits. The same question is a card in its thread, where you can answer it too. A failed topic of an agent offers **Start the topic again**, which sends its first message to the agent as a new topic and settles the failed one, and **Leave it**, which only settles it.
-
-⌘⇧J (Ctrl Shift J) goes to the next thing that waits in the order of the Inbox. **Home** shows how many wait, the first five, and each project with how many of its agents wait for you.
-
-The agent can replace its summary with `summary_write`. The details panel shows the role first and the summary last; a long summary stops after about twelve lines, and **Show all** opens it whole, with **Edit** and **Earlier versions**. A replacement should include any earlier facts worth keeping. Review previous versions when you need to recover a decision.
-
-Each summary belongs to one agent. Put instructions for everyone in the shared project description.
+- Each card shows its channel or agent header above a full-width message box with the full composer (**+** attachments, **@** mentions, searchable emoji picker) so you can reply in place without leaving Inbox — plus quick-answer buttons for direct questions and **Start the topic again** / **Leave it** for failed topics.
+- Clicking a topic card or replying marks it read automatically (thread read state syncs across machines via the service; channel topic read state is kept locally per desktop app). There is no separate “mark done” workflow.
+- Press ⌘⇧J (Ctrl Shift J) to jump directly to the next thread waiting for your answer, approval or retry.

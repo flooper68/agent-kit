@@ -6,7 +6,7 @@
     <title>Agent Kit · Cross Machine · Cross Providers · Projects</title>
     <meta
       name="description"
-      content="Manage your agent fleet across machines and providers. Group agents into projects with a shared brief, individual roles and separate topic queues."
+      content="Manage your agent fleet across machines and providers. Collaborate in Slack-style project channels, direct topics, standing notes and one unified Inbox."
     />
     <link rel="canonical" href="https://agent-kit.flooper.me/" />
     <meta
@@ -67,8 +67,8 @@
             </h1>
             <p>
               Choose where each agent runs and which provider it uses. Group
-              agents into projects with a shared brief, individual roles and
-              separate conversations.
+              agents into Slack-style projects with shared instructions,
+              <code>#channels</code>, standing notes and one unified Inbox.
             </p>
             <div class="links">
               <a class="primary" href="/docs/quickstart/"
@@ -253,9 +253,9 @@
             <h3>Cross Machine</h3>
             <p>
               Keep the interviews on <code>kiln</code> and the draft on
-              <code>atlas</code>. Each machine runs its own service. Pair both
-              with your app, then decide whether agents can send work between
-              them.
+              <code>atlas</code>. Connect machines over Tailscale or built-in
+              SSH, open an integrated terminal or forward remote ports on
+              demand, and decide whether agents can send work between hosts.
             </p>
             <a href="/docs/machines/">Connect machines →</a>
           </div>
@@ -263,36 +263,39 @@
             <h3>Cross Providers</h3>
             <p>
               Run the editor with Claude Code, the researcher with Codex and the
-              fact checker with Antigravity. Each uses its own sign-in. You can
-              also switch providers in a standalone thread.
+              fact checker with Antigravity. Use ranked <code>/</code> skills,
+              <code>@</code> workspace mentions and sandboxed MCP Apps — or
+              switch providers in a standalone thread.
             </p>
             <a href="/docs/threads/switch/">See what transfers →</a>
           </div>
           <div>
-            <h3>Projects</h3>
+            <h3>Projects &amp; Channels</h3>
             <p>
-              Give all three agents a shared brief. Each keeps its own role,
-              summary and topic queue. Write to the project’s lead or give the
-              researcher a new assignment directly.
+              Give all three agents shared instructions, standing notes inside a
+              token budget, and Slack-style <code>#channels</code> with threaded
+              topics, emoji reactions and a unified Inbox across projects.
             </p>
             <a href="/docs/night-routes/">Set up a project →</a>
           </div>
         </div>
         <div class="split spotlight">
           <div>
-            <p class="label">Projects · 0.3 preview</p>
-            <h3>Pick up the next assignment</h3>
+            <p class="label">Projects &amp; Topics</p>
+            <h3>Focused topics, budgeted context</h3>
             <p>
-              The researcher is comparing two timetables. Queue a separate
-              question about cabins, or add a correction to the topic already in
-              progress.
+              Mention <code>@Researcher</code> in a channel or send a direct
+              message. Queue a second assignment while the first runs, or reply
+              in place from the unified Inbox or full-height Topic panel.
             </p>
             <p>
-              A new topic starts with the project brief, the agent’s role, its
-              latest summary and recent activity. The earlier conversations are
-              still there when you need the details.
+              Each new topic starts with the project instructions, the agent’s
+              role and the newest standing notes inside the token budget — while
+              older discussions and notes stay searchable on demand.
             </p>
-            <a href="/docs/projects/topics/">How topics and queues work →</a>
+            <a href="/docs/projects/topics/"
+              >How channels, notes &amp; Inbox work →</a
+            >
           </div>
           <figure>
             <a
@@ -361,8 +364,8 @@
               <a id="projects" href="#projects" aria-current="true"
                 ><strong>Projects</strong><small>0:42</small
                 ><span
-                  >Open Night Routes, inspect the researcher’s summary and queue
-                  a new topic.</span
+                  >Open Night Routes, inspect the researcher’s role and queue a
+                  new topic.</span
                 ></a
               >
               <a id="setup" href="#setup"
@@ -498,9 +501,10 @@
           <div>
             <span>Terminal</span><button aria-live="polite">Copy</button>
           </div>
-          <pre><code>agent-kit agent send "Night Routes/Researcher" \
-  "Check the cabin notes."
-agent-kit agent feed "Night Routes/Researcher"</code></pre>
+          <pre><code>agent-kit message post "Night Routes" general \
+  "@Researcher check the cabin notes."
+agent-kit note list "Night Routes"
+agent-kit search "Night Routes" "Zurich"</code></pre>
         </div>
       </section>
       <section class="wrap try">
