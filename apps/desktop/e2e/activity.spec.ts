@@ -92,7 +92,7 @@ test('is a column with room, a card without, and is remembered', async () => {
   ({ app, page } = await h.openApp());
   await resize(1200);
   await expect(panel()).toBeVisible();
-  await page.getByRole('button', { name: 'New thread' }).click();
+  await page.getByRole('button', { name: 'New thread' }).first().click();
   await expect(panel()).toBeHidden();
   await expect(toggle()).toBeHidden();
 });

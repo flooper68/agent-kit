@@ -133,6 +133,60 @@ export interface OwnerAsk {
 }
 
 /** What the context of a thread is made of, asked when it is looked at. */
+/** One project note actually injected into a thread's session context. */
+export interface SessionContextNote {
+  id: string;
+  text: string;
+  by: string;
+  byName?: string;
+  at: number;
+  tokens: number;
+}
+
+/** One user or wake message actually delivered into a thread's session. */
+export interface SessionContextMessage {
+  id: string;
+  from: string;
+  text: string;
+  at: number;
+  tokens: number;
+}
+
+/** Breakdown of project, role, notes, channel, and message context injected into a session. */
+export interface SessionInjectedContext {
+  capturedAt: number;
+  /** Full system instructions passed at session start, if any. */
+  instructions?: string;
+  project?: {
+    id: string;
+    name: string;
+    instructions: string;
+    tokens: number;
+  };
+  channel?: {
+    id: string;
+    name: string;
+    description?: string;
+    tokens: number;
+  };
+  role?: {
+    memberId: string;
+    memberName: string;
+    isHead: boolean;
+    text: string;
+    tokens: number;
+  };
+  notes?: {
+    items: SessionContextNote[];
+    budgetTokens: number;
+    usedTokens: number;
+    omittedCount: number;
+    legacySummary?: string;
+  };
+  messages: SessionContextMessage[];
+  totalTokens: number;
+}
+
 export interface ContextDetail extends ContextUse {
   /** Only Claude says it. Parts without tokens are left out. */
   parts?: ContextPart[];
@@ -140,6 +194,8 @@ export interface ContextDetail extends ContextUse {
   lists?: ContextList[];
   /** Claude: at how many tokens it compacts now. Missing: it does not. */
   compactsAt?: number;
+  /** Actual project, role, notes, channel, and message context injected into this session. */
+  injected?: SessionInjectedContext;
 }
 
 export interface ContextPart {

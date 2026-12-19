@@ -439,6 +439,7 @@ export async function startService(options: ServiceOptions) {
     db,
     home,
     forStart: projects.forStart,
+    freshContext: projects.freshContext,
     freshText: projects.freshText,
     files,
     get machine() {

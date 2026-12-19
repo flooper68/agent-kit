@@ -1,4 +1,5 @@
 import type {
+  ContextDetail,
   Feed,
   Machine,
   Member,
@@ -969,4 +970,163 @@ it('persists and validates project colour, project icon, agent colour, and machi
   const widgets = (await projects()).find((p) => p.name === 'Widgets')!;
   expect(widgets.color).toBe('indigo');
   expect(widgets.icon).toBe('blocks');
+});
+
+it('captures and returns actual injected session context on GET /threads/:id/context', async () => {
+  await put(
+    project({
+      description: 'Standing parser rules and architecture notes.',
+      notesBudget: 35,
+      channels: [
+        {
+          id: 'c_gen',
+          name: 'general',
+          description: 'Coordination channel.',
+          createdAt: 1_000,
+        },
+      ],
+    })
+  );
+  // Seed two notes where the small 35-token budget keeps only the newest one.
+  await call('POST', 'projects/p_parser/notes', {
+    text: 'Older note that should be omitted once the budget fills up with newer facts about the parser.',
+  });
+  await call('POST', 'projects/p_parser/notes', {
+    text: 'Newest note: grammar tests run in 12s.',
+  });
+
+  const thread = await call<Thread>('POST', 'threads', {
+    member: 'm_builder',
+    channel: 'c_gen',
+    message: { text: 'Check the lexer edge cases.' },
+  });
+  await until(thread.id, 'idle');
+
+  const detail = await call<ContextDetail>(
+    'GET',
+    `threads/${thread.id}/context`
+  );
+  expect(detail.injected).toBeDefined();
+  expect(detail.injected!.project).toMatchObject({
+    id: 'p_parser',
+    name: 'Parser',
+    instructions: 'Standing parser rules and architecture notes.',
+  });
+  expect(detail.injected!.channel).toMatchObject({
+    id: 'c_gen',
+    name: 'general',
+    description: 'Coordination channel.',
+  });
+  expect(detail.injected!.role).toMatchObject({
+    memberId: 'm_builder',
+    memberName: 'Builder',
+    isHead: true,
+    text: 'Builds the parser.',
+  });
+  expect(detail.injected!.notes?.items.map((n) => n.text)).toEqual([
+    'Newest note: grammar tests run in 12s.',
+  ]);
+  expect(detail.injected!.notes?.omittedCount).toBe(1);
+  expect(detail.injected!.messages).toHaveLength(1);
+  expect(detail.injected!.messages[0]).toMatchObject({
+    from: 'You',
+    text: 'Check the lexer edge cases.',
+  });
+  expect(detail.injected!.totalTokens).toBeGreaterThan(0);
+
+  // /clear refreshes injected context with updated notes & role and excludes pre-/clear messages.
+  await put(
+    project({
+      updated: Date.now() + 100,
+      description: 'Updated standing rules.',
+      notesBudget: 200,
+      channels: [
+        {
+          id: 'c_gen',
+          name: 'general',
+          description: 'Coordination channel.',
+          createdAt: 1_000,
+        },
+      ],
+      members: [builder({ role: 'Updated builder role.' })],
+    })
+  );
+  await call('POST', `threads/${thread.id}/messages`, { text: '/clear' });
+  await until(thread.id, 'idle');
+  await call('POST', `threads/${thread.id}/messages`, {
+    text: 'Fresh turn after clear.',
+  });
+  await until(thread.id, 'idle');
+
+  const afterClear = await call<ContextDetail>(
+    'GET',
+    `threads/${thread.id}/context`
+  );
+  expect(afterClear.injected?.project?.instructions).toBe(
+    'Updated standing rules.'
+  );
+  expect(afterClear.injected?.role?.text).toBe('Updated builder role.');
+  expect(afterClear.injected?.notes?.items).toHaveLength(2);
+  expect(afterClear.injected?.messages.map((m) => m.text)).toEqual([
+    'Fresh turn after clear.',
+  ]);
+
+  // Cancelled queued message is excluded from injected.messages (pause to queue deterministically).
+  await put(
+    project({
+      updated: Date.now() + 200,
+      description: 'Updated standing rules.',
+      notesBudget: 200,
+      channels: [
+        {
+          id: 'c_gen',
+          name: 'general',
+          description: 'Coordination channel.',
+          createdAt: 1_000,
+        },
+      ],
+      members: [builder({ role: 'Updated builder role.', paused: true })],
+    })
+  );
+  await call('POST', `threads/${thread.id}/messages`, {
+    text: 'Queued then cancelled.',
+  });
+  const queuedItem = (await items(thread.id)).find(
+    (i) => i.content.kind === 'user' && i.state === 'queued'
+  )!;
+  expect(queuedItem).toBeDefined();
+  await call('DELETE', `threads/${thread.id}/queue/${queuedItem.id}`);
+  const afterCancel = await call<ContextDetail>(
+    'GET',
+    `threads/${thread.id}/context`
+  );
+  expect(afterCancel.injected?.messages.map((m) => m.text)).toEqual([
+    'Fresh turn after clear.',
+  ]);
+
+  // Standalone thread without thread-context meta falls back to thread.instructions + messages.
+  const plain = await call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    folder: home,
+    permission: 'edits',
+    instructions: 'Standalone custom instructions.',
+    message: { text: 'Hello standalone.' },
+  });
+  await until(plain.id, 'idle');
+  const plainCtx = await call<ContextDetail>(
+    'GET',
+    `threads/${plain.id}/context`
+  );
+  expect(plainCtx.injected?.instructions).toBe(
+    'Standalone custom instructions.'
+  );
+  expect(plainCtx.injected?.messages.map((m) => m.text)).toEqual([
+    'Hello standalone.',
+  ]);
+
+  // Deleting the thread cleans up its context metadata cleanly.
+  await call('DELETE', `threads/${thread.id}`);
+  expect(await status('GET', `threads/${thread.id}/context`)).toMatchObject({
+    status: 404,
+  });
 });

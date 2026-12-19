@@ -74,7 +74,7 @@ import {
   TerminalButton,
   TerminalDrawer,
 } from './TerminalDrawer.tsx';
-import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
+import { Header, ThreadView } from './ThreadView.tsx';
 import {
   Banner,
   contextPoint,
@@ -869,7 +869,10 @@ export function ChannelPage({
   }, [panelOpen, inspectEntry, openRootId, channel.id]);
 
   useEffect(() => {
-    const onToggle = () => setTerminalOpen((v) => !v);
+    const onToggle = (e: Event) => {
+      if (e.defaultPrevented) return;
+      setTerminalOpen((v) => !v);
+    };
     window.addEventListener(TERMINAL_TOGGLE, onToggle);
     return () => window.removeEventListener(TERMINAL_TOGGLE, onToggle);
   }, []);
@@ -1419,7 +1422,6 @@ export function ChannelPage({
                   entry={inspectEntry}
                   before={!room ? before : null}
                   toRequest={0}
-                  activity={NO_ACTIVITY}
                   moreThanOne={moreThanOne}
                   panel={{
                     narrow: !room,
