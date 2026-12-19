@@ -39,6 +39,7 @@ import { DiagnosticsSection, Log, Report } from './Diagnostics.tsx';
 import {
   AddElasticMachine,
   ElasticMachinePage,
+  ManagedMachinesSection,
   ScalableMachinesSection,
   type ElasticTarget,
 } from './ElasticSettings.tsx';
@@ -473,11 +474,15 @@ export function Settings({
         : start
   );
   useEffect(() => onSection(section), [onSection, section]);
-  /** A page inside Machines: adding one, who has access, works with, or a scalable machine. */
+  /** A page inside Machines: adding one, who has access, works with, or an elastic/managed machine. */
   const [page, setPage] = useState<
     | 'add'
     | 'access'
-    | { kind: 'add-elastic'; host?: Client }
+    | {
+        kind: 'add-elastic';
+        elasticKind?: 'scalable' | 'managed';
+        host?: Client;
+      }
     | { kind: 'elastic'; target: ElasticTarget }
     | Client
     | null
@@ -559,7 +564,9 @@ export function Settings({
           ? 'Who has access'
           : 'kind' in page
             ? page.kind === 'add-elastic'
-              ? 'Add scalable machine'
+              ? page.elasticKind === 'managed'
+                ? 'Add managed machine'
+                : 'Add scalable machine'
               : (page.target.client.elasticMachines.get(page.target.machine.id)
                   ?.name ?? page.target.machine.name)
             : `${page.name} works with`;
@@ -720,7 +727,9 @@ export function Settings({
           ) : page && 'kind' in page ? (
             page.kind === 'add-elastic' ? (
               <AddElasticMachine
+                key={page.elasticKind ?? 'scalable'}
                 clients={clients}
+                kind={page.elasticKind ?? 'scalable'}
                 initialHost={page.host}
                 onCreated={(target) => setPage({ kind: 'elastic', target })}
                 onTyped={onTyped}
@@ -752,15 +761,18 @@ export function Settings({
               ) && (
                 <div className="flex items-center justify-between gap-3 border-t bg-background px-4 py-2 text-xs text-muted-foreground">
                   <span>
-                    {clients.reduce(
-                      (n, c) =>
-                        n +
-                        (c.state === 'online'
-                          ? (c.machine?.elasticMachines?.length ?? 0)
-                          : 0),
-                      0
-                    )}{' '}
-                    scalable machine(s) configured
+                    {(() => {
+                      const allElastic = clients.flatMap((c) =>
+                        c.state === 'online'
+                          ? (c.machine?.elasticMachines ?? [])
+                          : []
+                      );
+                      const managedCount = allElastic.filter(
+                        (m) => m.kind === 'managed'
+                      ).length;
+                      const scalableCount = allElastic.length - managedCount;
+                      return `${managedCount} managed · ${scalableCount} scalable`;
+                    })()}
                   </span>
                   <div className="flex items-center gap-2">
                     <Button small kind="quiet" onClick={() => setView('list')}>
@@ -772,6 +784,23 @@ export function Settings({
                       onClick={() =>
                         setPage({
                           kind: 'add-elastic',
+                          elasticKind: 'managed',
+                          host: clients.find(
+                            (c) => c.state === 'online' && c.machine?.elastic
+                          ),
+                        })
+                      }
+                    >
+                      <Plus size={12} strokeWidth={1.75} />
+                      Add managed machine
+                    </Button>
+                    <Button
+                      small
+                      kind="second"
+                      onClick={() =>
+                        setPage({
+                          kind: 'add-elastic',
+                          elasticKind: 'scalable',
                           host: clients.find(
                             (c) => c.state === 'online' && c.machine?.elastic
                           ),
@@ -800,9 +829,22 @@ export function Settings({
                   />
                 ))}
               </ul>
+              <ManagedMachinesSection
+                clients={clients}
+                onAdd={(host) =>
+                  setPage({ kind: 'add-elastic', elasticKind: 'managed', host })
+                }
+                onOpen={(target) => setPage({ kind: 'elastic', target })}
+              />
               <ScalableMachinesSection
                 clients={clients}
-                onAdd={(host) => setPage({ kind: 'add-elastic', host })}
+                onAdd={(host) =>
+                  setPage({
+                    kind: 'add-elastic',
+                    elasticKind: 'scalable',
+                    host,
+                  })
+                }
                 onOpen={(target) => setPage({ kind: 'elastic', target })}
               />
             </>

@@ -731,8 +731,22 @@ export class Client {
     this.noteChanged.bump();
   }
 
-  /** Most relevant ElasticInstance for a thread (real active first, then latest). */
-  elasticInstanceOf(threadId: string): ElasticInstance | undefined {
+  /** Most relevant ElasticInstance for a thread (or its Managed Machine singleton). */
+  elasticInstanceOf(
+    threadId: string,
+    machineId?: string,
+    kind?: 'scalable' | 'managed'
+  ): ElasticInstance | undefined {
+    const isManaged =
+      kind === 'managed' ||
+      (machineId
+        ? this.elasticMachines.get(machineId)?.kind === 'managed' ||
+          this.machine?.elasticMachines?.find((m) => m.id === machineId)
+            ?.kind === 'managed'
+        : false);
+    if (isManaged && machineId) {
+      return this.elasticInstanceForMachine(machineId);
+    }
     const matching = [...this.elasticInstances.values()]
       .filter((i) => i.threadIds.includes(threadId))
       .sort((a, b) => {
@@ -748,7 +762,31 @@ export class Client {
         i.state !== 'failed' &&
         i.state !== 'sleeping'
     );
-    return live ?? matching[0];
+    const sleeping = matching.find((i) => i.state === 'sleeping');
+    return live ?? sleeping ?? matching[0];
+  }
+
+  /** Most relevant ElasticInstance for a machine (live first, then sleeping, then latest). */
+  elasticInstanceForMachine(machineId: string): ElasticInstance | undefined {
+    const matching = [...this.elasticInstances.values()]
+      .filter((i) => i.machineId === machineId)
+      .sort((a, b) => {
+        const aWake = a.id.startsWith('wake_') ? 1 : 0;
+        const bWake = b.id.startsWith('wake_') ? 1 : 0;
+        if (aWake !== bWake) return aWake - bWake;
+        return b.lastActiveAt - a.lastActiveAt;
+      });
+    if (!matching.length) return undefined;
+    return (
+      matching.find(
+        (i) =>
+          i.state !== 'destroyed' &&
+          i.state !== 'failed' &&
+          i.state !== 'sleeping'
+      ) ??
+      matching.find((i) => i.state === 'sleeping') ??
+      matching[0]
+    );
   }
 
   /** Active port forwards for one thread, paired with their local loopback port. */

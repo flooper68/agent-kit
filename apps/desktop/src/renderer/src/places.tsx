@@ -15,6 +15,7 @@ import {
   Laptop,
   Monitor,
   Plus,
+  Server,
 } from 'lucide-react';
 import { fitting, type Choices } from './choices.ts';
 import type { Client } from './client.ts';
@@ -137,6 +138,7 @@ export function usePlace(
   if (last.elasticMachine && !elastic && client?.state === 'online') {
     place.elasticMachine = null;
     place.workspace = null;
+    place.folder = null;
   }
   if (agent) {
     if (last.agent && last.agent !== agent.kind)
@@ -167,7 +169,9 @@ export function usePlace(
       change({
         machine: clientId,
         elasticMachine: summary.id,
-        workspace: { kind: 'blank' },
+        workspace: summary.browseFolders
+          ? { kind: 'folder', path: summary.defaultCwd || '/workspace' }
+          : { kind: 'blank' },
         folder: summary.defaultCwd || '/workspace',
       }),
   };
@@ -328,9 +332,31 @@ export function FolderPicker({
     );
   }
 
-  const folders = client?.machine?.folders ?? [];
+  const isManaged = Boolean(elastic?.browseFolders);
+  const managedFolders =
+    isManaged && client && elastic
+      ? [
+          ...new Set([
+            elastic.defaultCwd || '/workspace',
+            ...[...client.threads.values()]
+              .filter((t) => t.elastic?.machineId === elastic.id && t.folder)
+              .sort((a, b) => b.createdAt - a.createdAt)
+              .map((t) => t.folder),
+          ]),
+        ]
+      : [];
+  const folders = isManaged ? managedFolders : (client?.machine?.folders ?? []);
   const { folder } = place;
-  const choose = (path: string | null) => change({ folder: path });
+  const choose = (path: string | null) =>
+    isManaged
+      ? change({
+          folder: path || elastic?.defaultCwd || '/workspace',
+          workspace: {
+            kind: 'folder',
+            path: path || elastic?.defaultCwd || '/workspace',
+          },
+        })
+      : change({ folder: path });
   const online = client?.state === 'online';
   return (
     <>
@@ -352,12 +378,16 @@ export function FolderPicker({
         >
           {folders.length > 0 && (
             <>
-              <DropdownMenu.Label>Recent on {client?.name}</DropdownMenu.Label>
+              <DropdownMenu.Label>
+                {isManaged
+                  ? `Folders on ${elastic!.name}`
+                  : `Recent on ${client?.name}`}
+              </DropdownMenu.Label>
               {folders.slice(0, 8).map((path) => (
                 <MenuItem
                   key={path}
                   icon={Folder}
-                  note={shortPath(path)}
+                  note={isManaged ? path : shortPath(path)}
                   chosen={path === folder}
                   onSelect={() => choose(path)}
                 >
@@ -374,19 +404,22 @@ export function FolderPicker({
           >
             Choose another folder…
           </MenuItem>
-          <MenuItem
-            icon={FolderX}
-            about="The thread gets its own empty folder"
-            chosen={!folder}
-            onSelect={() => choose(null)}
-          >
-            No folder
-          </MenuItem>
+          {!isManaged && (
+            <MenuItem
+              icon={FolderX}
+              about="The thread gets its own empty folder"
+              chosen={!folder}
+              onSelect={() => choose(null)}
+            >
+              No folder
+            </MenuItem>
+          )}
         </DropdownMenu.Content>
       </DropdownMenu>
       {browsing && client && (
         <FolderDialog
           client={client}
+          elastic={isManaged ? (elastic ?? undefined) : undefined}
           from={folder ?? folders[0] ?? null}
           onChoose={choose}
           onClose={() => setBrowsing(false)}
@@ -407,6 +440,9 @@ export function MachineIcon({
   return <Icon size={size} strokeWidth={1.75} className="shrink-0" />;
 }
 
+const driverLabel = (id: string) =>
+  ({ docker: 'Docker', k8s: 'Kubernetes', kubernetes: 'Kubernetes' })[id] ?? id;
+
 export function MachinePicker({
   clients,
   chosen: { client, elastic, chooseMachine, chooseElastic },
@@ -425,6 +461,13 @@ export function MachinePicker({
       : []
   );
 
+  const managedTargets = elasticTargets.filter(
+    ({ summary }) => summary.kind === 'managed'
+  );
+  const scalableTargets = elasticTargets.filter(
+    ({ summary }) => summary.kind !== 'managed'
+  );
+
   if (!client || (clients.length < 2 && elasticTargets.length === 0 && !onAdd))
     return null;
 
@@ -432,7 +475,15 @@ export function MachinePicker({
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
         <Pick aria-label="Machine" className="shrink-0">
-          {elastic ? <Box {...icon} /> : <MachineIcon client={client} />}
+          {elastic ? (
+            elastic.kind === 'managed' ? (
+              <Server {...icon} />
+            ) : (
+              <Box {...icon} />
+            )
+          ) : (
+            <MachineIcon client={client} />
+          )}
           <b>{elastic ? elastic.name : client.name}</b>
         </Pick>
       </DropdownMenu.Trigger>
@@ -475,18 +526,43 @@ export function MachinePicker({
             </MenuItem>
           );
         })}
-        {elasticTargets.length > 0 && (
+        {managedTargets.length > 0 && (
+          <>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Label>Managed machines</DropdownMenu.Label>
+            {managedTargets.map(({ host, summary }) => (
+              <MenuItem
+                key={`${host.connection.id}:${summary.id}`}
+                icon={Server}
+                about={[
+                  driverLabel(summary.driver),
+                  clients.length > 1 && `on ${host.name}`,
+                  summary.activeInstances > 0
+                    ? 'Running'
+                    : summary.sleepingInstances > 0
+                      ? 'Paused'
+                      : 'Ready',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                chosen={elastic?.id === summary.id && host === client}
+                onSelect={() => chooseElastic(host.connection.id, summary)}
+              >
+                {summary.name}
+              </MenuItem>
+            ))}
+          </>
+        )}
+        {scalableTargets.length > 0 && (
           <>
             <DropdownMenu.Separator />
             <DropdownMenu.Label>Scalable machines</DropdownMenu.Label>
-            {elasticTargets.map(({ host, summary }) => (
+            {scalableTargets.map(({ host, summary }) => (
               <MenuItem
                 key={`${host.connection.id}:${summary.id}`}
                 icon={Box}
                 about={[
-                  summary.driver === 'k8s' || summary.driver === 'kubernetes'
-                    ? 'Kubernetes'
-                    : 'Docker',
+                  driverLabel(summary.driver),
                   clients.length > 1 && `on ${host.name}`,
                   `${summary.activeInstances}/${summary.maxInstances} running`,
                 ]
