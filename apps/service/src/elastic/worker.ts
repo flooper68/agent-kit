@@ -1304,13 +1304,32 @@ export function createElasticWorker(
       socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
       return;
     }
-    if (parsed.pathname !== '/ws') {
+    let kind: string | null = null;
+    let termIdParam = '';
+    let portParam = '';
+    const termPathMatch = /^\/ws\/terminal\/([^/]+)$/.exec(parsed.pathname);
+    const fwdPathMatch = /^\/ws\/forward\/(\d+)$/.exec(parsed.pathname);
+    if (termPathMatch) {
+      kind = 'terminal';
+      try {
+        termIdParam = decodeURIComponent(termPathMatch[1]!);
+      } catch {
+        socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+        return;
+      }
+    } else if (fwdPathMatch) {
+      kind = 'forward';
+      portParam = fwdPathMatch[1]!;
+    } else if (parsed.pathname === '/ws') {
+      kind = parsed.searchParams.get('kind');
+      termIdParam = parsed.searchParams.get('id') ?? '';
+      portParam = parsed.searchParams.get('port') ?? '';
+    } else {
       socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
       return;
     }
-    const kind = parsed.searchParams.get('kind');
     if (kind === 'terminal') {
-      const id = parsed.searchParams.get('id') ?? '';
+      const id = termIdParam;
       if (!terminals.has(id)) {
         socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
         return;
@@ -1321,7 +1340,7 @@ export function createElasticWorker(
       return;
     }
     if (kind === 'forward') {
-      const targetPort = Number(parsed.searchParams.get('port'));
+      const targetPort = Number(portParam);
       const ownControlPort = addrOf(controlServer, host).port;
       const ownMcpPort = addrOf(mcpServer, '127.0.0.1').port;
       if (
