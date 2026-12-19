@@ -544,7 +544,7 @@ export function createChannels(deps: {
     messageId: string,
     memberId: string,
     memberName: string,
-    emoji: '👀',
+    emoji: '👀' | '👍',
     on: boolean
   ) => {
     const existing = db.channelMessage(messageId);
@@ -1083,7 +1083,7 @@ export function createChannels(deps: {
       dropInFlight(pending.memberId, pending.topicId, pending.messageIds);
   };
 
-  /** Clears any `👀` reactions left over from turns interrupted by a service restart. */
+  /** Clears any `👀` (or legacy pre-0.7 `👍`) reactions left over from turns interrupted by a service restart. */
   const recover = () => {
     if (activeTurns.size) {
       for (const active of activeTurns.values()) {
@@ -1092,6 +1092,13 @@ export function createChannels(deps: {
           active.memberId,
           active.memberName,
           '👀',
+          false
+        );
+        setAgentReaction(
+          active.triggerId,
+          active.memberId,
+          active.memberName,
+          '👍',
           false
         );
       }

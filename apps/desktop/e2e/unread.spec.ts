@@ -166,9 +166,7 @@ test('marks agents and a folded project, reads a topic on screen, and marks all 
   await expect.poll(async () => (await thread(third.id)).unread).toBe(false);
   await expect(builder).not.toHaveAttribute('data-unread');
   await expect(main.getByRole('separator', { name: 'New' })).toBeVisible();
-  expect(await main.innerText()).toMatch(
-    /New[\s\S]*You[\s\S]*third topic/
-  );
+  expect(await main.innerText()).toMatch(/New[\s\S]*You[\s\S]*third topic/);
   // Manual Mark unread on the message marks it unread and stays unread (no auto-revert).
   const thirdRow = main
     .locator('article.channel-msg')

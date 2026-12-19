@@ -282,11 +282,14 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await alsoBox.click();
   await expect(alsoBox).toHaveAttribute('aria-checked', 'false');
 
-  // Reply inside the topic mentioning @Builder -> Builder replies inside the topic!
+  // Reply inside the topic mentioning @Builder -> composer highlights @Builder live as a chip, then Builder replies!
   const topicComposer = topicPanel.getByRole('textbox', { name: 'Message' });
   await topicComposer.fill(
     '@Builder please double-check right-associative exponentiation.'
   );
+  await expect(
+    topicPanel.locator('.chip').filter({ hasText: '@Builder' })
+  ).toBeVisible();
   await topicComposer.press('Enter');
   await expect(topicPanel).toContainText(
     'please double-check right-associative exponentiation.'
@@ -304,8 +307,9 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
     .toBeGreaterThanOrEqual(1);
   await expect(topicPanel.getByLabel('Seen by Builder')).toBeVisible();
 
-  // Inline topic summary bar appears beneath Builder's message in the main stream!
+  // Inline topic summary bar appears beneath Builder's message with PersonAvatar (no "you" text pill).
   await expect(builderCard.locator('.thread-bar')).toContainText(/2 replies/);
+  await expect(builderCard.locator('.thread-bar')).not.toContainText(/\byou\b/);
   await shot('channel-topic-panel');
 
   // Toggle 👍 off cleanly.
@@ -315,6 +319,20 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   // Close topic panel with Escape.
   await page.keyboard.press('Escape');
   await expect(topicPanel).toBeHidden();
+
+  // Manual Mark read on Lead's unread topic clears channel bold state; Mark unread / Mark read on Builder's message toggles it back and forth.
+  const rewriteRow = side.locator('.channel-row').filter({
+    hasText: 'parser-rewrite',
+  });
+  await rootMsg.hover();
+  await rootMsg.getByRole('button', { name: 'Mark read' }).click();
+  await expect(rewriteRow).not.toHaveAttribute('data-unread');
+  await builderCard.hover();
+  await builderCard.getByRole('button', { name: 'Mark unread' }).click();
+  await expect(rewriteRow).toHaveAttribute('data-unread', 'true');
+  await builderCard.hover();
+  await builderCard.getByRole('button', { name: 'Mark read' }).click();
+  await expect(rewriteRow).not.toHaveAttribute('data-unread');
 
   // On Builder's agent page, channel work appears as a shared quote in Messages and under Work.
   await side.getByRole('button', { name: 'Builder', exact: true }).click();

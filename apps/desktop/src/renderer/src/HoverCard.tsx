@@ -104,7 +104,13 @@ export function HoverCardProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') hide();
+      if (
+        e.key === 'Escape' ||
+        e.key === 'ContextMenu' ||
+        (e.shiftKey && e.key === 'F10')
+      ) {
+        hide();
+      }
     };
     const onScroll = (e: Event) => {
       const target = activeTarget.current;

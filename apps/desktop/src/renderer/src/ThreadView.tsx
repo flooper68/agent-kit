@@ -501,7 +501,13 @@ export function ThreadView({
     unread: Boolean(thread.unread),
     onToggleUnread: online
       ? (next: boolean) =>
-          markThreadUnreadState(entry.client, entry.thread.id, entry.key, next)
+          markThreadUnreadState(
+            entry.client,
+            entry.thread.id,
+            entry.key,
+            next,
+            true
+          )
       : undefined,
   };
   const where = [moreThanOne && client.name, agentName(thread.agent)]

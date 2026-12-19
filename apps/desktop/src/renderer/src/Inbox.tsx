@@ -36,6 +36,7 @@ import {
   AgentAvatar,
   getChannelReadAt,
   hasYouMention,
+  isChannelTopicManualUnread,
   markChannelTopicRead,
   PersonAvatar,
   setChannelTopicReadAt,
@@ -1087,7 +1088,9 @@ export function InboxPage({
           const updatedAt = Math.max(...full.map((m) => m.createdAt));
           const lastMsg = full.at(-1)!;
           const readAt = getChannelReadAt(root.id);
-          const unread = lastMsg.author.kind !== 'person' && updatedAt > readAt;
+          const unread =
+            isChannelTopicManualUnread(root.id) ||
+            (lastMsg.author.kind !== 'person' && updatedAt > readAt);
           out.push({
             kind: 'channel',
             id: `ch:${root.id}`,
@@ -1157,8 +1160,7 @@ export function InboxPage({
             const seenByAgent =
               member &&
               !e.queued &&
-              (hasLaterAgentStep ||
-                (!thread.queued && thread.startedAt !== undefined));
+              (hasLaterAgentStep || thread.startedAt !== undefined);
             messages.push({
               id: `${thread.id}:in:${e.at}:${idx}`,
               authorName: e.from ?? 'You',
@@ -1173,7 +1175,9 @@ export function InboxPage({
                     id: member.id,
                     name: member.name,
                     color: member.color,
-                    at: thread.startedAt ?? undefined,
+                    at: hasLaterAgentStep
+                      ? undefined
+                      : (thread.startedAt ?? undefined),
                   },
                 ],
               }),

@@ -88,10 +88,13 @@ import { useHoverCard, type HoverCardData } from './HoverCard.tsx';
 import {
   AgentAvatar,
   AgentColorPicker,
+  clearThreadManuallyUnread,
   DayDivider,
   dayLabel,
   elapsedOf,
+  isThreadManuallyUnread,
   MachineBadge,
+  markThreadUnreadState,
   PersonAvatar,
   ProjectBadge,
   SlackBody,
@@ -178,14 +181,20 @@ export function useReadOnScreen(
     watch.observe(box);
     return () => watch.disconnect();
   }, [card]);
-  const reads = seen && open && isUnread(thread) && client.state === 'online';
+  const threadKey = keyOf(client, thread);
+  const reads =
+    seen &&
+    open &&
+    isUnread(thread) &&
+    client.state === 'online' &&
+    !isThreadManuallyUnread(threadKey);
   useEffect(() => {
     if (!reads) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (document.hasFocus())
+        if (document.hasFocus() && !isThreadManuallyUnread(threadKey))
           client
             .call('PATCH', `threads/${thread.id}`, { unread: false })
             .catch(() => {});
@@ -197,7 +206,7 @@ export function useReadOnScreen(
       clearTimeout(timer);
       window.removeEventListener('focus', look);
     };
-  }, [reads, client, thread.id]);
+  }, [reads, client, thread.id, threadKey]);
 }
 
 export const isMessage = (e: FeedEntry) =>
@@ -450,9 +459,10 @@ function DirectMessageItem({
 }) {
   const { open } = useWorld();
   const thread = client.threads.get(topic.thread.id) ?? topic.thread;
+  const threadKey = keyOf(client, thread);
   const rowRef = useRef<HTMLElement>(null);
-  const [suppressAutoRead, setSuppressAutoRead] = useState(false);
-  useReadOnScreen(rowRef, client, thread, !suppressAutoRead);
+  useEffect(() => () => clearThreadManuallyUnread(threadKey), [threadKey]);
+  useReadOnScreen(rowRef, client, thread, true);
 
   const messageEntries = topic.entries.filter(isMessage);
   const firstIn = topic.entries.find((e) => e.kind === 'in');
@@ -481,11 +491,7 @@ function DirectMessageItem({
   const online = client.state === 'online';
   const unreadHere = Boolean(thread.unread);
   const toggleUnread = () => {
-    const nextUnread = !unreadHere;
-    setSuppressAutoRead(nextUnread);
-    void client
-      .call('PATCH', `threads/${thread.id}`, { unread: nextUnread })
-      .catch(() => {});
+    markThreadUnreadState(client, thread.id, threadKey, !unreadHere, true);
   };
   const ctxMenu = (
     <PointMenu at={ctxAt} onClose={() => setCtxAt(null)}>

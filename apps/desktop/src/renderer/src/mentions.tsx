@@ -112,7 +112,11 @@ export function inDraft(
     const sorted = [...agentNames]
       .filter((n) => n.trim().length > 0)
       .sort((a, b) => b.length - a.length);
-    const lower = text.toLowerCase();
+    // Mask fenced and inline code spans so `@Agent` inside code is not highlighted as a live mention.
+    const masked = text
+      .replace(/```[\s\S]*?```/g, (m) => ' '.repeat(m.length))
+      .replace(/`[^`\n]*`/g, (m) => ' '.repeat(m.length));
+    const lower = masked.toLowerCase();
     for (let i = 0; i < lower.length; i++) {
       if (lower[i] !== '@') continue;
       if (i > 0 && isMentionBeforeBlocked(lower[i - 1])) continue;

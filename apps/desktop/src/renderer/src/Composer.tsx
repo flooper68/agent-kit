@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -196,6 +197,16 @@ export function Composer({
   const others = attachments.filter((a) => !isPicture(a.mimeType));
   const empty = !text.trim() && !attachments.length;
 
+  const draftParts = useMemo(() => {
+    const agentNames = agents?.map((a) => a.name) ?? [];
+    return mentions.length > 0 || (agentNames.length > 0 && text.includes('@'))
+      ? inDraft(text, mentions, agentNames)
+      : null;
+  }, [agents, mentions, text]);
+  const hasDraftHighlight = Boolean(
+    draftParts?.some((p) => p.mention || p.agent)
+  );
+
   useEffect(() => {
     if (autoFocus || focus > 0) input.current?.focus();
   }, [draftKey, focus, autoFocus]);
@@ -204,7 +215,10 @@ export function Composer({
     box.style.height = 'auto';
     box.style.height = `${Math.min(280, box.scrollHeight)}px`;
     box.style.overflowY = box.scrollHeight > 280 ? 'auto' : 'hidden';
-  }, [text]);
+    if (backdrop.current) {
+      backdrop.current.scrollTop = box.scrollTop;
+    }
+  }, [text, hasDraftHighlight]);
 
   // --- commands and mentions
 
@@ -745,134 +759,111 @@ export function Composer({
       )}
       <div className="relative">
         {/* The same text behind the field, where mentions have their colour. */}
-        {(() => {
-          const agentNames = agents?.map((a) => a.name) ?? [];
-          const parts =
-            mentions.length > 0 || (agentNames.length > 0 && text.includes('@'))
-              ? inDraft(text, mentions, agentNames)
-              : null;
-          const hasHighlight = Boolean(
-            parts?.some((p) => p.mention || p.agent)
-          );
-          return (
-            <>
-              {hasHighlight && parts && (
-                <div
-                  ref={backdrop}
-                  aria-hidden
-                  className="message-box pointer-events-none absolute inset-0 overflow-hidden"
-                >
-                  {parts.map((part, i) => (
-                    <span
-                      key={i}
-                      className={
-                        part.mention || part.agent ? 'chip' : undefined
-                      }
-                    >
-                      {part.text}
-                    </span>
-                  ))}
-                </div>
-              )}
-              <textarea
-                ref={input}
-                rows={rows}
-                aria-label="Message"
-                aria-controls={
-                  suggested.length > 0 ? suggestions.id : undefined
+        {hasDraftHighlight && draftParts && (
+          <div
+            ref={backdrop}
+            aria-hidden
+            className="message-box pointer-events-none absolute inset-0 overflow-hidden"
+          >
+            {draftParts.map((part, i) => (
+              <span
+                key={i}
+                className={part.mention || part.agent ? 'chip' : undefined}
+              >
+                {part.text}
+              </span>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={input}
+          rows={rows}
+          aria-label="Message"
+          aria-controls={suggested.length > 0 ? suggestions.id : undefined}
+          aria-expanded={suggested.length > 0 ? true : undefined}
+          aria-activedescendant={suggestions.activeId}
+          value={text}
+          placeholder={placeholder}
+          disabled={closed}
+          className="message-box relative"
+          style={
+            hasDraftHighlight
+              ? {
+                  color: 'transparent',
+                  caretColor: 'hsl(var(--foreground))',
                 }
-                aria-expanded={suggested.length > 0 ? true : undefined}
-                aria-activedescendant={suggestions.activeId}
-                value={text}
-                placeholder={placeholder}
-                disabled={closed}
-                className="message-box relative"
-                style={
-                  hasHighlight
-                    ? {
-                        color: 'transparent',
-                        caretColor: 'hsl(var(--foreground))',
-                      }
-                    : undefined
-                }
-                onScroll={(e) => {
-                  if (backdrop.current) {
-                    backdrop.current.scrollTop = e.currentTarget.scrollTop;
-                  }
-                }}
-                onChange={(e) => {
-                  const { value, selectionStart, selectionEnd } = e.target;
-                  setProblems([]);
-                  change({
-                    text: value,
-                    mentions: moved(mentions, text, value, selectionStart),
-                  });
-                  setCaret(selectionStart);
-                  setHasSelection(selectionStart !== selectionEnd);
-                }}
-                onSelect={(e) => {
-                  setCaret(e.currentTarget.selectionStart);
-                  setHasSelection(
-                    e.currentTarget.selectionStart !==
-                      e.currentTarget.selectionEnd
-                  );
-                }}
-                onPaste={(e) => {
-                  if (noAttach) return;
-                  const { files, folders } = given(e.clipboardData);
-                  const text = e.clipboardData.getData('text/plain');
-                  if (files.length || folders.length) attach(files, folders);
-                  else if (isLongPaste(text) && !off && !away)
-                    attachPasted(text);
-                  else return;
-                  e.preventDefault();
-                }}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
-                  const plain =
-                    !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
-                  // A command, skill, or highlighted agent @mention typed in full is sent, not completed.
-                  const chosenKey =
-                    suggestions.list[suggestions.chosen]?.key.toLowerCase();
-                  const whole =
-                    e.key === 'Enter' &&
-                    activeTrigger !== null &&
-                    chosenKey !== undefined &&
-                    (((activeTrigger.kind === 'command' ||
-                      activeTrigger.kind === 'skill') &&
-                      chosenKey === activeTrigger.query) ||
-                      (activeTrigger.kind === 'mention' &&
-                        Boolean(agents) &&
-                        chosenKey === activeTrigger.query.toLowerCase()));
-                  if (plain && !whole && suggestions.onKey(e.key))
-                    return e.preventDefault();
-                  if (e.key === 'Escape' && suggested.length && activeTrigger) {
-                    e.preventDefault();
-                    return setDismissed({
-                      kind: activeTrigger.kind,
-                      rangeStart: activeTrigger.rangeStart,
-                      query: activeTrigger.query,
-                    });
-                  }
-                  if (e.key === 'Backspace' && plain && removeMention())
-                    return e.preventDefault();
-                  if (scrollFromMessage(e, !text, e.currentTarget))
-                    return e.preventDefault();
-                  if (e.key !== 'Enter' || e.shiftKey) return;
-                  e.preventDefault();
-                  // Held since it did something else.
-                  if (e.repeat) return;
-                  // Alt/⌥ with it starts anew, where that can be done.
-                  if (e.altKey && onNew) return void send('queue', true);
-                  // While a turn runs Enter steers it, and Ctrl/⌘ with it queues.
-                  void send(
-                    steers && !(e.metaKey || e.ctrlKey) ? 'steer' : 'queue'
-                  );
-                }}
-              />
-            </>
-          );
-        })()}
+              : undefined
+          }
+          onScroll={(e) => {
+            if (backdrop.current) {
+              backdrop.current.scrollTop = e.currentTarget.scrollTop;
+            }
+          }}
+          onChange={(e) => {
+            const { value, selectionStart, selectionEnd } = e.target;
+            setProblems([]);
+            change({
+              text: value,
+              mentions: moved(mentions, text, value, selectionStart),
+            });
+            setCaret(selectionStart);
+            setHasSelection(selectionStart !== selectionEnd);
+          }}
+          onSelect={(e) => {
+            setCaret(e.currentTarget.selectionStart);
+            setHasSelection(
+              e.currentTarget.selectionStart !== e.currentTarget.selectionEnd
+            );
+          }}
+          onPaste={(e) => {
+            if (noAttach) return;
+            const { files, folders } = given(e.clipboardData);
+            const text = e.clipboardData.getData('text/plain');
+            if (files.length || folders.length) attach(files, folders);
+            else if (isLongPaste(text) && !off && !away) attachPasted(text);
+            else return;
+            e.preventDefault();
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            const plain = !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
+            // A command, skill, or highlighted agent @mention typed in full is sent, not completed.
+            const chosenKey =
+              suggestions.list[suggestions.chosen]?.key.toLowerCase();
+            const whole =
+              e.key === 'Enter' &&
+              activeTrigger !== null &&
+              chosenKey !== undefined &&
+              (((activeTrigger.kind === 'command' ||
+                activeTrigger.kind === 'skill') &&
+                chosenKey === activeTrigger.query) ||
+                (activeTrigger.kind === 'mention' &&
+                  Boolean(agents) &&
+                  chosenKey === activeTrigger.query.toLowerCase()));
+            if (plain && !whole && suggestions.onKey(e.key))
+              return e.preventDefault();
+            if (e.key === 'Escape' && suggested.length && activeTrigger) {
+              e.preventDefault();
+              return setDismissed({
+                kind: activeTrigger.kind,
+                rangeStart: activeTrigger.rangeStart,
+                query: activeTrigger.query,
+              });
+            }
+            if (e.key === 'Backspace' && plain && removeMention())
+              return e.preventDefault();
+            if (scrollFromMessage(e, !text, e.currentTarget))
+              return e.preventDefault();
+            if (e.key !== 'Enter' || e.shiftKey) return;
+            e.preventDefault();
+            // Held since it did something else.
+            if (e.repeat) return;
+            // Alt/⌥ with it starts anew, where that can be done.
+            if (e.altKey && onNew) return void send('queue', true);
+            // While a turn runs Enter steers it, and Ctrl/⌘ with it queues.
+            void send(steers && !(e.metaKey || e.ctrlKey) ? 'steer' : 'queue');
+          }}
+        />
       </div>
       <div className="flex items-center gap-0.5 px-2 pb-2 pt-1">
         {!noAttach && (

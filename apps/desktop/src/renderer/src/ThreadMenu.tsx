@@ -171,7 +171,7 @@ export function usePlace(entry: Entry) {
 /** What can be done with a thread. */
 export function ThreadMenu({
   entry,
-  selected: _selected = false,
+  selected = false,
   className,
   tip = 'Actions for this thread',
   size,
@@ -258,7 +258,13 @@ export function ThreadMenu({
               icon: CircleDot,
               label: 'Mark as unread',
               run: () =>
-                markThreadUnreadState(client, thread.id, entry.key, true),
+                markThreadUnreadState(
+                  client,
+                  thread.id,
+                  entry.key,
+                  true,
+                  selected
+                ),
             },
           ]),
     {

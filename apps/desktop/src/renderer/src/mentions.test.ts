@@ -44,9 +44,9 @@ it('keeps an "@" in a title, and finds the mention again by its thread', () => {
   ]);
 });
 
-it('highlights matched @Agent names in draft alongside thread mentions without matching partial words or emails', () => {
+it('highlights matched @Agent names in draft alongside thread mentions without matching partial words, emails, or code spans', () => {
   const parts = inDraft(
-    'Hey @Product Manager and @QA, email foo@QA.dev or @Prod',
+    'Hey @Product Manager and @QA, email foo@QA.dev, `@QA`, or @Prod',
     [],
     ['Product Manager', 'QA', 'Product']
   );
@@ -55,6 +55,6 @@ it('highlights matched @Agent names in draft alongside thread mentions without m
     { text: '@Product Manager', agent: true },
     { text: ' and ' },
     { text: '@QA', agent: true },
-    { text: ', email foo@QA.dev or @Prod' },
+    { text: ', email foo@QA.dev, `@QA`, or @Prod' },
   ]);
 });

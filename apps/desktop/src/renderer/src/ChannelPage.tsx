@@ -58,8 +58,11 @@ import {
   DayDivider,
   dayLabel,
   getChannelReadAt,
+  isChannelTopicManualUnread,
+  isThreadManuallyUnread,
   markChannelTopicRead,
   markChannelTopicsRead,
+  markThreadUnreadState,
   PersonAvatar,
   ProjectBadge,
   setChannelTopicReadAt,
@@ -82,7 +85,7 @@ import {
   Spin,
 } from './ui.tsx';
 import { clock, count, dayAndTime } from './words.ts';
-import { useWorld, type Entry } from './world.ts';
+import { keyOf, useWorld, type Entry } from './world.ts';
 
 // Slack-like shared channel inside a project: linear multi-agent discussion
 // stream, right-hand Topic panel, mention-only routing, seen-by receipts,
@@ -715,7 +718,8 @@ export function ChannelPage({
         thread.unread &&
         client.state === 'online' &&
         thread.channelReplyTo &&
-        readTopicIds.has(thread.channelReplyTo)
+        readTopicIds.has(thread.channelReplyTo) &&
+        !isThreadManuallyUnread(keyOf(client, thread))
       ) {
         void client
           .call('PATCH', `threads/${thread.id}`, { unread: false })
@@ -734,6 +738,7 @@ export function ChannelPage({
   const isMessageUnread = (msg: ChannelMessage): boolean => {
     void readTick;
     const rootId = msg.replyTo ?? msg.id;
+    if (isChannelTopicManualUnread(rootId)) return true;
     const replies = repliesByRoot.get(rootId) ?? [];
     const latestAt = msg.replyTo
       ? msg.createdAt
@@ -754,7 +759,7 @@ export function ChannelPage({
     );
     if (nextUnread) {
       manuallyUnreadRef.current.add(rootId);
-      setChannelTopicReadAt(rootId, Math.max(0, msg.createdAt - 1));
+      setChannelTopicReadAt(rootId, Math.max(0, msg.createdAt - 1), true);
     } else {
       manuallyUnreadRef.current.delete(rootId);
       markChannelTopicRead(rootId, latestAt);
@@ -765,9 +770,13 @@ export function ChannelPage({
         thread.channelReplyTo === rootId &&
         Boolean(thread.unread) !== nextUnread
       ) {
-        void client
-          .call('PATCH', `threads/${thread.id}`, { unread: nextUnread })
-          .catch(() => {});
+        markThreadUnreadState(
+          client,
+          thread.id,
+          keyOf(client, thread),
+          nextUnread,
+          true
+        );
       }
     }
   };

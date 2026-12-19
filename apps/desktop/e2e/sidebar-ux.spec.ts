@@ -158,7 +158,9 @@ test('calm Slack sidebar: project toggle, bold unread, merged status, hover card
   await shot('sidebar-hover-card');
 
   // Clicking ONLY the collapse chevron collapses/expands without navigating to or selecting the project.
-  const projectRow = side.locator('.project-row').filter({ hasText: 'Parser 3' });
+  const projectRow = side
+    .locator('.project-row')
+    .filter({ hasText: 'Parser 3' });
   const projectChevron = projectRow.locator('.project-fold-chevron');
   await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
   await expect(projectRow).not.toHaveAttribute('data-selected');
