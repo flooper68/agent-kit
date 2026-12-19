@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { fold, type Folders } from '@agent-kit/protocol';
+import {
+  fold,
+  type ElasticMachineSummary,
+  type Folders,
+} from '@agent-kit/protocol';
 import { cn } from '@agent-kit/ui';
 import {
   CornerLeftUp,
@@ -35,17 +39,42 @@ interface Line {
  */
 export function FolderDialog({
   client,
+  elastic,
   from,
   onChoose,
   onClose,
 }: {
   client: Client;
+  /** When set, browses folders inside a Managed Machine instead of the host. */
+  elastic?: ElasticMachineSummary;
   /** Begins beside this folder, or in the home folder. */
   from: string | null;
   onChoose: (path: string) => void;
   onClose: () => void;
 }) {
-  const [first] = useState(from ? inside(parentOf(from), '') : '~/');
+  const elasticRoot =
+    (elastic?.defaultCwd || '/workspace').replace(/\/+$/, '') || '/';
+  const formatPath = (f: Folders) =>
+    elastic
+      ? f.path === '/'
+        ? '/'
+        : `${f.path.replace(/\/+$/, '')}/`
+      : written(f);
+  const [first] = useState(() => {
+    if (elastic) {
+      if (from && elasticRoot !== '/' && from.startsWith(`${elasticRoot}/`)) {
+        return inside(parentOf(from), '');
+      }
+      return elasticRoot === '/' ? '/' : `${elasticRoot}/`;
+    }
+    return from ? inside(parentOf(from), '') : '~/';
+  });
+  const [wasIdleOnOpen] = useState(() =>
+    Boolean(
+      elastic &&
+        client.elasticInstanceForMachine(elastic.id)?.state !== 'running'
+    )
+  );
   const [text, setText] = useState(first);
   const [here, setHere] = useState<Folders | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -60,20 +89,33 @@ export function FolderDialog({
   const latest = useRef(text);
   latest.current = text;
 
+  const targetName = elastic ? elastic.name : client.name;
+  const atElasticRoot = Boolean(
+    elastic && (text === elasticRoot || (here?.home && text === here.home))
+  );
   const cut = text.lastIndexOf('/');
-  const place = cut < 0 ? '~' : text.slice(0, cut) || '/';
-  const rest = text === '~' ? '' : text.slice(cut + 1);
+  const place = atElasticRoot
+    ? text
+    : cut < 0
+      ? elastic
+        ? elasticRoot
+        : '~'
+      : text.slice(0, cut) || '/';
+  const rest = atElasticRoot || text === '~' ? '' : text.slice(cut + 1);
 
   const go = (next: string) => {
     setText(next);
     setMoved(null);
     setRefused(null);
   };
+  const foldersRoute = elastic
+    ? `elastic/machines/${encodeURIComponent(elastic.id)}/folders`
+    : 'folders';
   const ask = (method: string, path: string, body?: object) =>
     client
-      .call<Folders>(method, path, body, 15_000)
+      .call<Folders>(method, path, body, elastic ? 60_000 : 15_000)
       .catch((error: Error & { status?: number }) => {
-        throw error.status === 404
+        throw !elastic && error.status === 404
           ? new Error(`Update Agent Kit on ${client.name} to see its folders.`)
           : error;
       });
@@ -83,19 +125,21 @@ export function FolderDialog({
   useEffect(() => {
     let current = true;
     setBusy(true);
-    ask('GET', `folders?path=${encodeURIComponent(place)}`)
+    ask('GET', `${foldersRoute}?path=${encodeURIComponent(place)}`)
       .then(
         (found) => {
           if (!current) return;
           // Only written anew the first time, not when a person typed already.
-          if (!here && latest.current === first) go(written(found));
+          if (!here && latest.current === first) go(formatPath(found));
           setHere(found);
           setProblem(null);
         },
         (error: Error) => {
           if (!current) return;
-          if (!here && latest.current === first && place !== '~')
-            return go('~/');
+          const fallback = elastic ? `${elasticRoot}/` : '~/';
+          const fallbackPlace = elastic ? elasticRoot : '~';
+          if (!here && latest.current === first && place !== fallbackPlace)
+            return go(fallback);
           setProblem(error.message);
         }
       )
@@ -105,13 +149,15 @@ export function FolderDialog({
     };
     // `here` only matters for the first answer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [place, client, tries]);
+  }, [place, client, elastic?.id, tries]);
 
   const nameOf = (path: string) =>
     path === '/'
       ? 'the top'
       : path === here?.home
-        ? 'the home folder'
+        ? elastic
+          ? folderName(path)
+          : 'the home folder'
         : // The folder of all homes is often called home as well.
           here?.home.startsWith(`${path}/`)
           ? path
@@ -127,16 +173,19 @@ export function FolderDialog({
     if (!here) return;
     setBusy(true);
     try {
-      const made = await ask('POST', 'folders', {
+      const made = await ask('POST', foldersRoute, {
         path: inside(here.path, rest.trim()),
       });
       setHere(made);
-      go(written(made));
+      go(formatPath(made));
     } catch (error) {
       setRefused((error as Error).message);
     }
     setBusy(false);
   };
+  const canGoUp = Boolean(
+    here && here.path !== '/' && !rest && (!elastic || here.path !== here.home)
+  );
   const lines: Line[] = problem
     ? [
         {
@@ -148,13 +197,13 @@ export function FolderDialog({
     : !here
       ? []
       : [
-          ...(here.path !== '/' && !rest
+          ...(canGoUp
             ? [
                 {
                   icon: CornerLeftUp,
                   text: `Up to ${nameOf(parentOf(here.path))}`,
                   open: () =>
-                    go(written({ ...here, path: parentOf(here.path) })),
+                    go(formatPath({ ...here, path: parentOf(here.path) })),
                 },
               ]
             : []),
@@ -162,7 +211,8 @@ export function FolderDialog({
             icon: Folder,
             text: name,
             path: inside(here.path, name),
-            open: () => go(written({ ...here, path: inside(here.path, name) })),
+            open: () =>
+              go(formatPath({ ...here, path: inside(here.path, name) })),
           })),
           ...(/[^.\s]/.test(rest) &&
           !busy &&
@@ -208,7 +258,7 @@ export function FolderDialog({
   return (
     <Dialog
       wide
-      title={`Choose a folder on ${client.name}`}
+      title={`Choose a folder on ${targetName}`}
       onClose={onClose}
       onSubmit={() => {
         if (!target || busy) return;
@@ -255,9 +305,17 @@ export function FolderDialog({
           ref={list}
           id="folder-list"
           role="listbox"
-          aria-label={`Folders on ${client.name}`}
+          aria-label={`Folders on ${targetName}`}
           className="-mx-1.5 h-[300px] overflow-y-auto px-1.5"
         >
+          {busy && !here && elastic && wasIdleOnOpen && (
+            <p
+              role="status"
+              className="flex items-center gap-2 px-2 py-1.5 text-muted-foreground"
+            >
+              <Spin size={12} /> Waking {elastic.name}…
+            </p>
+          )}
           {(problem ?? refused) && (
             <p role="alert" className="px-2 py-1.5 text-destructive-text">
               {problem ?? refused}

@@ -38,7 +38,7 @@ test.afterEach(async () => {
 
 const panel = () => page.getByRole('dialog', { name: 'Settings' });
 
-test('configures a scalable machine, edits DAM egress rules, bypasses disabled host provider in NewThread, and assigns to a Project Agent', async () => {
+test('configures a scalable machine, edits egress proxy rules, bypasses disabled host provider in NewThread, and assigns to a Project Agent', async () => {
   // 1. Open Settings -> Machines and create a Scalable Machine.
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(panel()).toBeVisible();
@@ -68,7 +68,7 @@ test('configures a scalable machine, edits DAM egress rules, bypasses disabled h
   ).toBeVisible();
   await shoot('elastic-overview');
 
-  // 2. Environment & Egress tab: add a custom DAM egress rule and save.
+  // 2. Environment & Egress tab: add a custom egress proxy rule and save.
   await panel()
     .getByRole('radio', { name: 'Environment & Egress', exact: true })
     .click();
@@ -196,5 +196,161 @@ test('configures a scalable machine, edits DAM egress rules, bypasses disabled h
     .getByRole('button', { name: 'Confirm delete', exact: true })
     .click();
   await expect(panel().getByText('No scalable machines yet')).toBeVisible();
+  void app;
+});
+
+test('configures a managed machine, toggles keep awake, uses unified Folder picker in NewThread, and assigns to a Project Agent', async () => {
+  // 1. Open Settings -> Machines and create a Managed Machine.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(panel()).toBeVisible();
+  await expect(
+    panel().getByRole('region', { name: 'Managed machines' })
+  ).toBeVisible();
+
+  await panel()
+    .getByRole('button', { name: 'Add managed machine', exact: true })
+    .click();
+  await expect(panel().getByText('Add managed machine')).toBeVisible();
+
+  await panel().getByLabel('Name').fill('Local Dev Box');
+  await panel()
+    .getByRole('radio', { name: 'Persistent login', exact: true })
+    .click();
+  await panel().getByLabel('Persistent disk (GB)').fill('20');
+  await panel().getByRole('switch', { name: 'Keep awake' }).click();
+  await panel()
+    .getByRole('button', { name: 'Create managed machine', exact: true })
+    .click();
+
+  // Lands directly in the Managed Machine Overview tab.
+  await expect(
+    panel().getByText('Persistent disk', { exact: true })
+  ).toBeVisible();
+  await expect(panel().getByText('20 GB', { exact: true })).toBeVisible();
+  await expect(panel().getByText('Power & auto-pause')).toBeVisible();
+  await expect(
+    panel().getByText('Keep awake is on — stays running until paused manually.')
+  ).toBeVisible();
+  await shoot('managed-overview');
+
+  // Toggle Keep awake off live from the Overview tab.
+  await panel().getByRole('switch', { name: 'Keep awake' }).click();
+  await expect(
+    panel().getByText(/Auto-pauses after 15 min idle/)
+  ).toBeVisible();
+
+  // 2. Environment & Egress tab: switch from persistent login to host proxy credentials & add allowlist rule.
+  await panel()
+    .getByRole('radio', { name: 'Environment & Egress', exact: true })
+    .click();
+  await expect(panel().getByText('Stored on persistent disk')).toBeVisible();
+  await panel()
+    .getByRole('radio', { name: 'Setup token', exact: true })
+    .click();
+  await panel()
+    .getByPlaceholder('Paste setup token or API key…')
+    .fill('sk-ant-oat01-demo-managed-token');
+  await panel().getByRole('radio', { name: 'Allowlist', exact: true }).click();
+  await panel()
+    .getByRole('button', { name: 'Add egress rule', exact: true })
+    .click();
+  await panel().getByLabel('Rule name').fill('GitHub API');
+  await panel().getByLabel('Allowed hosts').fill('api.github.com');
+  await panel()
+    .getByRole('button', { name: 'Save changes', exact: true })
+    .click();
+  await expect(
+    panel().getByText('Saved managed machine settings.')
+  ).toBeVisible();
+  await expect(panel().getByText('Secret stored on host')).toBeVisible();
+  await panel()
+    .locator('.panel-body')
+    .evaluate((el) => {
+      el.scrollTop = 0;
+    });
+  await shoot('managed-egress');
+
+  // 3. Navigate back to Machines fleet list and verify Managed section.
+  await panel()
+    .getByRole('button', { name: 'Machines', exact: true })
+    .first()
+    .click();
+  await expect(panel().getByText('Local Dev Box')).toBeVisible();
+  await expect(
+    panel().getByText('Docker · Claude · 20 GB disk · Proxy allowlist')
+  ).toBeVisible();
+  await shoot('managed-fleet');
+
+  // Close Settings.
+  await panel().getByRole('button', { name: 'Close' }).click();
+  await expect(panel()).toBeHidden();
+
+  // 4. Pick Local Dev Box in NewThread and verify the unified Folder picker (not Workspace picker).
+  await page.getByRole('button', { name: 'Machine', exact: true }).click();
+  await expect(page.getByText('Managed machines')).toBeVisible();
+  await page.getByRole('menuitem', { name: /Local Dev Box/ }).click();
+
+  await expect(
+    page.getByRole('button', { name: 'Machine', exact: true })
+  ).toContainText('Local Dev Box');
+  const folderBtn = page.getByRole('button', { name: 'Folder', exact: true });
+  await expect(folderBtn).toBeVisible();
+  await expect(folderBtn).toContainText('workspace');
+  await folderBtn.click();
+  await expect(page.getByText('Folders on Local Dev Box')).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'Choose another folder…' })
+  ).toBeVisible();
+  await shoot('managed-composer');
+  await page.keyboard.press('Escape');
+
+  // 5. Assign Local Dev Box to a Project Agent and verify persistence.
+  await h.call('PUT', 'projects/p_managed', {
+    id: 'p_managed',
+    name: 'Managed Project',
+    notes: '',
+    head: null,
+    updated: Date.now(),
+    members: [],
+  });
+  await page
+    .getByRole('button', { name: 'Managed Project', exact: true })
+    .hover();
+  await page.getByRole('button', { name: 'Add to Managed Project' }).click();
+  await page.getByRole('menuitem', { name: 'Add an agent…' }).click();
+  const addAgentDlg = page.getByRole('dialog', {
+    name: 'Add an agent to Managed Project',
+  });
+  await addAgentDlg.getByLabel('Name').fill('DevBoxAgent');
+  await addAgentDlg
+    .getByRole('button', { name: 'Machine', exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: /Local Dev Box/ }).click();
+  await addAgentDlg.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(addAgentDlg).toBeHidden();
+  await expect
+    .poll(async () => {
+      const m = await h.call<{
+        projects: {
+          id: string;
+          members: { name: string; elasticMachine?: string }[];
+        }[];
+      }>('GET', 'machine');
+      const proj = m.projects.find((p) => p.id === 'p_managed');
+      return proj?.members.find((x) => x.name === 'DevBoxAgent')
+        ?.elasticMachine;
+    })
+    .toBeTruthy();
+
+  // 6. Delete the managed machine cleanly.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await panel()
+    .getByRole('button', { name: /Local Dev Box/ })
+    .click();
+  await panel().getByRole('button', { name: 'Delete', exact: true }).click();
+  await panel()
+    .getByRole('button', { name: 'Confirm delete', exact: true })
+    .click();
+  await expect(panel().getByText('No managed machines yet')).toBeVisible();
   void app;
 });
