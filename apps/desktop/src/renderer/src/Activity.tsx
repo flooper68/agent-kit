@@ -11,9 +11,18 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { Schedule } from '@agent-kit/protocol';
+import {
+  estimateTokens,
+  tokensText,
+  type ContextDetail,
+  type Schedule,
+  type Sender,
+  type SessionContextMessage,
+  type SessionInjectedContext,
+} from '@agent-kit/protocol';
 import { cn } from '@agent-kit/ui';
 import {
+  BookOpen,
   Bot,
   ChevronDown,
   ChevronRight,
@@ -28,7 +37,9 @@ import {
   FolderX,
   Gauge,
   Globe,
+  Hash,
   Laptop,
+  MessageSquare,
   PanelRight,
   Plug,
   Plus,
@@ -36,6 +47,8 @@ import {
   ScrollText,
   Search,
   SquareTerminal,
+  StickyNote,
+  UserCog,
   WandSparkles,
   X,
   Zap,
@@ -70,6 +83,7 @@ import { lineageNote, lineageOf, statusOf, type Line } from './lineage.ts';
 import { memberOf, useProjects } from './projects.ts';
 import { computer } from './computer.ts';
 import { ContextCard } from './ContextCard.tsx';
+import { TextViewer, type ViewerDoc } from './TextViewer.tsx';
 
 /** Beside the sidebar. From here on the panel is a column, below it a card. */
 const ROOM = 900;
@@ -108,14 +122,30 @@ export function useActivity(sidebar: number) {
 }
 export type ActivityState = ReturnType<typeof useActivity>;
 
-/** Stays at its place in the corner, also over the open column. */
+/** Stays at its place in the corner, or inline when rendered inside a side panel header. */
 export function ActivityButton({
   activity: { shape, toggle },
   button,
+  inline = false,
 }: {
   activity: ActivityState;
   button: RefObject<HTMLButtonElement>;
+  inline?: boolean;
 }) {
+  if (inline) {
+    return (
+      <IconButton
+        ref={button}
+        icon={PanelRight}
+        label={`${shape ? 'Hide' : 'Show'} activity`}
+        aria-expanded={Boolean(shape)}
+        aria-controls="activity"
+        data-state={shape ? 'open' : undefined}
+        className="shrink-0"
+        onClick={toggle}
+      />
+    );
+  }
   return (
     <>
       {shape !== 'column' && <span className="w-7 shrink-0" />}
@@ -1020,12 +1050,302 @@ function Tools({
   );
 }
 
+function senderLabel(from: Sender): string {
+  switch (from.kind) {
+    case 'person':
+      return 'You';
+    case 'thread':
+      return from.agent || from.title;
+    case 'outside':
+      return from.title;
+    case 'schedule':
+      return from.by ? `Scheduled (${from.by})` : 'Scheduled';
+    case 'restart':
+      return 'Service restart';
+    case 'report':
+      return `Report from ${from.title}`;
+  }
+}
+
+function formatNotesDoc(
+  notes: NonNullable<SessionInjectedContext['notes']>
+): string {
+  const parts: string[] = [];
+  if (notes.items.length > 0) {
+    for (const n of notes.items) {
+      const who = n.byName || (n.by === 'owner' ? 'You' : n.by);
+      parts.push(`- **${who}** (${dayAndTime(n.at)}): ${n.text}`);
+    }
+  } else if (notes.legacySummary) {
+    parts.push('### Legacy summary\n\n' + notes.legacySummary);
+  } else {
+    parts.push('_No project notes were injected into this session._');
+  }
+  if (notes.omittedCount > 0) {
+    parts.push(
+      `\n---\n_${notes.omittedCount} older ${notes.omittedCount === 1 ? 'note was' : 'notes were'} omitted outside the ${notes.budgetTokens.toLocaleString()}-token budget._`
+    );
+  }
+  return parts.join('\n\n');
+}
+
+function formatMessagesDoc(messages: SessionContextMessage[]): string {
+  return messages
+    .map(
+      (m, i) =>
+        `### ${i + 1}. ${m.from} · ${dayAndTime(m.at)} (~${tokensText(m.tokens)} tok)\n\n${m.text}`
+    )
+    .join('\n\n---\n\n');
+}
+
+/** What actually went into this session's context (project, role, notes, channel, message history). */
+function SessionContext({
+  entry,
+  items,
+  onView,
+}: {
+  entry: Entry;
+  items: Timeline;
+  onView: (doc: ViewerDoc) => void;
+}) {
+  const { client, thread } = entry;
+  useSignal(items.changed);
+  const [injected, setInjected] = useState<SessionInjectedContext | null>(null);
+  const working = thread.startedAt !== null;
+
+  useEffect(() => {
+    let live = true;
+    if (client.state !== 'online') return;
+    client
+      .call<ContextDetail>('GET', `threads/${thread.id}/context`)
+      .then((detail) => {
+        if (live) setInjected(detail.injected ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [client, thread.id, thread.updatedAt, thread.instructions, working]);
+
+  // Fallback message history from live timeline when talking to an older service.
+  const fallbackMessages = useMemo<SessionContextMessage[]>(() => {
+    const ordered = [...items.items.values()].sort((a, b) => a.order - b.order);
+    let afterOrder = 0;
+    for (const item of ordered) {
+      if (item.content.kind === 'notice' && item.content.start) {
+        afterOrder = item.order;
+      }
+    }
+    const out: SessionContextMessage[] = [];
+    for (const item of ordered) {
+      if (item.order <= afterOrder) continue;
+      if (item.content.kind !== 'user' || item.state === 'queued') continue;
+      out.push({
+        id: item.id,
+        from: senderLabel(item.content.from),
+        text: item.content.text,
+        at: item.createdAt,
+        tokens: estimateTokens(item.content.text),
+      });
+    }
+    return out;
+  }, [items, items.items.size, thread.updatedAt]);
+
+  const hasProjectContext = Boolean(
+    thread.project ||
+      thread.member ||
+      injected?.project ||
+      injected?.channel ||
+      injected?.role ||
+      injected?.notes
+  );
+  if (!hasProjectContext) return null;
+
+  const messages = injected?.messages ?? fallbackMessages;
+  const rows: ReactNode[] = [];
+
+  if (injected?.project) {
+    const p = injected.project;
+    const text = p.instructions || 'No project instructions were set.';
+    rows.push(
+      <Row
+        key="ctx-project"
+        icon={<BookOpen {...icon} />}
+        title={`Project · ${p.name}`}
+        about={p.instructions ? firstLine(p.instructions) : 'No instructions'}
+        end={p.tokens > 0 ? `~${tokensText(p.tokens)}` : undefined}
+        tip="Click to view project instructions"
+        onOpen={() =>
+          onView({
+            title: `Project instructions · ${p.name}`,
+            subtitle: `~${tokensText(p.tokens)} tokens · captured ${dayAndTime(injected.capturedAt)}`,
+            text,
+            markdown: true,
+          })
+        }
+      />
+    );
+  }
+
+  if (injected?.channel) {
+    const ch = injected.channel;
+    const text = [
+      `# #${ch.name}`,
+      ch.description || undefined,
+      `This topic is in the shared project channel #${ch.name}.`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    rows.push(
+      <Row
+        key="ctx-channel"
+        icon={<Hash {...icon} />}
+        title={`Channel · #${ch.name}`}
+        about={ch.description || `Shared project channel #${ch.name}`}
+        end={ch.tokens > 0 ? `~${tokensText(ch.tokens)}` : undefined}
+        tip="Click to view channel context"
+        onOpen={() =>
+          onView({
+            title: `Channel context · #${ch.name}`,
+            subtitle: `~${tokensText(ch.tokens)} tokens · captured ${dayAndTime(injected.capturedAt)}`,
+            text,
+            markdown: true,
+          })
+        }
+      />
+    );
+  }
+
+  if (injected?.role) {
+    const r = injected.role;
+    const text = [
+      r.isHead
+        ? '_Head of staff: coordinates the project, can delegate to other agents, and can remove outdated project notes._'
+        : undefined,
+      r.text || 'No role was set.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    rows.push(
+      <Row
+        key="ctx-role"
+        icon={<UserCog {...icon} />}
+        title={`Role · ${r.memberName}`}
+        about={
+          r.isHead
+            ? `Head of staff${r.text ? ` · ${firstLine(r.text)}` : ''}`
+            : r.text
+              ? firstLine(r.text)
+              : 'No role'
+        }
+        end={r.tokens > 0 ? `~${tokensText(r.tokens)}` : undefined}
+        tip="Click to view agent role"
+        onOpen={() =>
+          onView({
+            title: `Agent role · ${r.memberName}`,
+            subtitle: `${r.isHead ? 'Head of staff · ' : ''}~${tokensText(r.tokens)} tokens`,
+            text,
+            markdown: true,
+          })
+        }
+      />
+    );
+  }
+
+  if (injected?.notes) {
+    const n = injected.notes;
+    const includedCount = n.items.length;
+    const subtitleParts = [
+      `${includedCount} ${includedCount === 1 ? 'note' : 'notes'}`,
+      `~${tokensText(n.usedTokens)} / ${tokensText(n.budgetTokens)} tok`,
+      ...(n.omittedCount > 0 ? [`${n.omittedCount} omitted`] : []),
+    ];
+    rows.push(
+      <Row
+        key="ctx-notes"
+        icon={<StickyNote {...icon} />}
+        title={
+          includedCount > 0
+            ? `Project notes (${includedCount})`
+            : n.legacySummary
+              ? 'Legacy summary'
+              : 'Project notes (0)'
+        }
+        about={
+          n.omittedCount > 0
+            ? `${n.omittedCount} older ${n.omittedCount === 1 ? 'note' : 'notes'} outside ${tokensText(n.budgetTokens)} budget`
+            : includedCount > 0
+              ? firstLine(n.items[0]!.text)
+              : 'None injected'
+        }
+        end={n.usedTokens > 0 ? `~${tokensText(n.usedTokens)}` : '0'}
+        tip="Click to view injected project notes"
+        onOpen={() =>
+          onView({
+            title: 'Injected project notes',
+            subtitle: subtitleParts.join(' · '),
+            text: formatNotesDoc(n),
+            markdown: true,
+          })
+        }
+      />
+    );
+  }
+
+  if (messages.length > 0) {
+    const msgTokens = messages.reduce((sum, m) => sum + m.tokens, 0);
+    rows.push(
+      <Row
+        key="ctx-messages"
+        icon={<MessageSquare {...icon} />}
+        title={`Message history (${messages.length})`}
+        about={firstLine(messages[0]!.text)}
+        end={msgTokens > 0 ? `~${tokensText(msgTokens)}` : undefined}
+        tip="Click to view injected message history"
+        onOpen={() =>
+          onView({
+            title: 'Session message history',
+            subtitle: `${messages.length} ${messages.length === 1 ? 'message' : 'messages'} · ~${tokensText(msgTokens)} tokens`,
+            text: formatMessagesDoc(messages),
+            markdown: true,
+          })
+        }
+      />
+    );
+  }
+
+  if (!rows.length) return null;
+  const totalTok =
+    injected?.totalTokens ??
+    messages.reduce((sum, m) => sum + m.tokens, 0) +
+      estimateTokens(thread.instructions ?? '');
+  return (
+    <Section
+      name="session-context"
+      title="Session context"
+      note={totalTok > 0 ? `~${tokensText(totalTok)}` : rows.length}
+      whole
+    >
+      {rows}
+    </Section>
+  );
+}
+
 /** What it was told to do, and the instruction files it loaded. */
-function Instructions({ entry: { thread } }: { entry: Entry }) {
+function Instructions({
+  entry: { thread },
+  onView,
+}: {
+  entry: Entry;
+  onView: (doc: ViewerDoc) => void;
+}) {
   const files = thread.setup?.files ?? [];
   const untold = thread.agent === 'antigravity';
   const count = (thread.instructions ? 1 : 0) + files.length;
   if (!count) return null;
+  const instTokens = thread.instructions
+    ? estimateTokens(thread.instructions)
+    : 0;
   return (
     <Section name="instructions" title="Instructions" note={count} whole>
       {[
@@ -1035,8 +1355,16 @@ function Instructions({ entry: { thread } }: { entry: Entry }) {
                 key="text"
                 icon={<ScrollText {...icon} />}
                 title={thread.instructions}
-                tip={thread.instructions}
+                tip="Click to open full instructions in viewer"
                 long
+                onOpen={() =>
+                  onView({
+                    title: 'Session instructions',
+                    subtitle: `~${tokensText(instTokens)} tokens`,
+                    text: thread.instructions!,
+                    markdown: true,
+                  })
+                }
               />,
             ]
           : []),
@@ -1089,6 +1417,10 @@ export const Activity = memo(function Activity({
 }) {
   const items = entry.client.timeline(entry.thread.id);
   const box = useRef<HTMLElement>(null);
+  const [viewerDoc, setViewerDoc] = useState<ViewerDoc | null>(null);
+  useEffect(() => {
+    setViewerDoc(null);
+  }, [entry.key]);
   useLayoutEffect(() => {
     const panel = box.current!;
     return () => {
@@ -1097,7 +1429,7 @@ export const Activity = memo(function Activity({
     };
   }, [button]);
   useEffect(() => {
-    if (shape !== 'card') return;
+    if (shape !== 'card' || viewerDoc) return;
     const onKey = (e: KeyboardEvent) => {
       // A menu or a dialog above it closes first.
       if (e.key === 'Escape' && !e.defaultPrevented) onClose();
@@ -1111,7 +1443,7 @@ export const Activity = memo(function Activity({
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointerdown', onPointer);
     };
-  }, [shape, onClose]);
+  }, [shape, onClose, viewerDoc]);
 
   return (
     <aside
@@ -1125,6 +1457,7 @@ export const Activity = memo(function Activity({
       {shape === 'column' && <div className="drag mr-12 h-12 shrink-0" />}
       <div className="sections">
         <Setup entry={entry} />
+        <SessionContext entry={entry} items={items} onView={setViewerDoc} />
         <Threads
           entry={entry}
           items={items}
@@ -1136,8 +1469,11 @@ export const Activity = memo(function Activity({
         <Scheduled entry={entry} />
         <Sources entry={entry} items={items} />
         <Tools entry={entry} items={items} />
-        <Instructions entry={entry} />
+        <Instructions entry={entry} onView={setViewerDoc} />
       </div>
+      {viewerDoc && (
+        <TextViewer doc={viewerDoc} onClose={() => setViewerDoc(null)} />
+      )}
     </aside>
   );
 });

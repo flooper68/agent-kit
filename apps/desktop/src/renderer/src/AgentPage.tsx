@@ -73,7 +73,7 @@ import {
   useProjects,
 } from './projects.ts';
 import { ConnectionBanner } from './Service.tsx';
-import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
+import { Header, ThreadView } from './ThreadView.tsx';
 import { ThreadMenu } from './ThreadMenu.tsx';
 import {
   TERMINAL_TOGGLE,
@@ -2525,7 +2525,6 @@ export function AgentPage({
                 entry={shown}
                 before={!room ? before : null}
                 toRequest={0}
-                activity={NO_ACTIVITY}
                 moreThanOne={moreThanOne}
                 panel={{
                   narrow: !room,

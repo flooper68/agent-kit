@@ -236,15 +236,24 @@ export function ThreadView({
   goTo?: string;
   /** Another number puts the focus on the request that waits. */
   toRequest: number;
-  activity: ActivityState;
+  activity?: ActivityState;
   /** With several machines the header names this one. */
   moreThanOne: boolean;
-  /** Shown in the panel of the agent page: no activity, no find. */
+  /** Shown in a side panel (Agent Messages/Work or Channel Inspect run). */
   panel?: InPanel;
 }) {
   const { client, thread } = entry;
-  // Beside the feed there is no room for the activity panel.
-  const activity = panel ? NO_ACTIVITY : activityHere;
+  const [panelActivityOpen, setPanelActivityOpen] = useState(false);
+  const closePanelActivity = useCallback(() => setPanelActivityOpen(false), []);
+  const panelActivity = useMemo<ActivityState>(
+    () => ({
+      shape: panelActivityOpen ? 'card' : null,
+      toggle: () => setPanelActivityOpen((v) => !v),
+      closeCard: closePanelActivity,
+    }),
+    [panelActivityOpen, closePanelActivity]
+  );
+  const activity = panel ? panelActivity : (activityHere ?? NO_ACTIVITY);
   const Head = panel ? PanelHead : Header;
   // In the panel it is read as on its own page.
   useReading(panel ? entry : undefined);
@@ -514,7 +523,13 @@ export function ThreadView({
     .filter(Boolean)
     .join(' · ');
 
-  const toggle = <ActivityButton activity={activity} button={button} />;
+  const toggle = (
+    <ActivityButton
+      activity={activity}
+      button={button}
+      inline={Boolean(panel)}
+    />
+  );
   // The find bar takes the place of the card until it closes.
   const activityPanel = shape && !(finding !== false && shape === 'card') && (
     <Activity
@@ -563,7 +578,7 @@ export function ThreadView({
                       ? 'failed'
                       : 'finished'}
                 </span>
-                {!panel && toggle}
+                {toggle}
               </Head>
               <PlaceContext.Provider value={inHelper}>
                 <Timeline
@@ -594,22 +609,56 @@ export function ThreadView({
                   <Button
                     small
                     kind="quiet"
-                    className="-ml-2"
+                    className="-ml-2 shrink-0"
                     onClick={panel.onClose}
                   >
                     <ChevronLeft size={14} strokeWidth={1.75} />
                     {panel.backLabel ?? 'Topics'}
                   </Button>
                 )}
-                <h2
-                  className="min-w-0 truncate font-medium"
-                  data-tip={thread.title}
-                  data-tip-cut
-                >
-                  {thread.title}
-                </h2>
+                {renaming ? (
+                  <TitleField
+                    entry={entry}
+                    className="h-6 min-w-0 flex-1 font-medium"
+                    onDone={() => setRenaming(false)}
+                  />
+                ) : (
+                  <h2
+                    className="min-w-0 flex-1 truncate font-medium"
+                    data-tip={thread.title}
+                    data-tip-cut
+                    onDoubleClick={(e) => {
+                      if (online && onName(e)) setRenaming(true);
+                    }}
+                  >
+                    {thread.title}
+                  </h2>
+                )}
                 <PanelState thread={thread} />
-                <span className="ml-auto" />
+                {schedules[0] && (
+                  <button
+                    type="button"
+                    data-tip="Scheduled messages"
+                    aria-label="Scheduled messages"
+                    className="pick h-6 shrink-0 text-xs"
+                    onClick={() => setScheduling(true)}
+                  >
+                    <Clock size={13} strokeWidth={1.75} />
+                  </button>
+                )}
+                <ThreadMenu
+                  entry={entry}
+                  selected
+                  onRename={() => setRenaming(true)}
+                />
+                {!helperItem && (
+                  <TerminalButton
+                    open={terminalOpen}
+                    disabled={!online}
+                    onClick={() => setTerminalOpen((v) => !v)}
+                  />
+                )}
+                {!helperItem && toggle}
                 <IconButton
                   icon={Maximize2}
                   label="Open full view"
@@ -893,7 +942,7 @@ export function ThreadView({
                   }
                 />
               )}
-              {!shape && !panel && (
+              {!shape && (
                 <ThreadCard
                   entry={entry}
                   items={items}
@@ -1009,15 +1058,13 @@ export function ThreadView({
         </div>
         {column && activityPanel}
       </div>
-      {!panel && (
-        <TerminalDrawer
-          client={client}
-          threadId={thread.id}
-          folder={thread.folder}
-          open={terminalOpen}
-          onClose={() => setTerminalOpen(false)}
-        />
-      )}
+      <TerminalDrawer
+        client={client}
+        threadId={thread.id}
+        folder={thread.folder}
+        open={terminalOpen}
+        onClose={() => setTerminalOpen(false)}
+      />
     </div>
   );
 }

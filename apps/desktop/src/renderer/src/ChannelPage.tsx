@@ -74,7 +74,7 @@ import {
   TerminalButton,
   TerminalDrawer,
 } from './TerminalDrawer.tsx';
-import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
+import { Header, ThreadView } from './ThreadView.tsx';
 import {
   Banner,
   contextPoint,
@@ -1419,7 +1419,6 @@ export function ChannelPage({
                   entry={inspectEntry}
                   before={!room ? before : null}
                   toRequest={0}
-                  activity={NO_ACTIVITY}
                   moreThanOne={moreThanOne}
                   panel={{
                     narrow: !room,
