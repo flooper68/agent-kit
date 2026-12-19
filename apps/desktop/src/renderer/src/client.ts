@@ -9,6 +9,9 @@ import {
   type AgentInfo,
   type Attachment,
   type ChannelMessage,
+  type EgressAuditEntry,
+  type ElasticInstance,
+  type ElasticMachine,
   type FindResult,
   type Item,
   type Machine,
@@ -99,11 +102,18 @@ export class Client {
   readonly changed = new Signal();
   readonly channelChanged = new Signal();
   readonly noteChanged = new Signal();
+  readonly elasticChanged = new Signal();
+  readonly elasticMachines = new Map<string, ElasticMachine>();
+  readonly elasticInstances = new Map<string, ElasticInstance>();
+  readonly elasticBuildLogs = new Map<string, string[]>();
+  readonly elasticBuilding = new Map<string, boolean>();
+  readonly elasticAudit = new Map<string, EgressAuditEntry[]>();
   private channelMessages = new Map<string, Map<string, ChannelMessage>>();
   private projectNotes = new Map<string, Map<string, ProjectNote>>();
   private forwardsList: PortForward[] = [];
   private forwardPorts = new Map<string, number>();
   private forwardSyncGen = 0;
+  private hasSyncedForwards = false;
   /** Called for every change of a thread, also one missed while disconnected. */
   onStatus: (thread: Thread, before: Thread | undefined) => void = () => {};
 
@@ -491,12 +501,14 @@ export class Client {
     this.state = state;
     if (
       (state === 'refused' || state === 'mismatch') &&
-      this.forwardsList.length > 0
+      (this.forwardsList.length > 0 || this.hasSyncedForwards)
     ) {
+      const shouldClear = this.hasSyncedForwards || !this.local;
       this.forwardSyncGen++;
       this.forwardsList = [];
       this.forwardPorts.clear();
-      if (!this.local) {
+      this.hasSyncedForwards = false;
+      if (shouldClear) {
         globalThis.window?.desktop
           ?.syncForwards?.(this.connection.id, [])
           .catch(() => {});
@@ -551,10 +563,69 @@ export class Client {
         return this.changed.bump();
       case 'forwards':
         this.forwardsList = event.forwards;
-        if (!this.local) this.syncLocalForwards();
+        if (
+          !this.local ||
+          this.forwardsList.some((f) => f.remote) ||
+          this.hasSyncedForwards
+        ) {
+          this.syncLocalForwards();
+        }
         return this.changed.bump();
+      case 'elastic_state':
+        this.elasticMachines.clear();
+        for (const m of event.machines) this.elasticMachines.set(m.id, m);
+        this.elasticInstances.clear();
+        for (const inst of event.instances)
+          this.elasticInstances.set(inst.id, inst);
+        this.elasticChanged.bump();
+        return this.changed.bump();
+      case 'elastic_machine':
+        if (event.removed) {
+          this.elasticMachines.delete(event.machine.id);
+          for (const [instId, inst] of [...this.elasticInstances]) {
+            if (inst.machineId === event.machine.id)
+              this.elasticInstances.delete(instId);
+          }
+          this.elasticBuildLogs.delete(event.machine.id);
+          this.elasticBuilding.delete(event.machine.id);
+          this.elasticAudit.delete(event.machine.id);
+        } else {
+          this.elasticMachines.set(event.machine.id, event.machine);
+        }
+        this.elasticChanged.bump();
+        return this.changed.bump();
+      case 'elastic_instance':
+        if (!event.instance.id.startsWith('wake_')) {
+          for (const tid of event.instance.threadIds) {
+            this.elasticInstances.delete(`wake_${tid}`);
+          }
+        }
+        this.elasticInstances.set(event.instance.id, event.instance);
+        this.elasticChanged.bump();
+        return this.changed.bump();
+      case 'elastic_build_log': {
+        const lines = this.elasticBuildLogs.get(event.machineId) ?? [];
+        lines.push(event.line);
+        if (lines.length > 400) lines.splice(0, lines.length - 400);
+        this.elasticBuildLogs.set(event.machineId, lines);
+        this.elasticBuilding.set(event.machineId, !event.done);
+        return this.elasticChanged.bump();
+      }
+      case 'elastic_audit': {
+        const list = this.elasticAudit.get(event.entry.machineId) ?? [];
+        list.unshift(event.entry);
+        if (list.length > 200) list.length = 200;
+        this.elasticAudit.set(event.entry.machineId, list);
+        return this.elasticChanged.bump();
+      }
       case 'thread':
         this.seq = Math.max(this.seq, event.seq);
+        if (
+          event.thread.status !== 'working' &&
+          this.elasticInstances.delete(`wake_${event.thread.id}`)
+        ) {
+          this.elasticChanged.bump();
+        }
         return this.putThread(event.thread);
       case 'thread_deleted':
         this.seq = Math.max(this.seq, event.seq);
@@ -660,13 +731,36 @@ export class Client {
     this.noteChanged.bump();
   }
 
+  /** Most relevant ElasticInstance for a thread (real active first, then latest). */
+  elasticInstanceOf(threadId: string): ElasticInstance | undefined {
+    const matching = [...this.elasticInstances.values()]
+      .filter((i) => i.threadIds.includes(threadId))
+      .sort((a, b) => {
+        const aWake = a.id.startsWith('wake_') ? 1 : 0;
+        const bWake = b.id.startsWith('wake_') ? 1 : 0;
+        if (aWake !== bWake) return aWake - bWake;
+        return b.lastActiveAt - a.lastActiveAt;
+      });
+    if (!matching.length) return undefined;
+    const live = matching.find(
+      (i) =>
+        i.state !== 'destroyed' &&
+        i.state !== 'failed' &&
+        i.state !== 'sleeping'
+    );
+    return live ?? matching[0];
+  }
+
   /** Active port forwards for one thread, paired with their local loopback port. */
   forwardsOf(threadId: string): (PortForward & { localPort: number | null })[] {
     return this.forwardsList
       .filter((f) => f.threadId === threadId)
       .map((f) => ({
         ...f,
-        localPort: this.local ? f.port : (this.forwardPorts.get(f.id) ?? null),
+        localPort:
+          this.local && !f.remote
+            ? f.port
+            : (this.forwardPorts.get(f.id) ?? null),
       }));
   }
 
@@ -674,7 +768,10 @@ export class Client {
     const sync = globalThis.window?.desktop?.syncForwards;
     if (!sync) return;
     const gen = ++this.forwardSyncGen;
-    const specs = this.forwardsList.map((f) => ({ id: f.id, port: f.port }));
+    const specs = (
+      this.local ? this.forwardsList.filter((f) => f.remote) : this.forwardsList
+    ).map((f) => ({ id: f.id, port: f.port }));
+    this.hasSyncedForwards = specs.length > 0;
     void sync(this.connection.id, specs)
       .then((ports) => {
         if (this.closed || gen !== this.forwardSyncGen) return;
@@ -688,10 +785,12 @@ export class Client {
 
   close() {
     this.closed = true;
+    const shouldClear = this.hasSyncedForwards || !this.local;
     this.forwardSyncGen++;
     this.forwardsList = [];
     this.forwardPorts.clear();
-    if (!this.local) {
+    this.hasSyncedForwards = false;
+    if (shouldClear) {
       globalThis.window?.desktop
         ?.syncForwards?.(this.connection.id, [])
         .catch(() => {});

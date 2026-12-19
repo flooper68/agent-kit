@@ -86,7 +86,8 @@ const richness = (p: Project) =>
   (p.color !== undefined ? 1 : 0) +
   (p.icon !== undefined ? 1 : 0) +
   p.members.filter((m) => m.color !== undefined).length +
-  p.members.filter((m) => m.icon !== undefined).length;
+  p.members.filter((m) => m.icon !== undefined).length +
+  p.members.filter((m) => m.elasticMachine !== undefined).length;
 
 /** Of each project the newest record, without the removed ones, by name. */
 export function mergeProjects(
@@ -215,6 +216,26 @@ export function projectsOf(clients: Client[]): Project[] {
       },
     ])
   );
+  // Older services (without `machine.elastic`) strip `member.elasticMachine` on save.
+  const elasticCapable = mergeProjects(
+    [
+      ...clients
+        .filter((c) => c.machine?.elastic)
+        .map((c) => c.machine?.projects),
+      outbox.written,
+    ],
+    removed
+  );
+  const knownElastic = new Map(
+    elasticCapable.map((p) => [
+      p.id,
+      new Map(
+        p.members
+          .filter((m) => m.elasticMachine)
+          .map((m) => [m.id, m.elasticMachine!])
+      ),
+    ])
+  );
   return merged.map((p) => {
     let next = p;
     if (next.channels === undefined) {
@@ -282,6 +303,23 @@ export function projectsOf(clients: Client[]): Project[] {
         };
       }
     }
+    const elMap = knownElastic.get(next.id);
+    if (
+      elMap &&
+      elMap.size > 0 &&
+      next.members.some(
+        (m) => m.elasticMachine === undefined && elMap.has(m.id)
+      )
+    ) {
+      next = {
+        ...next,
+        members: next.members.map((m) =>
+          m.elasticMachine === undefined && elMap.has(m.id)
+            ? { ...m, elasticMachine: elMap.get(m.id)! }
+            : m
+        ),
+      };
+    }
     return next;
   });
 }
@@ -338,6 +376,17 @@ export function syncProjects(clients: Client[]) {
             const tm = there!.members.find((x) => x.id === m.id);
             return m.icon !== undefined && tm?.icon !== m.icon;
           }));
+      const missingElastic =
+        Boolean(machine.elastic) &&
+        Boolean(there) &&
+        there!.updated >= project.updated &&
+        project.members.some((m) => {
+          const tm = there!.members.find((x) => x.id === m.id);
+          return (
+            m.elasticMachine !== undefined &&
+            tm?.elasticMachine !== m.elasticMachine
+          );
+        });
       if (
         there &&
         there.updated >= project.updated &&
@@ -345,7 +394,8 @@ export function syncProjects(clients: Client[]) {
         !missingArchived &&
         !missingNotesBudget &&
         !missingAppearance &&
-        !missingExpandedIcons
+        !missingExpandedIcons &&
+        !missingElastic
       )
         continue;
       const payload =
@@ -353,7 +403,8 @@ export function syncProjects(clients: Client[]) {
         missingArchived ||
         missingNotesBudget ||
         missingAppearance ||
-        missingExpandedIcons
+        missingExpandedIcons ||
+        missingElastic
           ? {
               ...project,
               updated: Math.max(project.updated, there?.updated ?? 0) + 1,
@@ -399,7 +450,14 @@ export function syncProjects(clients: Client[]) {
                 (m) =>
                   m.icon === undefined ||
                   q.members.find((x) => x.id === m.id)?.icon === m.icon
-              )))
+              ))) &&
+          (!c.machine!.elastic ||
+            p.members.every(
+              (m) =>
+                m.elasticMachine === undefined ||
+                q.members.find((x) => x.id === m.id)?.elasticMachine ===
+                  m.elasticMachine
+            ))
       );
     const anyChannelCapable = clients.some((c) => c.machine?.channels);
     const anyArchiveCapable = clients.some((c) => c.machine?.projectArchive);
@@ -408,12 +466,15 @@ export function syncProjects(clients: Client[]) {
       (c) => c.machine?.projectAppearance
     );
     const anyExpandedCapable = clients.some((c) => c.machine?.expandedIcons);
+    const anyElasticCapable = clients.some((c) => c.machine?.elastic);
     const hasAppearance = (p: Project) =>
       p.color !== undefined ||
       isLegacyIcon(p.icon) ||
       p.members.some((m) => m.color !== undefined);
     const hasExpandedIcons = (p: Project) =>
       isExpandedIcon(p.icon) || p.members.some((m) => m.icon !== undefined);
+    const hasElastic = (p: Project) =>
+      p.members.some((m) => m.elasticMachine !== undefined);
     outbox.forget({
       written: outbox.written
         .filter(
@@ -423,6 +484,7 @@ export function syncProjects(clients: Client[]) {
             (p.notesBudget === undefined || anyNotesCapable) &&
             (!hasAppearance(p) || anyAppearanceCapable) &&
             (!hasExpandedIcons(p) || anyExpandedCapable) &&
+            (!hasElastic(p) || anyElasticCapable) &&
             clients.every((c) => has(c, p))
         )
         .map((p) => p.id),
@@ -569,11 +631,17 @@ export function addMember(
 export const changeMember = (
   project: Project,
   id: string,
-  fields: Partial<Omit<Member, 'id' | 'icon'>> & { icon?: ProjectIcon | null }
+  fields: Partial<Omit<Member, 'id' | 'icon' | 'elasticMachine'>> & {
+    icon?: ProjectIcon | null;
+    elasticMachine?: string | null;
+  }
 ): Project => {
   const defined = Object.fromEntries(
     Object.entries(fields).filter(
-      ([k, v]) => v !== undefined && !(k === 'icon' && v === null)
+      ([k, v]) =>
+        v !== undefined &&
+        !(k === 'icon' && v === null) &&
+        !(k === 'elasticMachine' && v === null)
     )
   ) as Partial<Omit<Member, 'id'>>;
   return {
@@ -582,6 +650,7 @@ export const changeMember = (
       if (m.id !== id) return m;
       const next: Member = { ...m, ...defined };
       if (fields.icon === null) delete next.icon;
+      if (fields.elasticMachine === null) delete next.elasticMachine;
       return next;
     }),
     updated: later(project),

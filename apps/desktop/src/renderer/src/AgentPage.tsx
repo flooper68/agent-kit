@@ -802,6 +802,7 @@ function AgentSetup({
       clients.find((c) => c.name === m.machine)?.connection.id ??
       client?.connection.id ??
       null,
+    elasticMachine: m.elasticMachine ?? null,
     folder: m.folder,
     agent: m.agent,
     model: m.model,
@@ -867,6 +868,7 @@ function AgentSetup({
     member.color ?? '',
     member.icon ?? '',
     member.machine,
+    member.elasticMachine ?? '',
     client?.connection.id ?? '',
     member.folder,
     member.agent,
@@ -1135,10 +1137,11 @@ function AgentSetup({
     chooseAgent,
   } = chosen;
 
-  // Autosave machine / folder / model / effort / permission as soon as they change.
+  // Autosave machine / elasticMachine / folder / model / effort / permission as soon as they change.
   const placeChangeSig = placeTouched
     ? [
         pickedClient?.name ?? '',
+        place.elasticMachine ?? '',
         place.folder ?? '',
         place.agent ?? '',
         place.model ?? '',
@@ -1152,7 +1155,9 @@ function AgentSetup({
       lastPlaceQueuedRef.current = '';
       return;
     }
-    if (!pickedClient || !place.agent || !place.folder) return;
+    const targetFolder =
+      place.folder || (place.elasticMachine ? '/workspace' : null);
+    if (!pickedClient || !place.agent || !targetFolder) return;
     if (lastPlaceQueuedRef.current === placeChangeSig) return;
     const latestM =
       latestProjectOf(projectRef.current).members.find(
@@ -1160,7 +1165,8 @@ function AgentSetup({
       ) ?? memberRef.current;
     const changed =
       pickedClient.name !== latestM.machine ||
-      place.folder !== latestM.folder ||
+      (place.elasticMachine ?? null) !== (latestM.elasticMachine ?? null) ||
+      targetFolder !== latestM.folder ||
       place.agent !== latestM.agent ||
       place.model !== latestM.model ||
       place.effort !== latestM.effort ||
@@ -1176,7 +1182,8 @@ function AgentSetup({
       (base, latest) =>
         changeMember(base, latest.id, {
           machine: pickedClient.name,
-          folder: place.folder!,
+          elasticMachine: place.elasticMachine ?? null,
+          folder: targetFolder,
           agent: place.agent!,
           model: place.model,
           effort: place.effort,
@@ -1335,7 +1342,10 @@ function AgentSetup({
             <div className="flex flex-col gap-1.5">
               <span className="font-medium">Machine</span>
               <div className={box}>
-                {clients.length > 1 ? (
+                {clients.length > 1 ||
+                clients.some(
+                  (c) => (c.machine?.elasticMachines?.length ?? 0) > 0
+                ) ? (
                   <MachinePicker chosen={chosen} clients={clients} />
                 ) : (
                   <span className="inline-flex items-center gap-1.5 px-2">
@@ -1354,7 +1364,7 @@ function AgentSetup({
             <div className="flex flex-col gap-1.5">
               <span className="font-medium">Folder</span>
               <div className={box}>
-                <FolderPicker chosen={chosen} />
+                <FolderPicker chosen={chosen} allowWorkspace={false} />
               </div>
               {needsFolderForMachine && (
                 <p className="text-xs text-muted-foreground">
@@ -1752,7 +1762,9 @@ export function AgentPage({
   const busy = mine.find((e) => e.thread.status === 'working');
   const info = client?.machine?.agents.find((a) => a.kind === member.agent);
   const program = agentName(member.agent);
-  const signedOut = Boolean(info?.installed && !info.signedIn && !info.off);
+  const isElasticMember = Boolean(member.elasticMachine);
+  const signedOut =
+    !isElasticMember && Boolean(info?.installed && !info.signedIn && !info.off);
   const set = client && setsOf(client).find((s) => s.kind === member.agent);
   const paused = pausedOf(project, member);
   const why =
@@ -1764,7 +1776,7 @@ export function AgentPage({
           ? project.paused
             ? `Next when ${project.name} is resumed.`
             : `Next when ${member.name} is resumed.`
-          : info?.off
+          : !isElasticMember && info?.off
             ? `Next when ${program} is on.`
             : signedOut
               ? `Next when ${program} is signed in.`

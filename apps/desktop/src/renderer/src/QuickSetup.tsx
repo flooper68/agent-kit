@@ -34,7 +34,10 @@ export function latestSetups(all: Entry[], most?: number): Setup[] {
   if (most !== undefined && most <= 0) return [];
   const setups = new Map<string, Setup>();
   const own = all
-    .filter(({ client, thread }) => client.state === 'online' && !thread.parent)
+    .filter(
+      ({ client, thread }) =>
+        client.state === 'online' && !thread.parent && !thread.elastic
+    )
     .sort((a, b) => b.thread.createdAt - a.thread.createdAt);
   for (const { client, thread } of own) {
     const folder = thread.ownFolder ? null : thread.folder;
