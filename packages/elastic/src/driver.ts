@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type {
   DriverCapabilities,
   ElasticDriverInfo,
+  ElasticKind,
   ElasticLimits,
   ProxyPoolConfig,
   TierInfo,
@@ -66,8 +67,16 @@ export interface DriverCreateRequest {
   poolProxy?: DriverPoolProxyHandle;
   /** Human-readable name exposed inside the worker. */
   machineName?: string;
-  /** Optional persistent disk/volume name (used by v3 Managed Machines). */
+  /** Elastic machine kind (`scalable` ephemeral vs `managed` persistent pause/resume). */
+  kind?: ElasticKind;
+  /** Optional persistent disk/volume name (used by Managed Machines). */
   persistentDiskId?: string;
+  driverConfig?: Record<string, unknown>;
+}
+
+export interface DriverWakeOptions {
+  /** Current pool proxy handle (needed when Docker proxy was recreated across restarts). */
+  poolProxy?: DriverPoolProxyHandle;
   driverConfig?: Record<string, unknown>;
 }
 
@@ -152,7 +161,7 @@ export interface ElasticDriver {
   ): Promise<void>;
   wake?(
     externalId: string,
-    driverConfig?: Record<string, unknown>
+    opts?: DriverWakeOptions
   ): Promise<DriverInstanceHandle>;
   deleteDisk?(
     diskId: string,

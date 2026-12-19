@@ -61,6 +61,15 @@ describe('ElasticSidecarClient', () => {
       async logs() {
         return 'ok';
       },
+      async sleep() {},
+      async wake(externalId) {
+        return {
+          externalId,
+          workerUrl: 'http://127.0.0.1:4780',
+          wsUrl: 'ws://127.0.0.1:4780/ws',
+        };
+      },
+      async deleteDisk() {},
     };
 
     const client = createSidecarClient({ drivers: [mockDriver] });
@@ -74,6 +83,34 @@ describe('ElasticSidecarClient', () => {
     const built = await client.buildImage('mock', {}, (l) => lines.push(l));
     expect(built.imageTag).toBe('agent-kit-worker:mock');
     expect(lines).toEqual(['Step 1/2 : FROM node:24', 'Step 2/2 : USER node']);
+
+    await client.sleep('mock', 'ext-1');
+    const woken = await client.wake('mock', 'ext-1');
+    expect(woken.externalId).toBe('ext-1');
+    await client.deleteDisk('mock', 'disk-1');
+
+    // Driver without optional Managed hooks returns clean RPC errors.
+    const minimalClient = createSidecarClient({
+      drivers: [
+        {
+          ...mockDriver,
+          id: 'minimal',
+          sleep: undefined,
+          wake: undefined,
+          deleteDisk: undefined,
+        },
+      ],
+    });
+    clients.push(minimalClient);
+    await expect(minimalClient.sleep('minimal', 'x')).rejects.toThrow(
+      /does not support sleep/
+    );
+    await expect(minimalClient.wake('minimal', 'x')).rejects.toThrow(
+      /does not support wake/
+    );
+    await expect(minimalClient.deleteDisk('minimal', 'x')).rejects.toThrow(
+      /does not support deleteDisk/
+    );
   });
 
   it('spawns the real sidecar over Node IPC, probes registered drivers, and shuts down cleanly', async () => {
