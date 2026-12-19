@@ -154,7 +154,7 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await page.keyboard.type('outline the AST node layout for binary operators.');
   await page.keyboard.press('Enter');
 
-  // Person message appears with its attachment; once Lead finishes, seen-by, ✅, and 1 reply appear.
+  // Person message appears with its attachment; once Lead finishes, seen-by and 1 reply appear (transient 👀 cleared, no lingering ✅).
   const rootMsg = stream
     .locator('article.channel-msg')
     .filter({ hasText: 'outline the AST node layout' });
@@ -177,7 +177,10 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await expect(rootMsg.getByLabel('Seen by Lead')).toBeVisible();
   await expect(
     rootMsg.locator('.reaction-pill').filter({ hasText: '✅' })
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(
+    rootMsg.locator('.reaction-pill').filter({ hasText: '👀' })
+  ).toHaveCount(0);
   await expect(rootMsg.locator('.mention-agent')).toContainText('@Lead');
 
   // Builder joins the channel stream with a follow-up note.
@@ -210,7 +213,7 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await page.keyboard.press('Escape');
   await expect(membersPopover).toBeHidden();
 
-  // Hover Builder's message: edge-to-edge zero-gap row with monochrome Slack action icons.
+  // Hover Builder's message: edge-to-edge zero-gap row with inline Slack action icons (no ⋮ overflow menu).
   await builderCard.hover();
   await expect(builderCard).toHaveCSS('border-radius', '0px');
   await expect(
@@ -218,6 +221,12 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   ).toHaveCount(0);
   await expect(
     builderCard.getByRole('button', { name: 'More message actions' })
+  ).toHaveCount(0);
+  await expect(
+    builderCard.getByRole('button', { name: 'Copy message' })
+  ).toBeVisible();
+  await expect(
+    builderCard.getByRole('button', { name: /Mark (read|unread)/ })
   ).toBeVisible();
   await builderCard.getByRole('button', { name: 'Add reaction' }).click();
   const emojiSearch = page.getByRole('searchbox', { name: 'Search all emoji' });
@@ -273,11 +282,14 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await alsoBox.click();
   await expect(alsoBox).toHaveAttribute('aria-checked', 'false');
 
-  // Reply inside the topic mentioning @Builder -> Builder replies inside the topic!
+  // Reply inside the topic mentioning @Builder -> composer highlights @Builder live as a chip, then Builder replies!
   const topicComposer = topicPanel.getByRole('textbox', { name: 'Message' });
   await topicComposer.fill(
     '@Builder please double-check right-associative exponentiation.'
   );
+  await expect(
+    topicPanel.locator('.chip').filter({ hasText: '@Builder' })
+  ).toBeVisible();
   await topicComposer.press('Enter');
   await expect(topicPanel).toContainText(
     'please double-check right-associative exponentiation.'
@@ -295,8 +307,9 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
     .toBeGreaterThanOrEqual(1);
   await expect(topicPanel.getByLabel('Seen by Builder')).toBeVisible();
 
-  // Inline topic summary bar appears beneath Builder's message in the main stream!
+  // Inline topic summary bar appears beneath Builder's message with PersonAvatar (no "you" text pill).
   await expect(builderCard.locator('.thread-bar')).toContainText(/2 replies/);
+  await expect(builderCard.locator('.thread-bar')).not.toContainText(/\byou\b/);
   await shot('channel-topic-panel');
 
   // Toggle 👍 off cleanly.
@@ -306,6 +319,20 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   // Close topic panel with Escape.
   await page.keyboard.press('Escape');
   await expect(topicPanel).toBeHidden();
+
+  // Manual Mark read on Lead's unread topic clears channel bold state; Mark unread / Mark read on Builder's message toggles it back and forth.
+  const rewriteRow = side.locator('.channel-row').filter({
+    hasText: 'parser-rewrite',
+  });
+  await rootMsg.hover();
+  await rootMsg.getByRole('button', { name: 'Mark read' }).click();
+  await expect(rewriteRow).not.toHaveAttribute('data-unread');
+  await builderCard.hover();
+  await builderCard.getByRole('button', { name: 'Mark unread' }).click();
+  await expect(rewriteRow).toHaveAttribute('data-unread', 'true');
+  await builderCard.hover();
+  await builderCard.getByRole('button', { name: 'Mark read' }).click();
+  await expect(rewriteRow).not.toHaveAttribute('data-unread');
 
   // On Builder's agent page, channel work appears as a shared quote in Messages and under Work.
   await side.getByRole('button', { name: 'Builder', exact: true }).click();

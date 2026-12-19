@@ -6,6 +6,26 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Changed
+
+- **Sidebar alignment, split project click/collapse, hover-only `+` & hover-card fix:**
+  aligned `Projects` / `Threads` / `Settled` headers with project icons and
+  centered `#` channel marks with agent avatar icons so channel and agent names
+  share one vertical column; clicking a project opens Project home and toggles
+  collapse while clicking only the chevron collapses without selecting; made
+  `+` buttons hover-only on `Projects`, project rows, and `Threads`; and
+  suppressed hover detail cards while any context or dropdown menu is open.
+- **Inline hover actions, menu parity, live `@mention` highlight, transient `👀` & read/unread controls:**
+  replaced the `you` pill in reply bars with the owner's avatar icon; removed
+  the `⋮` overflow dropdown from message hover bars and aligned inline hover
+  actions 1:1 with right-click menus across Channels, Agent DMs, Inbox, and
+  Threads; switched automatic agent working reactions to a transient `👀`
+  removed on completion; highlighted matched `@Agent` mentions live inside the
+  composer; surfaced `Seen by` receipts across follow-up messages in Inbox and
+  agent threads; fixed channel/Inbox auto-read syncing linked threads; and
+  added manual `Mark read` / `Mark unread` controls to every message without
+  auto-read reverting them.
+
 ## [0.6.1] - 2026-12-19
 
 ### Changed

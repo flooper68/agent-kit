@@ -390,11 +390,11 @@ export function PersonAvatar({
 }) {
   const dims =
     size === 'xs'
-      ? 'h-4 w-4 rounded'
+      ? 'h-5 w-5 rounded-[5px]'
       : size === 'sm'
         ? 'h-6 w-6 rounded-md'
         : 'h-8 w-8 rounded-lg';
-  const iconSize = size === 'xs' ? 10 : size === 'sm' ? 13 : 15;
+  const iconSize = size === 'xs' ? 11 : size === 'sm' ? 13 : 15;
   return (
     <span
       className={cn(
@@ -674,8 +674,35 @@ export function hasYouMention(text: string): boolean {
 // Bounded shared store for channel-topic read watermarks (shared across Inbox,
 // ChannelPage, and Home so opening a topic in any view updates unread counts).
 const CHANNEL_READ_KEY = 'inbox-read-channels';
+const CHANNEL_MANUAL_UNREAD_KEY = 'inbox-manual-unread-channels';
 const CHANNEL_READ_MAX = 500;
 const channelReadListeners = new Set<() => void>();
+
+function loadChannelManualUnread(): Set<string> {
+  try {
+    const raw = localStorage.getItem(CHANNEL_MANUAL_UNREAD_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((v): v is string => typeof v === 'string'));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveChannelManualUnread(set: Set<string>) {
+  try {
+    const list = [...set].slice(-CHANNEL_READ_MAX);
+    if (list.length === 0) localStorage.removeItem(CHANNEL_MANUAL_UNREAD_KEY);
+    else localStorage.setItem(CHANNEL_MANUAL_UNREAD_KEY, JSON.stringify(list));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export function isChannelTopicManualUnread(rootId: string): boolean {
+  return loadChannelManualUnread().has(rootId);
+}
 
 function loadChannelReadMap(): Record<string, number> {
   try {
@@ -721,21 +748,82 @@ export function markChannelTopicsRead(
 ): boolean {
   if (!updates.length) return false;
   const map = loadChannelReadMap();
+  const manual = loadChannelManualUnread();
   let changed = false;
+  let manualChanged = false;
   for (const { rootId, at } of updates) {
     if (at > (map[rootId] ?? 0)) {
       map[rootId] = at;
       changed = true;
     }
+    if (manual.delete(rootId)) manualChanged = true;
   }
-  if (!changed) return false;
-  saveChannelReadMap(map);
+  if (!changed && !manualChanged) return false;
+  if (changed) saveChannelReadMap(map);
+  if (manualChanged) saveChannelManualUnread(manual);
   for (const fn of channelReadListeners) fn();
   return true;
 }
 
 export function markChannelTopicRead(rootId: string, at: number): boolean {
   return markChannelTopicsRead([{ rootId, at }]);
+}
+
+/** Explicitly sets a topic's read cursor and manual-unread flag (works even when the last message is from You). */
+export function setChannelTopicReadAt(
+  rootId: string,
+  at: number,
+  manualUnread = true
+): boolean {
+  const map = loadChannelReadMap();
+  const manual = loadChannelManualUnread();
+  const next = Math.max(0, at);
+  let changed = false;
+  if ((map[rootId] ?? 0) !== next) {
+    if (next === 0) delete map[rootId];
+    else map[rootId] = next;
+    saveChannelReadMap(map);
+    changed = true;
+  }
+  if (manualUnread) {
+    if (!manual.has(rootId)) {
+      manual.add(rootId);
+      saveChannelManualUnread(manual);
+      changed = true;
+    }
+  } else if (manual.delete(rootId)) {
+    saveChannelManualUnread(manual);
+    changed = true;
+  }
+  if (!changed) return false;
+  for (const fn of channelReadListeners) fn();
+  return true;
+}
+
+/** Threads explicitly marked unread while currently open (prevents auto-read from immediately undoing it). */
+const manuallyUnreadThreads = new Set<string>();
+
+export function isThreadManuallyUnread(key: string): boolean {
+  return manuallyUnreadThreads.has(key);
+}
+
+export function clearThreadManuallyUnread(key: string): void {
+  manuallyUnreadThreads.delete(key);
+}
+
+export function markThreadUnreadState(
+  client: Client,
+  threadId: string,
+  key: string,
+  nextUnread: boolean,
+  suppressAutoRead = false
+): void {
+  if (nextUnread && suppressAutoRead) manuallyUnreadThreads.add(key);
+  else manuallyUnreadThreads.delete(key);
+  if (client.state !== 'online') return;
+  void client
+    .call('PATCH', `threads/${threadId}`, { unread: nextUnread })
+    .catch(() => {});
 }
 
 export function subscribeChannelRead(fn: () => void): () => void {
@@ -853,8 +941,9 @@ export function useChannelStats(
           const updatedAt = Math.max(...full.map((m) => m.createdAt));
           const lastMsg = full.at(-1)!;
           const isTopicUnread =
-            lastMsg.author.kind !== 'person' &&
-            updatedAt > getChannelReadAt(root.id);
+            isChannelTopicManualUnread(root.id) ||
+            (lastMsg.author.kind !== 'person' &&
+              updatedAt > getChannelReadAt(root.id));
           if (isTopicUnread) hasUnread = true;
           const mentionsYou = full.some(
             (m) => m.author.kind !== 'person' && hasYouMention(m.text)

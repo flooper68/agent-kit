@@ -33,6 +33,11 @@ import {
 } from './Activity.tsx';
 import { ThreadCard } from './ThreadCard.tsx';
 import {
+  clearThreadManuallyUnread,
+  isThreadManuallyUnread,
+  markThreadUnreadState,
+} from './slack.tsx';
+import {
   TERMINAL_TOGGLE,
   TerminalButton,
   TerminalDrawer,
@@ -90,12 +95,19 @@ export const Header = ({
 
 /** Reading a thread means having it open in the window in front. */
 export function useReading(current: Entry | undefined) {
+  const prevKey = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (prevKey.current && prevKey.current !== current?.key) {
+      clearThreadManuallyUnread(prevKey.current);
+    }
+    prevKey.current = current?.key;
+  }, [current?.key]);
   const unread = current?.thread.unread ? current : null;
   useEffect(() => {
-    if (!unread) return;
+    if (!unread || isThreadManuallyUnread(unread.key)) return;
     const { client, thread } = unread;
     const read = () => {
-      if (document.hasFocus())
+      if (document.hasFocus() && !isThreadManuallyUnread(unread.key))
         client
           .call('PATCH', `threads/${thread.id}`, { unread: false })
           .catch(() => {});
@@ -485,6 +497,18 @@ export function ThreadView({
     folder: thread.folder,
     agent: thread.agent,
     onHelper: setHelper,
+    seenBy: of?.member,
+    unread: Boolean(thread.unread),
+    onToggleUnread: online
+      ? (next: boolean) =>
+          markThreadUnreadState(
+            entry.client,
+            entry.thread.id,
+            entry.key,
+            next,
+            true
+          )
+      : undefined,
   };
   const where = [moreThanOne && client.name, agentName(thread.agent)]
     .filter(Boolean)

@@ -964,7 +964,13 @@ input:focus-visible,
     @apply h-9 px-3;
   }
   .section {
-    @apply mt-3 flex h-8 w-full items-center gap-1.5 pl-3 pr-2 text-[13px] font-medium leading-[18px] text-muted-foreground;
+    @apply mt-3 flex h-8 w-full items-center gap-1.5 pl-2.5 pr-2 text-[13px] font-medium leading-[18px] text-muted-foreground;
+  }
+  .section-add {
+    @apply ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground;
+  }
+  .section:is(:hover, :focus-within) .section-add {
+    @apply opacity-100;
   }
   .side-line {
     @apply flex h-[34px] w-full items-center gap-2 rounded-lg px-[13px] text-left text-[13px] leading-[18px];
@@ -987,19 +993,21 @@ input:focus-visible,
     @apply text-foreground;
   }
   .project-open {
-    @apply flex min-w-0 flex-1 items-center gap-2 text-left text-[13.5px] font-medium text-foreground/90;
+    @apply flex min-w-0 items-center gap-2 text-left text-[13.5px] font-medium text-foreground/90;
   }
-  .project-open:focus-visible {
+  .project-open:focus-visible,
+  .project-fold-chevron:focus-visible {
     outline: none;
   }
-  .project-row:has(.project-open:focus-visible) {
+  .project-row:has(.project-open:focus-visible),
+  .project-row:has(.project-fold-chevron:focus-visible) {
     box-shadow: inset 0 0 0 2px hsl(var(--ring));
   }
   .project-row[data-unread] .project-open {
     @apply font-bold text-foreground;
   }
   .project-fold-chevron {
-    @apply inline-flex shrink-0 items-center text-muted-foreground transition-colors;
+    @apply inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
   }
   .project-row:hover .project-fold-chevron {
     @apply text-foreground;
@@ -1032,6 +1040,9 @@ input:focus-visible,
   }
   .row[data-line]:is(.channel-row, .member-row) {
     @apply min-h-[30px] py-[5px] pl-2 pr-2 text-muted-foreground;
+  }
+  .row:is(.channel-row, .member-row) .row-mark {
+    @apply w-5 justify-center;
   }
   .row:is(.channel-row, .member-row) .row-open {
     @apply text-[13.5px] font-normal text-muted-foreground;
@@ -1154,12 +1165,6 @@ input:focus-visible,
   }
   .thread-bar {
     @apply -ml-1.5 mt-1.5 flex w-full max-w-[600px] items-center gap-2 rounded-lg border border-transparent px-1.5 py-1 text-left text-[12.5px] transition-colors hover:border-border hover:bg-card;
-  }
-  .thread-bar-avatar {
-    @apply flex h-5 w-5 items-center justify-center rounded-md border border-background bg-accent text-[10px] font-semibold text-foreground;
-  }
-  .thread-bar-avatar[data-person] {
-    @apply bg-foreground/15;
   }
   .channel-typing {
     @apply mt-2 flex items-center gap-2 px-1 text-[12.5px] text-muted-foreground;

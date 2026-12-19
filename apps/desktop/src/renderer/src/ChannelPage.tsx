@@ -16,18 +16,18 @@ import type {
 import { cn, DropdownMenu, Popover } from '@agent-kit/ui';
 import {
   Check,
+  CheckCheck,
   ChevronRight,
   CircleAlert,
   Copy,
   Ellipsis,
-  EllipsisVertical,
   ExternalLink,
   Hash,
+  MailOpen,
   MessageSquare,
   MessageSquareText,
   Paperclip,
   Pencil,
-  ThumbsUp,
   X,
 } from 'lucide-react';
 import { isPicture } from './attached.ts';
@@ -57,11 +57,17 @@ import {
   AgentAvatar,
   DayDivider,
   dayLabel,
+  getChannelReadAt,
+  isChannelTopicManualUnread,
+  isThreadManuallyUnread,
   markChannelTopicRead,
   markChannelTopicsRead,
+  markThreadUnreadState,
   PersonAvatar,
   ProjectBadge,
+  setChannelTopicReadAt,
   SlackBody,
+  subscribeChannelRead,
 } from './slack.tsx';
 import {
   TERMINAL_TOGGLE,
@@ -79,7 +85,7 @@ import {
   Spin,
 } from './ui.tsx';
 import { clock, count, dayAndTime } from './words.ts';
-import { useWorld, type Entry } from './world.ts';
+import { keyOf, useWorld, type Entry } from './world.ts';
 
 // Slack-like shared channel inside a project: linear multi-agent discussion
 // stream, right-hand Topic panel, mention-only routing, seen-by receipts,
@@ -159,6 +165,8 @@ function ChannelMessageRow({
   onReact,
   onInspect,
   canInspect,
+  unread = false,
+  onToggleUnread,
 }: {
   message: ChannelMessage;
   compact: boolean;
@@ -175,6 +183,8 @@ function ChannelMessageRow({
   onReact: (emoji: string) => void;
   onInspect?: () => void;
   canInspect?: boolean;
+  unread?: boolean;
+  onToggleUnread?: (nextUnread: boolean) => void;
 }) {
   const isPerson = message.author.kind === 'person';
   const member =
@@ -265,17 +275,32 @@ function ChannelMessageRow({
       }}
     >
       <PointMenu at={ctxAt} onClose={() => setCtxAt(null)}>
-        {onReply && (
-          <MenuItem icon={MessageSquare} onSelect={onReply}>
+        <div
+          className="flex items-center gap-0.5 px-1.5 py-1"
+          role="group"
+          aria-label="Quick reactions"
+        >
+          {(['👍', '👀', '✅', '🔥'] as const).map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-sm transition-colors hover:bg-accent"
+              aria-label={`React ${emoji}`}
+              onClick={() => {
+                onReact(emoji);
+                setCtxAt(null);
+              }}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+        <DropdownMenu.Separator />
+        {!inThreadPanel && onReply && (
+          <MenuItem icon={MessageSquareText} onSelect={onReply}>
             Reply in topic
           </MenuItem>
         )}
-        <MenuItem icon={ThumbsUp} onSelect={() => onReact('👍')}>
-          React 👍
-        </MenuItem>
-        <MenuItem icon={Check} onSelect={() => onReact('✅')}>
-          React ✅
-        </MenuItem>
         {message.text && (
           <MenuItem
             icon={Copy}
@@ -287,6 +312,14 @@ function ChannelMessageRow({
         {canInspect && onInspect && (
           <MenuItem icon={ExternalLink} onSelect={onInspect}>
             Inspect agent run
+          </MenuItem>
+        )}
+        {onToggleUnread && (
+          <MenuItem
+            icon={unread ? CheckCheck : MailOpen}
+            onSelect={() => onToggleUnread(!unread)}
+          >
+            {unread ? 'Mark read' : 'Mark unread'}
           </MenuItem>
         )}
       </PointMenu>
@@ -418,23 +451,20 @@ function ChannelMessageRow({
             >
               {replyParticipants.length > 0 && (
                 <span className="flex items-center gap-1" aria-hidden="true">
-                  {replyParticipants.slice(0, 3).map((p) =>
-                    p.isPerson ? (
-                      <span
-                        key={p.key}
-                        className="inline-flex h-4 items-center rounded bg-accent px-1 text-[10px] font-medium text-muted-foreground"
-                      >
-                        you
-                      </span>
-                    ) : (
-                      <AgentAvatar
-                        key={p.key}
-                        name={p.label}
-                        color={p.color}
-                        size="xs"
-                      />
-                    )
-                  )}
+                  {replyParticipants
+                    .slice(0, 3)
+                    .map((p) =>
+                      p.isPerson ? (
+                        <PersonAvatar key={p.key} size="xs" />
+                      ) : (
+                        <AgentAvatar
+                          key={p.key}
+                          name={p.label}
+                          color={p.color}
+                          size="xs"
+                        />
+                      )
+                    )}
                 </span>
               )}
               {replies && replies.length > 0 && (
@@ -488,46 +518,32 @@ function ChannelMessageRow({
             className="channel-action-btn h-7 w-7"
           />
         )}
-        <DropdownMenu>
-          <DropdownMenu.Trigger asChild>
-            <button
-              type="button"
-              className="channel-action-btn"
-              aria-label="More message actions"
-              data-tip="More actions"
-            >
-              <EllipsisVertical size={15} strokeWidth={1.75} />
-            </button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Content align="end" className="min-w-[180px]">
-            {!inThreadPanel && onReply && (
-              <MenuItem icon={MessageSquareText} onSelect={onReply}>
-                Reply in topic
-              </MenuItem>
+        {canInspect && onInspect && (
+          <button
+            type="button"
+            className="channel-action-btn"
+            aria-label="Inspect agent run"
+            data-tip="Inspect agent run"
+            onClick={onInspect}
+          >
+            <ExternalLink size={15} strokeWidth={1.75} />
+          </button>
+        )}
+        {onToggleUnread && (
+          <button
+            type="button"
+            className="channel-action-btn"
+            aria-label={unread ? 'Mark read' : 'Mark unread'}
+            data-tip={unread ? 'Mark read' : 'Mark unread'}
+            onClick={() => onToggleUnread(!unread)}
+          >
+            {unread ? (
+              <CheckCheck size={15} strokeWidth={1.75} />
+            ) : (
+              <MailOpen size={15} strokeWidth={1.75} />
             )}
-            <MenuItem icon={ThumbsUp} onSelect={() => onReact('👍')}>
-              React 👍
-            </MenuItem>
-            <MenuItem icon={Check} onSelect={() => onReact('✅')}>
-              React ✅
-            </MenuItem>
-            {message.text && (
-              <MenuItem
-                icon={Copy}
-                onSelect={() =>
-                  void navigator.clipboard.writeText(message.text)
-                }
-              >
-                Copy message
-              </MenuItem>
-            )}
-            {canInspect && onInspect && (
-              <MenuItem icon={ExternalLink} onSelect={onInspect}>
-                Inspect agent run
-              </MenuItem>
-            )}
-          </DropdownMenu.Content>
-        </DropdownMenu>
+          </button>
+        )}
       </div>
     </article>
   );
@@ -662,26 +678,108 @@ export function ChannelPage({
     : undefined;
   const openReplies = openRoot ? (repliesByRoot.get(openRoot.id) ?? []) : [];
 
-  // Mark viewed standalone root messages and any open topic read in the shared
-  // Inbox/Home read-watermark store so badges stay in sync across views.
+  const channelEntries = useMemo(
+    () => threadsOfChannel(all, project, channel),
+    [all, project, channel]
+  );
+
+  const [readTick, setReadTick] = useState(0);
+  useEffect(() => subscribeChannelRead(() => setReadTick((t) => t + 1)), []);
+  const manuallyUnreadRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    manuallyUnreadRef.current.clear();
+  }, [channel.id]);
+
+  // Mark viewed standalone root messages and any open topic read in both the
+  // shared read-watermark store and linked channel-backed agent threads.
   useEffect(() => {
     if (!chat.loaded) return;
     const updates: { rootId: string; at: number }[] = [];
+    const readTopicIds = new Set<string>();
     for (const root of rootMessages) {
+      if (manuallyUnreadRef.current.has(root.id)) continue;
       const replies = repliesByRoot.get(root.id);
       if (!replies?.length) {
         updates.push({ rootId: root.id, at: root.createdAt });
+        readTopicIds.add(root.id);
       }
     }
-    if (openRoot) {
+    if (openRoot && !manuallyUnreadRef.current.has(openRoot.id)) {
       const latest = Math.max(
         openRoot.createdAt,
         ...openReplies.map((r) => r.createdAt)
       );
       updates.push({ rootId: openRoot.id, at: latest });
+      readTopicIds.add(openRoot.id);
     }
     markChannelTopicsRead(updates);
-  }, [chat.loaded, rootMessages, repliesByRoot, openRoot, openReplies]);
+    for (const { client, thread } of channelEntries) {
+      if (
+        thread.unread &&
+        client.state === 'online' &&
+        thread.channelReplyTo &&
+        readTopicIds.has(thread.channelReplyTo) &&
+        !isThreadManuallyUnread(keyOf(client, thread))
+      ) {
+        void client
+          .call('PATCH', `threads/${thread.id}`, { unread: false })
+          .catch(() => {});
+      }
+    }
+  }, [
+    chat.loaded,
+    rootMessages,
+    repliesByRoot,
+    openRoot,
+    openReplies,
+    channelEntries,
+  ]);
+
+  const isMessageUnread = (msg: ChannelMessage): boolean => {
+    void readTick;
+    const rootId = msg.replyTo ?? msg.id;
+    if (isChannelTopicManualUnread(rootId)) return true;
+    const replies = repliesByRoot.get(rootId) ?? [];
+    const latestAt = msg.replyTo
+      ? msg.createdAt
+      : Math.max(msg.createdAt, ...replies.map((r) => r.createdAt));
+    if (latestAt > getChannelReadAt(rootId)) return true;
+    return channelEntries.some(
+      (e) => e.thread.channelReplyTo === rootId && e.thread.unread
+    );
+  };
+
+  const toggleMessageUnread = (msg: ChannelMessage, nextUnread: boolean) => {
+    const rootId = msg.replyTo ?? msg.id;
+    const replies = repliesByRoot.get(rootId) ?? [];
+    const latestAt = Math.max(
+      Date.now(),
+      msg.createdAt,
+      ...replies.map((r) => r.createdAt)
+    );
+    if (nextUnread) {
+      manuallyUnreadRef.current.add(rootId);
+      setChannelTopicReadAt(rootId, Math.max(0, msg.createdAt - 1), true);
+    } else {
+      manuallyUnreadRef.current.delete(rootId);
+      markChannelTopicRead(rootId, latestAt);
+    }
+    for (const { client, thread } of channelEntries) {
+      if (
+        client.state === 'online' &&
+        thread.channelReplyTo === rootId &&
+        Boolean(thread.unread) !== nextUnread
+      ) {
+        markThreadUnreadState(
+          client,
+          thread.id,
+          keyOf(client, thread),
+          nextUnread,
+          true
+        );
+      }
+    }
+  };
 
   // Auto-scroll thread panel only when near the bottom (or right after opening / posting).
   const prevReplyCount = useRef(0);
@@ -766,10 +864,6 @@ export function ChannelPage({
   }, []);
 
   // Active agent threads working on topics of this channel, grouped by topic root id.
-  const channelEntries = useMemo(
-    () => threadsOfChannel(all, project, channel),
-    [all, project, channel]
-  );
   const workingByTopic = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const e of channelEntries) {
@@ -1211,6 +1305,10 @@ export function ChannelPage({
                                   ? () => setInspectRef(msg.threadRef!)
                                   : undefined
                               }
+                              unread={isMessageUnread(msg)}
+                              onToggleUnread={(next) =>
+                                toggleMessageUnread(msg, next)
+                              }
                             />
                           );
                         })}
@@ -1403,6 +1501,10 @@ export function ChannelPage({
                         ? () => setInspectRef(openRoot.threadRef!)
                         : undefined
                     }
+                    unread={isMessageUnread(openRoot)}
+                    onToggleUnread={(next) =>
+                      toggleMessageUnread(openRoot, next)
+                    }
                   />
                   <div className="mt-1 flex flex-col">
                     {openReplies.map((reply, i) => {
@@ -1438,6 +1540,10 @@ export function ChannelPage({
                             reply.threadRef
                               ? () => setInspectRef(reply.threadRef!)
                               : undefined
+                          }
+                          unread={isMessageUnread(reply)}
+                          onToggleUnread={(next) =>
+                            toggleMessageUnread(reply, next)
                           }
                         />
                       );
