@@ -1158,6 +1158,35 @@ function ProjectRow({
           </span>
         )}
       </button>
+      <DropdownMenu>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            className="project-add"
+            aria-label={`Add to ${project.name}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Plus size={13} strokeWidth={2} />
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start" className="min-w-[172px]">
+          <MenuItem
+            icon={Hash}
+            onSelect={() => onAsk({ kind: 'new-channel', project })}
+          >
+            New channel…
+          </MenuItem>
+          <MenuItem
+            icon={UserPlus}
+            onSelect={() => onAsk({ kind: 'add', project })}
+          >
+            Add an agent…
+          </MenuItem>
+          <MenuItem icon={projectAppearance(project).icon} onSelect={onOpen}>
+            Open the project
+          </MenuItem>
+        </DropdownMenu.Content>
+      </DropdownMenu>
       {project.paused ? (
         <span role="img" aria-label="Paused" className="row-status">
           <Pause size={12} strokeWidth={2} />

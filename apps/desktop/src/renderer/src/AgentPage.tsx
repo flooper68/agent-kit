@@ -83,7 +83,7 @@ import {
 import { useRoom, useWindowWidth } from './Activity.tsx';
 import { Failed, Safe } from './Safe.tsx';
 import { readStored, useAttempt, useStored } from './hooks.ts';
-import { useHoverCard } from './HoverCard.tsx';
+import { useHoverCard, type HoverCardData } from './HoverCard.tsx';
 import {
   AgentAvatar,
   AgentColorPicker,
@@ -333,6 +333,97 @@ function StatusReactionPill({
       <span className="emoji">{emoji}</span>
       <span className="text-[11.5px] font-medium tabular-nums">1</span>
     </span>
+  );
+}
+
+function WorkRow({
+  thread,
+  card,
+  isShown,
+  starter,
+  starterColor,
+  channel,
+  subtitle,
+  isWorking,
+  workElapsed,
+  asking,
+  waits,
+  onContextMenu,
+  onClick,
+}: {
+  thread: Thread;
+  card: HoverCardData;
+  isShown: boolean;
+  starter: string;
+  starterColor?: AgentColor;
+  channel?: Channel;
+  subtitle: string | null;
+  isWorking: boolean;
+  workElapsed: string;
+  asking: boolean;
+  waits: boolean;
+  onContextMenu: (e: React.MouseEvent) => void;
+  onClick: (e: React.MouseEvent) => void;
+}) {
+  const hover = useHoverCard(() => card);
+  return (
+    <li>
+      <button
+        type="button"
+        data-work-thread={thread.id}
+        data-shown={isShown || undefined}
+        aria-expanded={isShown}
+        className="work-row w-full"
+        onContextMenu={onContextMenu}
+        onClick={onClick}
+        {...hover}
+      >
+        {starter === 'You' ? (
+          <PersonAvatar size="sm" />
+        ) : (
+          <AgentAvatar name={starter} color={starterColor} size="sm" />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">{starter}</span>
+            <span>·</span>
+            <span>{channel ? `#${channel.name}` : 'direct message'}</span>
+            <span>·</span>
+            <span className="tabular-nums">{clock(thread.createdAt)}</span>
+          </div>
+          <div className="truncate text-[13.5px] font-semibold text-foreground">
+            {thread.title}
+          </div>
+          {subtitle && (
+            <div className="truncate text-xs text-muted-foreground">
+              {subtitle}
+            </div>
+          )}
+        </div>
+        <div className="ml-2 flex shrink-0 items-center gap-1.5 text-xs">
+          {isWorking ? (
+            <span className="inline-flex items-center gap-1 text-muted-foreground">
+              <Spin size={11} />
+              Works
+              {workElapsed ? ` · ${workElapsed}` : ''}
+            </span>
+          ) : asking ? (
+            <span className="inline-flex items-center gap-1 font-medium text-warning-text">
+              <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+              Asks you
+            </span>
+          ) : waits ? (
+            <span className="text-muted-foreground">Next</span>
+          ) : thread.status === 'failed' ? (
+            <span className="font-medium text-destructive-text">Failed</span>
+          ) : (
+            <span className="text-muted-foreground">
+              {channel ? 'Answered' : 'Done'}
+            </span>
+          )}
+        </div>
+      </button>
+    </li>
   );
 }
 
@@ -1657,7 +1748,7 @@ export function AgentPage({
                 ref={feedBox}
                 className="min-h-0 flex-1 overflow-y-auto pb-4 pt-3"
               >
-                <div className="flex w-full flex-col">
+                <div className="flex min-h-full w-full flex-col justify-end">
                   {more && (
                     <Button
                       small
@@ -1673,6 +1764,25 @@ export function AgentPage({
                     <p role="alert" className="mb-3 px-5 text-destructive-text">
                       {problem}
                     </p>
+                  )}
+                  {client && online && !more && orderedTopics.length > 0 && (
+                    <div className="flex items-center gap-3 px-5 pb-3 pt-4">
+                      <AgentAvatar
+                        name={member.name}
+                        color={member.color}
+                        size="md"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[15px] font-semibold text-foreground">
+                          {member.name}
+                        </div>
+                        <p className="truncate text-[13px] text-muted-foreground">
+                          {member.role
+                            ? member.role.split('\n')[0]
+                            : `Direct messages with ${member.name}.`}
+                        </p>
+                      </div>
+                    </div>
                   )}
                   {!orderedTopics.length && !problem && (
                     <p className="px-5 pt-10 text-muted-foreground">
@@ -1709,11 +1819,7 @@ export function AgentPage({
                                 const showNew = id === firstUnreadId;
                                 return (
                                   <Fragment key={id}>
-                                    {showNew && (
-                                      <div className="px-5">
-                                        <NewLine />
-                                      </div>
-                                    )}
+                                    {showNew && <NewLine />}
                                     <DirectMessageItem
                                       topic={topic}
                                       member={member}
@@ -1826,7 +1932,7 @@ export function AgentPage({
           {tab === 'work' && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-                <div className="flex w-full max-w-[920px] flex-col gap-2 pb-6">
+                <div className="flex w-full flex-col gap-2 pb-6">
                   {client && queue.length > 0 && (
                     <div className="mb-2 rounded-lg border bg-card px-3.5 py-2.5">
                       <QueuePart
@@ -1904,103 +2010,108 @@ export function AgentPage({
                                   ? `${count(replyCount, 'reply', 'replies')} · ${lastActor} ${clock(lastMsg.at)}`
                                   : null;
 
-                              return (
-                                <li key={thread.id}>
-                                  <button
-                                    type="button"
-                                    data-work-thread={thread.id}
-                                    data-shown={isShown || undefined}
-                                    aria-expanded={isShown}
-                                    className="work-row w-full"
-                                    onContextMenu={(e) => {
-                                      if (!entry) return;
-                                      e.preventDefault();
-                                      setWorkMenu({
-                                        entry,
-                                        at: contextPoint(e),
-                                        open: true,
-                                      });
-                                    }}
-                                    onClick={(e) => {
-                                      if (toPage(e)) {
-                                        if (entry) open(entry.key);
-                                        else if (client)
-                                          open(keyOf(client, thread));
-                                      } else if (entry) {
-                                        show(isShown ? undefined : thread.id);
-                                      } else if (client) {
-                                        open(keyOf(client, thread));
-                                      }
-                                    }}
-                                  >
-                                    {starter === 'You' ? (
-                                      <PersonAvatar size="sm" />
+                              const workState: HoverCardData['state'] =
+                                isWorking
+                                  ? {
+                                      label: workElapsed
+                                        ? `Working · ${workElapsed}`
+                                        : 'Working',
+                                      tone: 'working',
+                                    }
+                                  : asking
+                                    ? { label: 'Asks you', tone: 'paused' }
+                                    : waits
+                                      ? { label: 'Queued', tone: 'muted' }
+                                      : thread.status === 'failed'
+                                        ? { label: 'Failed', tone: 'paused' }
+                                        : {
+                                            label: ch ? 'Answered' : 'Done',
+                                            tone: 'muted',
+                                          };
+                              const opening =
+                                firstIn?.kind === 'in'
+                                  ? firstIn.text.trim()
+                                  : '';
+                              const hoverBody = asking
+                                ? thread.ask!.text
+                                : opening && opening !== thread.title
+                                  ? opening
+                                  : undefined;
+                              const starterColor =
+                                starter === 'You'
+                                  ? undefined
+                                  : project.members.find(
+                                      (m) => m.name === starter
+                                    )?.color;
+                              const workCard: HoverCardData = {
+                                title: thread.title,
+                                state: workState,
+                                body: hoverBody,
+                                meta: [
+                                  {
+                                    icon: ch ? (
+                                      <Hash size={12} strokeWidth={2} />
                                     ) : (
-                                      <AgentAvatar
-                                        name={starter}
-                                        color={
-                                          project.members.find(
-                                            (m) => m.name === starter
-                                          )?.color
-                                        }
-                                        size="sm"
+                                      <MessageSquare
+                                        size={12}
+                                        strokeWidth={1.75}
                                       />
-                                    )}
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                                        <span className="font-medium text-foreground">
-                                          {starter}
-                                        </span>
-                                        <span>·</span>
-                                        <span>
-                                          {ch
-                                            ? `#${ch.name}`
-                                            : 'direct message'}
-                                        </span>
-                                        <span>·</span>
-                                        <span className="tabular-nums">
-                                          {clock(thread.createdAt)}
-                                        </span>
-                                      </div>
-                                      <div className="truncate text-[13.5px] font-semibold text-foreground">
-                                        {thread.title}
-                                      </div>
-                                      {subtitle && (
-                                        <div className="truncate text-xs text-muted-foreground">
-                                          {subtitle}
-                                        </div>
-                                      )}
-                                    </div>
-                                    <div className="ml-2 flex shrink-0 items-center gap-1.5 text-xs">
-                                      {isWorking ? (
-                                        <span className="inline-flex items-center gap-1 text-muted-foreground">
-                                          <Spin size={11} />
-                                          Works
-                                          {workElapsed
-                                            ? ` · ${workElapsed}`
-                                            : ''}
-                                        </span>
-                                      ) : asking ? (
-                                        <span className="inline-flex items-center gap-1 font-medium text-warning-text">
-                                          <span className="h-1.5 w-1.5 rounded-full bg-warning" />
-                                          Asks you
-                                        </span>
-                                      ) : waits ? (
-                                        <span className="text-muted-foreground">
-                                          Next
-                                        </span>
-                                      ) : thread.status === 'failed' ? (
-                                        <span className="font-medium text-destructive-text">
-                                          Failed
-                                        </span>
-                                      ) : (
-                                        <span className="text-muted-foreground">
-                                          {ch ? 'Answered' : 'Done'}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </button>
-                                </li>
+                                    ),
+                                    text: ch
+                                      ? `#${ch.name} · started by ${starter}`
+                                      : `Direct message · started by ${starter}`,
+                                  },
+                                  ...(!asking && subtitle
+                                    ? [
+                                        {
+                                          icon: (
+                                            <History
+                                              size={12}
+                                              strokeWidth={1.75}
+                                            />
+                                          ),
+                                          text: subtitle,
+                                        },
+                                      ]
+                                    : []),
+                                ],
+                              };
+
+                              return (
+                                <WorkRow
+                                  key={thread.id}
+                                  thread={thread}
+                                  card={workCard}
+                                  isShown={isShown}
+                                  starter={starter}
+                                  starterColor={starterColor}
+                                  channel={ch}
+                                  subtitle={subtitle}
+                                  isWorking={isWorking}
+                                  workElapsed={workElapsed}
+                                  asking={asking}
+                                  waits={waits}
+                                  onContextMenu={(e) => {
+                                    if (!entry) return;
+                                    e.preventDefault();
+                                    setWorkMenu({
+                                      entry,
+                                      at: contextPoint(e),
+                                      open: true,
+                                    });
+                                  }}
+                                  onClick={(e) => {
+                                    if (toPage(e)) {
+                                      if (entry) open(entry.key);
+                                      else if (client)
+                                        open(keyOf(client, thread));
+                                    } else if (entry) {
+                                      show(isShown ? undefined : thread.id);
+                                    } else if (client) {
+                                      open(keyOf(client, thread));
+                                    }
+                                  }}
+                                />
                               );
                             })}
                           </ul>

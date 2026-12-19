@@ -175,7 +175,7 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   ).threads;
   const builder = (await projectsOf())[0]!.members[1]!;
   expect(threads.map((t) => t.member)).toEqual([builder.id]);
-  await expect(side.getByText('No threads yet')).toBeVisible();
+  await expect(side.getByText('No threads yet')).toHaveCount(0);
   await side
     .getByRole('button', { name: 'Parser 3', exact: true })
     .click({ button: 'right' });

@@ -661,6 +661,12 @@ export function Sidebar({
   const showSettled = folds.settled === false;
   const showPinned = !folds.pinned;
   const showThreads = !folds.threads;
+  const hasActiveProjects = projects.some((p) => !p.archived);
+  const showThreadsSection =
+    !hasActiveProjects ||
+    threadNodes.length > 0 ||
+    pinnedNodes.length > 0 ||
+    (!many && Boolean(awayAt(clients[0]!, now)));
 
   return (
     <nav
@@ -774,26 +780,34 @@ export function Sidebar({
           onMoves={(key) => moves(key, 'stays')}
           onMenuClosed={follow}
         />
-        <Section
-          title="Threads"
-          folded={!showThreads}
-          onFold={() => toggle('threads', !showThreads)}
-          note={
-            !many && (
-              <span className={cn(asks(clients[0]!) && 'text-warning-text')}>
-                {awayAt(clients[0]!, now)}
-              </span>
-            )
-          }
-          drop={drag.target('threads', null)}
-        />
-        {showThreads && (
+        {showThreadsSection && (
           <>
-            <ul className="rows">{rows(threadNodes, undefined, 'threads')}</ul>
-            {!nodes.length && ready && (
-              <p className="px-3 py-0.5 text-[13px] text-muted-foreground">
-                No threads yet
-              </p>
+            <Section
+              title="Threads"
+              folded={!showThreads}
+              onFold={() => toggle('threads', !showThreads)}
+              note={
+                !many && (
+                  <span
+                    className={cn(asks(clients[0]!) && 'text-warning-text')}
+                  >
+                    {awayAt(clients[0]!, now)}
+                  </span>
+                )
+              }
+              drop={drag.target('threads', null)}
+            />
+            {showThreads && (
+              <>
+                <ul className="rows">
+                  {rows(threadNodes, undefined, 'threads')}
+                </ul>
+                {!nodes.length && ready && (
+                  <p className="px-3 py-0.5 text-[13px] text-muted-foreground">
+                    No threads yet
+                  </p>
+                )}
+              </>
             )}
           </>
         )}

@@ -36,6 +36,7 @@ import {
   useUploads,
 } from './attached.ts';
 import type { Client } from './client.ts';
+import { EmojiPickerButton } from './EmojiPicker.tsx';
 import {
   changeDraft,
   draftOf,
@@ -96,6 +97,7 @@ export function Composer({
   placeholder,
   rows = 1,
   focus = 0,
+  autoFocus = true,
   taken = 0,
   problem,
   left,
@@ -133,6 +135,8 @@ export function Composer({
   rows?: number;
   /** Another number puts the cursor into the message. */
   focus?: number;
+  /** Whether mounting / changing draftKey auto-focuses the input (default true). */
+  autoFocus?: boolean;
   /** Another number: a message came into the draft, to be changed. */
   taken?: number;
   /** Something in the conversation did not work. A new one each time. */
@@ -191,7 +195,9 @@ export function Composer({
   const others = attachments.filter((a) => !isPicture(a.mimeType));
   const empty = !text.trim() && !attachments.length;
 
-  useEffect(() => input.current?.focus(), [draftKey, focus]);
+  useEffect(() => {
+    if (autoFocus || focus > 0) input.current?.focus();
+  }, [draftKey, focus, autoFocus]);
   useLayoutEffect(() => {
     const box = input.current!;
     box.style.height = 'auto';
@@ -891,10 +897,14 @@ export function Composer({
             />
           </>
         )}
-        {agents && agents.length > 0 && (
+        {((agents && agents.length > 0) || Boolean(workspaceFolder)) && (
           <IconButton
             icon={AtSign}
-            label="Mention an agent"
+            label={
+              agents && agents.length > 0
+                ? 'Mention an agent'
+                : 'Mention a file or thread'
+            }
             disabled={off || closed}
             onClick={() => {
               const el = input.current;
@@ -915,6 +925,24 @@ export function Composer({
             }}
           />
         )}
+        <EmojiPickerButton
+          variant="composer"
+          align="start"
+          side={side === 'bottom' ? 'bottom' : 'top'}
+          disabled={off || closed}
+          onPick={(emoji) => {
+            const el = input.current;
+            const start = el?.selectionStart ?? text.length;
+            const end = el?.selectionEnd ?? text.length;
+            const next = `${text.slice(0, start)}${emoji}${text.slice(end)}`;
+            const caretAt = start + emoji.length;
+            setProblems([]);
+            setHasSelection(false);
+            place(next, caretAt, {
+              mentions: moved(mentions, text, next, caretAt),
+            });
+          }}
+        />
         {left}
         <span className="min-w-0 flex-1" />
         {right}

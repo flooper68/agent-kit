@@ -30,6 +30,7 @@ import {
   Folder,
   Hash,
   History,
+  MessageSquare,
   Pencil,
   Plus,
   StickyNote,
@@ -37,6 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Client } from './client.ts';
+import { useHoverCard, type HoverCardData } from './HoverCard.tsx';
 import { useAttempt, useStored } from './hooks.ts';
 import { FILES } from './opening.tsx';
 import {
@@ -580,6 +582,34 @@ function ProjectNotesView({
   );
 }
 
+function ActivityRow({
+  clickable,
+  card,
+  onClick,
+  children,
+}: {
+  clickable: boolean;
+  card: HoverCardData;
+  onClick?: () => void;
+  children: ReactNode;
+}) {
+  const hover = useHoverCard(() => card);
+  return clickable ? (
+    <button
+      type="button"
+      className="flex w-full items-center gap-2.5 px-1.5 py-2.5 text-left transition-colors hover:bg-accent/50"
+      onClick={onClick}
+      {...hover}
+    >
+      {children}
+    </button>
+  ) : (
+    <div className="flex items-center gap-2.5 px-1.5 py-2.5" {...hover}>
+      {children}
+    </div>
+  );
+}
+
 /** Board 5.1 & 5.2: Activity tab (All / Messages / Work / Notes / Changes + Search). */
 function ProjectActivityTab({
   project,
@@ -1081,6 +1111,104 @@ function ProjectActivityTab({
                           : 'direct message';
                       }
 
+                      const activityCard: HoverCardData =
+                        entry.kind === 'note'
+                          ? {
+                              title:
+                                entry.action === 'removed'
+                                  ? 'Note removed'
+                                  : 'Project note',
+                              state: { label: clock(entry.at), tone: 'muted' },
+                              body: entry.text,
+                              meta: [
+                                {
+                                  icon: (
+                                    <StickyNote size={12} strokeWidth={1.75} />
+                                  ),
+                                  text: isOwnerAuthor(entry.by)
+                                    ? 'By You'
+                                    : `By ${membersById.get(entry.by)?.name ?? entry.byName ?? entry.by}`,
+                                },
+                              ],
+                            }
+                          : entry.kind === 'change'
+                            ? {
+                                title:
+                                  entry.what === 'instructions'
+                                    ? 'Instructions updated'
+                                    : `Role updated · ${
+                                        entry.member
+                                          ? (membersById.get(entry.member)
+                                              ?.name ?? entry.member)
+                                          : 'agent'
+                                      }`,
+                                state: {
+                                  label: clock(entry.at),
+                                  tone: 'muted',
+                                },
+                                meta: [
+                                  {
+                                    icon: (
+                                      <History size={12} strokeWidth={1.75} />
+                                    ),
+                                    text: isOwnerAuthor(entry.by)
+                                      ? 'Changed by You'
+                                      : `Changed by ${membersById.get(entry.by)?.name ?? entry.by}`,
+                                  },
+                                ],
+                              }
+                            : entry.kind === 'work'
+                              ? {
+                                  title: entry.memberName,
+                                  state: {
+                                    label: clock(entry.at),
+                                    tone:
+                                      entry.status === 'working'
+                                        ? 'working'
+                                        : 'muted',
+                                  },
+                                  body: entry.title,
+                                  meta: whereLabel
+                                    ? [
+                                        {
+                                          icon: whereLabel.startsWith('#') ? (
+                                            <Hash size={12} strokeWidth={2} />
+                                          ) : (
+                                            <MessageSquare
+                                              size={12}
+                                              strokeWidth={1.75}
+                                            />
+                                          ),
+                                          text: whereLabel,
+                                        },
+                                      ]
+                                    : [],
+                                }
+                              : {
+                                  title:
+                                    entry.from === null ? 'You' : entry.from,
+                                  state: {
+                                    label: clock(entry.at),
+                                    tone: 'muted',
+                                  },
+                                  body: entry.text,
+                                  meta: whereLabel
+                                    ? [
+                                        {
+                                          icon: whereLabel.startsWith('#') ? (
+                                            <Hash size={12} strokeWidth={2} />
+                                          ) : (
+                                            <MessageSquare
+                                              size={12}
+                                              strokeWidth={1.75}
+                                            />
+                                          ),
+                                          text: whereLabel,
+                                        },
+                                      ]
+                                    : [],
+                                };
+
                       const rowContent = (
                         <>
                           {iconNode}
@@ -1098,22 +1226,17 @@ function ProjectActivityTab({
                         </>
                       );
 
-                      return clickable ? (
-                        <button
+                      return (
+                        <ActivityRow
                           key={key}
-                          type="button"
-                          className="flex w-full items-center gap-2.5 px-1.5 py-2.5 text-left transition-colors hover:bg-accent/50"
-                          onClick={() => openEntryTarget(entry)}
+                          clickable={clickable}
+                          card={activityCard}
+                          onClick={
+                            clickable ? () => openEntryTarget(entry) : undefined
+                          }
                         >
                           {rowContent}
-                        </button>
-                      ) : (
-                        <div
-                          key={key}
-                          className="flex items-center gap-2.5 px-1.5 py-2.5"
-                        >
-                          {rowContent}
-                        </div>
+                        </ActivityRow>
                       );
                     })}
                   </div>
@@ -2389,7 +2512,7 @@ export function ProjectPage({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
-        <div className="w-full max-w-[920px]">
+        <div className="w-full">
           {project.archived && (
             <div
               role="status"

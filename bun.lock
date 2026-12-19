@@ -20,7 +20,7 @@
     },
     "apps/desktop": {
       "name": "@agent-kit/desktop",
-      "version": "0.3.1",
+      "version": "0.6.0",
       "dependencies": {
         "@xterm/addon-fit": "0.11.0",
         "@xterm/xterm": "6.0.0",
@@ -38,6 +38,7 @@
         "electron": "45.7.0",
         "electron-builder": "26.18.0",
         "electron-vite": "5.0.0",
+        "emojibase-data": "^18.0.0",
         "lucide-react": "0.562.0",
         "postcss": "8.5.35",
         "react": "18.3.1",
@@ -48,7 +49,7 @@
     },
     "apps/docs": {
       "name": "@agent-kit/docs",
-      "version": "0.3.1",
+      "version": "0.6.0",
       "dependencies": {
         "@astrojs/mdx": "8.0.2",
         "astro": "7.3.7",
@@ -68,7 +69,7 @@
     },
     "apps/service": {
       "name": "@agent-kit/service",
-      "version": "0.3.1",
+      "version": "0.6.0",
       "dependencies": {
         "@agent-kit/protocol": "workspace:*",
         "@anthropic-ai/claude-agent-sdk": "0.3.346",
@@ -81,7 +82,7 @@
     },
     "apps/storybook": {
       "name": "@agent-kit/storybook",
-      "version": "0.3.1",
+      "version": "0.6.0",
       "dependencies": {
         "@agent-kit/ui": "workspace:*",
         "react": "18.3.1",
@@ -110,11 +111,11 @@
     },
     "packages/protocol": {
       "name": "@agent-kit/protocol",
-      "version": "0.3.1",
+      "version": "0.6.0",
     },
     "packages/ui": {
       "name": "@agent-kit/ui",
-      "version": "0.3.1",
+      "version": "0.6.0",
       "dependencies": {
         "@radix-ui/react-dialog": "1.1.15",
         "@radix-ui/react-popover": "1.1.15",
@@ -1448,6 +1449,10 @@
     "emmet": ["emmet@2.4.11", "", { "dependencies": { "@emmetio/abbreviation": "^2.3.3", "@emmetio/css-abbreviation": "^2.1.8" } }, "sha512-23QPJB3moh/U9sT4rQzGgeyyGIrcM+GH5uVYg2C6wZIxAIJq7Ng3QLT79tl8FUwDXhyq9SusfknOrofAKqvgyQ=="],
 
     "emoji-regex": ["emoji-regex@8.0.0", "", {}, "sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A=="],
+
+    "emojibase": ["emojibase@18.0.0", "", {}, "sha512-5PG+EEt5zQ9qvqdHZw61+T9iz96g+r621QS/w8jEzPg+3mjzAdjl8LPLc+e9ABv/yboNfMwEair7aK9qKnwAbQ=="],
+
+    "emojibase-data": ["emojibase-data@18.0.0", "", { "peerDependencies": { "emojibase": "*" } }, "sha512-TPPRRYv2zPd0jKI+pTpMquwWNZXYAsC3IVsCMeg2X8y8fEzKwOks4/5bz0YavF5r6d71aGPpb6oDnUEwSLLMoA=="],
 
     "encodeurl": ["encodeurl@2.0.3", "", {}, "sha512-mIteYONiEfc4xWf2F1WXovh1c8npzS00vNeiUPdwFF+QlVJni+gNvpQltLMQhob8rew/bWWc/bGTuUr0EUGt0w=="],
 
