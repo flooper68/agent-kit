@@ -6,6 +6,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Fixed
+
+- **Kubernetes container terminals and port forwarding:** fixed integrated
+  terminals and port forwarding inside Kubernetes scalable containers, where
+  Kubernetes pod proxying previously stripped WebSocket query parameters
+  (rebuild Kubernetes worker images to pick up the fix; existing `0.8.0`
+  Docker worker images continue to work via automatic fallback).
+- **Stale port forwards after container destruction:** destroying a scalable
+  container now immediately closes any port forwards attached to its thread
+  and removes them from the composer bar.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added
