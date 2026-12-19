@@ -1,3 +1,5 @@
+import http from 'node:http';
+import net from 'node:net';
 import {
   mkdirSync,
   mkdtempSync,
@@ -8,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket, WebSocketServer } from 'ws';
 import type { ElasticDriver } from '@agent-kit/elastic';
 import type {
   AgentInfo,
@@ -426,14 +429,87 @@ describe('ElasticController end-to-end integration', () => {
     expect(usageRes.data.summary.turns).toBe(1);
     expect(usageRes.data.summary.inputTokens).toBe(1200);
 
-    // Verify PortForward on an elastic thread carries `remote: true`.
+    // Verify PortForward on an elastic thread carries `remote: true` and bridges WS over path-based `/ws/forward/<port>`.
+    const echoSrv = net.createServer((s) => s.on('data', (d) => s.write(d)));
+    await new Promise<void>((r) => echoSrv.listen(0, '127.0.0.1', r));
+    cleanups.push(() => new Promise<void>((r) => echoSrv.close(() => r())));
+    const echoPort = (echoSrv.address() as { port: number }).port;
+
     const fwdRes = await apiCall<PortForward>(service, 'POST', 'forwards', {
       threadId: elThreadId,
-      port: 3000,
+      port: echoPort,
       label: 'Dev server',
     });
     expect(fwdRes.status).toBe(200);
     expect(fwdRes.data.remote).toBe(true);
+
+    // Bridge through the real host service `/api/v1/forwards/:id/ws` -> controller `bridgeWorkerWs` -> worker `/ws/forward/<port>`.
+    const bridged = await new Promise<string>((resolve, reject) => {
+      const ws = new WebSocket(
+        `ws://127.0.0.1:${service.port}/api/v1/forwards/${fwdRes.data.id}`,
+        { headers: { authorization: `Bearer ${service.auth.localToken}` } }
+      );
+      ws.on('error', reject);
+      ws.on('open', () => ws.send(Buffer.from('bridge-ok')));
+      ws.on('message', (d) => {
+        ws.close();
+        resolve(Buffer.from(d as Buffer).toString('utf8'));
+      });
+    });
+    expect(bridged).toBe('bridge-ok');
+
+    // Verify 404 fallback to legacy `/ws?kind=forward&port=...` for existing 0.8.0 worker images.
+    const legacySeen: string[] = [];
+    const legacyHttp = http.createServer((_req, res) =>
+      res.writeHead(404).end()
+    );
+    const legacyWss = new WebSocketServer({ noServer: true });
+    legacyHttp.on('upgrade', (req, sock, head) => {
+      legacySeen.push(req.url ?? '');
+      const u = new URL(req.url ?? '/', 'http://localhost');
+      if (u.pathname !== '/ws') {
+        sock.end('HTTP/1.1 404 Not Found\r\n\r\n');
+        return;
+      }
+      legacyWss.handleUpgrade(req, sock, head, (ws) => {
+        ws.on('message', (d) => ws.send(d));
+      });
+    });
+    await new Promise<void>((r) => legacyHttp.listen(0, '127.0.0.1', r));
+    cleanups.push(
+      () =>
+        new Promise<void>((r) => {
+          legacyWss.close();
+          legacyHttp.close(() => r());
+        })
+    );
+    const legacyPort = (legacyHttp.address() as { port: number }).port;
+    const activeInst = service.db.elasticInstanceForThread(elThreadId)!;
+    const savedWsUrl = activeInst.wsUrl;
+    activeInst.wsUrl = `ws://127.0.0.1:${legacyPort}/ws`;
+    service.db.saveElasticInstance(activeInst);
+    try {
+      const legacyEcho = await new Promise<string>((resolve, reject) => {
+        const ws = new WebSocket(
+          `ws://127.0.0.1:${service.port}/api/v1/forwards/${fwdRes.data.id}`,
+          { headers: { authorization: `Bearer ${service.auth.localToken}` } }
+        );
+        ws.on('error', reject);
+        ws.on('open', () => ws.send(Buffer.from('legacy-fallback-ok')));
+        ws.on('message', (d) => {
+          ws.close();
+          resolve(Buffer.from(d as Buffer).toString('utf8'));
+        });
+      });
+      expect(legacyEcho).toBe('legacy-fallback-ok');
+      expect(legacySeen).toEqual([
+        `/ws/forward/${echoPort}`,
+        `/ws?kind=forward&port=${echoPort}`,
+      ]);
+    } finally {
+      activeInst.wsUrl = savedWsUrl;
+      service.db.saveElasticInstance(activeInst);
+    }
 
     // Verify maxInstances: 1 (`whenFull: 'reject'`) rejects a 2nd concurrent elastic thread on wake.
     const instList = await apiCall<{ instances: { id: string }[] }>(
@@ -444,9 +520,16 @@ describe('ElasticController end-to-end integration', () => {
     expect(instList.data.instances).toHaveLength(1);
     const firstInstId = instList.data.instances[0]!.id;
 
-    // Destroy container #1 and send Turn 2 -> fresh container #2 restores Claude `.jsonl`!
+    // Destroy container #1 -> closes container port forwards and sends Turn 2 -> fresh container #2 restores Claude `.jsonl`!
     await apiCall(service, 'DELETE', `elastic/instances/${firstInstId}`);
     expect(createdCount()).toBe(1);
+    const fwdsAfterDestroy = await apiCall<{ forwards: PortForward[] }>(
+      service,
+      'GET',
+      'forwards'
+    );
+    expect(fwdsAfterDestroy.status).toBe(200);
+    expect(fwdsAfterDestroy.data.forwards).toHaveLength(0);
 
     await apiCall(service, 'POST', `threads/${elThreadId}/messages`, {
       text: 'second-turn',

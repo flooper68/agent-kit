@@ -440,6 +440,8 @@ export async function startService(options: ServiceOptions) {
     threads: () => threads.list(),
   });
 
+  let closeThreadForwards: (id: string) => void = () => {};
+
   const elastic = createElasticController({
     db,
     home,
@@ -447,6 +449,7 @@ export async function startService(options: ServiceOptions) {
     registerHidden: (secret) => providers.registerHidden(secret),
     publish: (ev) => api.publish(ev),
     onChange: () => changed(),
+    onInstanceDestroyed: (threadId) => closeThreadForwards(threadId),
     handleMcp: async (threadId, body) => {
       const answer = await tools.handleThread(
         threadId,
@@ -575,6 +578,7 @@ export async function startService(options: ServiceOptions) {
     onChange: (list) => api.publish({ type: 'forwards', forwards: list }),
     log,
   });
+  closeThreadForwards = (id) => forwards.closeForThread(id);
   const tools = createTools({
     updates,
     threads,

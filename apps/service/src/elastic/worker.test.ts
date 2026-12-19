@@ -595,6 +595,21 @@ describe('createElasticWorker', () => {
     });
     expect(echoed).toBe('ping-tcp');
 
+    // Path-based /ws/forward/<port> works without query strings (Kubernetes Pod Proxy strips query on Upgrade).
+    const pathEchoed = await new Promise<string>((resolve, reject) => {
+      const ws = new WebSocket(
+        `${base.replace(/^http/, 'ws')}/ws/forward/${echoPort}`,
+        { headers: { [WORKER_TOKEN_HEADER]: token } }
+      );
+      ws.on('error', reject);
+      ws.on('open', () => ws.send(Buffer.from('ping-path-tcp')));
+      ws.on('message', (data) => {
+        ws.close();
+        resolve(Buffer.from(data as Buffer).toString('utf8'));
+      });
+    });
+    expect(pathEchoed).toBe('ping-path-tcp');
+
     // Attachments remain readable via GET /file even when cwd is specified.
     const stagedRead = await fetch(
       `${base}/file?path=${encodeURIComponent(stagedPath)}&cwd=${encodeURIComponent(join(workspace, 'sub'))}`,
@@ -625,6 +640,27 @@ describe('createElasticWorker', () => {
       ws.on('error', () => {});
     });
     expect(blockedForward).toBe(403);
+
+    // Path-based forwarding to own port is also 403, and malformed terminal percent-encoding is 400.
+    const blockedPathForward = await new Promise<number>((resolve) => {
+      const ws = new WebSocket(
+        `${base.replace(/^http/, 'ws')}/ws/forward/${ownPort}`,
+        { headers: { [WORKER_TOKEN_HEADER]: token } }
+      );
+      ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+      ws.on('error', () => {});
+    });
+    expect(blockedPathForward).toBe(403);
+
+    const badTermEncoding = await new Promise<number>((resolve) => {
+      const ws = new WebSocket(
+        `${base.replace(/^http/, 'ws')}/ws/terminal/%ZZ`,
+        { headers: { [WORKER_TOKEN_HEADER]: token } }
+      );
+      ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+      ws.on('error', () => {});
+    });
+    expect(badTermEncoding).toBe(400);
   });
 
   it('caches probeAgents across /health calls, deduplicates concurrent idempotency keys, and validates workspace_prepare', async () => {
@@ -767,6 +803,21 @@ describe('createElasticWorker', () => {
     });
     expect(createTerm.status).toBe(201);
     const term = (await createTerm.json()) as { id: string };
+
+    // Path-based /ws/terminal/<id> attaches cleanly with no query string.
+    const termOpened = await new Promise<boolean>((resolve, reject) => {
+      const ws = new WebSocket(
+        `${base.replace(/^http/, 'ws')}/ws/terminal/${encodeURIComponent(term.id)}`,
+        { headers: { [WORKER_TOKEN_HEADER]: token } }
+      );
+      ws.on('error', reject);
+      ws.on('open', () => {
+        ws.close();
+        resolve(true);
+      });
+    });
+    expect(termOpened).toBe(true);
+
     const listTerms = await fetch(`${base}/terminals`, {
       headers: { [WORKER_TOKEN_HEADER]: token },
     });

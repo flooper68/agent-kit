@@ -127,6 +127,8 @@ export interface ElasticControllerDeps {
   defaultServiceBundlePath?: string;
   /** Optional sweep interval override for tests. */
   sweepMs?: number;
+  /** Called when an elastic instance is destroyed so host-side forwards for its thread are closed. */
+  onInstanceDestroyed?: (threadId: string) => void;
   log?: (line: string) => void;
 }
 
@@ -980,6 +982,17 @@ export function createElasticController(deps: ElasticControllerDeps) {
     }
   };
 
+  const notifyInstanceDestroyed = (threadId: string | null | undefined) => {
+    if (!threadId || deps.db.elasticInstanceForThread(threadId)) return;
+    try {
+      deps.onInstanceDestroyed?.(threadId);
+    } catch (err) {
+      log(
+        `elastic: onInstanceDestroyed failed for ${threadId}: ${(err as Error).message}`
+      );
+    }
+  };
+
   const destroyInstance = async (instanceId: string, reason?: string) => {
     if (destroyingInstances.has(instanceId)) return;
     const inst = deps.db.elasticInstance(instanceId);
@@ -1004,6 +1017,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
       scrubInstanceSecrets(inst);
       deps.db.saveElasticInstance(inst);
       emitInstance(inst);
+      notifyInstanceDestroyed(inst.threadId);
       deps.onChange();
       wakeNextInQueue(inst.machineId);
     } finally {
@@ -1681,19 +1695,29 @@ export function createElasticController(deps: ElasticControllerDeps) {
     return session;
   };
 
-  /** Bridges a Desktop WebSocket to an Elastic Worker `/ws` endpoint (terminal or port-forward). */
+  /**
+   * Bridges a Desktop WebSocket to an Elastic Worker `/ws/...` endpoint (terminal
+   * or port-forward). Prefers path segments because Kubernetes `pods/.../proxy`
+   * strips query parameters on WebSocket upgrades, and falls back once on HTTP
+   * 404 to the legacy `/ws?kind=...` URL so existing 0.8.0 worker images keep
+   * working until rebuilt.
+   */
   const bridgeWorkerWs = (
     inst: StoredElasticInstance,
-    query: string,
+    subpath: string,
+    legacyQuery: string,
     clientWs: WebSocket
   ): boolean => {
     if (!inst.wsUrl) return false;
-    const targetUrl = `${inst.wsUrl}${inst.wsUrl.includes('?') ? '&' : '?'}${query}`;
+    const base = new URL(inst.wsUrl);
+    base.pathname = `${base.pathname.replace(/\/+$/, '')}${subpath}`;
+    const pathUrl = base.toString();
+    const legacyUrl = `${inst.wsUrl}${inst.wsUrl.includes('?') ? '&' : '?'}${legacyQuery}`;
     const headers: Record<string, string> = {
       ...(inst.wsHeaders ?? {}),
       ...(inst.workerToken ? { [WORKER_TOKEN_HEADER]: inst.workerToken } : {}),
     };
-    const upstream = new WebSocket(targetUrl, {
+    const wsOpts = {
       headers,
       ...(inst.tls
         ? {
@@ -1703,35 +1727,15 @@ export function createElasticController(deps: ElasticControllerDeps) {
             rejectUnauthorized: inst.tls.rejectUnauthorized ?? true,
           }
         : {}),
-    });
+    };
 
     const pendingToUpstream: { data: Buffer | string; isBinary: boolean }[] =
       [];
     let pendingBytes = 0;
+    let clientClosed = false;
+    let upstream: WebSocket;
 
-    upstream.on('open', () => {
-      pendingBytes = 0;
-      for (const msg of pendingToUpstream.splice(0)) {
-        if (upstream.readyState === WebSocket.OPEN) {
-          upstream.send(msg.data, { binary: msg.isBinary });
-        }
-      }
-    });
-    upstream.on('message', (data, isBinary) => {
-      if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.send(data, { binary: isBinary });
-      }
-    });
-    upstream.on('close', (code, reason) => {
-      if (clientWs.readyState === WebSocket.OPEN) {
-        try {
-          clientWs.close(safeWsCloseCode(code), safeWsCloseReason(reason));
-        } catch {
-          clientWs.terminate();
-        }
-      }
-    });
-    upstream.on('error', () => {
+    const closeClientWithError = () => {
       if (clientWs.readyState === WebSocket.OPEN) {
         try {
           clientWs.close(1011, 'Elastic worker connection failed');
@@ -1739,7 +1743,55 @@ export function createElasticController(deps: ElasticControllerDeps) {
           clientWs.terminate();
         }
       }
-    });
+    };
+
+    const connectUpstream = (targetUrl: string, allowFallback: boolean) => {
+      const sock = new WebSocket(targetUrl, wsOpts);
+      upstream = sock;
+
+      sock.on('open', () => {
+        if (upstream !== sock) return;
+        pendingBytes = 0;
+        for (const msg of pendingToUpstream.splice(0)) {
+          if (sock.readyState === WebSocket.OPEN) {
+            sock.send(msg.data, { binary: msg.isBinary });
+          }
+        }
+      });
+      sock.on('message', (data, isBinary) => {
+        if (upstream !== sock) return;
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(data, { binary: isBinary });
+        }
+      });
+      sock.on('unexpected-response', (_req, res) => {
+        res.resume();
+        if (upstream !== sock) return;
+        if (allowFallback && res.statusCode === 404 && !clientClosed) {
+          sock.terminate();
+          connectUpstream(legacyUrl, false);
+          return;
+        }
+        sock.terminate();
+        closeClientWithError();
+      });
+      sock.on('close', (code, reason) => {
+        if (upstream !== sock) return;
+        if (clientWs.readyState === WebSocket.OPEN) {
+          try {
+            clientWs.close(safeWsCloseCode(code), safeWsCloseReason(reason));
+          } catch {
+            clientWs.terminate();
+          }
+        }
+      });
+      sock.on('error', () => {
+        if (upstream !== sock) return;
+        closeClientWithError();
+      });
+    };
+
+    connectUpstream(pathUrl, true);
 
     clientWs.on('message', (data, isBinary) => {
       const payload = isBinary
@@ -1769,13 +1821,17 @@ export function createElasticController(deps: ElasticControllerDeps) {
       }
     });
     clientWs.on('close', () => {
+      clientClosed = true;
       if (upstream.readyState === WebSocket.OPEN) {
         upstream.close();
       } else if (upstream.readyState === WebSocket.CONNECTING) {
         upstream.terminate();
       }
     });
-    clientWs.on('error', () => upstream.terminate());
+    clientWs.on('error', () => {
+      clientClosed = true;
+      upstream.terminate();
+    });
     return true;
   };
 
@@ -2206,6 +2262,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
       if (!inst) return false;
       return bridgeWorkerWs(
         inst,
+        `/terminal/${encodeURIComponent(termId)}`,
         `kind=terminal&id=${encodeURIComponent(termId)}`,
         clientWs
       );
@@ -2218,7 +2275,12 @@ export function createElasticController(deps: ElasticControllerDeps) {
     ): boolean {
       const inst = deps.db.elasticInstanceForThread(threadId);
       if (!inst) return false;
-      return bridgeWorkerWs(inst, `kind=forward&port=${port}`, clientWs);
+      return bridgeWorkerWs(
+        inst,
+        `/forward/${port}`,
+        `kind=forward&port=${port}`,
+        clientWs
+      );
     },
 
     /** Non-blocking startup reconciliation of persisted instances & orphaned containers/pods. */
@@ -2237,6 +2299,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
             inst.stoppedAt = Date.now();
             scrubInstanceSecrets(inst);
             deps.db.saveElasticInstance(inst);
+            notifyInstanceDestroyed(inst.threadId);
             continue;
           }
           const status = await sidecar
@@ -2249,6 +2312,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
               inst.error = status.message ?? 'OOMKilled';
             scrubInstanceSecrets(inst);
             deps.db.saveElasticInstance(inst);
+            notifyInstanceDestroyed(inst.threadId);
           } else {
             registerInstanceSecrets(inst);
             liveExternalIds.add(inst.externalId);
