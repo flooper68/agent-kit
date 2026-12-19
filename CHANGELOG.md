@@ -6,6 +6,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-19
+
 ### Changed
 
 - **Sidebar alignment, split project click/collapse, hover-only `+` & hover-card fix:**
@@ -41,16 +43,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   `agent_add` / `agent_update` MCP support, with an Initial letter option to
   switch back), and raised New thread **Quick setup** from 4 recent
   configurations to 10 by default with a **Load more** button for older ones.
-- **Full main thread view in run side panels, Session context breakdown & clickable Viewer:**
+- **Full main thread view in run side panels, Session context breakdown & clickable viewer:**
   upgraded every agent run side panel (Agent `Work`, Agent `Messages` DM panel,
-  and Channel `Inspect run`) to the full main thread view with the Activity
+  and Channel `Inspect agent run`) to the full main thread view with the Activity
   drawer, Terminal button/drawer, inline rename, and full `⋯` thread actions
   menu alongside `< Back to topic`, expand, and close; captured and returned
   actual injected session context (`project`, `channel`, `role`, budgeted
   `notes` + omitted count, and delivered `messages`) on
   `GET /threads/:id/context`; surfaced a **Session context** section in the
   Activity panel; and made **Instructions** and every Session context item
-  clickable to inspect full text in a formatted/raw **Viewer** modal.
+  clickable to inspect full text in a formatted/raw modal viewer.
 
 ## [0.6.1] - 2026-12-19
 
@@ -429,7 +431,8 @@ pause` / `project pause`, or with `paused` in `agent_update` and
 - Scheduled messages, usage limits and going on after a limit, control from
   outside the app, and search.
 
-[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/flooper68/agent-kit/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/flooper68/agent-kit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/flooper68/agent-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/flooper68/agent-kit/compare/v0.4.0...v0.5.0
