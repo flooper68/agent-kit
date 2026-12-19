@@ -1,0 +1,19 @@
+{
+  "name": "@agent-kit/elastic",
+  "version": "0.7.1",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./sidecar": "./src/sidecar.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-kit/protocol": "workspace:*"
+  }
+}

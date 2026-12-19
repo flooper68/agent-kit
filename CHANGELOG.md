@@ -17,6 +17,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   DAM-style `agent-kit egress-proxy` subcommand (pure-Node X.509 MITM, Bearer &
   Git Basic credential injection, SSRF/Host/path-traversal guards, audit log,
   and internal worker tunnel), and added the non-root `Dockerfile.worker`.
+- **Elastic sidecar & Docker/Kubernetes drivers (T-12, PR 2):** added
+  `@agent-kit/elastic` with the generic `ElasticDriver` interface, bundled Node
+  IPC sidecar (`agent-kit elastic-sidecar`) with crash recovery and log
+  streaming, local Docker driver (dual-homed proxy container on `--internal`
+  worker network with CA cert mount and resource/security limits), and
+  Kubernetes driver (Namespace, ConfigMap, Proxy Deployment/ClusterIP Service,
+  `NetworkPolicy` isolation, Pod Proxy HTTP/WS routing, and `k3d image import`).
 
 ## [0.7.1] - 2026-12-19
 
