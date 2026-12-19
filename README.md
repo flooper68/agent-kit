@@ -35,9 +35,9 @@ Use ranked `/command` and mid-message `/skill` triggers, `@file`/`@folder`/`@Age
 
 ## Projects
 
-A project brings named agents together in a Slack-style workspace with shared **Instructions for agents**, append-only standing **Notes** inside a configurable token budget, `#channels` with full-height **Topic** panels, searchable emoji reactions, and a unified **Inbox** across all projects.
+A project brings named agents together in a Slack-style workspace with shared **Instructions for agents**, append-only standing **Notes** inside a configurable token budget, `#channels` with full-height **Topic** panels, searchable emoji reactions, 40 searchable icons for projects and agents, unified inline-autosave **Setup** pages, and one **Inbox** across all projects.
 
-Each agent has its own role, working folder, machine, provider and topic queue. Mention `@Agent` in a channel or message an agent directly; fresh topics start with the project brief, the agent’s role and the newest budgeted notes while older history stays searchable on demand.
+Each agent has its own role, working folder, machine, provider and topic queue. Mention `@Agent` in a channel or message an agent directly; fresh topics start with the project brief, the agent’s role and the newest budgeted notes while older history stays searchable on demand. Open any agent run in the side panel for the full thread view — Activity with exact **Session context** and a clickable modal viewer, integrated terminal and full thread actions — or reuse past standalone thread settings from **Quick setup** (10+ recent configurations).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/media/queue-dark.webp">
