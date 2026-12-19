@@ -24,6 +24,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   worker network with CA cert mount and resource/security limits), and
   Kubernetes driver (Namespace, ConfigMap, Proxy Deployment/ClusterIP Service,
   `NetworkPolicy` isolation, Pod Proxy HTTP/WS routing, and `k3d image import`).
+- **Elastic service controller & full UX parity (T-12, PR 3):** added SQLite
+  Migration #6 (`elastic_machines`, `elastic_instances`,
+  `elastic_session_bundles`, `elastic_usage`), host-only `elastic-secrets.json`
+  with secret redaction, `createElasticController` with virtual `AgentSession`
+  long-poll + verbatim MCP/CLI relays, Claude `.jsonl` session sync & restore
+  across container restarts, sandbox-to-host permission/filesystem guards, host
+  provider gate bypasses, `Member.elasticMachine` support, remote port-forward
+  & container terminal WS bridging, and `/api/v1/elastic/*` endpoints.
 
 ## [0.7.1] - 2026-12-19
 

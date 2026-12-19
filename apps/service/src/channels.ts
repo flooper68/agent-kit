@@ -575,11 +575,16 @@ export function createChannels(deps: {
       ? project.members.find((m) => m.id === authorId)
       : undefined;
     // Enforce the same permission boundary as `agent_send`: a lower-permission
-    // agent mentioning a higher-permission agent holds the turn for approval.
+    // agent (or a sandboxed elastic agent mentioning a host agent) holds the turn
+    // for human approval.
+    const effectiveAuthorPerm =
+      authorMember?.elasticMachine && !member.elasticMachine
+        ? ('ask' as const)
+        : authorMember?.permission;
     const held = Boolean(
-      authorMember && less(authorMember.permission, member.permission)
+      effectiveAuthorPerm && less(effectiveAuthorPerm, member.permission)
     );
-    const heldFrom = authorMember?.permission;
+    const heldFrom = effectiveAuthorPerm;
     // A thread that only has a held queued message (0 started turns) still needs first-wake framing.
     const isFirstWake = !existing || db.position(existing.id).turn === 0;
     const { messages: toDeliver, omitted } = buildWakeMessages(

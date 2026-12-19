@@ -54,6 +54,12 @@ const toBuffer = (data: Buffer | ArrayBuffer | Buffer[]): Buffer => {
 
 export function createForwards(deps: {
   hasThread: (threadId: string) => boolean;
+  isRemote?: (threadId: string) => boolean;
+  attachRemote?: (
+    forward: PortForward,
+    ws: WebSocket,
+    deviceId: string
+  ) => boolean;
   servicePort: () => number;
   onChange: (forwards: PortForward[]) => void;
   log?: (line: string) => void;
@@ -100,11 +106,13 @@ export function createForwards(deps: {
         409
       );
 
+    const remote = deps.isRemote?.(threadId) === true;
     const info: PortForward = {
       id: newId('fwd'),
       threadId,
       port,
       ...(label && { label }),
+      ...(remote && { remote: true }),
       createdAt: Date.now(),
     };
     live.set(info.id, { info, bridges: new Map() });
@@ -173,6 +181,27 @@ export function createForwards(deps: {
     }
     if (entry.bridges.size >= MAX_SOCKETS_PER_FORWARD) {
       ws.close(1013, 'Too many connections');
+      return;
+    }
+
+    if (entry.info.remote && deps.attachRemote) {
+      const ok = deps.attachRemote(entry.info, ws, deviceId);
+      if (!ok) {
+        ws.close(1011, 'Elastic instance is not running');
+        return;
+      }
+      entry.bridges.set(ws, {
+        deviceId,
+        close: () => {
+          entry.bridges.delete(ws);
+          if (ws.readyState === WebSocket.OPEN) ws.close(1000);
+        },
+        terminate: () => {
+          entry.bridges.delete(ws);
+          ws.terminate();
+        },
+      });
+      ws.once('close', () => entry.bridges.delete(ws));
       return;
     }
 

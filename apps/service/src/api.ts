@@ -6,7 +6,7 @@ import {
   type ServerResponse,
 } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { gzipSync } from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -51,6 +51,10 @@ import {
 } from './check.ts';
 import { readProject, type Projects } from './projects.ts';
 import { shorten, UserError } from './common.ts';
+import type {
+  ElasticController,
+  ElasticMachineInput,
+} from './elastic/controller.ts';
 import type { Events } from './events.ts';
 import type { Files } from './files.ts';
 import type { Forwards } from './forwards.ts';
@@ -97,6 +101,7 @@ export interface ApiDeps {
   tools: Tools;
   terminals: Terminals;
   forwards: Forwards;
+  elastic?: ElasticController;
   peers: Peers;
   peerInfo: () => PeerInfo;
   log: (line: string) => void;
@@ -229,6 +234,104 @@ export function createApi(deps: ApiDeps) {
       if (socket.readyState === WebSocket.OPEN) socket.send(data);
   };
 
+  const elasticTerminalThreads = new Map<string, string>();
+  const elasticTerminalSockets = new Set<{
+    ws: WebSocket;
+    deviceId: string;
+    threadId: string;
+    termId: string;
+  }>();
+
+  const routeElastic = async (
+    req: IncomingMessage,
+    url: URL,
+    parts: string[]
+  ): Promise<unknown> => {
+    const elastic = deps.elastic;
+    if (!elastic)
+      throw new UserError('Elastic machines are not enabled here.', 404);
+    const method = req.method ?? 'GET';
+    const [, section, itemId, sub] = parts;
+
+    if (method === 'GET' && section === 'drivers' && !itemId) {
+      return {
+        drivers: await elastic.drivers(url.searchParams.has('refresh')),
+      };
+    }
+    if (method === 'GET' && section === 'machines' && !itemId) {
+      return { machines: elastic.list() };
+    }
+    if (method === 'POST' && section === 'machines' && !itemId) {
+      return elastic.create(await readJson<ElasticMachineInput>(req));
+    }
+    if (method === 'GET' && section === 'machines' && itemId && !sub) {
+      const found = elastic.get(itemId);
+      if (!found) throw new UserError('Elastic machine not found.', 404);
+      return found;
+    }
+    if (method === 'PATCH' && section === 'machines' && itemId && !sub) {
+      return elastic.update(
+        itemId,
+        await readJson<Partial<ElasticMachineInput>>(req)
+      );
+    }
+    if (method === 'DELETE' && section === 'machines' && itemId && !sub) {
+      await elastic.remove(itemId);
+      return { ok: true };
+    }
+    if (
+      method === 'POST' &&
+      section === 'machines' &&
+      itemId &&
+      sub === 'build'
+    ) {
+      return elastic.buildImage(itemId);
+    }
+    if (
+      method === 'GET' &&
+      section === 'machines' &&
+      itemId &&
+      sub === 'audit'
+    ) {
+      const since = parseIntQuery(url.searchParams.get('since'), 'since') ?? 0;
+      const limit =
+        parseIntQuery(url.searchParams.get('limit'), 'limit') ?? 200;
+      return { entries: await elastic.audit(itemId, since, limit) };
+    }
+    if (
+      method === 'GET' &&
+      section === 'machines' &&
+      itemId &&
+      sub === 'usage'
+    ) {
+      const since = parseIntQuery(url.searchParams.get('since'), 'since') ?? 0;
+      const limit =
+        parseIntQuery(url.searchParams.get('limit'), 'limit') ?? 100;
+      return elastic.usage(itemId, since, limit);
+    }
+    if (method === 'GET' && section === 'instances' && !itemId) {
+      return {
+        instances: elastic.instances(
+          url.searchParams.get('machine') ?? undefined
+        ),
+      };
+    }
+    if (method === 'DELETE' && section === 'instances' && itemId && !sub) {
+      await elastic.destroyInstance(itemId);
+      return { ok: true };
+    }
+    if (
+      method === 'GET' &&
+      section === 'instances' &&
+      itemId &&
+      sub === 'logs'
+    ) {
+      const tail = parseIntQuery(url.searchParams.get('tail'), 'tail') ?? 200;
+      return { logs: await elastic.logs(itemId, tail) };
+    }
+    throw new UserError('There is nothing at this address.', 404);
+  };
+
   const route = async (
     req: IncomingMessage,
     res: ServerResponse,
@@ -237,6 +340,7 @@ export function createApi(deps: ApiDeps) {
     local: boolean
   ): Promise<unknown> => {
     const parts = partsOf(url);
+    if (parts[0] === 'elastic') return routeElastic(req, url, parts);
     const [, id, , part] = parts;
     const after = Number(url.searchParams.get('after')) || 0;
     switch (keyOf(req.method ?? 'GET', parts)) {
@@ -322,6 +426,13 @@ export function createApi(deps: ApiDeps) {
           deps.home
         );
       case 'GET workspace': {
+        const threadParam = url.searchParams.get('thread');
+        if (threadParam && deps.elastic && threads.find(threadParam)?.elastic) {
+          return deps.elastic.searchWorkspace(
+            threadParam,
+            url.searchParams.get('q') ?? ''
+          );
+        }
         const rawLimit = Number(url.searchParams.get('limit') ?? '30');
         return searchWorkspace(
           url.searchParams.get('path'),
@@ -339,21 +450,43 @@ export function createApi(deps: ApiDeps) {
         );
       case 'GET threads':
         return { threads: threads.list(), seq: db.seq() };
-      case 'GET terminals':
+      case 'GET terminals': {
+        const threadParam = url.searchParams.get('thread') ?? undefined;
+        if (threadParam && deps.elastic && threads.find(threadParam)?.elastic) {
+          const list = await deps.elastic.listTerminals(threadParam);
+          for (const t of list) elasticTerminalThreads.set(t.id, threadParam);
+          return { terminals: list };
+        }
         return {
           terminals: deps.terminals.list(
-            url.searchParams.get('thread') ?? undefined,
+            threadParam,
             url.searchParams.get('folder') ?? undefined
           ),
         };
-      case 'POST terminals':
-        return deps.terminals.create(await readJson<CreateTerminal>(req));
+      }
+      case 'POST terminals': {
+        const body = await readJson<CreateTerminal>(req);
+        if (body.thread && deps.elastic && threads.find(body.thread)?.elastic) {
+          const info = await deps.elastic.createTerminal(body.thread, body);
+          elasticTerminalThreads.set(info.id, body.thread);
+          return info;
+        }
+        return deps.terminals.create(body);
+      }
       case 'POST terminals/:id/clear':
+        if (elasticTerminalThreads.has(id!)) return {};
         deps.terminals.clear(id!);
         return {};
-      case 'DELETE terminals/:id':
+      case 'DELETE terminals/:id': {
+        const elasticThread = elasticTerminalThreads.get(id!);
+        if (elasticThread && deps.elastic) {
+          elasticTerminalThreads.delete(id!);
+          await deps.elastic.closeTerminal(elasticThread, id!);
+          return {};
+        }
         deps.terminals.close(id!);
         return {};
+      }
       case 'GET forwards':
         return {
           forwards: deps.forwards.list(
@@ -369,7 +502,9 @@ export function createApi(deps: ApiDeps) {
         const input = deps.projects.forStart(
           readStart(await readJson<StartThread>(req))
         );
-        checkChoices(deps.agent(input.agent), input);
+        if (!input.elasticMachine) {
+          checkChoices(deps.agent(input.agent), input);
+        }
         return threads.start(input);
       }
       case 'PUT projects/:id': {
@@ -511,14 +646,16 @@ export function createApi(deps: ApiDeps) {
       case 'PATCH threads/:id': {
         const input = readChange(await readJson<ThreadChange>(req));
         const thread = threads.get(id!);
-        // Another agent starts with its own model, at the same permission.
-        if (input.agent && input.agent !== thread.agent)
-          checkChoices(deps.agent(input.agent), {
-            ...input,
-            model: input.model ?? null,
-            permission: input.permission ?? thread.permission,
-          });
-        else checkChoices(deps.agent(thread.agent), input, thread);
+        if (!thread.elastic) {
+          // Another agent starts with its own model, at the same permission.
+          if (input.agent && input.agent !== thread.agent)
+            checkChoices(deps.agent(input.agent), {
+              ...input,
+              model: input.model ?? null,
+              permission: input.permission ?? thread.permission,
+            });
+          else checkChoices(deps.agent(thread.agent), input, thread);
+        }
         return input.withParent
           ? threads.lower(id!, input.permission)
           : threads.change(id!, input);
@@ -526,6 +663,15 @@ export function createApi(deps: ApiDeps) {
       case 'DELETE threads/:id':
         deps.terminals.closeForThread(id!);
         deps.forwards.closeForThread(id!);
+        for (const entry of elasticTerminalSockets) {
+          if (entry.threadId === id) {
+            entry.ws.terminate();
+            elasticTerminalSockets.delete(entry);
+          }
+        }
+        for (const [termId, threadId] of elasticTerminalThreads) {
+          if (threadId === id) elasticTerminalThreads.delete(termId);
+        }
         await threads.remove(id!);
         return {};
       case 'GET threads/:id/items': {
@@ -653,9 +799,21 @@ export function createApi(deps: ApiDeps) {
       case 'POST files':
         return files.store(req);
       case 'GET threads/:id/file': {
+        const thread = threads.get(id!);
+        const requestedPath = url.searchParams.get('path') ?? '';
+        if (thread.elastic) {
+          if (!deps.elastic)
+            throw new UserError('Elastic file access is unavailable.', 501);
+          const { data } = await deps.elastic.fetchGuestFile(
+            id!,
+            requestedPath,
+            thread.folder
+          );
+          return sendFile(res, Readable.from([data]), data.byteLength);
+        }
         const { file, size } = await openFile(
-          url.searchParams.get('path') ?? '',
-          threads.get(id!).folder,
+          requestedPath,
+          thread.folder,
           deps.machine().name
         );
         // It may grow meanwhile, and was promised with this length.
@@ -858,6 +1016,24 @@ export function createApi(deps: ApiDeps) {
     const termMatch = url.pathname.match(/^\/api\/v1\/terminals\/([\w-]+)$/);
     if (termMatch && device?.kind === 'app') {
       const termId = termMatch[1]!;
+      const elasticThread = elasticTerminalThreads.get(termId);
+      if (elasticThread && deps.elastic) {
+        terminalSockets.handleUpgrade(req, socket, head, (ws) => {
+          const entry = {
+            ws,
+            deviceId: device.id,
+            threadId: elasticThread,
+            termId,
+          };
+          elasticTerminalSockets.add(entry);
+          ws.once('close', () => elasticTerminalSockets.delete(entry));
+          if (!deps.elastic!.attachTerminalWs(elasticThread, termId, ws)) {
+            elasticTerminalSockets.delete(entry);
+            ws.close(1011, 'Elastic instance is not running');
+          }
+        });
+        return;
+      }
       if (!deps.terminals.has(termId)) {
         socket.end('HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n');
         return;
@@ -905,6 +1081,13 @@ export function createApi(deps: ApiDeps) {
     });
     send({ type: 'machine', machine: deps.machine() });
     send({ type: 'forwards', forwards: deps.forwards.list() });
+    if (deps.elastic) {
+      send({
+        type: 'elastic_state',
+        machines: deps.elastic.list(),
+        instances: deps.elastic.instances(),
+      });
+    }
     if (after !== null) {
       const changes = db.changesAfter(Number(after) || 0);
       const events: Extract<ServerEvent, { seq: number }>[] = [
@@ -982,12 +1165,22 @@ export function createApi(deps: ApiDeps) {
     disconnect: (deviceId: string) => {
       for (const [client, id] of clients)
         if (id === deviceId) client.terminate();
+      for (const entry of elasticTerminalSockets) {
+        if (entry.deviceId === deviceId) {
+          entry.ws.terminate();
+          elasticTerminalSockets.delete(entry);
+        }
+      }
       deps.terminals.disconnect(deviceId);
       deps.forwards.disconnect(deviceId);
     },
     close: async () => {
       closing = true;
       for (const client of clients.keys()) client.terminate();
+      for (const entry of elasticTerminalSockets) {
+        entry.ws.terminate();
+        elasticTerminalSockets.delete(entry);
+      }
       await Promise.all(
         [server, local].map((each) => {
           each.closeAllConnections();

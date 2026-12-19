@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ElasticDriver } from '@agent-kit/elastic';
 import {
   checkShortcuts,
   PROTOCOL_VERSION,
@@ -21,6 +23,7 @@ import { createChannels, type Channels } from './channels.ts';
 import { message, nameMachine, UserError } from './common.ts';
 import { openDb } from './db.ts';
 import { diagnosticsOf, lastLines, logPath } from './diagnostics.ts';
+import { createElasticController } from './elastic/controller.ts';
 import { createEvents } from './events.ts';
 import { attachmentsFolder, createFiles } from './files.ts';
 import { createForwards } from './forwards.ts';
@@ -119,6 +122,8 @@ export interface ServiceOptions {
   keepMs?: number;
   /** Whether an agent may update Agent Kit from here, and how it starts. */
   updates?: { allowed: boolean; launch?: Launch; everyMs?: number };
+  /** Optional custom elastic drivers (used in tests instead of forking the real sidecar). */
+  elasticDrivers?: ElasticDriver[];
 }
 
 export type Service = Awaited<ReturnType<typeof startService>>;
@@ -261,6 +266,8 @@ export async function startService(options: ServiceOptions) {
     projectNotes: true,
     projectAppearance: true,
     expandedIcons: true,
+    elastic: true,
+    elasticMachines: elastic.summaries(),
     kind: getMachineKind(),
     platform: MACHINE_PLATFORM,
   });
@@ -433,6 +440,41 @@ export async function startService(options: ServiceOptions) {
     threads: () => threads.list(),
   });
 
+  const elastic = createElasticController({
+    db,
+    home,
+    files,
+    registerHidden: (secret) => providers.registerHidden(secret),
+    publish: (ev) => api.publish(ev),
+    onChange: () => changed(),
+    handleMcp: async (threadId, body) => {
+      const answer = await tools.handleThread(
+        threadId,
+        body as Parameters<typeof tools.handleThread>[1]
+      );
+      return answer ? { status: 200, body: answer } : { status: 202, body: {} };
+    },
+    handleOutside: async (threadId, body) => {
+      const answer = await tools.handleOutside(
+        body as Parameters<typeof tools.handleOutside>[0],
+        threadId
+          ? { kind: 'thread', ids: [threadId] }
+          : { kind: 'unknown', why: 'no active elastic thread' }
+      );
+      return { status: 200, body: { answer } };
+    },
+    drivers: options.elasticDrivers,
+    sidecarPath: process.argv[1],
+    sidecarArgs: ['elastic-sidecar'],
+    defaultDockerfilePath: fileURLToPath(
+      new URL('../Dockerfile.worker', import.meta.url)
+    ),
+    defaultServiceBundlePath: fileURLToPath(
+      new URL('../dist/agent-kit.js', import.meta.url)
+    ),
+    log,
+  });
+
   let waited = false;
   const refOf = (id: string) => `${machineName}/${id}`;
   const threads = createThreads({
@@ -442,6 +484,7 @@ export async function startService(options: ServiceOptions) {
     freshContext: projects.freshContext,
     freshText: projects.freshText,
     files,
+    elastic,
     get machine() {
       return machineName;
     },
@@ -486,7 +529,10 @@ export async function startService(options: ServiceOptions) {
     onQueuedRemoved: (thread, itemId, deliveryId) =>
       channels.onAgentQueuedRemoved(thread, itemId, deliveryId),
     onRemoved: (thread, to) => tools.removed(thread, to),
-    onSettled: (id) => forwards.closeForThread(id),
+    onSettled: (id) => {
+      forwards.closeForThread(id);
+      void elastic.destroyOnSettle(id);
+    },
     grantTools: (id) => ({
       url: `http://127.0.0.1:${port}/mcp`,
       token: auth.grantSession(id),
@@ -522,6 +568,9 @@ export async function startService(options: ServiceOptions) {
   });
   const forwards = createForwards({
     hasThread: (id) => Boolean(threads.find(id)),
+    isRemote: (id) => Boolean(threads.find(id)?.elastic),
+    attachRemote: (forward, ws) =>
+      elastic.attachForwardWs(forward.threadId, forward.port, ws),
     servicePort: () => port,
     onChange: (list) => api.publish({ type: 'forwards', forwards: list }),
     log,
@@ -541,6 +590,7 @@ export async function startService(options: ServiceOptions) {
     projects,
     channels,
     files,
+    elastic,
     forwards,
     search: (words) => {
       threads.flush();
@@ -638,6 +688,7 @@ export async function startService(options: ServiceOptions) {
     tools,
     terminals,
     forwards,
+    elastic,
     peers,
     peerInfo,
     log,
@@ -660,6 +711,9 @@ export async function startService(options: ServiceOptions) {
   channels.recover();
   port = await api.listen(options.port, socketFile(home));
   await threads.afterRestart();
+  void elastic
+    .reconcileOnStart()
+    .catch((error) => log(`elastic reconcile failed: ${message(error)}`));
 
   const probe = () =>
     refreshMachine()
@@ -682,6 +736,7 @@ export async function startService(options: ServiceOptions) {
     db,
     channels,
     tools,
+    elastic,
     ready: firstProbe,
     events: events.list,
     close: async () => {
@@ -695,8 +750,9 @@ export async function startService(options: ServiceOptions) {
       short.close();
       terminals.closeAll();
       forwards.closeAll();
-      await api.close();
       await threads.close();
+      await elastic.close();
+      await api.close();
       db.close();
     },
   };
