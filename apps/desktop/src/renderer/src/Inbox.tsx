@@ -501,6 +501,7 @@ function InboxTopicCardView({
     <article
       ref={cardRef}
       data-inbox-id={card.id}
+      data-unread={card.unread || undefined}
       aria-label={`Topic in ${titleLabel}`}
       className="inbox-topic-card"
       onClick={(e) => {
@@ -602,18 +603,6 @@ function InboxTopicCardView({
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             {subline}
           </p>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2 pt-0.5">
-          {card.unread ? (
-            <span
-              role="img"
-              className="h-2 w-2 rounded-full bg-info"
-              aria-label="Unread"
-            />
-          ) : (
-            <span className="text-xs text-muted-foreground">Read</span>
-          )}
         </div>
       </header>
 

@@ -203,11 +203,12 @@ test('Inbox shows unified Slack-like topic cards with full composers and replies
   await page.keyboard.press('Escape');
 
   // Reply in place inside the #unit-8 topic card -> marks read and posts reply into the channel topic!
+  await expect(unit8Card).toHaveAttribute('data-unread', 'true');
   const replyInput = unit8Card.getByPlaceholder('Reply in the topic…');
   await replyInput.fill('Yes, join unit 8 with unit 4.');
   await replyInput.press('Enter');
   await expect(unit8Card).toContainText('Yes, join unit 8 with unit 4.');
-  await expect(unit8Card).toContainText('Read');
+  await expect(unit8Card).not.toHaveAttribute('data-unread');
 
   // Answer Builder's direct question right inside its Inbox card.
   await builderCard.getByRole('button', { name: 'Merge now' }).click();
