@@ -12,21 +12,50 @@ import {
 } from '@agent-kit/protocol';
 import { cn, MarkdownRenderer, type MarkdownParts } from '@agent-kit/ui';
 import {
+  Activity,
+  BarChart3,
+  Bell,
+  Blocks,
   BookOpen,
+  Bot,
   Braces,
+  Brain,
+  Briefcase,
+  Bug,
+  Calendar,
   ChevronDown,
+  ClipboardList,
+  Cloud,
+  Code2,
+  Compass,
+  Cpu,
+  Database,
   FileText,
+  Flag,
   FlaskConical,
   FolderKanban,
+  Gauge,
+  GitBranch,
   Globe,
   Laptop,
+  Layers,
+  LayoutGrid,
+  Lightbulb,
   Mail,
   Monitor,
+  Package,
+  Palette,
+  PenTool,
   Rocket,
+  Search,
   Server,
+  Shield,
   Sparkles,
+  Target,
   Terminal,
   User,
+  Wrench,
+  Zap,
   type LucideIcon,
 } from 'lucide-react';
 import { mergeChannelStreams } from './channels.ts';
@@ -243,21 +272,163 @@ export const PROJECT_COLOR_META: Record<
   },
 };
 
-/** Curated project icons ("Who is who", T-11). */
+/** Curated icons shared by projects and agents ("Who is who", T-11). */
 export const PROJECT_ICON_META: Record<
   ProjectIcon,
-  { label: string; icon: LucideIcon }
+  { label: string; icon: LucideIcon; keywords: string }
 > = {
-  braces: { label: 'braces', icon: Braces },
-  mail: { label: 'mail', icon: Mail },
-  document: { label: 'document', icon: FileText },
-  flask: { label: 'flask', icon: FlaskConical },
-  folder: { label: 'folder', icon: FolderKanban },
-  terminal: { label: 'terminal', icon: Terminal },
-  book: { label: 'book', icon: BookOpen },
-  sparkles: { label: 'sparkles', icon: Sparkles },
-  rocket: { label: 'rocket', icon: Rocket },
-  globe: { label: 'globe', icon: Globe },
+  braces: { label: 'braces', icon: Braces, keywords: 'code json curly syntax' },
+  mail: { label: 'mail', icon: Mail, keywords: 'email inbox messages' },
+  document: { label: 'document', icon: FileText, keywords: 'doc file notes' },
+  flask: {
+    label: 'flask',
+    icon: FlaskConical,
+    keywords: 'lab test qa science',
+  },
+  folder: {
+    label: 'folder',
+    icon: FolderKanban,
+    keywords: 'project kanban board',
+  },
+  terminal: {
+    label: 'terminal',
+    icon: Terminal,
+    keywords: 'cli shell bash dev',
+  },
+  book: {
+    label: 'book',
+    icon: BookOpen,
+    keywords: 'docs guide wiki knowledge',
+  },
+  sparkles: { label: 'sparkles', icon: Sparkles, keywords: 'ai magic polish' },
+  rocket: {
+    label: 'rocket',
+    icon: Rocket,
+    keywords: 'launch ship release deploy',
+  },
+  globe: { label: 'globe', icon: Globe, keywords: 'web site internet world' },
+  code: {
+    label: 'code',
+    icon: Code2,
+    keywords: 'dev developer engineer programming',
+  },
+  cpu: { label: 'cpu', icon: Cpu, keywords: 'chip hardware compute system' },
+  bug: { label: 'bug', icon: Bug, keywords: 'debug qa fix issue test' },
+  wrench: {
+    label: 'wrench',
+    icon: Wrench,
+    keywords: 'tool fix build ops maintenance',
+  },
+  'git-branch': {
+    label: 'git-branch',
+    icon: GitBranch,
+    keywords: 'git repo merge pr',
+  },
+  blocks: {
+    label: 'blocks',
+    icon: Blocks,
+    keywords: 'components modules ui library',
+  },
+  database: {
+    label: 'database',
+    icon: Database,
+    keywords: 'db sql storage data',
+  },
+  server: { label: 'server', icon: Server, keywords: 'backend host infra vps' },
+  cloud: { label: 'cloud', icon: Cloud, keywords: 'deploy sync infra hosting' },
+  shield: {
+    label: 'shield',
+    icon: Shield,
+    keywords: 'security auth guard review',
+  },
+  palette: {
+    label: 'palette',
+    icon: Palette,
+    keywords: 'design art theme colour ui',
+  },
+  compass: {
+    label: 'compass',
+    icon: Compass,
+    keywords: 'discovery explore strategy product',
+  },
+  layers: {
+    label: 'layers',
+    icon: Layers,
+    keywords: 'architecture stack design',
+  },
+  layout: {
+    label: 'layout',
+    icon: LayoutGrid,
+    keywords: 'grid dashboard ui interface',
+  },
+  'pen-tool': {
+    label: 'pen-tool',
+    icon: PenTool,
+    keywords: 'design draw vector figma',
+  },
+  lightbulb: {
+    label: 'lightbulb',
+    icon: Lightbulb,
+    keywords: 'idea brainstorm research',
+  },
+  target: {
+    label: 'target',
+    icon: Target,
+    keywords: 'goal okr focus product pm',
+  },
+  flag: { label: 'flag', icon: Flag, keywords: 'milestone release priority' },
+  calendar: {
+    label: 'calendar',
+    icon: Calendar,
+    keywords: 'schedule plan timeline',
+  },
+  clipboard: {
+    label: 'clipboard',
+    icon: ClipboardList,
+    keywords: 'tasks checklist spec pm',
+  },
+  bot: { label: 'bot', icon: Bot, keywords: 'agent robot automation ai' },
+  brain: {
+    label: 'brain',
+    icon: Brain,
+    keywords: 'memory knowledge thinking ai',
+  },
+  chart: {
+    label: 'chart',
+    icon: BarChart3,
+    keywords: 'analytics metrics data report',
+  },
+  search: {
+    label: 'search',
+    icon: Search,
+    keywords: 'research find audit inspect',
+  },
+  zap: {
+    label: 'zap',
+    icon: Zap,
+    keywords: 'fast performance automation energy',
+  },
+  activity: {
+    label: 'activity',
+    icon: Activity,
+    keywords: 'health monitor pulse metrics',
+  },
+  gauge: {
+    label: 'gauge',
+    icon: Gauge,
+    keywords: 'speed benchmark ops monitor',
+  },
+  package: {
+    label: 'package',
+    icon: Package,
+    keywords: 'release bundle npm build',
+  },
+  bell: { label: 'bell', icon: Bell, keywords: 'alerts notifications inbox' },
+  briefcase: {
+    label: 'briefcase',
+    icon: Briefcase,
+    keywords: 'work business lead staff',
+  },
 };
 
 const DEFAULT_PROJECT_PAIRINGS: readonly {
@@ -346,6 +517,7 @@ export function ProjectBadge({
 export function AgentAvatar({
   name,
   color,
+  icon,
   size = 'md',
   online,
   offline,
@@ -353,6 +525,7 @@ export function AgentAvatar({
 }: {
   name: string;
   color?: AgentColor;
+  icon?: ProjectIcon;
   size?: 'xs' | 'sm' | 'md';
   online?: boolean;
   offline?: boolean;
@@ -364,6 +537,9 @@ export function AgentAvatar({
       : size === 'sm'
         ? 'h-6 w-6 rounded-md text-[11px]'
         : 'h-8 w-8 rounded-lg text-[13px]';
+  const iconPx = size === 'xs' ? 11 : size === 'sm' ? 13 : 16;
+  const Icon =
+    icon && icon in PROJECT_ICON_META ? PROJECT_ICON_META[icon].icon : null;
   const dimmed = offline ?? online === false;
   return (
     <span
@@ -376,7 +552,11 @@ export function AgentAvatar({
       )}
       aria-hidden="true"
     >
-      {name.slice(0, 1).toUpperCase()}
+      {Icon ? (
+        <Icon size={iconPx} strokeWidth={2} />
+      ) : (
+        name.slice(0, 1).toUpperCase()
+      )}
     </span>
   );
 }
@@ -516,6 +696,19 @@ function onRadioGroupKey<T extends string>(
   radios?.[next]?.focus();
 }
 
+function filterIcons(query: string): readonly ProjectIcon[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return PROJECT_ICONS;
+  return PROJECT_ICONS.filter((id) => {
+    const meta = PROJECT_ICON_META[id];
+    return (
+      id.includes(q) ||
+      meta.label.toLowerCase().includes(q) ||
+      meta.keywords.includes(q)
+    );
+  });
+}
+
 /** Inline picker for project colour and icon (Board 5.3 Setup). */
 export function ProjectAppearancePicker({
   name,
@@ -528,7 +721,11 @@ export function ProjectAppearancePicker({
   icon?: ProjectIcon;
   onChange: (next: { color?: ProjectColor; icon?: ProjectIcon }) => void;
 }) {
+  const [query, setQuery] = useState('');
   const active = projectAppearance({ name, color, icon });
+  const visibleIcons = useMemo(() => filterIcons(query), [query]);
+  const hasSelectedVisible = visibleIcons.includes(active.iconId);
+
   return (
     <div className="flex flex-col gap-3">
       <div>
@@ -570,45 +767,74 @@ export function ProjectAppearancePicker({
         </div>
       </div>
       <div>
-        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-          Icon
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Icon
+          </span>
+          <span className="text-[11px] tabular-nums text-muted-foreground">
+            {visibleIcons.length}
+          </span>
         </div>
-        <div
-          role="radiogroup"
-          aria-label="Project icon"
-          className="flex flex-wrap gap-1.5"
-        >
-          {PROJECT_ICONS.map((id, idx) => {
-            const meta = PROJECT_ICON_META[id];
-            const Icon = meta.icon;
-            const selected = active.iconId === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                aria-label={meta.label}
-                data-tip={meta.label}
-                tabIndex={selected ? 0 : -1}
-                className={cn(
-                  'inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors',
-                  selected
-                    ? `${active.badge} border-transparent`
-                    : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
-                )}
-                onClick={() => onChange({ icon: id })}
-                onKeyDown={(e) =>
-                  onRadioGroupKey(e, PROJECT_ICONS, idx, (picked) =>
-                    onChange({ icon: picked })
-                  )
-                }
-              >
-                <Icon size={14} strokeWidth={2} />
-              </button>
-            );
-          })}
+        <div className="relative mb-2">
+          <Search
+            size={12}
+            strokeWidth={2}
+            className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter icons…"
+            aria-label="Filter project icons"
+            className="h-7 w-full rounded-md border bg-background pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+          />
         </div>
+        {visibleIcons.length === 0 ? (
+          <p className="py-3 text-center text-xs text-muted-foreground">
+            No matching icons.
+          </p>
+        ) : (
+          <div
+            role="radiogroup"
+            aria-label="Project icon"
+            className="grid max-h-[176px] grid-cols-8 gap-1.5 overflow-y-auto p-0.5"
+          >
+            {visibleIcons.map((id, idx) => {
+              const meta = PROJECT_ICON_META[id];
+              const Icon = meta.icon;
+              const selected = active.iconId === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={meta.label}
+                  data-tip={meta.label}
+                  tabIndex={
+                    selected || (!hasSelectedVisible && idx === 0) ? 0 : -1
+                  }
+                  className={cn(
+                    'inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors',
+                    selected
+                      ? `${active.badge} border-transparent`
+                      : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                  )}
+                  onClick={() => onChange({ icon: id })}
+                  onKeyDown={(e) =>
+                    onRadioGroupKey(e, visibleIcons, idx, (picked) =>
+                      onChange({ icon: picked })
+                    )
+                  }
+                >
+                  <Icon size={14} strokeWidth={2} />
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -654,6 +880,152 @@ export function AgentColorPicker({
           />
         );
       })}
+    </div>
+  );
+}
+
+/** Picker for an agent's avatar colour and optional curated icon (or initial letter). */
+export function AgentAppearancePicker({
+  name,
+  color,
+  icon,
+  onChange,
+}: {
+  name: string;
+  color?: AgentColor;
+  icon?: ProjectIcon;
+  onChange: (next: { color?: AgentColor; icon?: ProjectIcon | null }) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const activeColor = agentColorId(name, color);
+  const activeTint = AGENT_COLOR_META[activeColor].avatar;
+  const visibleIcons = useMemo(() => filterIcons(query), [query]);
+  const showLetter =
+    !query.trim() ||
+    'initial letter default none'.includes(query.trim().toLowerCase());
+  const options: readonly ('__letter__' | ProjectIcon)[] = useMemo(
+    () => (showLetter ? ['__letter__', ...visibleIcons] : visibleIcons),
+    [showLetter, visibleIcons]
+  );
+  const selectedKey: '__letter__' | ProjectIcon =
+    icon && icon in PROJECT_ICON_META ? icon : '__letter__';
+  const hasSelectedVisible = options.includes(selectedKey);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div>
+        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+          Colour
+        </div>
+        <AgentColorPicker
+          name={name}
+          color={color}
+          onChange={(nextColor) => onChange({ color: nextColor })}
+        />
+      </div>
+      <div>
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Icon
+          </span>
+          <span className="text-[11px] tabular-nums text-muted-foreground">
+            {options.length}
+          </span>
+        </div>
+        <div className="relative mb-2">
+          <Search
+            size={12}
+            strokeWidth={2}
+            className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter icons…"
+            aria-label="Filter agent icons"
+            className="h-7 w-full rounded-md border bg-background pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+          />
+        </div>
+        {options.length === 0 ? (
+          <p className="py-3 text-center text-xs text-muted-foreground">
+            No matching icons.
+          </p>
+        ) : (
+          <div
+            role="radiogroup"
+            aria-label="Agent icon"
+            className="grid max-h-[176px] grid-cols-8 gap-1.5 overflow-y-auto p-0.5"
+          >
+            {options.map((item, idx) => {
+              const selected = selectedKey === item;
+              if (item === '__letter__') {
+                return (
+                  <button
+                    key="__letter__"
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label="Initial letter"
+                    data-tip="Initial letter"
+                    tabIndex={
+                      selected || (!hasSelectedVisible && idx === 0) ? 0 : -1
+                    }
+                    className={cn(
+                      'inline-flex h-7 w-7 items-center justify-center rounded-md border text-xs font-semibold transition-colors',
+                      selected
+                        ? `${activeTint} border-transparent`
+                        : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                    )}
+                    onClick={() => onChange({ icon: null })}
+                    onKeyDown={(e) =>
+                      onRadioGroupKey(e, options, idx, (picked) =>
+                        onChange({
+                          icon: picked === '__letter__' ? null : picked,
+                        })
+                      )
+                    }
+                  >
+                    {(name || 'A').slice(0, 1).toUpperCase()}
+                  </button>
+                );
+              }
+              const meta = PROJECT_ICON_META[item];
+              const Icon = meta.icon;
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={meta.label}
+                  data-tip={meta.label}
+                  tabIndex={
+                    selected || (!hasSelectedVisible && idx === 0) ? 0 : -1
+                  }
+                  className={cn(
+                    'inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors',
+                    selected
+                      ? `${activeTint} border-transparent`
+                      : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                  )}
+                  onClick={() => onChange({ icon: item })}
+                  onKeyDown={(e) =>
+                    onRadioGroupKey(e, options, idx, (picked) =>
+                      onChange({
+                        icon: picked === '__letter__' ? null : picked,
+                      })
+                    )
+                  }
+                >
+                  <Icon size={14} strokeWidth={2} />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

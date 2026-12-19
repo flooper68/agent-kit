@@ -34,6 +34,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   sub-screen, redundant `Agents` and `Channels` lists from Project Setup, and
   `Earlier roles` history chrome; filtered Agent `Messages` to direct messages
   only and added `All | Direct | Channels` filter pills to Agent `Work`.
+- **Expanded searchable icons for projects & agents and 10+ Quick setups:**
+  expanded the curated icon set to 40 icons with instant keyword filtering in
+  both Project and Agent appearance pickers (Setup pages and Add/Edit dialogs),
+  added optional agent avatar icons (`Member.icon`, `--icon` CLI flag, and
+  `agent_add` / `agent_update` MCP support, with an Initial letter option to
+  switch back), and raised New thread **Quick setup** from 4 recent
+  configurations to 10 by default with a **Load more** button for older ones.
 
 ## [0.6.1] - 2026-12-19
 

@@ -1,6 +1,13 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AgentColor, Channel, Member, Project } from '@agent-kit/protocol';
-import { cn, DropdownMenu } from '@agent-kit/ui';
+import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import type {
+  AgentColor,
+  Channel,
+  Member,
+  Project,
+  ProjectColor,
+  ProjectIcon,
+} from '@agent-kit/protocol';
+import { cn, DropdownMenu, Popover } from '@agent-kit/ui';
 import {
   Archive,
   ArchiveRestore,
@@ -75,12 +82,13 @@ import {
 import { isUnread } from './When.tsx';
 import { ago, count, dayAndTime, folderName } from './words.ts';
 import {
+  AgentAppearancePicker,
   AgentAvatar,
-  AgentColorPicker,
   elapsedOf,
   getChannelReadAt,
   markChannelTopicsRead,
   projectAppearance,
+  ProjectAppearancePicker,
   ProjectBadge,
   shortFolderPath,
   useChannelStats,
@@ -1475,6 +1483,7 @@ function MemberRow({
           <AgentAvatar
             name={member.name}
             color={member.color}
+            icon={member.icon}
             size="xs"
             offline={!online}
           />
@@ -1549,6 +1558,7 @@ function HomeAgentChip({
       <AgentAvatar
         name={member.name}
         color={member.color}
+        icon={member.icon}
         size="xs"
         offline={!online}
       />
@@ -2001,8 +2011,11 @@ function useSave(onClose: () => void) {
 function NewProject({ onClose }: { onClose: () => void }) {
   const { clients } = useProjects();
   const { showPage } = useProjects();
+  const nameId = useId();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [color, setColor] = useState<ProjectColor | undefined>(undefined);
+  const [icon, setIcon] = useState<ProjectIcon | undefined>(undefined);
   const { problem, busy, run } = useSave(onClose);
   return (
     <Dialog
@@ -2012,7 +2025,12 @@ function NewProject({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       onSubmit={() =>
         run(async () => {
-          const project = newProject(name, description);
+          const base = newProject(name, description);
+          const project: Project = {
+            ...base,
+            ...(color !== undefined && { color }),
+            ...(icon !== undefined && { icon }),
+          };
           await saveProject(clients, project);
           showPage({ kind: 'project', id: project.id });
         })
@@ -2029,13 +2047,54 @@ function NewProject({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="flex flex-col gap-4">
-        <Field label="Name">
-          <Input
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={nameId} className="font-medium">
+            Name
+          </label>
+          <div className="flex items-center gap-2.5">
+            <Popover.Root modal>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label="Choose icon and colour"
+                  data-tip="Choose icon and colour"
+                  className="rounded-lg ring-1 ring-border ring-offset-2 ring-offset-background transition-shadow hover:ring-foreground/50"
+                >
+                  <ProjectBadge
+                    name={name.trim() || 'Project'}
+                    color={color}
+                    icon={icon}
+                    size="md"
+                  />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  align="start"
+                  sideOffset={6}
+                  className="z-[60] w-[320px] rounded-xl border bg-popover p-3 shadow-pop"
+                >
+                  <ProjectAppearancePicker
+                    name={name.trim() || 'Project'}
+                    color={color}
+                    icon={icon}
+                    onChange={(next) => {
+                      if (next.color !== undefined) setColor(next.color);
+                      if (next.icon !== undefined) setIcon(next.icon);
+                    }}
+                  />
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+            <Input
+              id={nameId}
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="flex-1"
+            />
+          </div>
+        </div>
         <Field
           label="Description"
           help="Goes into every thread of this project. Say what it is, where things are, and your rules. Documents stay where they are: put a link here."
@@ -2079,6 +2138,7 @@ function AgentDialog({
   onClose: () => void;
 }) {
   const { clients } = useProjects();
+  const nameId = useId();
   const [state, setState] = useState<Partial<Place>>(() =>
     member
       ? {
@@ -2096,6 +2156,7 @@ function AgentDialog({
   const [name, setName] = useState(member?.name ?? '');
   const [role, setRole] = useState(member?.role ?? '');
   const [color, setColor] = useState<AgentColor | undefined>(member?.color);
+  const [icon, setIcon] = useState<ProjectIcon | undefined>(member?.icon);
   const [head, setHead] = useState(!project.head);
   const { problem, busy, run } = useSave(onClose);
   const picker = {
@@ -2130,8 +2191,15 @@ function AgentDialog({
       await saveProject(
         clients,
         member
-          ? changeMember(project, member.id, fields)
-          : addMember(project, fields, head)
+          ? changeMember(project, member.id, {
+              ...fields,
+              icon: icon ?? null,
+            })
+          : addMember(
+              project,
+              { ...fields, ...(icon !== undefined && { icon }) },
+              head
+            )
       );
     });
   const box = 'flex h-[34px] items-center rounded-lg border px-1';
@@ -2153,27 +2221,54 @@ function AgentDialog({
       }
     >
       <div className="flex flex-col gap-4">
-        <Field label="Name">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={nameId} className="font-medium">
+            Name
+          </label>
           <div className="flex items-center gap-2.5">
-            <AgentAvatar
-              name={name.trim() || 'Agent'}
-              color={color}
-              size="sm"
-            />
+            <Popover.Root modal>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label="Choose icon and colour"
+                  data-tip="Choose icon and colour"
+                  className="rounded-lg ring-1 ring-border ring-offset-2 ring-offset-background transition-shadow hover:ring-foreground/50"
+                >
+                  <AgentAvatar
+                    name={name.trim() || 'Agent'}
+                    color={color}
+                    icon={icon}
+                    size="md"
+                  />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  align="start"
+                  sideOffset={6}
+                  className="z-[60] w-[320px] rounded-xl border bg-popover p-3 shadow-pop"
+                >
+                  <AgentAppearancePicker
+                    name={name.trim() || 'Agent'}
+                    color={color}
+                    icon={icon}
+                    onChange={(next) => {
+                      if (next.color !== undefined) setColor(next.color);
+                      if (next.icon !== undefined)
+                        setIcon(next.icon ?? undefined);
+                    }}
+                  />
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
             <Input
+              id={nameId}
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
+              className="flex-1"
             />
           </div>
-        </Field>
-        <div className="flex items-center justify-between gap-3">
-          <span className="font-medium">Colour</span>
-          <AgentColorPicker
-            name={name.trim() || 'Agent'}
-            color={color}
-            onChange={setColor}
-          />
         </div>
         <Field label="Role" help="Goes into every thread of this agent, whole.">
           <TextArea

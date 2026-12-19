@@ -846,7 +846,12 @@ function UserMessage({
               data-tip={`Seen by ${seenBy.name}`}
               aria-label={`Seen by ${seenBy.name}`}
             >
-              <AgentAvatar name={seenBy.name} color={seenBy.color} size="xs" />
+              <AgentAvatar
+                name={seenBy.name}
+                color={seenBy.color}
+                icon={seenBy.icon}
+                size="xs"
+              />
             </span>
           )}
         </div>

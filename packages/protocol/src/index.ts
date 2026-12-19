@@ -535,6 +535,8 @@ export interface Machine {
   projectNotes?: true;
   /** Supports custom project colours/icons and agent colours. */
   projectAppearance?: true;
+  /** Supports the expanded 40-icon catalog and per-agent `Member.icon`. */
+  expandedIcons?: true;
   /** Physical or hosting kind of this machine, used for its compact icon. */
   kind?: MachineKind;
   /** Operating system platform of this machine, shown in the machine hover card. */
@@ -554,8 +556,8 @@ export const PROJECT_COLORS = [
 ] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 
-/** Curated project icons shown in the sidebar, page headers, and Home cards. */
-export const PROJECT_ICONS = [
+/** Original 10 project icons supported by 0.6.1 services (`projectAppearance` without `expandedIcons`). */
+export const LEGACY_PROJECT_ICONS = [
   'braces',
   'mail',
   'document',
@@ -566,6 +568,41 @@ export const PROJECT_ICONS = [
   'sparkles',
   'rocket',
   'globe',
+] as const;
+
+/** Curated icons shared by projects and agents across the sidebar, headers, and cards. */
+export const PROJECT_ICONS = [
+  ...LEGACY_PROJECT_ICONS,
+  'code',
+  'cpu',
+  'bug',
+  'wrench',
+  'git-branch',
+  'blocks',
+  'database',
+  'server',
+  'cloud',
+  'shield',
+  'palette',
+  'compass',
+  'layers',
+  'layout',
+  'pen-tool',
+  'lightbulb',
+  'target',
+  'flag',
+  'calendar',
+  'clipboard',
+  'bot',
+  'brain',
+  'chart',
+  'search',
+  'zap',
+  'activity',
+  'gauge',
+  'package',
+  'bell',
+  'briefcase',
 ] as const;
 export type ProjectIcon = (typeof PROJECT_ICONS)[number];
 
@@ -1077,6 +1114,8 @@ export interface Member {
   paused?: boolean;
   /** Optional curated avatar colour for this agent. */
   color?: AgentColor;
+  /** Optional curated avatar icon for this agent; omitted renders its initial letter. */
+  icon?: ProjectIcon;
 }
 
 /** One text of a description or a role, and who wrote it. */
