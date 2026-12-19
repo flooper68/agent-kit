@@ -3,6 +3,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import https from 'node:https';
 import net, { isIP, type Socket } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import tls from 'node:tls';
 import { parseArgs } from 'node:util';
 import {
@@ -1152,6 +1153,16 @@ const parsePort = (
   return n;
 };
 
+const resolveBindHost = (raw: string): string => {
+  if (raw !== 'first-ipv4') return raw;
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const iface of entries ?? []) {
+      if (iface.family === 'IPv4' && !iface.internal) return iface.address;
+    }
+  }
+  return '127.0.0.1';
+};
+
 /** CLI entrypoint for `agent-kit egress-proxy`. */
 export async function runEgressProxyCli(argv: string[]) {
   const { values } = parseArgs({
@@ -1182,15 +1193,17 @@ export async function runEgressProxyCli(argv: string[]) {
   }
   delete process.env.AGENT_KIT_PROXY_ADMIN_TOKEN;
 
-  const proxyHost =
-    values['proxy-host'] || process.env.AGENT_KIT_PROXY_HOST || '127.0.0.1';
+  const proxyHost = resolveBindHost(
+    values['proxy-host'] || process.env.AGENT_KIT_PROXY_HOST || '127.0.0.1'
+  );
   const proxyPort = parsePort(
     values['proxy-port'] ?? process.env.AGENT_KIT_PROXY_PORT,
     DEFAULT_PROXY_PORT,
     '--proxy-port'
   );
-  const adminHost =
-    values['admin-host'] || process.env.AGENT_KIT_ADMIN_HOST || '127.0.0.1';
+  const adminHost = resolveBindHost(
+    values['admin-host'] || process.env.AGENT_KIT_ADMIN_HOST || '127.0.0.1'
+  );
   const adminPort = parsePort(
     values['admin-port'] ?? process.env.AGENT_KIT_ADMIN_PORT,
     DEFAULT_PROXY_ADMIN_PORT,

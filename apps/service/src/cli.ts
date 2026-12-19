@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
+import { runSidecarIpc } from '@agent-kit/elastic';
 import type { Device, Machine, PairingCode } from '@agent-kit/protocol';
 import packageJson from '../package.json' with { type: 'json' };
 import { control } from './control.ts';
@@ -474,6 +475,10 @@ const main = async () => {
   }
   if (process.argv[2] === 'egress-proxy') {
     await runEgressProxyCli(process.argv.slice(3));
+    return;
+  }
+  if (process.argv[2] === 'elastic-sidecar') {
+    runSidecarIpc();
     return;
   }
   const { values, positionals } = parseArgs({
