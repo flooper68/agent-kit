@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   AgentColor,
   Channel,
-  ChannelMessage,
   Member,
   Project,
   ProjectHistory,
@@ -17,21 +16,25 @@ import {
   ChevronRight,
   Crown,
   Ellipsis,
+  Folder,
   Hash,
   History,
   House,
+  MessageSquare,
   MessagesSquare,
+  Monitor,
   Pause,
   Pencil,
   Play,
   Plus,
   Trash2,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon.tsx';
-import { mergeChannelStreams } from './channels.ts';
 import type { Client } from './client.ts';
 import type { Drag } from './drag.ts';
+import { useHoverCard, type HoverCardData } from './HoverCard.tsx';
 import { useAttempt, useStored } from './hooks.ts';
 import { step } from './order.ts';
 import { ModelPicker } from './ModelPicker.tsx';
@@ -74,20 +77,22 @@ import {
   Input,
   MenuItem,
   Option,
+  Spin,
   TextArea,
 } from './ui.tsx';
-import { Dot, isUnread, strongestOf, When } from './When.tsx';
+import { isUnread } from './When.tsx';
 import { ago, count, dayAndTime, folderName } from './words.ts';
 import {
   AgentAvatar,
   AgentColorPicker,
   elapsedOf,
   getChannelReadAt,
-  hasYouMention,
-  MachineBadge,
+  markChannelTopicsRead,
   projectAppearance,
   ProjectBadge,
-  subscribeChannelRead,
+  shortFolderPath,
+  useChannelStats,
+  type ChannelStat,
 } from './slack.tsx';
 import { looked } from './looked.ts';
 import { inbox, useWorld, waits, type Entry } from './world.ts';
@@ -101,27 +106,240 @@ export const by = (author: string, project: Project) =>
     ? 'you'
     : (project.members.find((m) => m.id === author)?.name ?? author);
 
-/** The newest activity of a project: a thread of one of its agents. */
-const lastOf = (all: Entry[], project: Project) =>
-  Math.max(
-    project.updated,
-    ...project.members.flatMap((m) =>
-      threadsOf(all, m).map((e) => e.thread.updatedAt)
-    )
-  );
+const AGENT_LABELS: Record<string, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+};
+
+function agentDisplay(member: Member): string {
+  const base = AGENT_LABELS[member.agent] ?? member.agent;
+  return member.model ? `${base} · ${member.model}` : base;
+}
 
 /** The topics of these agents that the person has not read. */
 const unreadOf = (all: Entry[], members: Member[]) =>
   members.flatMap((m) => threadsOf(all, m).filter((e) => isUnread(e.thread)));
 
-/** Most urgent thread for a row badge: waiting > failed > working > newest. */
-const priorityThread = (entries: Entry[]) =>
-  entries.find(
-    (e) => e.thread.ask?.wanted || e.thread.status === 'needs_you'
-  ) ??
-  entries.find((e) => e.thread.status === 'failed') ??
-  entries.find((e) => e.thread.status === 'working') ??
-  entries[0];
+function buildMemberCard(
+  project: Project,
+  member: Member,
+  memberClient: Client | undefined,
+  all: Entry[],
+  now: number,
+  unread: boolean
+): HoverCardData {
+  const online = memberClient?.state === 'online';
+  const paused = pausedOf(project, member);
+  const mine = threadsOf(all, member);
+  const working = online
+    ? mine.find(
+        (e) => e.client.state === 'online' && e.thread.status === 'working'
+      )
+    : undefined;
+  const state: HoverCardData['state'] = working
+    ? { label: paused ? 'Working · paused' : 'Working', tone: 'working' }
+    : paused
+      ? { label: 'Paused', tone: 'paused' }
+      : !online
+        ? { label: 'Offline', tone: 'offline' }
+        : unread
+          ? { label: 'Unread', tone: 'unread' }
+          : { label: 'Idle', tone: 'muted' };
+
+  const meta: HoverCardData['meta'] = [
+    {
+      icon: <ProjectBadge project={project} size="xs" />,
+      text: `${project.name}${project.head === member.id ? ' · Head of staff' : ''}`,
+    },
+    {
+      icon: <Monitor size={13} strokeWidth={1.75} />,
+      text: `${memberClient?.name ?? member.machine} · ${online ? 'online' : 'offline'}`,
+    },
+  ];
+  if (member.folder) {
+    meta.push({
+      icon: <Folder size={13} strokeWidth={1.75} />,
+      text: shortFolderPath(member.folder),
+    });
+  }
+  meta.push({
+    icon: <AgentIcon kind={member.agent} size={13} />,
+    text: agentDisplay(member),
+  });
+
+  const ordered = [
+    ...(working ? [working] : []),
+    ...mine
+      .filter((e) => e !== working && !e.thread.archived)
+      .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt),
+  ];
+  const items: NonNullable<HoverCardData['items']> = ordered
+    .slice(0, 3)
+    .map((e) => {
+      const isWork =
+        e.client.state === 'online' && e.thread.status === 'working';
+      return {
+        kind: isWork ? 'working' : isUnread(e.thread) ? 'unread' : 'done',
+        text: e.thread.title,
+        time: isWork
+          ? elapsedOf(e.thread.startedAt, now) || undefined
+          : e.thread.updatedAt > 0
+            ? ago(e.thread.updatedAt, now)
+            : undefined,
+      };
+    });
+
+  return {
+    title: member.name,
+    state,
+    meta,
+    items,
+    more: ordered.length > 3 ? `+${ordered.length - 3} more` : undefined,
+  };
+}
+
+function buildChannelCard(
+  project: Project,
+  channel: Channel,
+  stat: ChannelStat | undefined,
+  unread: boolean,
+  now: number
+): HoverCardData {
+  const members = membersOf(project);
+  const participants =
+    channel.members && channel.members.length > 0
+      ? members.filter((m) => channel.members!.includes(m.id))
+      : members;
+  const meta: HoverCardData['meta'] = [
+    {
+      icon: <ProjectBadge project={project} size="xs" />,
+      text: project.name,
+    },
+  ];
+  if (participants.length > 0) {
+    meta.push({
+      icon: <Users size={13} strokeWidth={1.75} />,
+      text: participants.map((m) => m.name).join(', '),
+    });
+  }
+  if (channel.description) {
+    meta.push({
+      icon: <MessageSquare size={13} strokeWidth={1.75} />,
+      text: channel.description,
+    });
+  }
+  const items: NonNullable<HoverCardData['items']> = (stat?.recent ?? []).map(
+    (msg) => {
+      const rootId = msg.replyTo ?? msg.id;
+      const msgUnread =
+        msg.author.kind !== 'person' &&
+        msg.createdAt > getChannelReadAt(rootId);
+      const body =
+        msg.text.replace(/\s+/g, ' ').trim() ||
+        (msg.attachments?.length ? 'Sent an attachment' : '');
+      return {
+        kind: msgUnread ? 'unread' : 'muted',
+        text: `${msg.author.kind === 'person' ? 'You' : msg.author.name}: ${body}`,
+        time: msg.createdAt > 0 ? ago(msg.createdAt, now) : undefined,
+      };
+    }
+  );
+  return {
+    title: `# ${channel.name}`,
+    state: unread
+      ? { label: 'Unread', tone: 'unread' }
+      : { label: 'Caught up', tone: 'muted' },
+    meta,
+    items,
+  };
+}
+
+function buildProjectCard(
+  project: Project,
+  all: Entry[],
+  clients: Client[],
+  now: number,
+  unread: boolean
+): HoverCardData {
+  const channels = channelsOf(project);
+  const members = membersOf(project);
+  const workingRuns = members.flatMap((m) =>
+    threadsOf(all, m).filter(
+      (e) => e.client.state === 'online' && e.thread.status === 'working'
+    )
+  );
+  const machineNames = [
+    ...new Set(members.map((m) => clientOf(clients, m)?.name ?? m.machine)),
+  ];
+  const firstFolder = members.find((m) => m.folder)?.folder;
+  const state: HoverCardData['state'] = project.paused
+    ? { label: 'Paused', tone: 'paused' }
+    : workingRuns.length > 0
+      ? { label: `${workingRuns.length} working`, tone: 'working' }
+      : unread
+        ? { label: 'Unread', tone: 'unread' }
+        : { label: 'All read', tone: 'muted' };
+  const meta: HoverCardData['meta'] = [];
+  if (firstFolder) {
+    meta.push({
+      icon: <Folder size={13} strokeWidth={1.75} />,
+      text: shortFolderPath(firstFolder),
+    });
+  }
+  if (machineNames.length > 0) {
+    meta.push({
+      icon: <Monitor size={13} strokeWidth={1.75} />,
+      text: machineNames.join(', '),
+    });
+  }
+  meta.push({
+    icon: <Hash size={13} strokeWidth={1.75} />,
+    text: `${count(channels.length, 'channel')} · ${count(members.length, 'agent')}`,
+  });
+
+  const allRuns = members
+    .flatMap((m) =>
+      threadsOf(all, m)
+        .filter((e) => !e.thread.archived)
+        .map((e) => ({ member: m, entry: e }))
+    )
+    .sort((a, b) => {
+      const aw =
+        a.entry.client.state === 'online' && a.entry.thread.status === 'working'
+          ? 1
+          : 0;
+      const bw =
+        b.entry.client.state === 'online' && b.entry.thread.status === 'working'
+          ? 1
+          : 0;
+      if (aw !== bw) return bw - aw;
+      return b.entry.thread.updatedAt - a.entry.thread.updatedAt;
+    });
+  const items: NonNullable<HoverCardData['items']> = allRuns
+    .slice(0, 3)
+    .map(({ member, entry }) => {
+      const isWork =
+        entry.client.state === 'online' && entry.thread.status === 'working';
+      return {
+        kind: isWork ? 'working' : isUnread(entry.thread) ? 'unread' : 'done',
+        text: `${member.name}: ${entry.thread.title}`,
+        time: isWork
+          ? elapsedOf(entry.thread.startedAt, now) || undefined
+          : entry.thread.updatedAt > 0
+            ? ago(entry.thread.updatedAt, now)
+            : undefined,
+      };
+    });
+
+  return {
+    title: project.name,
+    state,
+    meta,
+    items,
+    more: allRuns.length > 3 ? `+${allRuns.length - 3} more` : undefined,
+  };
+}
 
 /** "Mark as read" for all of them, each on its own machine. */
 function useMarkRead() {
@@ -136,14 +354,48 @@ function useMarkRead() {
     );
 }
 
-function ReadItem({ entries }: { entries: Entry[] }) {
+/** Unread channel topic roots across all online clients for the given channels. */
+function unreadChannelUpdates(
+  clients: readonly Client[],
+  channelIds: readonly string[]
+): { rootId: string; at: number }[] {
+  const byRoot = new Map<string, number>();
+  const now = Date.now();
+  for (const chId of channelIds) {
+    for (const c of clients) {
+      for (const m of c.channelMessagesOf(chId)) {
+        if (m.author.kind === 'person') continue;
+        const rootId = m.replyTo ?? m.id;
+        const at = Math.max(m.createdAt, now);
+        if (m.createdAt > getChannelReadAt(rootId)) {
+          byRoot.set(rootId, Math.max(byRoot.get(rootId) ?? 0, at));
+        }
+      }
+    }
+  }
+  return [...byRoot.entries()].map(([rootId, at]) => ({ rootId, at }));
+}
+
+function ReadItem({
+  entries,
+  channelIds = [],
+}: {
+  entries: Entry[];
+  channelIds?: readonly string[];
+}) {
+  const { clients } = useProjects();
   const markRead = useMarkRead();
+  const channelUpdates = unreadChannelUpdates(clients, channelIds);
+  const hasAny = entries.length > 0 || channelUpdates.length > 0;
   return (
     <MenuItem
       icon={CheckCheck}
-      about={entries.length ? undefined : 'Nothing new to read'}
-      disabled={!entries.length}
-      onSelect={() => markRead(entries)}
+      about={hasAny ? undefined : 'Nothing new to read'}
+      disabled={!hasAny}
+      onSelect={() => {
+        if (entries.length) markRead(entries);
+        if (channelUpdates.length) markChannelTopicsRead(channelUpdates);
+      }}
     >
       Mark as read
     </MenuItem>
@@ -162,47 +414,72 @@ export type Ask =
   | { kind: 'remove'; project: Project }
   | { kind: 'description'; project: Project };
 
-function PausedMark() {
-  return (
-    <span
-      role="img"
-      aria-label="Paused"
-      data-tip="Paused: starts nothing until it is resumed"
-      className="shrink-0 text-muted-foreground"
-    >
-      <Pause size={12} strokeWidth={2} />
-    </span>
-  );
-}
-
 export function ProjectMenu({
   project,
   onAsk,
   trigger,
   move,
   onArchiveChange,
+  open,
+  at,
+  onOpenChange,
+  onClosed,
 }: {
   project: Project;
   onAsk: (ask: Ask) => void;
-  trigger: ReactNode;
+  trigger?: ReactNode | null;
   move?: { up?: () => void; down?: () => void };
   onArchiveChange?: (archived: boolean) => void;
+  open?: boolean;
+  at?: { x: number; y: number } | null;
+  onOpenChange?: (open: boolean) => void;
+  onClosed?: () => void;
 }) {
   const { showPage, clients } = useProjects();
   const { all } = useWorld();
   const attempt = useAttempt();
   const agents = project.members.length;
+  const virtual = trigger === null || Boolean(at);
   return (
-    <DropdownMenu>
-      <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
-      <DropdownMenu.Content align="start" className="min-w-[232px]">
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      {at && trigger}
+      <DropdownMenu.Trigger asChild>
+        {virtual ? (
+          <span
+            aria-hidden
+            className={
+              at
+                ? 'pointer-events-none fixed'
+                : 'pointer-events-none absolute right-2 top-1/2'
+            }
+            style={at ? { left: at.x, top: at.y } : undefined}
+          />
+        ) : (
+          trigger
+        )}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content
+        align="start"
+        sideOffset={at ? 0 : undefined}
+        className="min-w-[232px]"
+        onCloseAutoFocus={
+          onClosed &&
+          ((e) => {
+            e.preventDefault();
+            onClosed();
+          })
+        }
+      >
         <MenuItem
           icon={projectAppearance(project).icon}
           onSelect={() => showPage({ kind: 'project', id: project.id })}
         >
           Open the project
         </MenuItem>
-        <ReadItem entries={unreadOf(all, project.members)} />
+        <ReadItem
+          entries={unreadOf(all, project.members)}
+          channelIds={channelsOf(project).map((c) => c.id)}
+        />
         <MenuItem
           icon={UserPlus}
           onSelect={() => onAsk({ kind: 'add', project })}
@@ -308,6 +585,8 @@ export function MemberMenu({
   onOpen,
   trigger,
   inRow = false,
+  open,
+  at,
   onOpenChange,
   onClosed,
 }: {
@@ -315,9 +594,11 @@ export function MemberMenu({
   member: Member;
   onAsk: (ask: Ask) => void;
   onOpen?: () => void;
-  trigger?: ReactNode;
+  trigger?: ReactNode | null;
   /** In a row of the sidebar, whose keys lead here. */
   inRow?: boolean;
+  open?: boolean;
+  at?: { x: number; y: number } | null;
   onOpenChange?: (open: boolean) => void;
   /** It is gone, and the focus goes back to its row. */
   onClosed?: () => void;
@@ -326,22 +607,39 @@ export function MemberMenu({
   const { all } = useWorld();
   const head = project.members.find((m) => m.id === project.head);
   const move = useMoveMember()(project, member);
+  const defaultTrigger = (
+    <IconButton
+      icon={Ellipsis}
+      size={15}
+      label={`Actions for ${member.name}`}
+      tip="More"
+      tabIndex={inRow ? -1 : undefined}
+      className={inRow ? undefined : 'member-more'}
+    />
+  );
+  const visibleTrigger = trigger === null ? null : (trigger ?? defaultTrigger);
+  const virtual = trigger === null || Boolean(at);
   return (
-    <DropdownMenu onOpenChange={onOpenChange}>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      {at && visibleTrigger}
       <DropdownMenu.Trigger asChild>
-        {trigger ?? (
-          <IconButton
-            icon={Ellipsis}
-            size={15}
-            label={`Actions for ${member.name}`}
-            tip="More"
-            tabIndex={inRow ? -1 : undefined}
-            className={inRow ? undefined : 'member-more'}
+        {virtual ? (
+          <span
+            aria-hidden
+            className={
+              at
+                ? 'pointer-events-none fixed'
+                : 'pointer-events-none absolute right-2 top-1/2'
+            }
+            style={at ? { left: at.x, top: at.y } : undefined}
           />
+        ) : (
+          visibleTrigger
         )}
       </DropdownMenu.Trigger>
       <DropdownMenu.Content
-        align={inRow ? 'start' : 'end'}
+        align={at || inRow ? 'start' : 'end'}
+        sideOffset={at ? 0 : undefined}
         className="min-w-[232px]"
         onCloseAutoFocus={
           onClosed &&
@@ -422,14 +720,18 @@ export function ChannelMenu({
   onAsk,
   trigger,
   inRow = false,
+  open,
+  at,
   onOpenChange,
   onClosed,
 }: {
   project: Project;
   channel: Channel;
   onAsk: (ask: Ask) => void;
-  trigger?: ReactNode;
+  trigger?: ReactNode | null;
   inRow?: boolean;
+  open?: boolean;
+  at?: { x: number; y: number } | null;
   onOpenChange?: (open: boolean) => void;
   onClosed?: () => void;
 }) {
@@ -438,22 +740,39 @@ export function ChannelMenu({
   const unread = threadsOfChannel(all, project, channel).filter((e) =>
     isUnread(e.thread)
   );
+  const defaultTrigger = (
+    <IconButton
+      icon={Ellipsis}
+      size={15}
+      label={`Actions for #${channel.name}`}
+      tip="More"
+      tabIndex={inRow ? -1 : undefined}
+      className={inRow ? undefined : 'member-more'}
+    />
+  );
+  const visibleTrigger = trigger === null ? null : (trigger ?? defaultTrigger);
+  const virtual = trigger === null || Boolean(at);
   return (
-    <DropdownMenu onOpenChange={onOpenChange}>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      {at && visibleTrigger}
       <DropdownMenu.Trigger asChild>
-        {trigger ?? (
-          <IconButton
-            icon={Ellipsis}
-            size={15}
-            label={`Actions for #${channel.name}`}
-            tip="More"
-            tabIndex={inRow ? -1 : undefined}
-            className={inRow ? undefined : 'member-more'}
+        {virtual ? (
+          <span
+            aria-hidden
+            className={
+              at
+                ? 'pointer-events-none fixed'
+                : 'pointer-events-none absolute right-2 top-1/2'
+            }
+            style={at ? { left: at.x, top: at.y } : undefined}
           />
+        ) : (
+          visibleTrigger
         )}
       </DropdownMenu.Trigger>
       <DropdownMenu.Content
-        align={inRow ? 'start' : 'end'}
+        align={at || inRow ? 'start' : 'end'}
+        sideOffset={at ? 0 : undefined}
         className="min-w-[220px]"
         onCloseAutoFocus={
           onClosed &&
@@ -466,7 +785,7 @@ export function ChannelMenu({
         <MenuItem icon={Hash} onSelect={() => openChannel(project, channel)}>
           Open channel
         </MenuItem>
-        <ReadItem entries={unread} />
+        <ReadItem entries={unread} channelIds={[channel.id]} />
         <MenuItem
           icon={Pencil}
           onSelect={() => onAsk({ kind: 'edit-channel', project, channel })}
@@ -499,6 +818,7 @@ export function ProjectsSection({
   drag,
   onMoves,
   onMenuClosed,
+  channelStats,
 }: {
   now: number;
   selected: string | null;
@@ -508,11 +828,13 @@ export function ProjectsSection({
   /** The row of `key` may move, and the focus has to follow it. */
   onMoves: (key: string) => void;
   onMenuClosed: () => void;
+  channelStats: Map<string, ChannelStat>;
 }) {
   const { all } = useWorld();
-  const { projects, page, showPage, moveProject } = useProjects();
+  const { projects, clients, page, showPage, moveProject } = useProjects();
   const openMember = useOpenMember();
   const openChannel = useOpenChannel();
+  const [showProjects, setShowProjects] = useStored('projects-open', true);
   const [folded, setFolded] = useStored<Record<string, boolean>>(
     'project-folds',
     {}
@@ -551,7 +873,19 @@ export function ProjectsSection({
   return (
     <>
       <div className="section" {...drag.target('projects', null)}>
-        <h2>Projects</h2>
+        <button
+          type="button"
+          aria-expanded={showProjects}
+          className="flex items-center gap-1 hover:text-foreground"
+          onClick={() => setShowProjects(!showProjects)}
+        >
+          Projects
+          {showProjects ? (
+            <ChevronDown size={14} strokeWidth={1.75} />
+          ) : (
+            <ChevronRight size={14} strokeWidth={1.75} />
+          )}
+        </button>
         <IconButton
           icon={Plus}
           size={15}
@@ -560,153 +894,137 @@ export function ProjectsSection({
           onClick={() => onAsk({ kind: 'new' })}
         />
       </div>
-      <ul className="rows" aria-label="Projects">
-        {activeProjects.map((project) => {
-          const open = !folded[project.id];
-          const channels = channelsOf(project);
-          const hasChildren = project.members.length > 0 || channels.length > 0;
-          const on = page?.kind === 'project' && page.id === project.id;
-          // Folded, the project shows the strongest mark of its agents.
-          const mark =
-            open || !project.members.length
-              ? null
-              : strongestOf(
-                  project.members.flatMap((m) =>
-                    threadsOf(all, m).map((e) => e.thread)
-                  )
-                );
-          return (
-            <li key={project.id} {...drag.target('projects', project.id)}>
-              <div
-                className="project-row"
-                data-project-id={project.id}
-                data-selected={on || undefined}
-                data-unread={
-                  (mark && unreadOf(all, project.members).length > 0) ||
-                  undefined
-                }
-                aria-current={on ? 'page' : undefined}
-                {...drag.source('projects', project.id)}
-              >
-                <button
-                  type="button"
-                  className="project-open"
-                  onClick={() => showPage({ kind: 'project', id: project.id })}
-                >
-                  <ProjectBadge project={project} size="xs" />
-                  <span className="truncate font-medium">{project.name}</span>
-                </button>
-                {project.paused && <PausedMark />}
-                <span className="project-end">
-                  <span className="when-time">
-                    {ago(lastOf(all, project), now)}
-                  </span>
-                  {mark && <Dot {...mark} />}
-                  <ProjectMenu
-                    project={project}
-                    onAsk={onAsk}
-                    move={moveFor(project.id)}
-                    onArchiveChange={(archived) =>
-                      focusAfterArchive(project.id, archived)
-                    }
-                    trigger={
-                      <IconButton
-                        icon={Ellipsis}
-                        size={15}
-                        label={`Actions for ${project.name}`}
-                        tip="More"
-                        className="project-more"
-                      />
-                    }
-                  />
-                </span>
-                {hasChildren && (
-                  <button
-                    type="button"
-                    aria-expanded={open}
-                    aria-label={open ? 'Fold' : 'Unfold'}
-                    className="project-fold"
-                    onClick={() => setFolded({ ...folded, [project.id]: open })}
-                  >
-                    {open ? (
-                      <ChevronDown size={14} strokeWidth={1.75} />
-                    ) : (
-                      <ChevronRight size={14} strokeWidth={1.75} />
-                    )}
-                  </button>
+      {showProjects && (
+        <ul className="rows" aria-label="Projects">
+          {activeProjects.map((project) => {
+            const open = !folded[project.id];
+            const channels = channelsOf(project);
+            const members = membersOf(project);
+            const hasChildren = members.length > 0 || channels.length > 0;
+            const on = page?.kind === 'project' && page.id === project.id;
+            const hasChannelUnread = channels.some((ch) => {
+              const mine = threadsOfChannel(all, project, ch);
+              return (
+                mine.some((e) => isUnread(e.thread)) ||
+                Boolean(channelStats.get(ch.id)?.hasUnread)
+              );
+            });
+            const hasMemberUnread = members.some((m) => {
+              const mine =
+                channels.length > 0
+                  ? directThreadsOf(all, m)
+                  : threadsOf(all, m);
+              return mine.some((e) => isUnread(e.thread));
+            });
+            const foldedUnread = !open && (hasChannelUnread || hasMemberUnread);
+            const anyWorking = members.some((m) =>
+              threadsOf(all, m).some(
+                (e) =>
+                  e.client.state === 'online' && e.thread.status === 'working'
+              )
+            );
+            return (
+              <li key={project.id} {...drag.target('projects', project.id)}>
+                <ProjectRow
+                  project={project}
+                  open={open}
+                  hasChildren={hasChildren}
+                  selected={on}
+                  unread={foldedUnread}
+                  working={!open && anyWorking}
+                  now={now}
+                  all={all}
+                  clients={clients}
+                  drag={drag.source('projects', project.id)}
+                  move={moveFor(project.id)}
+                  onToggle={() => setFolded({ ...folded, [project.id]: open })}
+                  onOpen={() => showPage({ kind: 'project', id: project.id })}
+                  onAsk={onAsk}
+                  onArchiveChange={(archived) =>
+                    focusAfterArchive(project.id, archived)
+                  }
+                />
+                {open && hasChildren && (
+                  <ul className="project-kids">
+                    {channels.map((channel) => {
+                      const mine = threadsOfChannel(all, project, channel);
+                      const stat = channelStats.get(channel.id);
+                      const chUnread =
+                        mine.some((e) => isUnread(e.thread)) ||
+                        Boolean(stat?.hasUnread);
+                      return (
+                        <li key={channel.id}>
+                          <ChannelRow
+                            project={project}
+                            channel={channel}
+                            selected={
+                              page?.kind === 'channel' &&
+                              page.project === project.id &&
+                              page.id === channel.id
+                            }
+                            unread={chUnread}
+                            stat={stat}
+                            now={now}
+                            onMenuOpen={() =>
+                              onMoves(`channel/${project.id}/${channel.id}`)
+                            }
+                            onMenuClosed={onMenuClosed}
+                            onAsk={onAsk}
+                            onOpen={() => openChannel(project, channel)}
+                          />
+                        </li>
+                      );
+                    })}
+                    {members.map((member, idx) => {
+                      const allMine = threadsOf(all, member);
+                      const directMine =
+                        channels.length > 0
+                          ? directThreadsOf(all, member)
+                          : allMine;
+                      const working = allMine.some(
+                        (e) =>
+                          e.client.state === 'online' &&
+                          e.thread.status === 'working'
+                      );
+                      const zone = `agents:${project.id}`;
+                      const head = project.head === member.id;
+                      const memberSelected =
+                        (page?.kind === 'member' && page.id === member.id) ||
+                        allMine.some((e) => e.key === selected);
+                      return (
+                        <li
+                          key={member.id}
+                          className={
+                            idx === 0 && channels.length > 0
+                              ? 'project-kids-gap'
+                              : undefined
+                          }
+                          {...drag.target(zone, head ? null : member.id)}
+                        >
+                          <MemberRow
+                            project={project}
+                            member={member}
+                            selected={memberSelected}
+                            unread={directMine.some((e) => isUnread(e.thread))}
+                            working={working}
+                            all={all}
+                            now={now}
+                            drag={drag.source(zone, member.id, !head)}
+                            onMenuOpen={() => onMoves(`member/${member.id}`)}
+                            onMenuClosed={onMenuClosed}
+                            onAsk={onAsk}
+                            onOpen={() => openMember(member)}
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
-              </div>
-              {open && hasChildren && (
-                <ul className="kids">
-                  {channels.map((channel) => {
-                    const mine = threadsOfChannel(all, project, channel);
-                    const newest = priorityThread(mine);
-                    return (
-                      <li key={channel.id}>
-                        <ChannelRow
-                          project={project}
-                          channel={channel}
-                          selected={
-                            page?.kind === 'channel' &&
-                            page.project === project.id &&
-                            page.id === channel.id
-                          }
-                          newest={newest}
-                          unread={mine.some((e) => isUnread(e.thread))}
-                          now={now}
-                          onMenuOpen={() =>
-                            onMoves(`channel/${project.id}/${channel.id}`)
-                          }
-                          onMenuClosed={onMenuClosed}
-                          onAsk={onAsk}
-                          onOpen={() => openChannel(project, channel)}
-                        />
-                      </li>
-                    );
-                  })}
-                  {membersOf(project).map((member) => {
-                    // When a project has channels, agent rows highlight 1:1 unread
-                    // separately from channel unread; status still surfaces urgent work.
-                    const allMine = threadsOf(all, member);
-                    const directMine =
-                      channels.length > 0
-                        ? directThreadsOf(all, member)
-                        : allMine;
-                    const newest =
-                      priorityThread(directMine) ?? priorityThread(allMine);
-                    const zone = `agents:${project.id}`;
-                    const head = project.head === member.id;
-                    return (
-                      <li
-                        key={member.id}
-                        {...drag.target(zone, head ? null : member.id)}
-                      >
-                        <MemberRow
-                          project={project}
-                          member={member}
-                          selected={
-                            (page?.kind === 'member' &&
-                              page.id === member.id) ||
-                            (newest !== undefined && newest.key === selected)
-                          }
-                          newest={newest}
-                          unread={directMine.some((e) => isUnread(e.thread))}
-                          now={now}
-                          drag={drag.source(zone, member.id, !head)}
-                          onMenuOpen={() => onMoves(`member/${member.id}`)}
-                          onMenuClosed={onMenuClosed}
-                          onAsk={onAsk}
-                          onOpen={() => openMember(member)}
-                        />
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {archivedProjects.length > 0 && (
         <>
           <div className="section">
@@ -730,70 +1048,25 @@ export function ProjectsSection({
           </div>
           {showArchived && (
             <ul className="rows" aria-label="Archived projects">
-              {archivedProjects.map((project) => {
-                const on = page?.kind === 'project' && page.id === project.id;
-                const mark = !project.members.length
-                  ? null
-                  : strongestOf(
-                      project.members.flatMap((m) =>
-                        threadsOf(all, m).map((e) => e.thread)
-                      )
-                    );
-                return (
-                  <li key={project.id}>
-                    <div
-                      className="project-row"
-                      data-project-id={project.id}
-                      data-selected={on || undefined}
-                      data-unread={
-                        (mark && unreadOf(all, project.members).length > 0) ||
-                        undefined
-                      }
-                      aria-current={on ? 'page' : undefined}
-                    >
-                      <button
-                        type="button"
-                        className="project-open text-muted-foreground"
-                        onClick={() =>
-                          showPage({ kind: 'project', id: project.id })
-                        }
-                      >
-                        <Archive
-                          size={14}
-                          strokeWidth={1.75}
-                          className="shrink-0"
-                        />
-                        <span className="truncate font-medium">
-                          {project.name}
-                        </span>
-                      </button>
-                      {project.paused && <PausedMark />}
-                      <span className="project-end">
-                        <span className="when-time">
-                          {ago(lastOf(all, project), now)}
-                        </span>
-                        {mark && <Dot {...mark} />}
-                        <ProjectMenu
-                          project={project}
-                          onAsk={onAsk}
-                          onArchiveChange={(archived) =>
-                            focusAfterArchive(project.id, archived)
-                          }
-                          trigger={
-                            <IconButton
-                              icon={Ellipsis}
-                              size={15}
-                              label={`Actions for ${project.name}`}
-                              tip="More"
-                              className="project-more"
-                            />
-                          }
-                        />
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
+              {archivedProjects.map((project) => (
+                <li key={project.id}>
+                  <ArchivedProjectRow
+                    project={project}
+                    selected={
+                      page?.kind === 'project' && page.id === project.id
+                    }
+                    unread={unreadOf(all, project.members).length > 0}
+                    now={now}
+                    all={all}
+                    clients={clients}
+                    onOpen={() => showPage({ kind: 'project', id: project.id })}
+                    onAsk={onAsk}
+                    onArchiveChange={(archived) =>
+                      focusAfterArchive(project.id, archived)
+                    }
+                  />
+                </li>
+              ))}
             </ul>
           )}
         </>
@@ -802,12 +1075,207 @@ export function ProjectsSection({
   );
 }
 
+function ProjectRow({
+  project,
+  open,
+  hasChildren,
+  selected,
+  unread,
+  working,
+  now,
+  all,
+  clients,
+  drag,
+  move,
+  onToggle,
+  onOpen,
+  onAsk,
+  onArchiveChange,
+}: {
+  project: Project;
+  open: boolean;
+  hasChildren: boolean;
+  selected: boolean;
+  unread: boolean;
+  working: boolean;
+  now: number;
+  all: Entry[];
+  clients: Client[];
+  drag: object;
+  move: { up?: () => void; down?: () => void };
+  onToggle: () => void;
+  onOpen: () => void;
+  onAsk: (ask: Ask) => void;
+  onArchiveChange: (archived: boolean) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState(false);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const hover = useHoverCard(() =>
+    buildProjectCard(project, all, clients, now, unread)
+  );
+  return (
+    <div
+      ref={box}
+      className="project-row"
+      data-project-id={project.id}
+      data-selected={selected || undefined}
+      data-unread={unread || undefined}
+      data-menu={menu || undefined}
+      aria-current={selected ? 'page' : undefined}
+      {...drag}
+      {...hover}
+      onContextMenu={(e) => {
+        if (!box.current?.contains(e.target as Element)) return;
+        e.preventDefault();
+        setAt(e.button < 0 ? null : { x: e.clientX, y: e.clientY });
+        setMenu(true);
+      }}
+      onKeyDown={(e) => {
+        if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+          e.preventDefault();
+          setAt(null);
+          setMenu(true);
+        }
+      }}
+    >
+      <button
+        type="button"
+        aria-label={project.name}
+        aria-expanded={hasChildren ? open : undefined}
+        className="project-open"
+        onClick={() => (hasChildren ? onToggle() : onOpen())}
+      >
+        <ProjectBadge project={project} size="xs" />
+        <span className="truncate">{project.name}</span>
+        {hasChildren && (
+          <span className="project-fold-chevron" aria-hidden="true">
+            {open ? (
+              <ChevronDown size={14} strokeWidth={1.75} />
+            ) : (
+              <ChevronRight size={14} strokeWidth={1.75} />
+            )}
+          </span>
+        )}
+      </button>
+      {project.paused ? (
+        <span role="img" aria-label="Paused" className="row-status">
+          <Pause size={12} strokeWidth={2} />
+        </span>
+      ) : working ? (
+        <span role="img" aria-label="Working" className="row-status">
+          <Spin size={12} />
+        </span>
+      ) : null}
+      <ProjectMenu
+        project={project}
+        onAsk={onAsk}
+        move={move}
+        trigger={null}
+        open={menu}
+        at={at}
+        onOpenChange={(next) => {
+          if (!next) setAt(null);
+          setMenu(next);
+        }}
+        onClosed={() =>
+          box.current?.querySelector<HTMLElement>('.project-open')?.focus()
+        }
+        onArchiveChange={onArchiveChange}
+      />
+    </div>
+  );
+}
+
+function ArchivedProjectRow({
+  project,
+  selected,
+  unread,
+  now,
+  all,
+  clients,
+  onOpen,
+  onAsk,
+  onArchiveChange,
+}: {
+  project: Project;
+  selected: boolean;
+  unread: boolean;
+  now: number;
+  all: Entry[];
+  clients: Client[];
+  onOpen: () => void;
+  onAsk: (ask: Ask) => void;
+  onArchiveChange: (archived: boolean) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState(false);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const hover = useHoverCard(() =>
+    buildProjectCard(project, all, clients, now, unread)
+  );
+  return (
+    <div
+      ref={box}
+      className="project-row"
+      data-project-id={project.id}
+      data-selected={selected || undefined}
+      data-unread={unread || undefined}
+      data-menu={menu || undefined}
+      aria-current={selected ? 'page' : undefined}
+      {...hover}
+      onContextMenu={(e) => {
+        if (!box.current?.contains(e.target as Element)) return;
+        e.preventDefault();
+        setAt(e.button < 0 ? null : { x: e.clientX, y: e.clientY });
+        setMenu(true);
+      }}
+      onKeyDown={(e) => {
+        if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+          e.preventDefault();
+          setAt(null);
+          setMenu(true);
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="project-open text-muted-foreground"
+        onClick={onOpen}
+      >
+        <Archive size={14} strokeWidth={1.75} className="shrink-0" />
+        <span className="truncate">{project.name}</span>
+      </button>
+      {project.paused && (
+        <span role="img" aria-label="Paused" className="row-status">
+          <Pause size={12} strokeWidth={2} />
+        </span>
+      )}
+      <ProjectMenu
+        project={project}
+        onAsk={onAsk}
+        trigger={null}
+        open={menu}
+        at={at}
+        onOpenChange={(next) => {
+          if (!next) setAt(null);
+          setMenu(next);
+        }}
+        onClosed={() =>
+          box.current?.querySelector<HTMLElement>('.project-open')?.focus()
+        }
+        onArchiveChange={onArchiveChange}
+      />
+    </div>
+  );
+}
+
 function ChannelRow({
   project,
   channel,
   selected,
-  newest,
   unread,
+  stat,
   now,
   onMenuOpen,
   onMenuClosed,
@@ -817,27 +1285,49 @@ function ChannelRow({
   project: Project;
   channel: Channel;
   selected: boolean;
-  newest: Entry | undefined;
   unread: boolean;
+  stat: ChannelStat | undefined;
   now: number;
   onMenuOpen: () => void;
   onMenuClosed: () => void;
   onAsk: (ask: Ask) => void;
   onOpen: () => void;
 }) {
+  const box = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState(false);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const hover = useHoverCard(() =>
+    buildChannelCard(project, channel, stat, unread, now)
+  );
   return (
     <div
+      ref={box}
       className="row channel-row"
       data-line
       data-key={`channel/${project.id}/${channel.id}`}
       data-selected={selected || undefined}
       data-unread={unread || undefined}
       data-menu={menu || undefined}
+      {...hover}
       onClick={(e) => {
         const on = e.target as Element;
         if (!e.currentTarget.contains(on)) return;
         if (!on.closest('button:not(.row-open)')) onOpen();
+      }}
+      onContextMenu={(e) => {
+        if (!box.current?.contains(e.target as Element)) return;
+        e.preventDefault();
+        setAt(e.button < 0 ? null : { x: e.clientX, y: e.clientY });
+        onMenuOpen();
+        setMenu(true);
+      }}
+      onKeyDown={(e) => {
+        if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+          e.preventDefault();
+          setAt(null);
+          onMenuOpen();
+          setMenu(true);
+        }
       }}
     >
       <div className="row-first">
@@ -847,23 +1337,22 @@ function ChannelRow({
         <button type="button" tabIndex={-1} className="row-open">
           {channel.name}
         </button>
-        <span className="row-end">
-          {newest && <When thread={newest.thread} now={now} unread={unread} />}
-          <span className="row-buttons">
-            <ChannelMenu
-              project={project}
-              channel={channel}
-              onAsk={onAsk}
-              inRow
-              onOpenChange={(open) => {
-                if (open) onMenuOpen();
-                setMenu(open);
-              }}
-              onClosed={onMenuClosed}
-            />
-          </span>
-        </span>
       </div>
+      <ChannelMenu
+        project={project}
+        channel={channel}
+        onAsk={onAsk}
+        inRow
+        trigger={null}
+        open={menu}
+        at={at}
+        onOpenChange={(open) => {
+          if (open) onMenuOpen();
+          else setAt(null);
+          setMenu(open);
+        }}
+        onClosed={onMenuClosed}
+      />
     </div>
   );
 }
@@ -872,8 +1361,9 @@ function MemberRow({
   project,
   member,
   selected,
-  newest,
   unread,
+  working,
+  all,
   now,
   drag,
   onMenuOpen,
@@ -884,9 +1374,9 @@ function MemberRow({
   project: Project;
   member: Member;
   selected: boolean;
-  newest: Entry | undefined;
-  /** One of its topics is not read, maybe not the newest. */
   unread: boolean;
+  working: boolean;
+  all: Entry[];
   now: number;
   drag: object;
   onMenuOpen: () => void;
@@ -895,11 +1385,18 @@ function MemberRow({
   onOpen: () => void;
 }) {
   const { clients } = useProjects();
+  const box = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState(false);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const memberClient = clientOf(clients, member);
   const online = memberClient?.state === 'online';
+  const paused = pausedOf(project, member);
+  const hover = useHoverCard(() =>
+    buildMemberCard(project, member, memberClient, all, now, unread)
+  );
   return (
     <div
+      ref={box}
       className="row member-row"
       data-line
       data-key={`member/${member.id}`}
@@ -907,11 +1404,27 @@ function MemberRow({
       data-unread={unread || undefined}
       data-menu={menu || undefined}
       {...drag}
+      {...hover}
       onClick={(e) => {
         // Not on its menu, nor in a dialog that the menu opened.
         const on = e.target as Element;
         if (!e.currentTarget.contains(on)) return;
         if (!on.closest('button:not(.row-open)')) onOpen();
+      }}
+      onContextMenu={(e) => {
+        if (!box.current?.contains(e.target as Element)) return;
+        e.preventDefault();
+        setAt(e.button < 0 ? null : { x: e.clientX, y: e.clientY });
+        onMenuOpen();
+        setMenu(true);
+      }}
+      onKeyDown={(e) => {
+        if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+          e.preventDefault();
+          setAt(null);
+          onMenuOpen();
+          setMenu(true);
+        }
       }}
     >
       <div className="row-first">
@@ -920,7 +1433,7 @@ function MemberRow({
             name={member.name}
             color={member.color}
             size="xs"
-            online={online}
+            offline={!online}
           />
         </span>
         <button type="button" tabIndex={-1} className="row-open">
@@ -930,37 +1443,305 @@ function MemberRow({
           <span
             role="img"
             aria-label="Head of staff"
-            data-tip="Head of staff"
             className="shrink-0 text-muted-foreground"
           >
             <Crown size={12} strokeWidth={2} />
           </span>
         )}
-        <MachineBadge
-          machine={member.machine}
-          client={memberClient}
-          folder={member.folder}
-        />
-        {pausedOf(project, member) && <PausedMark />}
-        <span className="row-end">
-          {newest && <When thread={newest.thread} now={now} unread={unread} />}
-          <span className="row-buttons">
-            <MemberMenu
-              project={project}
-              member={member}
-              onAsk={onAsk}
-              onOpen={onOpen}
-              inRow
-              onOpenChange={(open) => {
-                if (open) onMenuOpen();
-                setMenu(open);
-              }}
-              onClosed={onMenuClosed}
-            />
+        {working ? (
+          <span role="img" aria-label="Working" className="row-status">
+            <Spin size={12} />
           </span>
-        </span>
+        ) : paused ? (
+          <span role="img" aria-label="Paused" className="row-status">
+            <Pause size={12} strokeWidth={2} />
+          </span>
+        ) : null}
       </div>
+      <MemberMenu
+        project={project}
+        member={member}
+        onAsk={onAsk}
+        onOpen={onOpen}
+        inRow
+        trigger={null}
+        open={menu}
+        at={at}
+        onOpenChange={(open) => {
+          if (open) onMenuOpen();
+          else setAt(null);
+          setMenu(open);
+        }}
+        onClosed={onMenuClosed}
+      />
     </div>
+  );
+}
+
+function HomeAgentChip({
+  project,
+  member,
+  all,
+  clients,
+  now,
+  onOpen,
+}: {
+  project: Project;
+  member: Member;
+  all: Entry[];
+  clients: Client[];
+  now: number;
+  onOpen: () => void;
+}) {
+  const mClient = clientOf(clients, member);
+  const online = mClient?.state === 'online';
+  const paused = pausedOf(project, member);
+  const working =
+    online &&
+    threadsOf(all, member).some(
+      (e) => e.client.state === 'online' && e.thread.status === 'working'
+    );
+  const unread = directThreadsOf(all, member).some((e) => isUnread(e.thread));
+  const hover = useHoverCard(() =>
+    buildMemberCard(project, member, mClient, all, now, unread)
+  );
+  return (
+    <button
+      type="button"
+      className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-accent/55 px-2 py-1 text-xs transition-colors hover:bg-accent"
+      onClick={onOpen}
+      {...hover}
+    >
+      <AgentAvatar
+        name={member.name}
+        color={member.color}
+        size="xs"
+        offline={!online}
+      />
+      <span
+        className={cn(
+          'truncate font-medium',
+          paused ? 'text-muted-foreground' : 'text-foreground'
+        )}
+      >
+        {member.name}
+      </span>
+      {paused ? (
+        <span role="img" aria-label="Paused" className="text-muted-foreground">
+          <Pause size={11} strokeWidth={2} />
+        </span>
+      ) : working ? (
+        <span role="img" aria-label="Working" className="text-muted-foreground">
+          <Spin size={11} />
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+function HomeProjectCard({
+  project,
+  all,
+  clients,
+  waiting,
+  channelStats,
+  now,
+  onAsk,
+  onOpenProject,
+  onOpenInbox,
+  onOpenMember,
+  onOpenChannel,
+}: {
+  project: Project;
+  all: Entry[];
+  clients: Client[];
+  waiting: ReturnType<typeof inbox>;
+  channelStats: Map<string, ChannelStat>;
+  now: number;
+  onAsk: (ask: Ask) => void;
+  onOpenProject: () => void;
+  onOpenInbox: () => void;
+  onOpenMember: (m: Member) => void;
+  onOpenChannel: (ch: Channel) => void;
+}) {
+  const [menu, setMenu] = useState(false);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const accent = projectAppearance(project);
+  const channels = channelsOf(project);
+  const ordered = membersOf(project);
+  const working = ordered.filter((m) =>
+    threadsOf(all, m).some(
+      (e) => e.client.state === 'online' && e.thread.status === 'working'
+    )
+  ).length;
+  const threadMentions = waiting.filter((i) =>
+    project.members.some((m) => m.id === i.entry.thread.member)
+  ).length;
+  const channelMentions = channels.reduce(
+    (sum, ch) => sum + (channelStats.get(ch.id)?.mentions ?? 0),
+    0
+  );
+  const mentionCount = threadMentions + channelMentions;
+  const channelUnreadTotal = channels.reduce(
+    (sum, ch) => sum + (channelStats.get(ch.id)?.unread ?? 0),
+    0
+  );
+  const unreadCount =
+    unreadOf(all, project.members).length + channelUnreadTotal;
+  const firstFolder = ordered.find((m) => m.folder)?.folder;
+  const subline = [
+    firstFolder && folderName(firstFolder),
+    count(project.members.length, 'agent'),
+    count(channels.length, 'channel'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <article
+      data-project-card={project.id}
+      aria-label={project.name}
+      className="home-project-card"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setAt(e.button < 0 ? null : { x: e.clientX, y: e.clientY });
+        setMenu(true);
+      }}
+    >
+      <div className={cn('h-[3px] w-full', accent.bar)} />
+      <div className="flex flex-1 flex-col gap-3 p-4">
+        <div className="flex items-start gap-2.5">
+          <button
+            type="button"
+            className="group flex min-w-0 flex-1 items-start gap-2.5 text-left"
+            onClick={onOpenProject}
+          >
+            <ProjectBadge project={project} />
+            <span className="min-w-0 flex-1">
+              <b className="block truncate text-[15px] font-semibold leading-5 text-foreground group-hover:underline">
+                {project.name}
+              </b>
+              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                {subline}
+              </span>
+            </span>
+          </button>
+          <ProjectMenu
+            project={project}
+            onAsk={onAsk}
+            open={menu}
+            at={at}
+            onOpenChange={(next) => {
+              if (!next) setAt(null);
+              setMenu(next);
+            }}
+            trigger={
+              <IconButton
+                icon={Ellipsis}
+                size={15}
+                label={`Actions for ${project.name}`}
+                tip="More"
+                className="-mr-1 -mt-0.5 h-7 w-7"
+                onClick={() => {
+                  setAt(null);
+                  setMenu(true);
+                }}
+              />
+            }
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            className="home-kpi transition-colors hover:brightness-95"
+            data-warm={mentionCount > 0 || undefined}
+            aria-label={`${mentionCount} ${mentionCount === 1 ? 'mention' : 'mentions'} in ${project.name}`}
+            onClick={onOpenInbox}
+          >
+            <span
+              className={cn(
+                'text-[16px] font-semibold leading-5 tabular-nums',
+                mentionCount > 0
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : 'text-foreground'
+              )}
+            >
+              {mentionCount}
+            </span>
+            <span
+              className={cn(
+                'mt-0.5 text-[11.5px]',
+                mentionCount > 0
+                  ? 'text-amber-700/90 dark:text-amber-300/90'
+                  : 'text-muted-foreground'
+              )}
+            >
+              mention you
+            </span>
+          </button>
+          <div className="home-kpi">
+            <span className="text-[16px] font-semibold leading-5 tabular-nums text-foreground">
+              {working} of {project.members.length}
+            </span>
+            <span className="mt-0.5 text-[11.5px] text-muted-foreground">
+              work now
+            </span>
+          </div>
+          <div className="home-kpi">
+            <span className="text-[16px] font-semibold leading-5 tabular-nums text-foreground">
+              {unreadCount}
+            </span>
+            <span className="mt-0.5 text-[11.5px] text-muted-foreground">
+              new messages
+            </span>
+          </div>
+        </div>
+
+        {ordered.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {ordered.map((m) => (
+              <HomeAgentChip
+                key={m.id}
+                project={project}
+                member={m}
+                all={all}
+                clients={clients}
+                now={now}
+                onOpen={() => onOpenMember(m)}
+              />
+            ))}
+          </div>
+        )}
+
+        {channels.length > 0 && (
+          <div className="mt-auto flex flex-wrap gap-1.5 border-t pt-2.5">
+            {channels.map((ch) => {
+              const chUnread =
+                threadsOfChannel(all, project, ch).some((e) =>
+                  isUnread(e.thread)
+                ) || Boolean(channelStats.get(ch.id)?.hasUnread);
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md bg-accent/55 px-2 py-0.5 text-xs transition-colors hover:bg-accent',
+                    chUnread
+                      ? 'font-bold text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  onClick={() => onOpenChannel(ch)}
+                >
+                  <Hash size={11} strokeWidth={chUnread ? 2.4 : 2} />
+                  <span>{ch.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </article>
   );
 }
 
@@ -975,110 +1756,7 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
   );
   const archivedCount = projects.length - activeProjects.length;
   const [ask, setAsk] = useState<Ask | null>(null);
-  const [channelTick, setChannelTick] = useState(0);
-
-  const onlineChatClients = useMemo(
-    () =>
-      clients.filter(
-        (c) => c.state === 'online' && Boolean(c.machine?.channelChat)
-      ),
-    [clients]
-  );
-  const chatSig = onlineChatClients
-    .map((c) => c.connection.id)
-    .sort()
-    .join(',');
-
-  useEffect(() => {
-    const unsubs = [
-      subscribeChannelRead(() => setChannelTick((n) => n + 1)),
-      ...onlineChatClients.map((c) =>
-        c.channelChanged.subscribe(() => setChannelTick((n) => n + 1))
-      ),
-    ];
-    return () => unsubs.forEach((u) => u());
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by chatSig
-  }, [chatSig]);
-
-  const channelIdsSig = activeProjects
-    .flatMap((p) => channelsOf(p).map((c) => c.id))
-    .sort()
-    .join(',');
-
-  useEffect(() => {
-    if (!onlineChatClients.length || !channelIdsSig) return;
-    let cancelled = false;
-    const ids = channelIdsSig.split(',');
-    void Promise.all(
-      ids.flatMap((chId) =>
-        onlineChatClients.map(async (client) => {
-          try {
-            const { messages } = await client.call<{
-              messages: ChannelMessage[];
-            }>('GET', `channels/${chId}/messages`);
-            if (cancelled) return;
-            for (const m of messages) client.putChannelMessage(m);
-          } catch {
-            /* ignore unavailable channel */
-          }
-        })
-      )
-    ).then(() => {
-      if (!cancelled) setChannelTick((n) => n + 1);
-    });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by channelIdsSig + chatSig
-  }, [channelIdsSig, chatSig]);
-
-  // Compute unread channel topic and `@you` mention counts per channel so Home
-  // KPIs agree with Inbox.
-  const channelStats = useMemo(() => {
-    void channelTick;
-    const byChannel = new Map<string, { unread: number; mentions: number }>();
-    for (const project of activeProjects) {
-      for (const ch of channelsOf(project)) {
-        const stream = mergeChannelStreams(
-          onlineChatClients.map((c) => c.channelMessagesOf(ch.id))
-        );
-        if (!stream.length) continue;
-        const roots: ChannelMessage[] = [];
-        const repliesByRoot = new Map<string, ChannelMessage[]>();
-        for (const msg of stream) {
-          if (msg.replyTo) {
-            const list = repliesByRoot.get(msg.replyTo) ?? [];
-            list.push(msg);
-            repliesByRoot.set(msg.replyTo, list);
-          } else {
-            roots.push(msg);
-          }
-        }
-        let unread = 0;
-        let mentions = 0;
-        for (const root of roots) {
-          const replies = repliesByRoot.get(root.id) ?? [];
-          const full = [root, ...replies];
-          const mentionsYou = full.some(
-            (m) => m.author.kind !== 'person' && hasYouMention(m.text)
-          );
-          const hasPerson = full.some((m) => m.author.kind === 'person');
-          if (!replies.length && !mentionsYou && !hasPerson) continue;
-          const updatedAt = Math.max(...full.map((m) => m.createdAt));
-          const lastMsg = full.at(-1)!;
-          if (
-            lastMsg.author.kind !== 'person' &&
-            updatedAt > getChannelReadAt(root.id)
-          ) {
-            unread += 1;
-            if (mentionsYou) mentions += 1;
-          }
-        }
-        byChannel.set(ch.id, { unread, mentions });
-      }
-    }
-    return byChannel;
-  }, [activeProjects, onlineChatClients, channelTick]);
+  const channelStats = useChannelStats(activeProjects, clients);
 
   const activeMembers = useMemo(
     () => new Set(activeProjects.flatMap((p) => p.members.map((m) => m.id))),
@@ -1185,215 +1863,24 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
                 className="grid grid-cols-2 gap-4 max-[820px]:grid-cols-1"
                 aria-label="Projects"
               >
-                {activeProjects.map((project) => {
-                  const accent = projectAppearance(project);
-                  const channels = channelsOf(project);
-                  const ordered = membersOf(project);
-                  const working = ordered.filter((m) =>
-                    threadsOf(all, m).some(
-                      (e) =>
-                        e.client.state === 'online' &&
-                        e.thread.status === 'working'
-                    )
-                  ).length;
-                  const threadMentions = waiting.filter((i) =>
-                    project.members.some((m) => m.id === i.entry.thread.member)
-                  ).length;
-                  const channelMentions = channels.reduce(
-                    (sum, ch) => sum + (channelStats.get(ch.id)?.mentions ?? 0),
-                    0
-                  );
-                  const mentionCount = threadMentions + channelMentions;
-                  const channelUnreadTotal = channels.reduce(
-                    (sum, ch) => sum + (channelStats.get(ch.id)?.unread ?? 0),
-                    0
-                  );
-                  const unreadCount =
-                    unreadOf(all, project.members).length + channelUnreadTotal;
-                  const firstFolder = ordered.find((m) => m.folder)?.folder;
-                  const subline = [
-                    firstFolder && folderName(firstFolder),
-                    count(project.members.length, 'agent'),
-                    count(channels.length, 'channel'),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
-
-                  return (
-                    <article
-                      key={project.id}
-                      data-project-card={project.id}
-                      aria-label={project.name}
-                      className="home-project-card"
-                    >
-                      <div className={cn('h-[3px] w-full', accent.bar)} />
-                      <div className="flex flex-1 flex-col gap-3 p-4">
-                        <div className="flex items-start gap-2.5">
-                          <button
-                            type="button"
-                            className="group flex min-w-0 flex-1 items-start gap-2.5 text-left"
-                            onClick={() =>
-                              showPage({ kind: 'project', id: project.id })
-                            }
-                          >
-                            <ProjectBadge project={project} />
-                            <span className="min-w-0 flex-1">
-                              <b className="block truncate text-[15px] font-semibold leading-5 text-foreground group-hover:underline">
-                                {project.name}
-                              </b>
-                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                                {subline}
-                              </span>
-                            </span>
-                          </button>
-                          <ProjectMenu
-                            project={project}
-                            onAsk={handleAsk}
-                            trigger={
-                              <IconButton
-                                icon={Ellipsis}
-                                size={15}
-                                label={`Actions for ${project.name}`}
-                                tip="More"
-                                className="-mr-1 -mt-0.5 h-7 w-7"
-                              />
-                            }
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2">
-                          <button
-                            type="button"
-                            className="home-kpi transition-colors hover:brightness-95"
-                            data-warm={mentionCount > 0 || undefined}
-                            aria-label={`${mentionCount} ${mentionCount === 1 ? 'mention' : 'mentions'} in ${project.name}`}
-                            onClick={() => showPage({ kind: 'inbox' })}
-                          >
-                            <span
-                              className={cn(
-                                'text-[16px] font-semibold leading-5 tabular-nums',
-                                mentionCount > 0
-                                  ? 'text-amber-700 dark:text-amber-300'
-                                  : 'text-foreground'
-                              )}
-                            >
-                              {mentionCount}
-                            </span>
-                            <span
-                              className={cn(
-                                'mt-0.5 text-[11.5px]',
-                                mentionCount > 0
-                                  ? 'text-amber-700/90 dark:text-amber-300/90'
-                                  : 'text-muted-foreground'
-                              )}
-                            >
-                              mention you
-                            </span>
-                          </button>
-                          <div className="home-kpi">
-                            <span className="text-[16px] font-semibold leading-5 tabular-nums text-foreground">
-                              {working} of {project.members.length}
-                            </span>
-                            <span className="mt-0.5 text-[11.5px] text-muted-foreground">
-                              work now
-                            </span>
-                          </div>
-                          <div className="home-kpi">
-                            <span className="text-[16px] font-semibold leading-5 tabular-nums text-foreground">
-                              {unreadCount}
-                            </span>
-                            <span className="mt-0.5 text-[11.5px] text-muted-foreground">
-                              new messages
-                            </span>
-                          </div>
-                        </div>
-
-                        {ordered.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {ordered.map((m) => {
-                              const mClient = clientOf(clients, m);
-                              const online = mClient?.state === 'online';
-                              const busy = online
-                                ? threadsOf(all, m).find(
-                                    (e) =>
-                                      e.client.state === 'online' &&
-                                      e.thread.status === 'working'
-                                  )
-                                : undefined;
-                              const elapsed = elapsedOf(
-                                busy?.thread.startedAt,
-                                now
-                              );
-                              const stateText = busy
-                                ? `${busy.thread.title.slice(0, 18)}${busy.thread.title.length > 18 ? '…' : ''}${elapsed ? ` · ${elapsed}` : ''}`
-                                : !online
-                                  ? 'offline'
-                                  : pausedOf(project, m)
-                                    ? 'paused'
-                                    : 'idle';
-                              return (
-                                <button
-                                  key={m.id}
-                                  type="button"
-                                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs transition-colors hover:bg-accent"
-                                  onClick={() => openMember(m)}
-                                >
-                                  <AgentAvatar
-                                    name={m.name}
-                                    color={m.color}
-                                    size="xs"
-                                    online={online}
-                                  />
-                                  <span className="font-medium text-foreground">
-                                    {m.name}
-                                  </span>
-                                  <MachineBadge
-                                    machine={m.machine}
-                                    client={mClient}
-                                    folder={m.folder}
-                                  />
-                                  <span className="truncate text-muted-foreground">
-                                    {stateText}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {channels.length > 0 && (
-                          <div className="mt-auto flex flex-wrap gap-1.5 border-t pt-2.5">
-                            {channels.map((ch) => {
-                              const chUnread =
-                                threadsOfChannel(all, project, ch).filter((e) =>
-                                  isUnread(e.thread)
-                                ).length +
-                                (channelStats.get(ch.id)?.unread ?? 0);
-                              return (
-                                <button
-                                  key={ch.id}
-                                  type="button"
-                                  className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                                  onClick={() => openChannel(project, ch)}
-                                >
-                                  <Hash size={11} strokeWidth={2} />
-                                  <span className="font-medium text-foreground">
-                                    {ch.name}
-                                  </span>
-                                  {chUnread > 0 && (
-                                    <span className="font-semibold tabular-nums text-info-text">
-                                      {chUnread}
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
+                {activeProjects.map((project) => (
+                  <HomeProjectCard
+                    key={project.id}
+                    project={project}
+                    all={all}
+                    clients={clients}
+                    waiting={waiting}
+                    channelStats={channelStats}
+                    now={now}
+                    onAsk={handleAsk}
+                    onOpenProject={() =>
+                      showPage({ kind: 'project', id: project.id })
+                    }
+                    onOpenInbox={() => showPage({ kind: 'inbox' })}
+                    onOpenMember={openMember}
+                    onOpenChannel={(ch) => openChannel(project, ch)}
+                  />
+                ))}
               </section>
             </>
           )}

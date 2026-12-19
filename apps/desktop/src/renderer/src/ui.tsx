@@ -428,3 +428,46 @@ export const Banner = ({
     {action}
   </div>
 );
+
+/** Anchor position for right-click or keyboard context menus. */
+export function contextPoint(e: {
+  button?: number;
+  clientX: number;
+  clientY: number;
+  currentTarget: Element;
+}): { x: number; y: number } {
+  if ((e.button ?? 0) < 0 || (e.clientX === 0 && e.clientY === 0)) {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: Math.round(r.left + 16), y: Math.round(r.top + 16) };
+  }
+  return { x: e.clientX, y: e.clientY };
+}
+
+/** Cursor-anchored context menu for right-click surfaces across the app. */
+export function PointMenu({
+  at,
+  onClose,
+  className = 'min-w-[196px]',
+  children,
+}: {
+  at: { x: number; y: number } | null;
+  onClose: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  if (!at) return null;
+  return (
+    <DropdownMenu open onOpenChange={(open) => !open && onClose()}>
+      <DropdownMenu.Trigger asChild>
+        <span
+          aria-hidden
+          className="pointer-events-none fixed"
+          style={{ left: at.x, top: at.y }}
+        />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="start" sideOffset={0} className={className}>
+        {children}
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  );
+}

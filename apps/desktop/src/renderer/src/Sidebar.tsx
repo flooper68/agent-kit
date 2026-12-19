@@ -41,6 +41,7 @@ import {
 } from './projects.ts';
 import { useRows } from './rows.ts';
 import { shortOf } from './Short.tsx';
+import { useChannelStats } from './slack.tsx';
 import { onName, ThreadMenu, TitleField, usePlace } from './ThreadMenu.tsx';
 import { IconButton } from './ui.tsx';
 import { childrenText, Dot, dotOf, isUnread, marksOf, When } from './When.tsx';
@@ -241,13 +242,19 @@ function Row({
           type="button"
           data-cut
           tabIndex={-1}
-          className={cn('row-open', renaming && 'invisible')}
+          className={cn(
+            'row-open',
+            folding && 'flex-initial',
+            renaming && 'invisible'
+          )}
           onDoubleClick={(e) => {
             if (client.state === 'online' && onName(e)) setRenaming(true);
           }}
         >
           {thread.title}
         </button>
+        {!renaming && folding}
+        {folding && <span className="min-w-0 flex-1" />}
         {away && <span className="sr-only">{away}</span>}
         {elsewhere && <span className="row-elsewhere">{elsewhere}</span>}
         <span className={cn('row-end', renaming && 'invisible')}>
@@ -298,7 +305,6 @@ function Row({
           )}
         </span>
         {line && clock}
-        {line && folding}
       </div>
       {!line && (
         <div className="row-second">
@@ -346,7 +352,6 @@ function Row({
           </span>
           <span className="-ml-2 flex-1" />
           {clock}
-          {folding}
           {mark}
         </div>
       )}
@@ -419,8 +424,21 @@ export function Sidebar({
   onUsage: () => void;
 }) {
   const { all: everything, open } = useWorld();
-  const waiting = waitingForYou(everything).length;
   const { projects, moveProject, showPage } = useProjects();
+  const channelStats = useChannelStats(projects, clients);
+  const archivedMembers = new Set(
+    projects
+      .filter((p) => p.archived)
+      .flatMap((p) => p.members.map((m) => m.id))
+  );
+  const threadWaiting = waitingForYou(everything).filter(
+    (e) => !e.thread.member || !archivedMembers.has(e.thread.member)
+  ).length;
+  const channelMentions = [...channelStats.values()].reduce(
+    (sum, s) => sum + s.mentions,
+    0
+  );
+  const waiting = threadWaiting + channelMentions;
   const [ask, setAsk] = useState<Ask | null>(null);
   // A thread of an agent of a project is under the agent.
   const ofProject = ofAgent(projects);
@@ -642,6 +660,7 @@ export function Sidebar({
     .sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);
   const showSettled = folds.settled === false;
   const showPinned = !folds.pinned;
+  const showThreads = !folds.threads;
 
   return (
     <nav
@@ -739,6 +758,7 @@ export function Sidebar({
         <ProjectsSection
           now={now}
           selected={selected}
+          channelStats={channelStats}
           onAsk={(next) => {
             if (next.kind === 'description') {
               showPage({
@@ -756,6 +776,8 @@ export function Sidebar({
         />
         <Section
           title="Threads"
+          folded={!showThreads}
+          onFold={() => toggle('threads', !showThreads)}
           note={
             !many && (
               <span className={cn(asks(clients[0]!) && 'text-warning-text')}>
@@ -765,11 +787,15 @@ export function Sidebar({
           }
           drop={drag.target('threads', null)}
         />
-        <ul className="rows">{rows(threadNodes, undefined, 'threads')}</ul>
-        {!nodes.length && ready && (
-          <p className="px-3 py-0.5 text-[13px] text-muted-foreground">
-            No threads yet
-          </p>
+        {showThreads && (
+          <>
+            <ul className="rows">{rows(threadNodes, undefined, 'threads')}</ul>
+            {!nodes.length && ready && (
+              <p className="px-3 py-0.5 text-[13px] text-muted-foreground">
+                No threads yet
+              </p>
+            )}
+          </>
         )}
         {settled.length > 0 && (
           <>
