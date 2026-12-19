@@ -4,7 +4,6 @@ import {
   ArrowDown,
   CheckCheck,
   Copy,
-  Crown,
   ExternalLink,
   Hash,
   Inbox as Tray,
@@ -35,7 +34,6 @@ import {
   hasYouMention,
   markChannelTopicRead,
   PersonAvatar,
-  ProjectBadge,
   SlackBody,
   subscribeChannelRead,
 } from './slack.tsx';
@@ -466,7 +464,6 @@ function InboxTopicCardView({
       <header className="flex items-start gap-2.5 border-b px-4 py-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            {card.project && <ProjectBadge project={card.project} size="xs" />}
             {card.kind === 'channel' ? (
               <button
                 type="button"
@@ -575,17 +572,6 @@ function InboxTopicCardView({
                     <span className="text-[13.5px] font-semibold text-foreground">
                       {msg.authorName}
                     </span>
-                    {msg.isHead && (
-                      <Crown
-                        size={12}
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                        className="text-muted-foreground"
-                      />
-                    )}
-                    {!msg.isPerson && (
-                      <span className="agent-badge">AGENT</span>
-                    )}
                     <time className="text-[11.5px] tabular-nums text-muted-foreground">
                       {formatInboxTime(msg.at, now)}
                     </time>
@@ -1193,7 +1179,7 @@ export function InboxPage({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <div className="mx-auto flex max-w-[820px] flex-col gap-4 pb-8">
+        <div className="flex max-w-[860px] flex-col gap-4 pb-8">
           {shownCards.length === 0 ? (
             <div className="mx-auto max-w-[440px] py-20 text-center">
               <h2 className="text-base font-semibold">

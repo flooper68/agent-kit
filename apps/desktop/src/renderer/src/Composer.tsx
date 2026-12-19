@@ -14,6 +14,7 @@ import type {
 import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   ArrowUp,
+  AtSign,
   ChevronUp,
   CornerDownRight,
   FileText,
@@ -889,6 +890,30 @@ export function Composer({
               }}
             />
           </>
+        )}
+        {agents && agents.length > 0 && (
+          <IconButton
+            icon={AtSign}
+            label="Mention an agent"
+            disabled={off || closed}
+            onClick={() => {
+              const el = input.current;
+              const start = el?.selectionStart ?? text.length;
+              const end = el?.selectionEnd ?? text.length;
+              const needsBefore = start > 0 && !/\s/.test(text[start - 1]!);
+              const needsAfter = end < text.length && !/\s/.test(text[end]!);
+              const beforeText = needsBefore ? ' @' : '@';
+              const afterText = needsAfter ? ' ' : '';
+              const next = `${text.slice(0, start)}${beforeText}${afterText}${text.slice(end)}`;
+              const caretAt = start + beforeText.length;
+              setProblems([]);
+              setHasSelection(false);
+              setDismissed(null);
+              place(next, caretAt, {
+                mentions: moved(mentions, text, next, caretAt),
+              });
+            }}
+          />
         )}
         {left}
         <span className="min-w-0 flex-1" />
