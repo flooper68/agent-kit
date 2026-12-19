@@ -89,7 +89,7 @@ export class PortForwardManager {
   constructor(
     private readonly getConnection: (
       id: string
-    ) => Connection | null | undefined
+    ) => Promise<Connection | null | undefined> | Connection | null | undefined
   ) {}
 
   private key(connectionId: string, forwardId: string) {
@@ -256,9 +256,10 @@ export class PortForwardManager {
 
     if (wanted.length === 0) return {};
 
-    const conn = this.getConnection(connectionId);
+    const conn = await this.getConnection(connectionId);
+    if (this.stopped || this.epochOf(connectionId) !== epoch) return {};
     if (!conn) {
-      this.stopForConnection(connectionId);
+      this.clearListeners(connectionId);
       return {};
     }
 
@@ -306,13 +307,17 @@ export class PortForwardManager {
     return ports;
   }
 
-  stopForConnection(connectionId: string) {
-    this.bumpEpoch(connectionId);
+  private clearListeners(connectionId: string) {
     for (const [k, entry] of [...this.listeners]) {
       if (entry.connectionId !== connectionId) continue;
       this.listeners.delete(k);
       closeEntry(entry);
     }
+  }
+
+  stopForConnection(connectionId: string) {
+    this.bumpEpoch(connectionId);
+    this.clearListeners(connectionId);
   }
 
   stopAll() {

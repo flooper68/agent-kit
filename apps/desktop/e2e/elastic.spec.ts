@@ -1,0 +1,200 @@
+import { mkdirSync } from 'node:fs';
+import {
+  expect,
+  test,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
+import { Harness } from './harness.ts';
+
+// Elastic (Scalable) Machines UI: Settings fleet list, 3-tab drill-in,
+// unified Machine & Workspace pickers with host-disabled bypass, and Project Agents.
+
+let h: Harness;
+let app: ElectronApplication;
+let page: Page;
+
+const SHOTS = process.env.SHOTS;
+const shoot = async (name: string) => {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: `${SHOTS}/${name}-${colorScheme}.png` });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+};
+
+test.beforeEach(async () => {
+  h = new Harness('studio-mac', 'all');
+  await h.startService();
+  ({ app, page } = await h.openApp());
+});
+
+test.afterEach(async () => {
+  await h.close();
+});
+
+const panel = () => page.getByRole('dialog', { name: 'Settings' });
+
+test('configures a scalable machine, edits DAM egress rules, bypasses disabled host provider in NewThread, and assigns to a Project Agent', async () => {
+  // 1. Open Settings -> Machines and create a Scalable Machine.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(panel()).toBeVisible();
+  await expect(
+    panel().getByRole('region', { name: 'Scalable machines' })
+  ).toBeVisible();
+
+  await panel()
+    .getByRole('button', { name: 'Add scalable machine', exact: true })
+    .click();
+  await expect(panel().getByText('Add scalable machine')).toBeVisible();
+
+  await panel().getByLabel('Name').fill('Local Docker Sandbox');
+  await panel()
+    .getByLabel('Claude setup token')
+    .fill('sk-ant-oat01-demo-token-for-ui-test');
+  await panel()
+    .getByRole('button', { name: 'Create scalable machine', exact: true })
+    .click();
+
+  // Lands directly in the 3-tab Scalable Machine drill-in (Overview tab).
+  await expect(
+    panel().getByText('Active containers', { exact: true })
+  ).toBeVisible();
+  await expect(
+    panel().getByText('Proxy allowlist', { exact: true })
+  ).toBeVisible();
+  await shoot('elastic-overview');
+
+  // 2. Environment & Egress tab: add a custom DAM egress rule and save.
+  await panel()
+    .getByRole('radio', { name: 'Environment & Egress', exact: true })
+    .click();
+  await expect(panel().getByText('Secret stored on host')).toBeVisible();
+  await panel()
+    .getByRole('button', { name: 'Add egress rule', exact: true })
+    .click();
+  await panel().getByLabel('Rule name').fill('GitHub API');
+  await panel()
+    .getByLabel('Allowed hosts')
+    .fill('api.github.com, uploads.github.com');
+  await panel()
+    .getByRole('button', { name: 'Save changes', exact: true })
+    .click();
+  await expect(panel().getByText('Saved and applied to pool.')).toBeVisible();
+  await expect(panel().getByLabel('Allowed hosts')).toHaveValue(
+    'api.github.com, uploads.github.com'
+  );
+  await panel()
+    .locator('.panel-body')
+    .evaluate((el) => {
+      el.scrollTop = 0;
+    });
+  await shoot('elastic-egress');
+
+  // 3. Activity & Audit tab renders cleanly.
+  await panel()
+    .getByRole('radio', { name: 'Activity & Audit', exact: true })
+    .click();
+  await expect(panel().getByText('Egress proxy audit log')).toBeVisible();
+  await expect(panel().getByText('Usage history')).toBeVisible();
+
+  // 4. Navigate back via breadcrumb to Settings -> Machines fleet list.
+  await panel()
+    .getByRole('button', { name: 'Machines', exact: true })
+    .first()
+    .click();
+  await expect(panel().getByText('Local Docker Sandbox')).toBeVisible();
+  await expect(
+    panel().getByText('Docker · Claude · Proxy allowlist · 0/3 running')
+  ).toBeVisible();
+  await shoot('elastic-fleet');
+
+  // Close Settings.
+  await panel().getByRole('button', { name: 'Close' }).click();
+  await expect(panel()).toBeHidden();
+
+  // 5. Disable host Claude completely, then pick Local Docker Sandbox in NewThread.
+  await h.call('PATCH', 'providers/claude', { enabled: false });
+
+  await page.getByRole('button', { name: 'Machine', exact: true }).click();
+  await expect(page.getByText('Scalable machines')).toBeVisible();
+  await page.getByRole('menuitem', { name: /Local Docker Sandbox/ }).click();
+
+  await expect(
+    page.getByRole('button', { name: 'Machine', exact: true })
+  ).toContainText('Local Docker Sandbox');
+  // Host Claude is disabled, yet the composer stays enabled (no host provider error banner!).
+  await expect(
+    page.getByPlaceholder('What should the agent do?')
+  ).toBeEnabled();
+
+  // Workspace picker appears instead of host folder browser; choose a git repo.
+  await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Git repository/ }).click();
+  const gitDlg = page.getByRole('dialog', {
+    name: 'Clone git repository into container',
+  });
+  await gitDlg
+    .getByPlaceholder('owner/repo or https://github.com/owner/repo.git')
+    .fill('example/demo-repo');
+  await gitDlg.getByPlaceholder('main').fill('main');
+  await gitDlg
+    .getByRole('button', { name: 'Use repository', exact: true })
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Workspace', exact: true })
+  ).toContainText('example/demo-repo@main');
+  await shoot('elastic-composer');
+
+  // 6. Assign Local Docker Sandbox to a Project Agent and verify persistence.
+  await h.call('PUT', 'projects/p_sandbox', {
+    id: 'p_sandbox',
+    name: 'Sandbox Project',
+    notes: '',
+    head: null,
+    updated: Date.now(),
+    members: [],
+  });
+  await page
+    .getByRole('button', { name: 'Sandbox Project', exact: true })
+    .hover();
+  await page.getByRole('button', { name: 'Add to Sandbox Project' }).click();
+  await page.getByRole('menuitem', { name: 'Add an agent…' }).click();
+  const addAgentDlg = page.getByRole('dialog', {
+    name: 'Add an agent to Sandbox Project',
+  });
+  await addAgentDlg.getByLabel('Name').fill('Runner');
+  await addAgentDlg
+    .getByRole('button', { name: 'Machine', exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: /Local Docker Sandbox/ }).click();
+  await addAgentDlg.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(addAgentDlg).toBeHidden();
+  await expect
+    .poll(async () => {
+      const m = await h.call<{
+        projects: {
+          id: string;
+          members: { name: string; elasticMachine?: string }[];
+        }[];
+      }>('GET', 'machine');
+      const proj = m.projects.find((p) => p.id === 'p_sandbox');
+      return proj?.members.find((x) => x.name === 'Runner')?.elasticMachine;
+    })
+    .toBeTruthy();
+
+  // 7. Verify deleting the scalable machine cleans up cleanly.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await panel()
+    .getByRole('button', { name: /Local Docker Sandbox/ })
+    .click();
+  await panel().getByRole('button', { name: 'Delete', exact: true }).click();
+  await panel()
+    .getByRole('button', { name: 'Confirm delete', exact: true })
+    .click();
+  await expect(panel().getByText('No scalable machines yet')).toBeVisible();
+  void app;
+});

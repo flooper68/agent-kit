@@ -144,7 +144,7 @@ export function PortForwardsBar({
         <ForwardPill
           key={forward.id}
           forward={forward}
-          local={client.local}
+          local={client.local && !forward.remote}
           onStop={() =>
             void attempt(client.call('DELETE', `forwards/${forward.id}`))
           }
@@ -253,14 +253,14 @@ export function ForwardPortDialog({
                   </span>
                   <span className="truncate font-mono text-[11px] text-muted-foreground">
                     {fwd.localPort !== null
-                      ? `${hostOf(client.local)}:${fwd.localPort}${fwd.localPort !== fwd.port ? ` → :${fwd.port}` : ''}`
+                      ? `${hostOf(client.local && !fwd.remote)}:${fwd.localPort}${fwd.localPort !== fwd.port ? ` → :${fwd.port}` : ''}`
                       : `:${fwd.port}`}
                   </span>
                 </span>
                 {fwd.localPort !== null && (
                   <>
                     <a
-                      href={urlOf(fwd.localPort, client.local)}
+                      href={urlOf(fwd.localPort, client.local && !fwd.remote)}
                       target="_blank"
                       rel="noreferrer"
                       aria-label={`Open ${fwd.label ?? `port ${fwd.port}`} in browser`}
@@ -274,7 +274,10 @@ export function ForwardPortDialog({
                       label={`Copy URL for port ${fwd.port}`}
                       size={14}
                       onClick={() => {
-                        const url = urlOf(fwd.localPort!, client.local);
+                        const url = urlOf(
+                          fwd.localPort!,
+                          client.local && !fwd.remote
+                        );
                         void navigator.clipboard.writeText(url).then(
                           () => addToast({ message: `Copied ${url}` }),
                           () => {}

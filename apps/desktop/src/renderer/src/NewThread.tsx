@@ -25,7 +25,7 @@ export function NewThread({
   const { all, open, openOverview, openSignIn } = useWorld();
   const attempt = useAttempt();
   const chosen = usePlace(clients);
-  const { client, agent, agents, place, change, chooseAgent } = chosen;
+  const { client, elastic, agent, agents, place, change, chooseAgent } = chosen;
   const [checking, setChecking] = useState(false);
   const [wantsFast, setFast] = useState(false);
   // Choosing a quick setup puts the cursor back into the message.
@@ -37,18 +37,21 @@ export function NewThread({
     all.filter(
       (e) =>
         e.client === on &&
+        !e.thread.elastic &&
         e.thread.folder === path &&
         e.thread.startedAt !== null
     );
-  const sharing = working(client, folder);
+  const sharing = elastic ? [] : working(client, folder);
   const online = client.state === 'online';
   const short = shortOf(client);
-  const allOff = agents.length > 0 && agents.every((a) => a.off);
-  const problem = allOff
-    ? `All providers are off on ${client.name}. Turn one on in Settings, Providers.`
-    : agents.every((a) => a.problem)
-      ? `No agent is ready on ${client.name}. ${agents[0]?.problem ?? ''}`
-      : agent?.problem;
+  const allOff = !elastic && agents.length > 0 && agents.every((a) => a.off);
+  const problem = elastic
+    ? null
+    : allOff
+      ? `All providers are off on ${client.name}. Turn one on in Settings, Providers.`
+      : agents.every((a) => a.problem)
+        ? `No agent is ready on ${client.name}. ${agents[0]?.problem ?? ''}`
+        : agent?.problem;
   const set = setsOf(client).find((s) => s.kind === agent?.kind);
   const signIn = set && !set.info?.signedIn && canSignIn(set);
   const off = !online || Boolean(problem);
@@ -78,9 +81,11 @@ export function NewThread({
         <h1 className="mb-6 text-center text-2xl font-medium leading-8 tracking-[-0.015em]">
           {!all.length
             ? 'Start your first thread'
-            : folder
-              ? `Start a thread in ${folderName(folder)}`
-              : 'Start a thread'}
+            : elastic
+              ? `Start a thread on ${elastic.name}`
+              : folder
+                ? `Start a thread in ${folderName(folder)}`
+                : 'Start a thread'}
         </h1>
         <div className="mb-2 flex flex-col gap-2 empty:hidden">
           <ConnectionBanner client={client} />
@@ -166,14 +171,17 @@ export function NewThread({
             />
           }
           onSend={async (message) => {
-            const { model, effort, permission } = place;
+            const { model, effort, permission, elasticMachine, workspace } =
+              place;
             const thread = await client.start({
               agent: agent!.kind,
-              folder,
+              folder: elasticMachine ? (folder ?? undefined) : folder,
               model,
               effort,
               ...(fast && { fast }),
               permission,
+              ...(elasticMachine && { elasticMachine }),
+              ...(elasticMachine && workspace && { workspace }),
               message,
             });
             open(keyOf(client, thread));
@@ -204,7 +212,7 @@ export function NewThread({
           manyMachines={clients.length > 1}
           working={(setup) => working(setup.client, setup.place.folder).length}
           onChoose={(next) => {
-            change(next);
+            change({ ...next, elasticMachine: null, workspace: null });
             setFocus((n) => n + 1);
           }}
         />

@@ -36,6 +36,12 @@ import type { Client } from './client.ts';
 import { useAttempt, useNarrow, useReturnFocus, useStored } from './hooks.ts';
 import { otherOf, type Link } from './links.ts';
 import { DiagnosticsSection, Log, Report } from './Diagnostics.tsx';
+import {
+  AddElasticMachine,
+  ElasticMachinePage,
+  ScalableMachinesSection,
+  type ElasticTarget,
+} from './ElasticSettings.tsx';
 import { MachineMap } from './MachineMap.tsx';
 import {
   AddMachine,
@@ -467,10 +473,15 @@ export function Settings({
         : start
   );
   useEffect(() => onSection(section), [onSection, section]);
-  /** A page inside Machines: adding one, who has access, or what this one works with. */
-  const [page, setPage] = useState<'add' | 'access' | Client | null>(
-    start === 'add' ? 'add' : null
-  );
+  /** A page inside Machines: adding one, who has access, works with, or a scalable machine. */
+  const [page, setPage] = useState<
+    | 'add'
+    | 'access'
+    | { kind: 'add-elastic'; host?: Client }
+    | { kind: 'elastic'; target: ElasticTarget }
+    | Client
+    | null
+  >(start === 'add' ? 'add' : null);
   const typed = useRef(false);
   const onTyped = useCallback((is: boolean) => void (typed.current = is), []);
   /** A page inside Diagnostics: the report, or the log of one machine. */
@@ -546,7 +557,12 @@ export function Settings({
         ? 'Add a machine'
         : page === 'access'
           ? 'Who has access'
-          : `${page.name} works with`;
+          : 'kind' in page
+            ? page.kind === 'add-elastic'
+              ? 'Add scalable machine'
+              : (page.target.client.elasticMachines.get(page.target.machine.id)
+                  ?.name ?? page.target.machine.name)
+            : `${page.name} works with`;
   }
   if (section === 'diagnostics' && diagnosis) {
     parents.push([title, back]);
@@ -701,32 +717,95 @@ export function Settings({
             />
           ) : page === 'access' ? (
             <Access clients={clients} onWorksWith={setPage} />
+          ) : page && 'kind' in page ? (
+            page.kind === 'add-elastic' ? (
+              <AddElasticMachine
+                clients={clients}
+                initialHost={page.host}
+                onCreated={(target) => setPage({ kind: 'elastic', target })}
+                onTyped={onTyped}
+                onClose={back}
+              />
+            ) : (
+              <ElasticMachinePage
+                key={`${page.target.client.connection.id}:${page.target.machine.id}`}
+                target={page.target}
+                onTyped={onTyped}
+                onDeleted={back}
+              />
+            )
           ) : page ? (
             <WorksWith client={page} clients={clients} onClose={back} />
           ) : map ? (
-            <MachineMap
-              clients={clients}
-              links={links}
-              escape={escape}
-              onAdd={() => setPage('add')}
-              onChanged={onChanged}
-              onProvider={openProvider}
-              onLeave={onClose}
-            />
+            <div className="flex min-h-0 flex-1 flex-col">
+              <MachineMap
+                clients={clients}
+                links={links}
+                escape={escape}
+                onAdd={() => setPage('add')}
+                onChanged={onChanged}
+                onProvider={openProvider}
+                onLeave={onClose}
+              />
+              {clients.some(
+                (c) => c.state === 'online' && c.machine?.elastic
+              ) && (
+                <div className="flex items-center justify-between gap-3 border-t bg-background px-4 py-2 text-xs text-muted-foreground">
+                  <span>
+                    {clients.reduce(
+                      (n, c) =>
+                        n +
+                        (c.state === 'online'
+                          ? (c.machine?.elasticMachines?.length ?? 0)
+                          : 0),
+                      0
+                    )}{' '}
+                    scalable machine(s) configured
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button small kind="quiet" onClick={() => setView('list')}>
+                      View list
+                    </Button>
+                    <Button
+                      small
+                      kind="second"
+                      onClick={() =>
+                        setPage({
+                          kind: 'add-elastic',
+                          host: clients.find(
+                            (c) => c.state === 'online' && c.machine?.elastic
+                          ),
+                        })
+                      }
+                    >
+                      <Plus size={12} strokeWidth={1.75} />
+                      Add scalable machine
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
           ) : section === 'machines' ? (
-            <ul className="card">
-              {clients.map((client) => (
-                <MachineRow
-                  key={client.connection.id}
-                  client={client}
-                  clients={clients}
-                  links={links.links}
-                  onConnect={() => setPage(client)}
-                  onProvider={(kind) => openProvider(client, kind)}
-                  onChanged={onChanged}
-                />
-              ))}
-            </ul>
+            <>
+              <ul className="card">
+                {clients.map((client) => (
+                  <MachineRow
+                    key={client.connection.id}
+                    client={client}
+                    clients={clients}
+                    links={links.links}
+                    onConnect={() => setPage(client)}
+                    onProvider={(kind) => openProvider(client, kind)}
+                    onChanged={onChanged}
+                  />
+                ))}
+              </ul>
+              <ScalableMachinesSection
+                clients={clients}
+                onAdd={(host) => setPage({ kind: 'add-elastic', host })}
+                onOpen={(target) => setPage({ kind: 'elastic', target })}
+              />
+            </>
           ) : section === 'diagnostics' ? (
             diagnosis === 'report' ? (
               <Report clients={clients} />

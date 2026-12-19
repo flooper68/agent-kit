@@ -2121,11 +2121,13 @@ function NewProject({ onClose }: { onClose: () => void }) {
 const placeOf = (clients: Client[], project: Project): Partial<Place> => {
   const first = project.members[0];
   const last = lastPlace();
-  if (!first) return last;
+  if (!first) return { ...last, workspace: null };
   const client = clientOf(clients, first);
   return {
     ...last,
     machine: client?.connection.id ?? last.machine,
+    elasticMachine: first.elasticMachine ?? null,
+    workspace: null,
     folder: first.folder,
     agent: first.agent,
     model: first.model,
@@ -2149,6 +2151,7 @@ function AgentDialog({
     member
       ? {
           machine: clientOf(clients, member)?.connection.id ?? null,
+          elasticMachine: member.elasticMachine ?? null,
           folder: member.folder,
           agent: member.agent,
           model: member.model,
@@ -2175,12 +2178,15 @@ function AgentDialog({
   const save = () =>
     run(async () => {
       if (!client || !place.agent) throw new Error('Choose a machine.');
-      if (!place.folder) throw new Error('Choose a folder.');
+      const targetFolder =
+        place.folder || (place.elasticMachine ? '/workspace' : null);
+      if (!targetFolder) throw new Error('Choose a folder.');
       const fields = {
         name: name.trim(),
         role,
         machine: client.name,
-        folder: place.folder,
+        ...(place.elasticMachine && { elasticMachine: place.elasticMachine }),
+        folder: targetFolder,
         agent: place.agent,
         model: place.model,
         effort: place.effort,
@@ -2199,6 +2205,7 @@ function AgentDialog({
         member
           ? changeMember(project, member.id, {
               ...fields,
+              elasticMachine: place.elasticMachine ?? null,
               icon: icon ?? null,
             })
           : addMember(
@@ -2287,7 +2294,10 @@ function AgentDialog({
           <div className="flex flex-col gap-1.5">
             <span className="font-medium">Machine</span>
             <div className={box}>
-              {clients.length > 1 ? (
+              {clients.length > 1 ||
+              clients.some(
+                (c) => (c.machine?.elasticMachines?.length ?? 0) > 0
+              ) ? (
                 <MachinePicker chosen={chosen} clients={clients} />
               ) : (
                 <span className="px-2">{client?.name}</span>
@@ -2297,7 +2307,7 @@ function AgentDialog({
           <div className="flex flex-col gap-1.5">
             <span className="font-medium">Folder</span>
             <div className={box}>
-              <FolderPicker chosen={chosen} />
+              <FolderPicker chosen={chosen} allowWorkspace={false} />
             </div>
           </div>
           <div className="flex flex-col gap-1.5">
