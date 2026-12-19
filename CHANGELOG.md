@@ -8,6 +8,23 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Changed
 
+- **Full-width Slack streams, zero-gap hover rows & full-height panels:**
+  removed horizontal centering across Channels, Agent DMs, and Threads so
+  every stream and composer fills the full pane width; channel and DM messages
+  run edge-to-edge with zero vertical gap between adjacent rows on hover; Topic
+  and Work side panels run full height to the top edge (eliminating stacked
+  headers and the extra reply-count divider); switched message hover toolbars
+  to Slack-style monochrome line icons, simplified reaction pills to emoji +
+  count with reactor hover cards, moved seen-by receipts to bottom-right so
+  they never collide with hover actions, styled reply bars with hover card
+  borders and a reveal chevron, added full-width collapsible day dividers,
+  dropped redundant channel working banners and inline lead/machine/agent
+  badges, and added an `@` mention button in the composer; aligned Inbox,
+  Project, and Agent tabs flush-left with their content; tucked the Agent About
+  colour picker into a clickable avatar popover; stripped raw Markdown from
+  Project Setup's instructions preview; fixed `.start-box` wrapping and
+  dark-mode controls; and suppressed spurious `↓ Latest` buttons when a thread
+  does not overflow.
 - **Calm Slack-style sidebar, hover detail cards & right-click menus:**
   removed `•••` hover buttons, machine icons, timestamps, and always-on dots
   from sidebar project, channel, and agent rows; unread channels and agents use

@@ -10,6 +10,9 @@ body,
   height: 100%;
   overflow: hidden;
 }
+.dark {
+  color-scheme: dark;
+}
 body {
   font-size: 13px;
   line-height: 18px;
@@ -1048,7 +1051,7 @@ input:focus-visible,
     @apply inline-flex shrink-0 items-center gap-1.5 rounded-md bg-accent/70 py-0.5 pl-0.5 pr-1.5 text-xs text-foreground;
   }
   .channel-filter {
-    @apply mx-auto mb-2.5 flex w-full max-w-[680px] items-center gap-1;
+    @apply mb-2.5 flex w-full items-center gap-1 px-5;
   }
   .channel-filter > button {
     @apply rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground;
@@ -1061,7 +1064,7 @@ input:focus-visible,
     @apply inline-flex items-center gap-1.5 rounded-full border bg-card px-2 py-0.5 text-[11.5px] font-medium text-muted-foreground;
   }
   .channel-msg {
-    @apply relative -mx-2 flex gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-accent/40;
+    @apply relative flex gap-3 rounded-none px-5 py-1.5 transition-colors hover:bg-accent/40;
   }
   .channel-msg[data-compact] {
     @apply py-0.5;
@@ -1092,14 +1095,15 @@ input:focus-visible,
     @apply mb-0;
   }
   .channel-msg-actions {
-    @apply pointer-events-none absolute -top-2.5 right-2 z-10 flex items-center gap-0.5 rounded-lg border bg-popover p-0.5 opacity-0 shadow-sm transition-opacity;
+    @apply pointer-events-none absolute -top-3.5 right-4 z-10 flex items-center gap-0.5 rounded-lg border bg-popover p-1 opacity-0 shadow-pop transition-opacity;
   }
   .channel-msg:hover .channel-msg-actions,
-  .channel-msg:focus-within .channel-msg-actions {
+  .channel-msg:focus-within .channel-msg-actions,
+  .channel-msg:has([data-state='open']) .channel-msg-actions {
     @apply pointer-events-auto opacity-100;
   }
   .channel-action-btn {
-    @apply flex h-6 min-w-[26px] items-center justify-center rounded-md px-1 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
+    @apply flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
   }
   .emoji {
     font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
@@ -1142,7 +1146,7 @@ input:focus-visible,
     @apply inline-flex h-[24px] w-[24px] items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground;
   }
   .thread-bar {
-    @apply mt-1.5 flex w-full max-w-[420px] items-center gap-2 rounded-lg border border-transparent px-2 py-1 text-left text-[12px] transition-colors hover:border-border hover:bg-card;
+    @apply -ml-1.5 mt-1.5 flex w-full max-w-[600px] items-center gap-2 rounded-lg border border-transparent px-1.5 py-1 text-left text-[12.5px] transition-colors hover:border-border hover:bg-card;
   }
   .thread-bar-avatar {
     @apply flex h-5 w-5 items-center justify-center rounded-md border border-background bg-accent text-[10px] font-semibold text-foreground;
@@ -1202,15 +1206,19 @@ input:focus-visible,
     @apply border-foreground text-foreground;
   }
   .day-divider {
-    @apply my-3 flex items-center gap-3 text-[11.5px] font-medium text-muted-foreground;
+    @apply my-3 flex items-center text-[12px] font-semibold text-foreground;
   }
   .day-divider::before,
   .day-divider::after {
     content: '';
     @apply h-px flex-1 bg-border;
   }
-  .day-divider > span {
-    @apply rounded-full border bg-background px-2.5 py-0.5;
+  .day-divider > span,
+  .day-divider-pill {
+    @apply inline-flex items-center gap-1 rounded-full border bg-background px-3 py-0.5 text-[12px] font-semibold text-foreground;
+  }
+  .day-divider-pill {
+    @apply transition-colors hover:bg-accent/60;
   }
   .agent-badge {
     @apply inline-flex items-center rounded bg-accent px-1.5 py-[1px] text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground;
@@ -1361,7 +1369,7 @@ input:focus-visible,
     @apply flex gap-3 border-t py-2 text-[13px] leading-[18px];
   }
   .agent-search {
-    @apply mx-auto mb-3 mt-1 flex h-8 w-full max-w-[680px] items-center gap-2 rounded-lg border bg-card px-2.5 text-[13px];
+    @apply mb-3 mt-1 flex h-8 w-full items-center gap-2 rounded-lg border bg-card px-2.5 text-[13px];
   }
   .agent-search input {
     @apply min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground;
@@ -1383,7 +1391,10 @@ input:focus-visible,
     @apply mb-4 rounded-xl border bg-card px-3.5 py-2.5 text-[13px] leading-5;
   }
   .start-box > summary {
-    @apply flex cursor-default list-none items-center gap-2;
+    @apply flex cursor-pointer list-none items-center justify-between gap-2;
+  }
+  .start-box[open] .start-box-chev {
+    @apply rotate-90;
   }
   .start-box > summary::-webkit-details-marker {
     display: none;
@@ -1826,9 +1837,9 @@ input:focus-visible,
     @apply flex items-center gap-1.5;
   }
 
-  /* --- conversation */
+  /* --- conversation: full-width Slack-style stream (never centered) */
   .column {
-    @apply mx-auto w-full max-w-[752px] px-4;
+    @apply w-full px-5;
   }
   .bubble {
     @apply max-w-[560px] self-end whitespace-pre-wrap rounded-2xl bg-muted px-3.5 py-[9px];

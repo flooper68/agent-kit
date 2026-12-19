@@ -17,7 +17,6 @@ import { clientOf } from './projects.ts';
 // Shared Slack-style channel chat state, LWW reaction aggregation, and
 // cross-machine sync across all online channelChat-capable services.
 
-export const QUICK_EMOJIS = ['👍', '👀', '✅', '🔥'] as const;
 export const PICKER_EMOJIS = [
   '👍',
   '👎',

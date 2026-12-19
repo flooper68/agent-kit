@@ -1288,15 +1288,24 @@ function StartBox({ text }: { text: string }) {
   return (
     <details className="start-box">
       <summary>
-        <span className="font-medium">This thread started with</span>
-        <span className="truncate text-muted-foreground">
-          {parts
-            .map(
-              (p) =>
-                `${p.title} · ${p.lines} ${p.lines === 1 ? 'line' : 'lines'}`
-            )
-            .join(', ')}
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium text-foreground">
+            This thread started with
+          </span>
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+            {parts
+              .map(
+                (p) =>
+                  `${p.title} · ${p.lines} ${p.lines === 1 ? 'line' : 'lines'}`
+              )
+              .join(' · ')}
+          </span>
         </span>
+        <ChevronRight
+          size={14}
+          strokeWidth={1.75}
+          className="start-box-chev shrink-0 text-muted-foreground transition-transform"
+        />
       </summary>
       <div className="mt-2 whitespace-pre-wrap border-t pt-2">{text}</div>
     </details>

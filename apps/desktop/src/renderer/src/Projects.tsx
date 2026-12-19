@@ -1439,15 +1439,6 @@ function MemberRow({
         <button type="button" tabIndex={-1} className="row-open">
           {member.name}
         </button>
-        {project.head === member.id && (
-          <span
-            role="img"
-            aria-label="Head of staff"
-            className="shrink-0 text-muted-foreground"
-          >
-            <Crown size={12} strokeWidth={2} />
-          </span>
-        )}
         {working ? (
           <span role="img" aria-label="Working" className="row-status">
             <Spin size={12} />
