@@ -34,6 +34,7 @@ import {
 } from './projects.ts';
 import {
   AgentAvatar,
+  clearThreadManuallyUnread,
   getChannelReadAt,
   hasYouMention,
   isChannelTopicManualUnread,
@@ -42,6 +43,7 @@ import {
   setChannelTopicReadAt,
   SlackBody,
   subscribeChannelRead,
+  UnreadJumpPill,
 } from './slack.tsx';
 import { Header } from './ThreadView.tsx';
 import {
@@ -1285,21 +1287,23 @@ export function InboxPage({
   const markCardRead = (card: InboxCardItem) => {
     if (card.kind === 'channel') {
       markChannelTopicRead(card.root.id, Math.max(Date.now(), card.updatedAt));
-      for (const { client, thread } of all) {
+      for (const { client, thread, key } of all) {
         if (
           thread.unread &&
           client.state === 'online' &&
           thread.channel === card.channel.id &&
           thread.channelReplyTo === card.root.id
         ) {
+          clearThreadManuallyUnread(key);
           void client
             .call('PATCH', `threads/${thread.id}`, { unread: false })
             .catch(() => {});
         }
       }
     } else {
-      const { client, thread } = card.entry;
+      const { client, thread, key } = card.entry;
       if (isUnread(thread)) {
+        clearThreadManuallyUnread(key);
         void client
           .call('PATCH', `threads/${thread.id}`, { unread: false })
           .catch(() => {});
@@ -1337,7 +1341,29 @@ export function InboxPage({
   };
 
   const unreadCards = useMemo(() => cards.filter((c) => c.unread), [cards]);
+  const markableCards = useMemo(
+    () =>
+      cards.filter((c) =>
+        c.kind === 'channel'
+          ? c.unread
+          : c.entry.client.state === 'online' &&
+            (isUnread(c.entry.thread) ||
+              Boolean(c.entry.thread.ask && !c.entry.thread.ask.wanted))
+      ),
+    [cards]
+  );
   const anyUnread = unreadCards.length > 0;
+  const anyMarkable = markableCards.length > 0;
+  const unreadSig = unreadCards.map((c) => c.id).join(',');
+  const feedBox = useRef<HTMLDivElement>(null);
+  const [headerMenuAt, setHeaderMenuAt] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const markAllRead = () => {
+    for (const card of markableCards) markCardRead(card);
+  };
 
   const jumpNextUnread = () => {
     if (!unreadCards.length) {
@@ -1351,47 +1377,81 @@ export function InboxPage({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Header before={before}>
-        <Tray size={16} strokeWidth={1.75} className="text-muted-foreground" />
-        <h1 className="font-medium">Inbox</h1>
-        <span className="ml-1 hidden truncate text-xs text-muted-foreground sm:inline">
-          Topics and mentions. New replies first.
-        </span>
-        <span className="ml-auto" />
-        {anyUnread && (
-          <IconButton
-            icon={ArrowDown}
-            label="Next unread"
-            keys={keysOf('next-waiting')}
-            onClick={jumpNextUnread}
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setHeaderMenuAt(contextPoint(e));
+        }}
+      >
+        <Header before={before}>
+          <Tray
+            size={16}
+            strokeWidth={1.75}
+            className="text-muted-foreground"
           />
-        )}
-      </Header>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <div className="flex w-full flex-col gap-5 pb-8">
-          {cards.length === 0 ? (
-            <div className="mx-auto max-w-[440px] py-20 text-center">
-              <h2 className="text-base font-semibold">Nothing waits for you</h2>
-              <p className="mt-1.5 text-[13px] text-muted-foreground">
-                Topics and mentions across channels and direct messages appear
-                here.
-              </p>
-            </div>
-          ) : (
-            cards.map((card) => (
-              <InboxTopicCardView
-                key={card.id}
-                card={card}
-                now={now}
-                highlighted={Boolean(focusedId && card.id === focusedId)}
-                clients={clients}
-                onMarkRead={() => markCardRead(card)}
-                onMarkUnread={() => markCardUnread(card)}
-              />
-            ))
+          <h1 className="font-medium">Inbox</h1>
+          <span className="ml-1 hidden truncate text-xs text-muted-foreground sm:inline">
+            Topics and mentions. New replies first.
+          </span>
+          <span className="ml-auto" />
+          {anyUnread && (
+            <IconButton
+              icon={ArrowDown}
+              label="Next unread"
+              keys={keysOf('next-waiting')}
+              onClick={jumpNextUnread}
+            />
           )}
+        </Header>
+      </div>
+      <PointMenu at={headerMenuAt} onClose={() => setHeaderMenuAt(null)}>
+        <MenuItem
+          icon={CheckCheck}
+          about={anyMarkable ? undefined : 'Nothing new to read'}
+          disabled={!anyMarkable}
+          onSelect={markAllRead}
+        >
+          Mark all as read
+        </MenuItem>
+      </PointMenu>
+
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={feedBox} className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          <div className="flex w-full flex-col gap-5 pb-8">
+            {cards.length === 0 ? (
+              <div className="mx-auto max-w-[440px] py-20 text-center">
+                <h2 className="text-base font-semibold">
+                  Nothing waits for you
+                </h2>
+                <p className="mt-1.5 text-[13px] text-muted-foreground">
+                  Topics and mentions across channels and direct messages appear
+                  here.
+                </p>
+              </div>
+            ) : (
+              cards.map((card) => (
+                <InboxTopicCardView
+                  key={card.id}
+                  card={card}
+                  now={now}
+                  highlighted={Boolean(focusedId && card.id === focusedId)}
+                  clients={clients}
+                  onMarkRead={() => markCardRead(card)}
+                  onMarkUnread={() => markCardUnread(card)}
+                />
+              ))
+            )}
+          </div>
         </div>
+        <UnreadJumpPill
+          scrollerRef={feedBox}
+          signature={unreadSig}
+          singular="thread"
+          plural="threads"
+          onBeforeJump={(el) => {
+            if (el.dataset.inboxId) setFocusedId(el.dataset.inboxId);
+          }}
+        />
       </div>
     </div>
   );

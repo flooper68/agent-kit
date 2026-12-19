@@ -3,6 +3,7 @@ import { cn } from '@agent-kit/ui';
 import {
   Bot,
   ChartNoAxesColumn,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -24,7 +25,13 @@ import type { Client } from './client.ts';
 import { useDrag, type Dragged, type Spot } from './drag.ts';
 import { useAttempt, useNow, useStored } from './hooks.ts';
 import { keysOf } from './keys.ts';
-import { Asked, ProjectsSection, type Ask } from './Projects.tsx';
+import {
+  Asked,
+  ProjectsSection,
+  unreadChannelUpdates,
+  useMarkRead,
+  type Ask,
+} from './Projects.tsx';
 import {
   moveTo,
   PIN_ORDER,
@@ -34,6 +41,7 @@ import {
   withNew,
 } from './order.ts';
 import {
+  channelsOf,
   membersOf,
   moveMember,
   ofAgent,
@@ -42,9 +50,9 @@ import {
 } from './projects.ts';
 import { useRows } from './rows.ts';
 import { shortOf } from './Short.tsx';
-import { useChannelStats } from './slack.tsx';
+import { markChannelTopicsRead, useChannelStats } from './slack.tsx';
 import { onName, ThreadMenu, TitleField, usePlace } from './ThreadMenu.tsx';
-import { IconButton } from './ui.tsx';
+import { contextPoint, IconButton, MenuItem, PointMenu } from './ui.tsx';
 import { childrenText, Dot, dotOf, isUnread, marksOf, When } from './When.tsx';
 import { agentWithModel, dayAndTime, threadFolder } from './words.ts';
 import {
@@ -670,6 +678,44 @@ export function Sidebar({
   const showPinned = !folds.pinned;
   const showThreads = !folds.threads;
   const hasActiveProjects = projects.some((p) => !p.archived);
+  const [inboxMenuAt, setInboxMenuAt] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const { clients: projectClients } = useProjects();
+  const markRead = useMarkRead();
+  const unreadInboxThreads = everything.filter(
+    (e) =>
+      e.client.state === 'online' &&
+      !e.thread.archived &&
+      !(e.thread.member && archivedMembers.has(e.thread.member)) &&
+      isUnread(e.thread)
+  );
+  const informationalAsks = everything.filter(
+    (e) =>
+      e.client.state === 'online' &&
+      !e.thread.archived &&
+      !(e.thread.member && archivedMembers.has(e.thread.member)) &&
+      Boolean(e.thread.ask && !e.thread.ask.wanted)
+  );
+  const activeChannelIds = projects
+    .filter((p) => !p.archived)
+    .flatMap((p) => channelsOf(p).map((c) => c.id));
+  const unreadInboxChannels = unreadChannelUpdates(
+    projectClients,
+    activeChannelIds
+  );
+  const hasUnreadInbox =
+    unreadInboxThreads.length > 0 ||
+    unreadInboxChannels.length > 0 ||
+    informationalAsks.length > 0;
+  const markAllInboxRead = () => {
+    if (unreadInboxThreads.length) markRead(unreadInboxThreads);
+    if (unreadInboxChannels.length) markChannelTopicsRead(unreadInboxChannels);
+    for (const { client, thread } of informationalAsks) {
+      void client.call('DELETE', `threads/${thread.id}/ask`).catch(() => {});
+    }
+  };
   const showThreadsSection =
     !hasActiveProjects ||
     threadNodes.length > 0 ||
@@ -738,6 +784,17 @@ export function Sidebar({
           }
           className="nav font-medium"
           onClick={() => onPane('inbox')}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setInboxMenuAt(contextPoint(e));
+          }}
+          onKeyDown={(e) => {
+            if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              setInboxMenuAt({ x: r.left + 12, y: r.bottom + 2 });
+            }
+          }}
         >
           <Tray size={17} strokeWidth={1.75} />
           Inbox
@@ -748,6 +805,16 @@ export function Sidebar({
             </span>
           )}
         </button>
+        <PointMenu at={inboxMenuAt} onClose={() => setInboxMenuAt(null)}>
+          <MenuItem
+            icon={CheckCheck}
+            about={hasUnreadInbox ? undefined : 'Nothing new to read'}
+            disabled={!hasUnreadInbox}
+            onSelect={markAllInboxRead}
+          >
+            Mark all as read
+          </MenuItem>
+        </PointMenu>
       </div>
       <div
         ref={list}

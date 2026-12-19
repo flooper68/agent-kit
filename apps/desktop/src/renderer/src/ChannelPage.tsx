@@ -1,11 +1,4 @@
-import {
-  Fragment,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   Channel,
   ChannelMessage,
@@ -68,6 +61,7 @@ import {
   setChannelTopicReadAt,
   SlackBody,
   subscribeChannelRead,
+  UnreadJumpPill,
 } from './slack.tsx';
 import {
   TERMINAL_TOGGLE,
@@ -272,6 +266,7 @@ function ChannelMessageRow({
       className="channel-msg"
       data-compact={compact || undefined}
       data-shown={shown || undefined}
+      data-unread={unread ? 'true' : undefined}
       data-message-id={message.id}
       aria-label={`Message from ${authorName}`}
       onContextMenu={(e) => {
@@ -1208,131 +1203,157 @@ export function ChannelPage({
               </div>
             </div>
           )}
-          <div
-            ref={feedBox}
-            className="min-h-0 flex-1 overflow-y-auto pb-4 pt-3"
-          >
-            <div className="flex min-h-full w-full flex-col justify-end">
-              {problem && (
-                <p role="alert" className="mb-3 px-5 text-destructive-text">
-                  {problem}
-                </p>
-              )}
-              {!chat.supported && chat.loaded && (
-                <div className="mb-4 px-5">
-                  <Banner icon={CircleAlert} tone="problem">
-                    {hasOnlineMachine
-                      ? `Update Agent Kit on your connected machines to use shared channel discussions, topics, and reactions in #${channel.name}.`
-                      : `Connect a machine to view and send messages in #${channel.name}.`}
-                  </Banner>
-                </div>
-              )}
-              {chat.supported && chat.loaded && (
-                <div
-                  className={
-                    rootMessages.length > 0
-                      ? 'px-5 pb-3 pt-4'
-                      : 'max-w-[520px] px-5 py-10'
-                  }
-                >
-                  {!rootMessages.length && (
-                    <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-foreground">
-                      <Hash size={18} strokeWidth={2} />
-                    </div>
-                  )}
-                  <h2
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              ref={feedBox}
+              className="min-h-0 flex-1 overflow-y-auto pb-4 pt-3"
+            >
+              <div className="flex min-h-full w-full flex-col justify-end">
+                {problem && (
+                  <p role="alert" className="mb-3 px-5 text-destructive-text">
+                    {problem}
+                  </p>
+                )}
+                {!chat.supported && chat.loaded && (
+                  <div className="mb-4 px-5">
+                    <Banner icon={CircleAlert} tone="problem">
+                      {hasOnlineMachine
+                        ? `Update Agent Kit on your connected machines to use shared channel discussions, topics, and reactions in #${channel.name}.`
+                        : `Connect a machine to view and send messages in #${channel.name}.`}
+                    </Banner>
+                  </div>
+                )}
+                {chat.supported && chat.loaded && (
+                  <div
                     className={
                       rootMessages.length > 0
-                        ? 'text-[15px] font-semibold'
-                        : 'text-base font-semibold'
+                        ? 'px-5 pb-3 pt-4'
+                        : 'max-w-[520px] px-5 py-10'
                     }
                   >
-                    #{channel.name}
-                  </h2>
-                  {channel.description && (
-                    <p className="mt-1 text-[13px] text-muted-foreground">
-                      {channel.description}
-                    </p>
-                  )}
-                  {!rootMessages.length && (
-                    <p className="mt-2 text-[13px] text-muted-foreground">
-                      {participating.length > 0
-                        ? `Shared room for ${participating.map((m) => m.name).join(', ')}. Mention @Agent to start a topic, reply in topics, or react to messages.`
-                        : 'Add agents to this channel to start discussing here.'}
-                    </p>
-                  )}
-                </div>
-              )}
+                    {!rootMessages.length && (
+                      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-foreground">
+                        <Hash size={18} strokeWidth={2} />
+                      </div>
+                    )}
+                    <h2
+                      className={
+                        rootMessages.length > 0
+                          ? 'text-[15px] font-semibold'
+                          : 'text-base font-semibold'
+                      }
+                    >
+                      #{channel.name}
+                    </h2>
+                    {channel.description && (
+                      <p className="mt-1 text-[13px] text-muted-foreground">
+                        {channel.description}
+                      </p>
+                    )}
+                    {!rootMessages.length && (
+                      <p className="mt-2 text-[13px] text-muted-foreground">
+                        {participating.length > 0
+                          ? `Shared room for ${participating.map((m) => m.name).join(', ')}. Mention @Agent to start a topic, reply in topics, or react to messages.`
+                          : 'Add agents to this channel to start discussing here.'}
+                      </p>
+                    )}
+                  </div>
+                )}
 
-              <div
-                className="flex flex-col"
-                role="log"
-                aria-label={`Messages in #${channel.name}`}
-              >
-                {dayGroups.map((group) => {
-                  const collapsed = collapsedDays.has(group.key);
-                  return (
-                    <Fragment key={group.key}>
-                      <DayDivider
-                        label={group.label}
-                        collapsed={collapsed}
-                        hiddenCount={group.items.length}
-                        onToggle={() => toggleDay(group.key)}
-                      />
-                      {!collapsed &&
-                        group.items.map((msg, i) => {
-                          const prev = group.items[i - 1];
-                          const sameAuthor =
-                            prev &&
-                            prev.author.kind === msg.author.kind &&
-                            (prev.author.kind === 'person' ||
-                              (msg.author.kind === 'member' &&
-                                prev.author.id === msg.author.id));
-                          const compact = Boolean(
-                            sameAuthor &&
-                              msg.createdAt - prev!.createdAt <
-                                GROUP_WINDOW_MS &&
-                              !repliesByRoot.get(prev!.id)?.length &&
-                              !workingByTopic.get(prev!.id)?.length
-                          );
-                          const canInspect = Boolean(
-                            msg.threadRef && entryByRef.has(msg.threadRef)
-                          );
-                          return (
-                            <ChannelMessageRow
-                              key={msg.id}
-                              message={msg}
-                              compact={compact}
-                              shown={openRootId === msg.id}
-                              membersById={membersById}
-                              memberNames={memberNames}
-                              moreThanOne={moreThanOne}
-                              replies={repliesByRoot.get(msg.id)}
-                              workingNames={workingByTopic.get(msg.id)}
-                              attachmentClient={(attId) =>
-                                attachmentClientFor(msg, attId)
-                              }
-                              onAttachmentProblem={setProblem}
-                              onReply={() => openThread(msg.id)}
-                              onReact={(emoji) => onReact(msg.id, emoji)}
-                              canInspect={canInspect}
-                              onInspect={
-                                msg.threadRef
-                                  ? () => setInspectRef(msg.threadRef!)
-                                  : undefined
-                              }
-                              unread={isMessageUnread(msg)}
-                              onToggleUnread={(next) =>
-                                toggleMessageUnread(msg, next)
-                              }
-                            />
-                          );
-                        })}
-                    </Fragment>
-                  );
-                })}
+                <div
+                  className="flex flex-col"
+                  role="log"
+                  aria-label={`Messages in #${channel.name}`}
+                >
+                  {dayGroups.map((group) => {
+                    const collapsed = collapsedDays.has(group.key);
+                    const unreadInGroup =
+                      group.items.filter(isMessageUnread).length;
+                    return (
+                      <div key={group.key} data-day-key={group.key}>
+                        <DayDivider
+                          label={group.label}
+                          collapsed={collapsed}
+                          hiddenCount={group.items.length}
+                          unreadCount={unreadInGroup}
+                          dayKey={group.key}
+                          onToggle={() => toggleDay(group.key)}
+                        />
+                        {!collapsed &&
+                          group.items.map((msg, i) => {
+                            const prev = group.items[i - 1];
+                            const sameAuthor =
+                              prev &&
+                              prev.author.kind === msg.author.kind &&
+                              (prev.author.kind === 'person' ||
+                                (msg.author.kind === 'member' &&
+                                  prev.author.id === msg.author.id));
+                            const compact = Boolean(
+                              sameAuthor &&
+                                msg.createdAt - prev!.createdAt <
+                                  GROUP_WINDOW_MS &&
+                                !repliesByRoot.get(prev!.id)?.length &&
+                                !workingByTopic.get(prev!.id)?.length
+                            );
+                            const canInspect = Boolean(
+                              msg.threadRef && entryByRef.has(msg.threadRef)
+                            );
+                            return (
+                              <ChannelMessageRow
+                                key={msg.id}
+                                message={msg}
+                                compact={compact}
+                                shown={openRootId === msg.id}
+                                membersById={membersById}
+                                memberNames={memberNames}
+                                moreThanOne={moreThanOne}
+                                replies={repliesByRoot.get(msg.id)}
+                                workingNames={workingByTopic.get(msg.id)}
+                                attachmentClient={(attId) =>
+                                  attachmentClientFor(msg, attId)
+                                }
+                                onAttachmentProblem={setProblem}
+                                onReply={() => openThread(msg.id)}
+                                onReact={(emoji) => onReact(msg.id, emoji)}
+                                canInspect={canInspect}
+                                onInspect={
+                                  msg.threadRef
+                                    ? () => setInspectRef(msg.threadRef!)
+                                    : undefined
+                                }
+                                unread={isMessageUnread(msg)}
+                                onToggleUnread={(next) =>
+                                  toggleMessageUnread(msg, next)
+                                }
+                              />
+                            );
+                          })}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
+            <UnreadJumpPill
+              scrollerRef={feedBox}
+              signature={rootMessages
+                .filter(isMessageUnread)
+                .map((m) => m.id)
+                .join(',')}
+              singular="message"
+              plural="messages"
+              onBeforeJump={(el) => {
+                const day = el.dataset.unreadDay;
+                if (day) {
+                  setCollapsedDays((prev) => {
+                    if (!prev.has(day)) return prev;
+                    const next = new Set(prev);
+                    next.delete(day);
+                    return next;
+                  });
+                }
+              }}
+            />
           </div>
 
           {composerClient && (

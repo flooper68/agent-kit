@@ -93,10 +93,12 @@ import {
   elapsedOf,
   isThreadManuallyUnread,
   MachineBadge,
+  MarkdownField,
   markThreadUnreadState,
   PersonAvatar,
   ProjectBadge,
   SlackBody,
+  UnreadJumpPill,
 } from './slack.tsx';
 import {
   Banner,
@@ -109,7 +111,6 @@ import {
   Option,
   PointMenu,
   Spin,
-  TextArea,
 } from './ui.tsx';
 import { isUnread } from './When.tsx';
 import { NewLine } from './Timeline.tsx';
@@ -391,61 +392,69 @@ function WorkRow({
         type="button"
         data-work-thread={thread.id}
         data-shown={isShown || undefined}
+        data-unread={isUnread(thread) ? 'true' : undefined}
         aria-expanded={isShown}
         className="work-row w-full"
         onContextMenu={onContextMenu}
         onClick={onClick}
         {...hover}
       >
-        {starter === 'You' ? (
-          <PersonAvatar size="sm" />
-        ) : (
-          <AgentAvatar
-            name={starter}
-            color={starterColor}
-            icon={starterIcon}
-            size="sm"
-          />
-        )}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">{starter}</span>
-            <span>·</span>
-            <span>{channel ? `#${channel.name}` : 'direct message'}</span>
-            <span>·</span>
-            <span className="tabular-nums">{clock(thread.createdAt)}</span>
-          </div>
-          <div className="truncate text-[13.5px] font-semibold text-foreground">
-            {thread.title}
-          </div>
-          {subtitle && (
-            <div className="truncate text-xs text-muted-foreground">
-              {subtitle}
-            </div>
-          )}
-        </div>
-        <div className="ml-2 flex shrink-0 items-center gap-1.5 text-xs">
-          {isWorking ? (
-            <span className="inline-flex items-center gap-1 text-muted-foreground">
-              <Spin size={11} />
-              Works
-              {workElapsed ? ` · ${workElapsed}` : ''}
-            </span>
-          ) : asking ? (
-            <span className="inline-flex items-center gap-1 font-medium text-warning-text">
-              <span className="h-1.5 w-1.5 rounded-full bg-warning" />
-              Asks you
-            </span>
-          ) : waits ? (
-            <span className="text-muted-foreground">Next</span>
-          ) : thread.status === 'failed' ? (
-            <span className="font-medium text-destructive-text">Failed</span>
+        <span className="channel-msg-gutter">
+          {starter === 'You' ? (
+            <PersonAvatar />
           ) : (
-            <span className="text-muted-foreground">
-              {channel ? 'Answered' : 'Done'}
+            <AgentAvatar
+              name={starter}
+              color={starterColor}
+              icon={starterIcon}
+            />
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="mb-0.5 flex items-baseline gap-1.5">
+            <span className="text-[13.5px] font-semibold text-foreground">
+              {starter}
+            </span>
+            <span className="text-[12px] text-muted-foreground">
+              {channel ? `#${channel.name}` : 'direct message'}
+            </span>
+            <span className="text-[11.5px] tabular-nums text-muted-foreground">
+              {clock(thread.createdAt)}
+            </span>
+            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs">
+              {isWorking ? (
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <Spin size={11} />
+                  Works
+                  {workElapsed ? ` · ${workElapsed}` : ''}
+                </span>
+              ) : asking ? (
+                <span className="inline-flex items-center gap-1 font-medium text-warning-text">
+                  <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                  Asks you
+                </span>
+              ) : waits ? (
+                <span className="text-muted-foreground">Next</span>
+              ) : thread.status === 'failed' ? (
+                <span className="font-medium text-destructive-text">
+                  Failed
+                </span>
+              ) : (
+                <span className="text-muted-foreground">
+                  {channel ? 'Answered' : 'Done'}
+                </span>
+              )}
+            </span>
+          </span>
+          <span className="line-clamp-2 block break-words text-[13.5px] leading-[21px] text-foreground">
+            {thread.title}
+          </span>
+          {subtitle && (
+            <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
+              {subtitle}
             </span>
           )}
-        </div>
+        </span>
       </button>
     </li>
   );
@@ -590,6 +599,7 @@ function DirectMessageItem({
         ref={rowRef}
         className="channel-msg"
         data-shown={shown || undefined}
+        data-unread={isUnread(thread) ? 'true' : undefined}
         data-thread={thread.id}
         aria-label={`Topic from ${senderName}: ${thread.title}`}
         onContextMenu={handleCtx}
@@ -674,6 +684,7 @@ function DirectMessageItem({
       ref={rowRef}
       className="channel-msg"
       data-shown={shown || undefined}
+      data-unread={isUnread(thread) ? 'true' : undefined}
       data-thread={thread.id}
       aria-label={`Topic: ${thread.title}`}
       onContextMenu={handleCtx}
@@ -1305,27 +1316,20 @@ function AgentSetup({
             </div>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={`role-${member.id}`} className="font-medium">
-              Role
-            </label>
-            <TextArea
-              id={`role-${member.id}`}
-              rows={5}
-              value={role}
-              onChange={(e) => {
-                const next = e.target.value;
-                setRole(next);
-                scheduleTextSave(name, next);
-              }}
-              onBlur={() => commitText(name, role)}
-              className="min-h-[112px] resize-y"
-            />
-            <p className="text-xs text-muted-foreground">
-              Goes into every thread of this agent, whole. Changes save
-              automatically and apply from its next thread.
-            </p>
-          </div>
+          <MarkdownField
+            entityKey={member.id}
+            id={`role-${member.id}`}
+            label="Role"
+            rows={5}
+            minHeightClass="min-h-[112px]"
+            value={role}
+            onChange={(next) => {
+              setRole(next);
+              scheduleTextSave(name, next);
+            }}
+            onBlur={() => commitText(name, role)}
+            hint="Goes into every thread of this agent, whole. Changes save automatically and apply from its next thread."
+          />
 
           <div className="grid grid-cols-2 gap-3 max-[560px]:grid-cols-1">
             <div className="flex flex-col gap-1.5">
@@ -1615,6 +1619,7 @@ export function AgentPage({
   const [problem, setProblem] = useState<string | null>(null);
   const [draggingPane, setDraggingPane] = useState(false);
   const feedBox = useRef<HTMLDivElement>(null);
+  const workFeedBox = useRef<HTMLDivElement>(null);
   const mine = useMemo(() => threadsOf(all, member), [all, member]);
   const [shownId, setShownId] = useState(() => openTopics.get(member.id));
   const panelBox = useRef<HTMLElement>(null);
@@ -1807,8 +1812,12 @@ export function AgentPage({
   const [collapsedDays, setCollapsedDays] = useState<Set<string>>(
     () => new Set()
   );
+  const [collapsedWorkDays, setCollapsedWorkDays] = useState<Set<string>>(
+    () => new Set()
+  );
   useEffect(() => {
     setCollapsedDays(new Set());
+    setCollapsedWorkDays(new Set());
   }, [member.id]);
   const dmDayGroups = useMemo(() => {
     const groups: { key: string; label: string; items: Topic[] }[] = [];
@@ -1822,6 +1831,13 @@ export function AgentPage({
   }, [orderedTopics, now]);
   const toggleDmDay = (key: string) =>
     setCollapsedDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const toggleWorkDay = (key: string) =>
+    setCollapsedWorkDays((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -2031,121 +2047,138 @@ export function AgentPage({
                   </div>
                 </div>
               )}
-              <div
-                ref={feedBox}
-                className="min-h-0 flex-1 overflow-y-auto pb-4 pt-3"
-              >
-                <div className="flex min-h-full w-full flex-col justify-end">
-                  {more && (
-                    <Button
-                      small
-                      kind="quiet"
-                      className="mb-3 ml-5 self-start"
-                      disabled={loadingOlder || !online}
-                      onClick={() => void older()}
-                    >
-                      {loadingOlder ? 'Loading…' : 'Show older topics'}
-                    </Button>
-                  )}
-                  {problem && (
-                    <p role="alert" className="mb-3 px-5 text-destructive-text">
-                      {problem}
-                    </p>
-                  )}
-                  {client && online && !more && orderedTopics.length > 0 && (
-                    <div className="flex items-center gap-3 px-5 pb-3 pt-4">
-                      <AgentAvatar
-                        name={member.name}
-                        color={member.color}
-                        icon={member.icon}
-                        size="md"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-[15px] font-semibold text-foreground">
-                          {member.name}
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                <div
+                  ref={feedBox}
+                  className="min-h-0 flex-1 overflow-y-auto pb-4 pt-3"
+                >
+                  <div className="flex min-h-full w-full flex-col justify-end">
+                    {more && (
+                      <Button
+                        small
+                        kind="quiet"
+                        className="mb-3 ml-5 self-start"
+                        disabled={loadingOlder || !online}
+                        onClick={() => void older()}
+                      >
+                        {loadingOlder ? 'Loading…' : 'Show older topics'}
+                      </Button>
+                    )}
+                    {problem && (
+                      <p
+                        role="alert"
+                        className="mb-3 px-5 text-destructive-text"
+                      >
+                        {problem}
+                      </p>
+                    )}
+                    {client && online && !more && orderedTopics.length > 0 && (
+                      <div className="flex items-center gap-3 px-5 pb-3 pt-4">
+                        <AgentAvatar
+                          name={member.name}
+                          color={member.color}
+                          icon={member.icon}
+                          size="md"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[15px] font-semibold text-foreground">
+                            {member.name}
+                          </div>
+                          <p className="truncate text-[13px] text-muted-foreground">
+                            {member.role
+                              ? member.role.split('\n')[0]
+                              : `Direct messages with ${member.name}.`}
+                          </p>
                         </div>
-                        <p className="truncate text-[13px] text-muted-foreground">
-                          {member.role
-                            ? member.role.split('\n')[0]
-                            : `Direct messages with ${member.name}.`}
-                        </p>
                       </div>
-                    </div>
-                  )}
-                  {!orderedTopics.length && !problem && (
-                    <p className="px-5 pt-10 text-muted-foreground">
-                      {!client
-                        ? `${member.machine} is not one of the machines of this app.`
-                        : !online
-                          ? `${member.machine} is offline. Reconnect to load messages.`
-                          : more
-                            ? `No direct messages in recent topics. Show older topics to check earlier ones.`
-                            : `No messages yet. Message ${member.name} to start a topic.`}
-                    </p>
-                  )}
-                  {client && (
-                    <div
-                      className="flex flex-col"
-                      role="log"
-                      aria-label={`Messages with ${member.name}`}
-                    >
-                      {dmDayGroups.map((group) => {
-                        const collapsed = collapsedDays.has(group.key);
-                        return (
-                          <Fragment key={group.key}>
-                            <DayDivider
-                              label={group.label}
-                              collapsed={collapsed}
-                              hiddenCount={group.items.length}
-                              onToggle={() => toggleDmDay(group.key)}
-                            />
-                            {!collapsed &&
-                              group.items.map((topic) => {
-                                const id = topic.thread.id;
-                                const showNew = id === firstUnreadId;
-                                return (
-                                  <Fragment key={id}>
-                                    {showNew && <NewLine />}
-                                    <DirectMessageItem
-                                      topic={topic}
-                                      member={member}
-                                      memberNames={memberNames}
-                                      client={client}
-                                      shown={id === shown?.thread.id}
-                                      onShow={() =>
-                                        show(
-                                          id === shown?.thread.id
-                                            ? undefined
-                                            : id
-                                        )
-                                      }
-                                    />
-                                  </Fragment>
-                                );
-                              })}
-                          </Fragment>
-                        );
-                      })}
-                    </div>
-                  )}
+                    )}
+                    {!orderedTopics.length && !problem && (
+                      <p className="px-5 pt-10 text-muted-foreground">
+                        {!client
+                          ? `${member.machine} is not one of the machines of this app.`
+                          : !online
+                            ? `${member.machine} is offline. Reconnect to load messages.`
+                            : more
+                              ? `No direct messages in recent topics. Show older topics to check earlier ones.`
+                              : `No messages yet. Message ${member.name} to start a topic.`}
+                      </p>
+                    )}
+                    {client && (
+                      <div
+                        className="flex flex-col"
+                        role="log"
+                        aria-label={`Messages with ${member.name}`}
+                      >
+                        {dmDayGroups.map((group) => {
+                          const collapsed = collapsedDays.has(group.key);
+                          const unreadInGroup = group.items.filter((t) =>
+                            isUnread(t.thread)
+                          ).length;
+                          return (
+                            <div key={group.key} data-day-key={group.key}>
+                              <DayDivider
+                                label={group.label}
+                                collapsed={collapsed}
+                                hiddenCount={group.items.length}
+                                unreadCount={unreadInGroup}
+                                dayKey={group.key}
+                                onToggle={() => toggleDmDay(group.key)}
+                              />
+                              {!collapsed &&
+                                group.items.map((topic) => {
+                                  const id = topic.thread.id;
+                                  const showNew = id === firstUnreadId;
+                                  return (
+                                    <Fragment key={id}>
+                                      {showNew && <NewLine />}
+                                      <DirectMessageItem
+                                        topic={topic}
+                                        member={member}
+                                        memberNames={memberNames}
+                                        client={client}
+                                        shown={id === shown?.thread.id}
+                                        onShow={() =>
+                                          show(
+                                            id === shown?.thread.id
+                                              ? undefined
+                                              : id
+                                          )
+                                        }
+                                      />
+                                    </Fragment>
+                                  );
+                                })}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
+                <UnreadJumpPill
+                  scrollerRef={feedBox}
+                  signature={orderedTopics
+                    .filter((t) => isUnread(t.thread))
+                    .map((t) => t.thread.id)
+                    .join(',')}
+                  singular="message"
+                  plural="messages"
+                  onBeforeJump={(el) => {
+                    const day = el.dataset.unreadDay;
+                    if (day) {
+                      setCollapsedDays((prev) => {
+                        if (!prev.has(day)) return prev;
+                        const next = new Set(prev);
+                        next.delete(day);
+                        return next;
+                      });
+                    }
+                  }}
+                />
               </div>
 
               {client && (
                 <div className="w-full px-5 pb-4">
-                  {busy && (
-                    <div
-                      className="mb-2 flex items-center gap-1.5 px-2 text-xs text-muted-foreground"
-                      role="status"
-                    >
-                      <Spin size={11} />
-                      <span className="truncate">
-                        {member.name} is working in the topic &ldquo;
-                        {busy.thread.title}&rdquo;
-                        {busyElapsed ? ` · ${busyElapsed}` : ''}
-                      </span>
-                    </div>
-                  )}
                   {queue.length > 0 && (
                     <div className="mb-2.5 rounded-lg border bg-card px-3.5 py-2.5">
                       <QueuePart
@@ -2205,11 +2238,14 @@ export function AgentPage({
           )}
 
           {tab === 'work' && (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-                <div className="flex w-full flex-col gap-2 pb-6">
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <div
+                ref={workFeedBox}
+                className="min-h-0 flex-1 overflow-y-auto py-3"
+              >
+                <div className="flex w-full flex-col pb-6">
                   {client && queue.length > 0 && (
-                    <div className="mb-2 rounded-lg border bg-card px-3.5 py-2.5">
+                    <div className="mx-5 mb-2 rounded-lg border bg-card px-3.5 py-2.5">
                       <QueuePart
                         queue={queue}
                         why={why}
@@ -2229,7 +2265,7 @@ export function AgentPage({
                   )}
 
                   {problem && (
-                    <p role="alert" className="text-destructive-text">
+                    <p role="alert" className="px-5 text-destructive-text">
                       {problem}
                     </p>
                   )}
@@ -2238,7 +2274,7 @@ export function AgentPage({
                     <div
                       role="group"
                       aria-label="Work filter"
-                      className="mb-1 flex flex-wrap items-center gap-1.5"
+                      className="mb-1 flex flex-wrap items-center gap-1.5 px-5"
                     >
                       {(
                         [
@@ -2269,7 +2305,7 @@ export function AgentPage({
                   )}
 
                   {!visibleWork.length && !problem ? (
-                    <p className="pt-14 text-center text-muted-foreground">
+                    <p className="px-5 pt-14 text-center text-muted-foreground">
                       {!client
                         ? `${member.machine} is not one of the machines of this app.`
                         : allWork.length > 0
@@ -2278,164 +2314,190 @@ export function AgentPage({
                     </p>
                   ) : (
                     <div aria-label="Work">
-                      {workGroups.map((group) => (
-                        <section key={group.key} aria-label={group.label}>
-                          <h2 className="work-day">{group.label}</h2>
-                          <ul className="work-list">
-                            {group.items.map(({ thread, entry }) => {
-                              const ch = channelById(project, thread.channel);
-                              const isShown = thread.id === shown?.thread.id;
-                              const feedTopic = topicById.get(thread.id);
-                              const firstIn = feedTopic?.entries.find(
-                                (e) => e.kind === 'in'
-                              );
-                              const starter =
-                                firstIn?.kind === 'in' && firstIn.from
-                                  ? firstIn.from
-                                  : 'You';
-                              const msgEntries =
-                                feedTopic?.entries.filter(isMessage) ?? [];
-                              const replyCount = Math.max(
-                                0,
-                                msgEntries.length - (firstIn ? 1 : 0)
-                              );
-                              const lastMsg = msgEntries.at(-1);
-                              const lastActor =
-                                lastMsg?.kind === 'in'
-                                  ? (lastMsg.from ?? 'You')
-                                  : member.name;
-                              const waits =
-                                Boolean(feedTopic?.entries.length) &&
-                                feedTopic!.entries.every(
-                                  (e) => e.kind === 'in' && e.queued
-                                );
-                              const asking = Boolean(thread.ask?.wanted);
-                              const isWorking = thread.status === 'working';
-                              const workElapsed = elapsedOf(
-                                thread.startedAt,
-                                now
-                              );
-                              const subtitle = asking
-                                ? `${member.name}: ${thread.ask!.text}`
-                                : replyCount > 0 && lastMsg
-                                  ? `${count(replyCount, 'reply', 'replies')} · ${lastActor} ${clock(lastMsg.at)}`
-                                  : null;
-
-                              const workState: HoverCardData['state'] =
-                                isWorking
-                                  ? {
-                                      label: workElapsed
-                                        ? `Working · ${workElapsed}`
-                                        : 'Working',
-                                      tone: 'working',
-                                    }
-                                  : asking
-                                    ? { label: 'Asks you', tone: 'paused' }
-                                    : waits
-                                      ? { label: 'Queued', tone: 'muted' }
-                                      : thread.status === 'failed'
-                                        ? { label: 'Failed', tone: 'paused' }
-                                        : {
-                                            label: ch ? 'Answered' : 'Done',
-                                            tone: 'muted',
-                                          };
-                              const opening =
-                                firstIn?.kind === 'in'
-                                  ? firstIn.text.trim()
-                                  : '';
-                              const hoverBody = asking
-                                ? thread.ask!.text
-                                : opening && opening !== thread.title
-                                  ? opening
-                                  : undefined;
-                              const starterMember =
-                                starter === 'You'
-                                  ? undefined
-                                  : project.members.find(
-                                      (m) => m.name === starter
+                      {workGroups.map((group) => {
+                        const collapsed = collapsedWorkDays.has(group.key);
+                        const unreadInGroup = group.items.filter((i) =>
+                          isUnread(i.thread)
+                        ).length;
+                        return (
+                          <section
+                            key={group.key}
+                            data-day-key={group.key}
+                            aria-label={group.label}
+                          >
+                            <DayDivider
+                              label={group.label}
+                              collapsed={collapsed}
+                              hiddenCount={group.items.length}
+                              unreadCount={unreadInGroup}
+                              dayKey={group.key}
+                              onToggle={() => toggleWorkDay(group.key)}
+                            />
+                            {!collapsed && (
+                              <ul className="work-list">
+                                {group.items.map(({ thread, entry }) => {
+                                  const ch = channelById(
+                                    project,
+                                    thread.channel
+                                  );
+                                  const isShown =
+                                    thread.id === shown?.thread.id;
+                                  const feedTopic = topicById.get(thread.id);
+                                  const firstIn = feedTopic?.entries.find(
+                                    (e) => e.kind === 'in'
+                                  );
+                                  const starter =
+                                    firstIn?.kind === 'in' && firstIn.from
+                                      ? firstIn.from
+                                      : 'You';
+                                  const msgEntries =
+                                    feedTopic?.entries.filter(isMessage) ?? [];
+                                  const replyCount = Math.max(
+                                    0,
+                                    msgEntries.length - (firstIn ? 1 : 0)
+                                  );
+                                  const lastMsg = msgEntries.at(-1);
+                                  const lastActor =
+                                    lastMsg?.kind === 'in'
+                                      ? (lastMsg.from ?? 'You')
+                                      : member.name;
+                                  const waits =
+                                    Boolean(feedTopic?.entries.length) &&
+                                    feedTopic!.entries.every(
+                                      (e) => e.kind === 'in' && e.queued
                                     );
-                              const starterColor = starterMember?.color;
-                              const starterIcon = starterMember?.icon;
-                              const workCard: HoverCardData = {
-                                title: thread.title,
-                                state: workState,
-                                body: hoverBody,
-                                meta: [
-                                  {
-                                    icon: ch ? (
-                                      <Hash size={12} strokeWidth={2} />
-                                    ) : (
-                                      <MessageSquare
-                                        size={12}
-                                        strokeWidth={1.75}
-                                      />
-                                    ),
-                                    text: ch
-                                      ? `#${ch.name} · started by ${starter}`
-                                      : `Direct message · started by ${starter}`,
-                                  },
-                                  ...(!asking && subtitle
-                                    ? [
-                                        {
-                                          icon: (
-                                            <History
-                                              size={12}
-                                              strokeWidth={1.75}
-                                            />
-                                          ),
-                                          text: subtitle,
-                                        },
-                                      ]
-                                    : []),
-                                ],
-                              };
+                                  const asking = Boolean(thread.ask?.wanted);
+                                  const isWorking = thread.status === 'working';
+                                  const workElapsed = elapsedOf(
+                                    thread.startedAt,
+                                    now
+                                  );
+                                  const subtitle = asking
+                                    ? `${member.name}: ${thread.ask!.text}`
+                                    : replyCount > 0 && lastMsg
+                                      ? `${count(replyCount, 'reply', 'replies')} · ${lastActor} ${clock(lastMsg.at)}`
+                                      : null;
 
-                              return (
-                                <WorkRow
-                                  key={thread.id}
-                                  thread={thread}
-                                  card={workCard}
-                                  isShown={isShown}
-                                  starter={starter}
-                                  starterColor={starterColor}
-                                  starterIcon={starterIcon}
-                                  channel={ch}
-                                  subtitle={subtitle}
-                                  isWorking={isWorking}
-                                  workElapsed={workElapsed}
-                                  asking={asking}
-                                  waits={waits}
-                                  onContextMenu={(e) => {
-                                    if (!entry) return;
-                                    e.preventDefault();
-                                    setWorkMenu({
-                                      entry,
-                                      at: contextPoint(e),
-                                      open: true,
-                                    });
-                                  }}
-                                  onClick={(e) => {
-                                    if (toPage(e)) {
-                                      if (entry) open(entry.key);
-                                      else if (client)
-                                        open(keyOf(client, thread));
-                                    } else if (entry) {
-                                      show(isShown ? undefined : thread.id);
-                                    } else if (client) {
-                                      open(keyOf(client, thread));
-                                    }
-                                  }}
-                                />
-                              );
-                            })}
-                          </ul>
-                        </section>
-                      ))}
+                                  const workState: HoverCardData['state'] =
+                                    isWorking
+                                      ? {
+                                          label: workElapsed
+                                            ? `Working · ${workElapsed}`
+                                            : 'Working',
+                                          tone: 'working',
+                                        }
+                                      : asking
+                                        ? { label: 'Asks you', tone: 'paused' }
+                                        : waits
+                                          ? { label: 'Queued', tone: 'muted' }
+                                          : thread.status === 'failed'
+                                            ? {
+                                                label: 'Failed',
+                                                tone: 'paused',
+                                              }
+                                            : {
+                                                label: ch ? 'Answered' : 'Done',
+                                                tone: 'muted',
+                                              };
+                                  const opening =
+                                    firstIn?.kind === 'in'
+                                      ? firstIn.text.trim()
+                                      : '';
+                                  const hoverBody = asking
+                                    ? thread.ask!.text
+                                    : opening && opening !== thread.title
+                                      ? opening
+                                      : undefined;
+                                  const starterMember =
+                                    starter === 'You'
+                                      ? undefined
+                                      : project.members.find(
+                                          (m) => m.name === starter
+                                        );
+                                  const starterColor = starterMember?.color;
+                                  const starterIcon = starterMember?.icon;
+                                  const workCard: HoverCardData = {
+                                    title: thread.title,
+                                    state: workState,
+                                    body: hoverBody,
+                                    meta: [
+                                      {
+                                        icon: ch ? (
+                                          <Hash size={12} strokeWidth={2} />
+                                        ) : (
+                                          <MessageSquare
+                                            size={12}
+                                            strokeWidth={1.75}
+                                          />
+                                        ),
+                                        text: ch
+                                          ? `#${ch.name} · started by ${starter}`
+                                          : `Direct message · started by ${starter}`,
+                                      },
+                                      ...(!asking && subtitle
+                                        ? [
+                                            {
+                                              icon: (
+                                                <History
+                                                  size={12}
+                                                  strokeWidth={1.75}
+                                                />
+                                              ),
+                                              text: subtitle,
+                                            },
+                                          ]
+                                        : []),
+                                    ],
+                                  };
+
+                                  return (
+                                    <WorkRow
+                                      key={thread.id}
+                                      thread={thread}
+                                      card={workCard}
+                                      isShown={isShown}
+                                      starter={starter}
+                                      starterColor={starterColor}
+                                      starterIcon={starterIcon}
+                                      channel={ch}
+                                      subtitle={subtitle}
+                                      isWorking={isWorking}
+                                      workElapsed={workElapsed}
+                                      asking={asking}
+                                      waits={waits}
+                                      onContextMenu={(e) => {
+                                        if (!entry) return;
+                                        e.preventDefault();
+                                        setWorkMenu({
+                                          entry,
+                                          at: contextPoint(e),
+                                          open: true,
+                                        });
+                                      }}
+                                      onClick={(e) => {
+                                        if (toPage(e)) {
+                                          if (entry) open(entry.key);
+                                          else if (client)
+                                            open(keyOf(client, thread));
+                                        } else if (entry) {
+                                          show(isShown ? undefined : thread.id);
+                                        } else if (client) {
+                                          open(keyOf(client, thread));
+                                        }
+                                      }}
+                                    />
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </section>
+                        );
+                      })}
                     </div>
                   )}
 
                   {hasMoreWork && (
-                    <div className="flex justify-center pt-3">
+                    <div className="flex justify-center px-5 pt-3">
                       <Button
                         small
                         kind="second"
@@ -2448,6 +2510,26 @@ export function AgentPage({
                   )}
                 </div>
               </div>
+              <UnreadJumpPill
+                scrollerRef={workFeedBox}
+                signature={visibleWork
+                  .filter((i) => isUnread(i.thread))
+                  .map((i) => i.thread.id)
+                  .join(',')}
+                singular="topic"
+                plural="topics"
+                onBeforeJump={(el) => {
+                  const day = el.dataset.unreadDay;
+                  if (day) {
+                    setCollapsedWorkDays((prev) => {
+                      if (!prev.has(day)) return prev;
+                      const next = new Set(prev);
+                      next.delete(day);
+                      return next;
+                    });
+                  }
+                }}
+              />
             </div>
           )}
 
