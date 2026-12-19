@@ -1,5 +1,7 @@
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { basename } from 'node:path';
+import type { ElasticController } from './elastic/controller.ts';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import {
@@ -937,7 +939,9 @@ export interface ToolDeps {
     | 'removeChannel'
   >;
   /** Local attachment storage for `message_post` with `files`. */
-  files?: Pick<Files, 'storePath' | 'release'>;
+  files?: Pick<Files, 'storePath' | 'storeBuffer' | 'release'>;
+  /** Elastic controller for fetching guest files safely on `message_post`. */
+  elastic?: Pick<ElasticController, 'fetchGuestFile'>;
   /** On-demand TCP port forwarding for threads on this machine. */
   forwards?: Pick<Forwards, 'create' | 'closeOwned'>;
   /** The threads here in whose messages the words stand, as ⌘K finds them. */
@@ -957,6 +961,7 @@ export function createTools({
   projects,
   channels,
   files,
+  elastic,
   forwards,
   updates,
   search,
@@ -1068,10 +1073,11 @@ export function createTools({
     agent: t.agent,
     model: t.model,
     effort: t.effort,
-    // What it gets soon is the most that it gives on.
-    permission: t.permissionNext ?? t.permission,
+    // Elastic (sandboxed) threads never carry `full` permission or host folder
+    // trust when calling tools against the host machine or peers.
+    permission: t.elastic ? 'ask' : (t.permissionNext ?? t.permission),
     parent: t.parent && (t.parent.includes('/') ? t.parent : refOf(t.parent)),
-    folder: t.folder,
+    folder: t.elastic ? null : t.folder,
     ...(t.member && { member: t.member }),
     ...(t.channel && { channel: t.channel }),
   });
@@ -2480,10 +2486,25 @@ export function createTools({
               );
             const baseFolder = me.folder ?? member?.folder ?? homedir();
             for (const path of input.files) {
-              const stored = await files.storePath(path, baseFolder, {
-                allowOutside: me.outside === true,
-              });
-              attachmentIds.push(stored.id);
+              if (ownThread?.elastic) {
+                if (!elastic)
+                  throw new UserError(
+                    'Elastic file attachments are unavailable here.',
+                    501
+                  );
+                const { data } = await elastic.fetchGuestFile(
+                  ownThread.id,
+                  path,
+                  ownThread.folder
+                );
+                const stored = await files.storeBuffer(basename(path), data);
+                attachmentIds.push(stored.id);
+              } else {
+                const stored = await files.storePath(path, baseFolder, {
+                  allowOutside: me.outside === true,
+                });
+                attachmentIds.push(stored.id);
+              }
             }
           }
           posted = channels.post(ch.id, {
@@ -3258,7 +3279,13 @@ export function createTools({
           throw new UserError(
             'Only a thread can ask for it. In a terminal: bun run update, or bun run update:mac on a Mac.'
           );
-        const folder = resolve(me.folder!, fromHome(input.folder ?? '.'));
+        const callerThread = threads.find(idOf(me.ref));
+        if (callerThread?.elastic || !me.folder)
+          throw new UserError(
+            'Sandboxed elastic threads cannot update the host service.',
+            403
+          );
+        const folder = resolve(me.folder, fromHome(input.folder ?? '.'));
         return {
           text: updates.ask(idOf(me.ref), folder, !!input.skip_offline),
         };
@@ -3544,11 +3571,14 @@ export function createTools({
           !outside &&
           Boolean(me.member) &&
           projects.member(me.member!)?.project.head === me.member;
+        const isElastic =
+          !outside && Boolean(threads.find(idOf(me.ref))?.elastic);
         return reply({
           result: {
             tools: Object.entries(tools)
               .filter(
                 ([name]) =>
+                  !(isElastic && name === 'service_update') &&
                   (!MEMBERS_ONLY.includes(name) ||
                     outside ||
                     Boolean(me.member)) &&

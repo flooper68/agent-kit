@@ -3,6 +3,8 @@ import {
   fold,
   type AgentKind,
   type ChannelMessage,
+  type ElasticInstance,
+  type ElasticMachine,
   type Item,
   type ItemContent,
   type PermissionLevel,
@@ -121,6 +123,61 @@ const MIGRATIONS = [
    ) STRICT;
    CREATE INDEX IF NOT EXISTS project_notes_project ON project_notes (project_id, updated_at);
    CREATE INDEX IF NOT EXISTS project_notes_seq ON project_notes (seq);`,
+  // Elastic & Managed Machines: definitions, live/historical instances, session bundles, and usage rollups.
+  `CREATE TABLE IF NOT EXISTS elastic_machines (
+     id TEXT PRIMARY KEY,
+     kind TEXT NOT NULL,
+     driver TEXT NOT NULL,
+     name TEXT NOT NULL,
+     config TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   ) STRICT;
+   CREATE TABLE IF NOT EXISTS elastic_instances (
+     id TEXT PRIMARY KEY,
+     machine_id TEXT NOT NULL REFERENCES elastic_machines (id) ON DELETE CASCADE,
+     thread_id TEXT,
+     external_id TEXT,
+     state TEXT NOT NULL,
+     worker_url TEXT,
+     ws_url TEXT,
+     worker_headers TEXT,
+     ws_headers TEXT,
+     tls TEXT,
+     worker_token TEXT,
+     last_acked_seq INTEGER NOT NULL,
+     cwd TEXT,
+     started_at INTEGER NOT NULL,
+     last_active_at INTEGER NOT NULL,
+     stopped_at INTEGER,
+     error TEXT
+   ) STRICT;
+   CREATE INDEX IF NOT EXISTS elastic_instances_machine ON elastic_instances (machine_id, started_at);
+   CREATE INDEX IF NOT EXISTS elastic_instances_thread ON elastic_instances (thread_id);
+   CREATE TABLE IF NOT EXISTS elastic_session_bundles (
+     thread_id TEXT PRIMARY KEY,
+     machine_id TEXT NOT NULL,
+     session_id TEXT NOT NULL,
+     cwd TEXT NOT NULL,
+     updated_at INTEGER NOT NULL,
+     bytes INTEGER NOT NULL,
+     bundle BLOB NOT NULL
+   ) STRICT;
+   CREATE TABLE IF NOT EXISTS elastic_usage (
+     id TEXT PRIMARY KEY,
+     machine_id TEXT NOT NULL,
+     thread_id TEXT,
+     instance_id TEXT,
+     agent TEXT NOT NULL,
+     model TEXT,
+     input_tokens INTEGER NOT NULL,
+     output_tokens INTEGER NOT NULL,
+     cache_read_tokens INTEGER NOT NULL,
+     cache_write_tokens INTEGER NOT NULL,
+     cost_usd REAL NOT NULL,
+     recorded_at INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX IF NOT EXISTS elastic_usage_machine ON elastic_usage (machine_id, recorded_at);`,
 ];
 
 const MOST_FOUND = 50;
@@ -141,7 +198,47 @@ const around = (text: string, words: string, size = 200) => {
   );
 };
 
-type Row = Record<string, string | number | null>;
+export interface StoredElasticInstance {
+  id: string;
+  machineId: string;
+  threadId: string | null;
+  externalId: string | null;
+  state: ElasticInstance['state'];
+  workerUrl: string | null;
+  wsUrl: string | null;
+  workerHeaders: Record<string, string> | null;
+  wsHeaders: Record<string, string> | null;
+  tls: {
+    ca?: string;
+    cert?: string;
+    key?: string;
+    rejectUnauthorized?: boolean;
+  } | null;
+  workerToken: string | null;
+  lastAckedSeq: number;
+  cwd: string | null;
+  startedAt: number;
+  lastActiveAt: number;
+  stoppedAt: number | null;
+  error: string | null;
+}
+
+export interface StoredElasticUsage {
+  id: string;
+  machineId: string;
+  threadId: string | null;
+  instanceId: string | null;
+  agent: AgentKind;
+  model: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  recordedAt: number;
+}
+
+type Row = Record<string, string | number | Uint8Array | null>;
 
 export type Db = ReturnType<typeof openDb>;
 
@@ -163,12 +260,18 @@ export function openDb(path: string) {
   for (let i = version; i < MIGRATIONS.length; i++)
     sql.exec(`BEGIN; ${MIGRATIONS[i]} PRAGMA user_version = ${i + 1}; COMMIT;`);
 
-  const one = (query: string, ...args: (string | number | null)[]) =>
-    sql.prepare(query).get(...args) as Row | undefined;
-  const all = (query: string, ...args: (string | number | null)[]) =>
-    sql.prepare(query).all(...args) as Row[];
-  const run = (query: string, ...args: (string | number | null)[]) =>
-    Number(sql.prepare(query).run(...args).changes);
+  const one = (
+    query: string,
+    ...args: (string | number | Uint8Array | null)[]
+  ) => sql.prepare(query).get(...args) as Row | undefined;
+  const all = (
+    query: string,
+    ...args: (string | number | Uint8Array | null)[]
+  ) => sql.prepare(query).all(...args) as Row[];
+  const run = (
+    query: string,
+    ...args: (string | number | Uint8Array | null)[]
+  ) => Number(sql.prepare(query).run(...args).changes);
 
   let seq = Number(
     one(
@@ -200,6 +303,32 @@ export function openDb(path: string) {
     // Threads from before there were schedules.
     schedules: [],
     ...JSON.parse(row.data as string),
+  });
+
+  const toElasticInstance = (row: Row): StoredElasticInstance => ({
+    id: row.id as string,
+    machineId: row.machine_id as string,
+    threadId: (row.thread_id as string | null) ?? null,
+    externalId: (row.external_id as string | null) ?? null,
+    state: row.state as ElasticInstance['state'],
+    workerUrl: (row.worker_url as string | null) ?? null,
+    wsUrl: (row.ws_url as string | null) ?? null,
+    workerHeaders: row.worker_headers
+      ? (JSON.parse(row.worker_headers as string) as Record<string, string>)
+      : null,
+    wsHeaders: row.ws_headers
+      ? (JSON.parse(row.ws_headers as string) as Record<string, string>)
+      : null,
+    tls: row.tls
+      ? (JSON.parse(row.tls as string) as StoredElasticInstance['tls'])
+      : null,
+    workerToken: (row.worker_token as string | null) ?? null,
+    lastAckedSeq: Number(row.last_acked_seq ?? 0),
+    cwd: (row.cwd as string | null) ?? null,
+    startedAt: Number(row.started_at),
+    lastActiveAt: Number(row.last_active_at),
+    stoppedAt: row.stopped_at !== null ? Number(row.stopped_at) : null,
+    error: (row.error as string | null) ?? null,
   });
 
   return {
@@ -456,6 +585,214 @@ export function openDb(path: string) {
         .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id)),
     deleteProjectNotes: (projectId: string) =>
       run('DELETE FROM project_notes WHERE project_id = ?', projectId),
+
+    // --- Elastic & Managed Machines ---
+    elasticMachines: (): ElasticMachine[] =>
+      all(
+        'SELECT config FROM elastic_machines ORDER BY created_at ASC, id ASC'
+      ).map((r) => JSON.parse(r.config as string) as ElasticMachine),
+    elasticMachine: (id: string): ElasticMachine | null => {
+      const row = one('SELECT config FROM elastic_machines WHERE id = ?', id);
+      return row ? (JSON.parse(row.config as string) as ElasticMachine) : null;
+    },
+    saveElasticMachine(machine: ElasticMachine) {
+      run(
+        `INSERT INTO elastic_machines VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           kind = excluded.kind,
+           driver = excluded.driver,
+           name = excluded.name,
+           config = excluded.config,
+           updated_at = excluded.updated_at`,
+        machine.id,
+        machine.kind,
+        machine.driver,
+        machine.name,
+        JSON.stringify(machine),
+        machine.createdAt,
+        machine.updatedAt
+      );
+    },
+    deleteElasticMachine: (id: string) =>
+      run('DELETE FROM elastic_machines WHERE id = ?', id),
+
+    elasticInstances: (machineId?: string): StoredElasticInstance[] =>
+      (machineId
+        ? all(
+            'SELECT * FROM elastic_instances WHERE machine_id = ? ORDER BY started_at DESC',
+            machineId
+          )
+        : all('SELECT * FROM elastic_instances ORDER BY started_at DESC')
+      ).map(toElasticInstance),
+    elasticInstance: (id: string): StoredElasticInstance | null => {
+      const row = one('SELECT * FROM elastic_instances WHERE id = ?', id);
+      return row ? toElasticInstance(row) : null;
+    },
+    elasticInstanceForThread: (
+      threadId: string
+    ): StoredElasticInstance | null => {
+      const row = one(
+        `SELECT * FROM elastic_instances
+         WHERE thread_id = ? AND state NOT IN ('destroyed', 'failed')
+         ORDER BY started_at DESC LIMIT 1`,
+        threadId
+      );
+      return row ? toElasticInstance(row) : null;
+    },
+    saveElasticInstance(inst: StoredElasticInstance) {
+      run(
+        `INSERT INTO elastic_instances VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           thread_id = excluded.thread_id,
+           external_id = excluded.external_id,
+           state = excluded.state,
+           worker_url = excluded.worker_url,
+           ws_url = excluded.ws_url,
+           worker_headers = excluded.worker_headers,
+           ws_headers = excluded.ws_headers,
+           tls = excluded.tls,
+           worker_token = excluded.worker_token,
+           last_acked_seq = excluded.last_acked_seq,
+           cwd = excluded.cwd,
+           last_active_at = excluded.last_active_at,
+           stopped_at = excluded.stopped_at,
+           error = excluded.error`,
+        inst.id,
+        inst.machineId,
+        inst.threadId,
+        inst.externalId,
+        inst.state,
+        inst.workerUrl,
+        inst.wsUrl,
+        inst.workerHeaders ? JSON.stringify(inst.workerHeaders) : null,
+        inst.wsHeaders ? JSON.stringify(inst.wsHeaders) : null,
+        inst.tls ? JSON.stringify(inst.tls) : null,
+        inst.workerToken,
+        inst.lastAckedSeq,
+        inst.cwd,
+        inst.startedAt,
+        inst.lastActiveAt,
+        inst.stoppedAt,
+        inst.error
+      );
+    },
+    deleteElasticInstance: (id: string) =>
+      run('DELETE FROM elastic_instances WHERE id = ?', id),
+
+    getSessionBundle: (
+      threadId: string
+    ): {
+      threadId: string;
+      machineId: string;
+      sessionId: string;
+      cwd: string;
+      updatedAt: number;
+      bytes: number;
+      bundle: Buffer;
+    } | null => {
+      const row = one(
+        'SELECT * FROM elastic_session_bundles WHERE thread_id = ?',
+        threadId
+      );
+      if (!row) return null;
+      return {
+        threadId: row.thread_id as string,
+        machineId: row.machine_id as string,
+        sessionId: row.session_id as string,
+        cwd: row.cwd as string,
+        updatedAt: Number(row.updated_at),
+        bytes: Number(row.bytes),
+        bundle: Buffer.from(row.bundle as Uint8Array),
+      };
+    },
+    saveSessionBundle(entry: {
+      threadId: string;
+      machineId: string;
+      sessionId: string;
+      cwd: string;
+      bundle: Buffer;
+    }) {
+      run(
+        `INSERT INTO elastic_session_bundles VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (thread_id) DO UPDATE SET
+           machine_id = excluded.machine_id,
+           session_id = excluded.session_id,
+           cwd = excluded.cwd,
+           updated_at = excluded.updated_at,
+           bytes = excluded.bytes,
+           bundle = excluded.bundle`,
+        entry.threadId,
+        entry.machineId,
+        entry.sessionId,
+        entry.cwd,
+        Date.now(),
+        entry.bundle.byteLength,
+        new Uint8Array(entry.bundle)
+      );
+    },
+    deleteSessionBundle: (threadId: string) =>
+      run('DELETE FROM elastic_session_bundles WHERE thread_id = ?', threadId),
+
+    recordElasticUsage(u: StoredElasticUsage) {
+      run(
+        `INSERT INTO elastic_usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        u.id,
+        u.machineId,
+        u.threadId,
+        u.instanceId,
+        u.agent,
+        u.model,
+        u.inputTokens,
+        u.outputTokens,
+        u.cacheReadTokens,
+        u.cacheWriteTokens,
+        u.costUsd,
+        u.recordedAt
+      );
+    },
+    elasticUsageSummary(machineId: string, since = 0) {
+      const row = one(
+        `SELECT
+           COUNT(*) AS turns,
+           COALESCE(SUM(input_tokens), 0) AS input_tokens,
+           COALESCE(SUM(output_tokens), 0) AS output_tokens,
+           COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+           COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens,
+           COALESCE(SUM(cost_usd), 0) AS cost_usd
+         FROM elastic_usage
+         WHERE machine_id = ? AND recorded_at >= ?`,
+        machineId,
+        since
+      );
+      return {
+        turns: Number(row?.turns ?? 0),
+        inputTokens: Number(row?.input_tokens ?? 0),
+        outputTokens: Number(row?.output_tokens ?? 0),
+        cacheReadTokens: Number(row?.cache_read_tokens ?? 0),
+        cacheWriteTokens: Number(row?.cache_write_tokens ?? 0),
+        costUsd: Number(row?.cost_usd ?? 0),
+      };
+    },
+    elasticUsageHistory(machineId: string, limit = 100): StoredElasticUsage[] {
+      return all(
+        'SELECT * FROM elastic_usage WHERE machine_id = ? ORDER BY recorded_at DESC LIMIT ?',
+        machineId,
+        Math.max(1, Math.min(500, limit))
+      ).map((r) => ({
+        id: r.id as string,
+        machineId: r.machine_id as string,
+        threadId: (r.thread_id as string | null) ?? null,
+        instanceId: (r.instance_id as string | null) ?? null,
+        agent: r.agent as AgentKind,
+        model: (r.model as string | null) ?? null,
+        inputTokens: Number(r.input_tokens),
+        outputTokens: Number(r.output_tokens),
+        cacheReadTokens: Number(r.cache_read_tokens),
+        cacheWriteTokens: Number(r.cache_write_tokens),
+        costUsd: Number(r.cost_usd),
+        recordedAt: Number(r.recorded_at),
+      }));
+    },
 
     /** Everything stored after change number `after`, oldest first. */
     changesAfter: (after: number) => ({

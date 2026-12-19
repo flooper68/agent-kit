@@ -252,6 +252,7 @@ export interface ThreadElastic {
   instanceId?: string;
   state: ElasticInstanceState;
   cwd: string;
+  workspace?: WorkspaceSource;
 }
 
 export interface WorkerHealth {

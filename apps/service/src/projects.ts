@@ -106,6 +106,13 @@ const readMember = (input: unknown): Member => {
       );
     icon = m.icon as ProjectIcon;
   }
+  let elasticMachine: string | undefined;
+  if (m.elasticMachine !== undefined && m.elasticMachine !== null) {
+    if (typeof m.elasticMachine !== 'string' || !m.elasticMachine.trim()) {
+      throw new UserError('"elasticMachine" must be a non-empty id.');
+    }
+    elasticMachine = m.elasticMachine.trim();
+  }
   return {
     id: id(m.id, 'The id of an agent'),
     name: name(m.name, 'The name of an agent'),
@@ -119,6 +126,7 @@ const readMember = (input: unknown): Member => {
     ...(m.paused === true && { paused: true }),
     ...(color !== undefined && { color }),
     ...(icon !== undefined && { icon }),
+    ...(elasticMachine !== undefined && { elasticMachine }),
   };
 };
 
@@ -1243,7 +1251,8 @@ export function createProjects(deps: {
       if (!channel)
         throw new UserError('This project has no such channel.', 404);
     }
-    const { agent, model, effort, permission, folder } = found.member;
+    const { agent, model, effort, permission, folder, elasticMachine } =
+      found.member;
     const built = contextFor(found, channel);
     return {
       ...input,
@@ -1254,6 +1263,7 @@ export function createProjects(deps: {
       effort,
       permission,
       folder,
+      ...(elasticMachine && { elasticMachine }),
       fast: false,
       of: found,
     };
