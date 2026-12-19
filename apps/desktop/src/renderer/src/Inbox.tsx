@@ -15,10 +15,12 @@ import type {
   Item,
   Member,
   Project,
+  SendMessage,
   Topic,
 } from '@agent-kit/protocol';
 import { mergeChannelStreams } from './channels.ts';
 import type { Client } from './client.ts';
+import { Composer } from './Composer.tsx';
 import { keysOf } from './keys.ts';
 import {
   channelMembersOf,
@@ -49,10 +51,8 @@ import { isUnread } from './When.tsx';
 import { clock, count } from './words.ts';
 import { inbox, useWorld, type Entry, type InboxEntry } from './world.ts';
 
-// T-11 Board 4.1: Slack-like Inbox of topics (Topics / Mentions / All).
+// T-11 Board 4.1: Slack-like unified Inbox of topics and mentions.
 // Unread until opened; nothing to mark done; reply in place.
-
-type InboxTab = 'topics' | 'mentions' | 'all';
 
 interface CardMsg {
   id: string;
@@ -99,10 +99,10 @@ interface ThreadTopicCard {
 type InboxCardItem = ChannelTopicCard | ThreadTopicCard;
 
 /** Your own answer, which goes into the topic as your message. */
-async function answerThread(entry: Entry, text: string) {
+async function answerThread(entry: Entry, message: SendMessage) {
   const { client, thread } = entry;
   await client.once(`threads/${thread.id}/messages`, {
-    text,
+    ...message,
     ...(thread.status === 'working' && { how: 'queue' as const }),
   });
 }
@@ -186,7 +186,6 @@ function InboxTopicCardView({
   const { showPage } = useProjects();
   const { addToast } = useToast();
   const [expanded, setExpanded] = useState(false);
-  const [reply, setReply] = useState('');
   const [busy, setBusy] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
   const [ctxAt, setCtxAt] = useState<{ x: number; y: number } | null>(null);
@@ -204,9 +203,17 @@ function InboxTopicCardView({
     if (card.unread) onMarkRead();
   };
 
-  const sendReply = async (words: string) => {
-    const clean = words.trim();
-    if (!clean || busy) return;
+  const composerClient =
+    card.kind === 'channel'
+      ? (clients.find(
+          (c) => c.state === 'online' && Boolean(c.machine?.channelChat)
+        ) ?? clients[0])
+      : card.entry.client;
+
+  const sendReply = async (outgoing: SendMessage) => {
+    const clean = outgoing.text.trim();
+    const attachments = outgoing.attachments ?? [];
+    if ((!clean && !attachments.length) || busy) return;
     setBusy(true);
     try {
       if (card.kind === 'channel') {
@@ -253,8 +260,28 @@ function InboxTopicCardView({
           );
         }
 
+        const sourceIsOnlineChat = Boolean(
+          composerClient && chatClients.includes(composerClient)
+        );
         const primary =
-          (targets[0] && clientOf(chatClients, targets[0])) ?? chatClients[0]!;
+          (attachments.length && sourceIsOnlineChat && composerClient) ||
+          (targets[0] && clientOf(chatClients, targets[0])) ||
+          chatClients[0]!;
+        let primaryAttachments = attachments;
+        if (attachments.length && primary !== composerClient) {
+          if (!composerClient || composerClient.state !== 'online') {
+            throw new Error(
+              'The machine holding the attached files is offline. Attach them again.'
+            );
+          }
+          const reuploaded: string[] = [];
+          for (const attId of attachments) {
+            const blob = await composerClient.file(attId);
+            const uploaded = await primary.upload(blob, attId);
+            reuploaded.push(uploaded.id);
+          }
+          primaryAttachments = reuploaded;
+        }
         const ensureTopicSynced = async (client: Client) => {
           const hasRoot = client
             .channelMessagesOf(card.channel.id)
@@ -283,6 +310,9 @@ function InboxTopicCardView({
             projectId: card.project.id,
             replyTo: card.root.id,
             text: clean,
+            ...(primaryAttachments.length
+              ? { attachments: primaryAttachments }
+              : {}),
             author: { kind: 'person' },
             createdAt,
             localOnly: true,
@@ -293,10 +323,42 @@ function InboxTopicCardView({
         primary.putChannelMessage(message);
 
         const others = chatClients.filter((c) => c !== primary);
+        const hasAttachments = Boolean(
+          primaryAttachments.length && message.attachments?.length
+        );
+        const blobs =
+          others.length && hasAttachments
+            ? (
+                await Promise.all(
+                  message.attachments!.map(async (att) => {
+                    try {
+                      const blob = await primary.file(att.id);
+                      return { name: att.name, blob };
+                    } catch {
+                      return null;
+                    }
+                  })
+                )
+              ).filter((x): x is { name: string; blob: Blob } => x !== null)
+            : [];
         const replicate = async (other: Client): Promise<string | null> => {
           const otherTargets = targets
             .filter((m) => clientOf(chatClients, m) === other)
             .map((m) => m.id);
+          const remoteAttachments: string[] = [];
+          for (const { blob, name } of blobs) {
+            try {
+              const uploaded = await other.upload(blob, name);
+              remoteAttachments.push(uploaded.id);
+            } catch {
+              // Keep trying remaining attachments; text still replicates if present.
+            }
+          }
+          if (!clean && !remoteAttachments.length) {
+            return otherTargets.length > 0
+              ? `Could not send attachments to ${other.machine?.name ?? other.name}; mentioned agents there were not woken.`
+              : null;
+          }
           try {
             await ensureTopicSynced(other);
             const res = await other.call<{ message: ChannelMessage }>(
@@ -307,6 +369,9 @@ function InboxTopicCardView({
                 projectId: card.project.id,
                 replyTo: card.root.id,
                 text: clean,
+                ...(remoteAttachments.length
+                  ? { attachments: remoteAttachments }
+                  : {}),
                 author: { kind: 'person' },
                 createdAt,
                 localOnly: true,
@@ -342,12 +407,9 @@ function InboxTopicCardView({
           Math.max(Date.now(), message.createdAt)
         );
       } else {
-        await answerThread(card.entry, clean);
+        await answerThread(card.entry, { ...outgoing, text: clean });
       }
-      setReply('');
       onMarkRead();
-    } catch (error) {
-      addToast({ message: (error as Error).message });
     } finally {
       setBusy(false);
     }
@@ -410,17 +472,44 @@ function InboxTopicCardView({
         )
       : card.entry.client.state === 'online';
 
+  const composerFolder =
+    card.kind === 'channel'
+      ? (channelMembersOf(card.project, card.channel).find(
+          (m) => composerClient && clientOf(clients, m) === composerClient
+        )?.folder ??
+        card.project.members[0]?.folder ??
+        '')
+      : (card.member?.folder ?? card.entry.thread.folder ?? '');
+
+  const agentSuggestions =
+    card.kind === 'channel'
+      ? channelMembersOf(card.project, card.channel).map((m) => ({
+          id: m.id,
+          name: m.name,
+          sub:
+            [
+              card.project.head === m.id && 'Head of staff',
+              clients.length > 1 && m.machine,
+              clientOf(clients, m)?.state !== 'online' && 'offline',
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined,
+        }))
+      : undefined;
+
   return (
     <article
       ref={cardRef}
       data-inbox-id={card.id}
       aria-label={`Topic in ${titleLabel}`}
-      className={cn('inbox-topic-card', highlighted && 'ring-2 ring-info/60')}
+      className="inbox-topic-card"
       onClick={(e) => {
         if (window.getSelection()?.toString()) return;
         if (
           e.target instanceof Element &&
-          e.target.closest('a, button, input, textarea')
+          e.target.closest(
+            'a, button, input, textarea, [role="listbox"], [role="option"]'
+          )
         ) {
           return;
         }
@@ -461,7 +550,7 @@ function InboxTopicCardView({
           Copy latest message
         </MenuItem>
       </PointMenu>
-      <header className="flex items-start gap-2.5 border-b px-4 py-3">
+      <header className="flex items-start gap-2.5 px-0.5">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             {card.kind === 'channel' ? (
@@ -516,18 +605,7 @@ function InboxTopicCardView({
         </div>
 
         <div className="flex shrink-0 items-center gap-2 pt-0.5">
-          {card.mentionsYou && card.unread ? (
-            <>
-              <span className="inline-flex items-center rounded-md bg-amber-400/20 px-2 py-0.5 text-[11.5px] font-medium text-amber-800 dark:bg-amber-400/20 dark:text-amber-300">
-                @ Mentions you
-              </span>
-              <span
-                role="img"
-                className="h-2 w-2 rounded-full bg-info"
-                aria-label="Unread"
-              />
-            </>
-          ) : card.unread ? (
+          {card.unread ? (
             <span
               role="img"
               className="h-2 w-2 rounded-full bg-info"
@@ -539,7 +617,12 @@ function InboxTopicCardView({
         </div>
       </header>
 
-      <div className="flex flex-col gap-3 px-4 py-3">
+      <div
+        className={cn(
+          'inbox-topic-box flex flex-col gap-3 px-4 py-3.5',
+          highlighted && 'ring-2 ring-info/60'
+        )}
+      >
         {hiddenCount > 0 && (
           <button
             type="button"
@@ -665,7 +748,9 @@ function InboxTopicCardView({
                 disabled={busy}
                 onClick={(e) => {
                   e.stopPropagation();
-                  void sendReply(words);
+                  void sendReply({ text: words }).catch((error: Error) => {
+                    addToast({ message: error.message });
+                  });
                 }}
               >
                 {words}
@@ -674,32 +759,32 @@ function InboxTopicCardView({
           </div>
         )}
 
-        {!isFailed && !isApproval && (
-          <form
-            className="pt-0.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendReply(reply);
-            }}
-          >
-            <input
-              type="text"
-              value={reply}
-              disabled={busy || !canReply}
+        {!isFailed && !isApproval && composerClient && (
+          <div className="pt-0.5" onClick={(e) => e.stopPropagation()}>
+            <Composer
+              key={`inbox:${card.id}`}
+              client={composerClient}
+              clients={clients}
+              folder={composerFolder}
+              workspaceFolder={composerFolder || undefined}
+              draftKey={`inbox/${card.id}`}
+              autoFocus={false}
+              commands={[]}
               placeholder={canReply ? placeholder : 'Machine is offline'}
-              aria-label={placeholder}
-              className="h-9 w-full rounded-lg border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none disabled:opacity-60"
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => setReply(e.target.value)}
+              working={false}
+              off={!canReply || busy}
+              agents={agentSuggestions}
+              onSend={sendReply}
+              onStop={() => {}}
             />
-          </form>
+          </div>
         )}
       </div>
     </article>
   );
 }
 
-/** Slack-like Inbox of topics: Topics, Mentions, All (Board 4.1). */
+/** Slack-like unified Inbox of topics and mentions (Board 4.1). */
 export function InboxPage({
   before,
   now,
@@ -713,7 +798,6 @@ export function InboxPage({
 }) {
   const { all } = useWorld();
   const { projects, clients } = useProjects();
-  const [tab, setTab] = useState<InboxTab>('topics');
   const [tick, setTick] = useState(0);
   const [focusedId, setFocusedId] = useState<string | undefined>(openKey);
   const [feedsByMember, setFeedsByMember] = useState<Map<string, Topic[]>>(
@@ -1084,20 +1168,6 @@ export function InboxPage({
     );
   }, [activeProjects, all, feedsByMember, onlineChatClients, projects, tick]);
 
-  const topicsCards = useMemo(
-    () =>
-      cards.filter(
-        (c) => c.kind === 'thread' || c.messages.length > 1 || c.mentionsYou
-      ),
-    [cards]
-  );
-  const mentionCards = useMemo(
-    () => cards.filter((c) => c.mentionsYou),
-    [cards]
-  );
-  const shownCards =
-    tab === 'mentions' ? mentionCards : tab === 'all' ? cards : topicsCards;
-
   const markCardRead = (card: InboxCardItem) => {
     if (card.kind === 'channel') {
       markChannelTopicRead(card.root.id, Math.max(Date.now(), card.updatedAt));
@@ -1114,23 +1184,16 @@ export function InboxPage({
     }
   };
 
-  const unreadCards = useMemo(
-    () => shownCards.filter((c) => c.unread),
-    [shownCards]
-  );
-  const anyUnread = cards.some((c) => c.unread);
+  const unreadCards = useMemo(() => cards.filter((c) => c.unread), [cards]);
+  const anyUnread = unreadCards.length > 0;
 
   const jumpNextUnread = () => {
-    const list = unreadCards.length
-      ? unreadCards
-      : cards.filter((c) => c.unread);
-    if (!list.length) {
+    if (!unreadCards.length) {
       onNext();
       return;
     }
-    if (!unreadCards.length) setTab('all');
-    const idx = list.findIndex((c) => c.id === focusedId);
-    const next = list[(idx + 1) % list.length]!;
+    const idx = unreadCards.findIndex((c) => c.id === focusedId);
+    const next = unreadCards[(idx + 1) % unreadCards.length]!;
     setFocusedId(next.id);
   };
 
@@ -1140,7 +1203,7 @@ export function InboxPage({
         <Tray size={16} strokeWidth={1.75} className="text-muted-foreground" />
         <h1 className="font-medium">Inbox</h1>
         <span className="ml-1 hidden truncate text-xs text-muted-foreground sm:inline">
-          Topics you are in. New replies first.
+          Topics and mentions. New replies first.
         </span>
         <span className="ml-auto" />
         {anyUnread && (
@@ -1153,48 +1216,18 @@ export function InboxPage({
         )}
       </Header>
 
-      <div role="tablist" aria-label="Inbox filter" className="page-tabs">
-        {(
-          [
-            ['topics', 'Topics', topicsCards.length],
-            ['mentions', 'Mentions', mentionCards.length],
-            ['all', 'All', null],
-          ] as const
-        ).map(([key, label, total]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
-          >
-            {label}
-            {total !== null && total > 0 && (
-              <span className="rounded-full bg-accent px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
-                {total}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <div className="flex max-w-[860px] flex-col gap-4 pb-8">
-          {shownCards.length === 0 ? (
+        <div className="flex w-full flex-col gap-5 pb-8">
+          {cards.length === 0 ? (
             <div className="mx-auto max-w-[440px] py-20 text-center">
-              <h2 className="text-base font-semibold">
-                {tab === 'mentions'
-                  ? 'No mentions yet'
-                  : 'Nothing waits for you'}
-              </h2>
+              <h2 className="text-base font-semibold">Nothing waits for you</h2>
               <p className="mt-1.5 text-[13px] text-muted-foreground">
-                {tab === 'mentions'
-                  ? 'When an agent mentions @you or asks a question, it appears here.'
-                  : 'Topics you participate in across channels and direct messages appear here.'}
+                Topics and mentions across channels and direct messages appear
+                here.
               </p>
             </div>
           ) : (
-            shownCards.map((card) => (
+            cards.map((card) => (
               <InboxTopicCardView
                 key={card.id}
                 card={card}

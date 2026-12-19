@@ -1004,6 +1004,13 @@ input:focus-visible,
   .project-row:hover .project-fold-chevron {
     @apply text-foreground;
   }
+  .project-add {
+    @apply inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground;
+  }
+  .project-row:is(:hover, :focus-within, [data-menu]) .project-add,
+  .project-add[data-state='open'] {
+    @apply opacity-100;
+  }
   .project-kids {
     @apply mt-0.5 pl-2.5;
   }
@@ -1110,11 +1117,11 @@ input:focus-visible,
       sans-serif;
     line-height: 1;
   }
-  .emoji-picker {
-    @apply z-50 grid w-[196px] grid-cols-6 gap-0.5 rounded-lg border bg-popover p-1.5 shadow-md outline-none;
+  .emoji-picker-full {
+    @apply z-50 flex h-[368px] max-h-[var(--radix-popover-content-available-height)] w-[328px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-pop outline-none;
   }
   .emoji-choice {
-    @apply flex h-7 w-7 items-center justify-center rounded-md text-[15px] transition-colors hover:bg-accent;
+    @apply flex h-8 w-8 items-center justify-center rounded-md text-[18px] transition-colors hover:bg-accent;
     font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
       sans-serif;
   }
@@ -1253,7 +1260,10 @@ input:focus-visible,
     @apply pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-muted-foreground/40 bg-background/90 text-center backdrop-blur-[2px];
   }
   .inbox-topic-card {
-    @apply overflow-hidden rounded-xl border bg-card;
+    @apply flex flex-col gap-2;
+  }
+  .inbox-topic-box {
+    @apply rounded-xl border bg-card;
   }
   .home-project-card {
     @apply relative flex flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20;
@@ -1909,16 +1919,23 @@ input:focus-visible,
     background: hsl(var(--destructive) / 0.06);
   }
 
-  /* Above what came since the person last read: a blue line, "New" at its end. */
+  /* Above what came since the person last read: edge-to-edge blue line with "New" at the left. */
   .new-line {
-    @apply flex items-center gap-2 text-xs font-medium text-info-text;
+    @apply my-1 flex items-center gap-2 text-xs font-medium text-info-text;
   }
   .new-line::before {
     content: '';
+    @apply h-px w-5 shrink-0 bg-info;
+  }
+  .new-line::after {
+    content: '';
     @apply h-px flex-1 bg-info;
   }
+  .column .new-line {
+    @apply -mx-5;
+  }
   .topic .new-line {
-    @apply py-1 pl-9;
+    @apply py-1;
   }
   /* The message that a search led to. */
   .found {
