@@ -47,6 +47,7 @@ import { Settings, type Section, type Start } from './Settings.tsx';
 import { forgetFailure } from './Service.tsx';
 import { Setup } from './Setup.tsx';
 import { Sidebar, WIDTH } from './Sidebar.tsx';
+import { useChannelStats } from './slack.tsx';
 import { TERMINAL_TOGGLE } from './TerminalDrawer.tsx';
 import { Header, ThreadView, useReading } from './ThreadView.tsx';
 import { IconButton } from './ui.tsx';
@@ -520,7 +521,21 @@ export function App() {
   );
   const away =
     known && (!first || ['offline', 'refused'].includes(first.state));
-  const waiting = hidden ? waitingForYou(all).length : 0;
+  const channelStats = useChannelStats(projects, clients);
+  const archivedMembers = new Set(
+    projects
+      .filter((p) => p.archived)
+      .flatMap((p) => p.members.map((m) => m.id))
+  );
+  const totalChannelMentions = [...channelStats.values()].reduce(
+    (sum, s) => sum + s.mentions,
+    0
+  );
+  const waiting = hidden
+    ? waitingForYou(all).filter(
+        (e) => !e.thread.member || !archivedMembers.has(e.thread.member)
+      ).length + totalChannelMentions
+    : 0;
   const needs = `${waiting} ${waiting === 1 ? 'waits' : 'wait'} for your answer`;
   const before = useMemo(
     () =>

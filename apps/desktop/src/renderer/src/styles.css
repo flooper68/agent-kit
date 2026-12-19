@@ -970,20 +970,21 @@ input:focus-visible,
     @apply bg-accent;
   }
 
-  /* Projects: a row of a project, its agents below it as children. */
+  /* Projects: a calm 30px Slack-style row, its channels and agents below it. */
   .project-row {
     --row-back: hsl(var(--accent) / 0.6);
-    @apply relative mt-0.5 flex h-9 items-center gap-1 rounded-lg pl-3 pr-2;
+    @apply relative mt-0.5 flex h-[30px] items-center gap-1 rounded-lg pl-2.5 pr-2 text-muted-foreground;
   }
-  .project-row:is(:hover, :has([data-state='open'])) {
+  .project-row:is(:hover, [data-menu], :has([data-state='open'])) {
     background: var(--row-back);
   }
   .project-row[data-selected] {
     --row-back: hsl(var(--accent));
     background: var(--row-back);
+    @apply text-foreground;
   }
   .project-open {
-    @apply flex min-w-0 flex-1 items-center gap-2 text-left;
+    @apply flex min-w-0 flex-1 items-center gap-2 text-left text-[13.5px] font-medium text-foreground/90;
   }
   .project-open:focus-visible {
     outline: none;
@@ -991,45 +992,54 @@ input:focus-visible,
   .project-row:has(.project-open:focus-visible) {
     box-shadow: inset 0 0 0 2px hsl(var(--ring));
   }
-  .project-end {
-    @apply relative flex shrink-0 items-center gap-1 text-[13px] leading-[18px] text-muted-foreground;
+  .project-row[data-unread] .project-open {
+    @apply font-bold text-foreground;
   }
-  .project-more {
-    @apply absolute -right-1 h-6 w-[26px] rounded-md opacity-0;
+  .project-fold-chevron {
+    @apply inline-flex shrink-0 items-center text-muted-foreground transition-colors;
   }
-  .project-row:is(:hover, :has(:focus-visible)) .project-more,
-  .project-more[data-state='open'] {
-    @apply opacity-100;
-    background: var(--row-back);
+  .project-row:hover .project-fold-chevron {
+    @apply text-foreground;
   }
-  /* The button covers the time: none of it shows beside it. */
-  .project-row:is(:hover, :has(:focus-visible), :has([data-state='open']))
-    .project-end
-    .when-time {
-    @apply invisible;
+  .project-kids {
+    @apply mt-0.5 pl-2.5;
   }
-  .project-row:is(:hover, :has(:focus-visible), :has([data-state='open']))
-    .project-end
-    .dot {
-    @apply invisible;
+  .project-kids > li + li {
+    @apply mt-0.5;
   }
-  .project-fold {
-    @apply inline-flex w-4 shrink-0 justify-center text-muted-foreground hover:text-foreground;
+  .project-kids-gap {
+    @apply mt-2;
+  }
+  .row-status {
+    @apply ml-auto inline-flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground;
   }
   .queue-line {
     @apply rounded-lg border px-2.5 py-1.5;
   }
-  .member-row {
-    @apply cursor-default;
+  .member-row,
+  .channel-row {
+    @apply cursor-pointer;
+  }
+  .row[data-line]:is(.channel-row, .member-row) {
+    @apply min-h-[30px] py-[5px] pl-2 pr-2 text-muted-foreground;
+  }
+  .row:is(.channel-row, .member-row) .row-open {
+    @apply text-[13.5px] font-normal text-muted-foreground;
+  }
+  .row:is(.channel-row, .member-row)[data-selected] .row-open {
+    @apply font-medium text-foreground;
+  }
+  .row:is(.channel-row, .member-row)[data-unread] .row-open {
+    @apply font-bold text-foreground;
+  }
+  .row.channel-row[data-unread] .row-mark {
+    @apply text-foreground;
+  }
+  .row.channel-row[data-unread] .row-mark svg {
+    stroke-width: 2.5;
   }
   .member-row .row-open {
     flex: 0 1 auto;
-  }
-  .member-row .row-end {
-    @apply ml-auto;
-  }
-  .channel-row {
-    @apply cursor-default;
   }
   .channel-pill {
     @apply inline-flex max-w-full shrink-0 items-center gap-0.5 rounded-md bg-accent/80 px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground;
@@ -1446,10 +1456,9 @@ input:focus-visible,
   .row[data-hot] .row-open {
     @apply font-medium;
   }
-  /* Not read: the name stands out, beside the blue dot. */
-  .row[data-unread] .row-open,
-  .project-row[data-unread] .project-open > span:last-child {
-    @apply font-semibold text-foreground;
+  /* Not read: the name stands out. */
+  .row[data-unread] .row-open {
+    @apply font-bold text-foreground;
   }
   .row-elsewhere {
     @apply shrink-0 text-[13px] leading-[18px] text-muted-foreground;
@@ -1627,6 +1636,9 @@ input:focus-visible,
   }
   .tip kbd {
     @apply shrink-0 font-sans text-muted-foreground;
+  }
+  .hover-card {
+    @apply pointer-events-none fixed left-0 top-0 z-[195] w-[268px] rounded-xl border border-border bg-popover p-3 text-foreground shadow-pop;
   }
 
   /* --- activity: beside a conversation, or over it without the room */

@@ -25,6 +25,7 @@ import { cn, MarkdownRenderer, useToast } from '@agent-kit/ui';
 import {
   Archive,
   ArchiveRestore,
+  Copy,
   Crown,
   Ellipsis,
   Folder,
@@ -71,7 +72,15 @@ import {
   ProjectBadge,
 } from './slack.tsx';
 import { Header } from './ThreadView.tsx';
-import { Button, IconButton, Input, TextArea } from './ui.tsx';
+import {
+  Button,
+  contextPoint,
+  IconButton,
+  Input,
+  MenuItem,
+  PointMenu,
+  TextArea,
+} from './ui.tsx';
 import { agentName, clock, count, firstLine } from './words.ts';
 import { useWorld } from './world.ts';
 
@@ -310,6 +319,11 @@ function ProjectNotesView({
     }
   };
 
+  const [noteCtx, setNoteCtx] = useState<{
+    note: ProjectNote;
+    at: { x: number; y: number };
+  } | null>(null);
+
   const renderNoteRow = (note: ProjectNote, dimmed = false) => {
     const isOwner = isOwnerAuthor(note.by);
     const member = !isOwner ? membersById.get(note.by) : undefined;
@@ -327,6 +341,11 @@ function ProjectNotesView({
           'group flex items-start gap-3 border-b border-border/60 px-2 py-3 transition-colors hover:bg-accent/50',
           dimmed && 'opacity-65'
         )}
+        onContextMenu={(e) => {
+          if (window.getSelection()?.toString()) return;
+          e.preventDefault();
+          setNoteCtx({ note, at: contextPoint(e) });
+        }}
       >
         <div className="mt-0.5 shrink-0">
           {isOwner ? (
@@ -373,6 +392,32 @@ function ProjectNotesView({
 
   return (
     <section aria-label="Project notes" className="mt-4">
+      <PointMenu at={noteCtx?.at ?? null} onClose={() => setNoteCtx(null)}>
+        {noteCtx && (
+          <>
+            <MenuItem
+              icon={Copy}
+              onSelect={() =>
+                void navigator.clipboard.writeText(noteCtx.note.text)
+              }
+            >
+              Copy note
+            </MenuItem>
+            <MenuItem
+              icon={Trash2}
+              danger
+              onSelect={() => {
+                const id = noteCtx.note.id;
+                void onRemoveNote(id).catch((e: Error) =>
+                  addToast({ message: e.message })
+                );
+              }}
+            >
+              Remove note
+            </MenuItem>
+          </>
+        )}
+      </PointMenu>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3.5 py-2.5 text-[13px]">
         <div className="min-w-0 text-foreground">
           {activeNotes.length === 0 ? (
@@ -1543,6 +1588,15 @@ function ProjectSetupTab({
     ? `changed by ${by(lastVersion.by, project)}, ${formatNoteTime(lastVersion.at, now)}`
     : null;
 
+  const [memberCtx, setMemberCtx] = useState<{
+    id: string;
+    at: { x: number; y: number };
+  } | null>(null);
+  const [channelCtx, setChannelCtx] = useState<{
+    id: string;
+    at: { x: number; y: number };
+  } | null>(null);
+
   const accent = projectAppearance(effectiveProject);
   const orderedMembers = membersOf(project);
   const channels = channelsOf(project);
@@ -1783,10 +1837,18 @@ function ProjectSetupTab({
           <ul className="card divide-y overflow-hidden">
             {orderedMembers.map((member) => {
               const memberClient = clientOf(clients, member);
+              const ctx = memberCtx?.id === member.id ? memberCtx.at : null;
               return (
                 <li
                   key={member.id}
                   className="flex items-center gap-2 px-3.5 py-2.5 transition-colors hover:bg-accent/40"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setMemberCtx({
+                      id: member.id,
+                      at: contextPoint(e),
+                    });
+                  }}
                 >
                   <button
                     type="button"
@@ -1797,7 +1859,7 @@ function ProjectSetupTab({
                       name={member.name}
                       color={member.color}
                       size="sm"
-                      online={memberClient?.state === 'online'}
+                      offline={memberClient?.state !== 'online'}
                     />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
@@ -1807,7 +1869,7 @@ function ProjectSetupTab({
                         {project.head === member.id && (
                           <span
                             className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
-                            title="Head of staff"
+                            data-tip="Head of staff"
                           >
                             <Crown size={12} strokeWidth={2} />
                             <span className="sr-only">Head of staff</span>
@@ -1833,6 +1895,11 @@ function ProjectSetupTab({
                     member={member}
                     onAsk={onAsk}
                     onOpen={() => openMember(member)}
+                    open={ctx ? true : undefined}
+                    at={ctx}
+                    onOpenChange={(open) => {
+                      if (!open && ctx) setMemberCtx(null);
+                    }}
                     trigger={
                       <IconButton
                         icon={Ellipsis}
@@ -1874,10 +1941,18 @@ function ProjectSetupTab({
           <ul className="card divide-y overflow-hidden">
             {channels.map((channel) => {
               const participating = channelMembersOf(project, channel);
+              const ctx = channelCtx?.id === channel.id ? channelCtx.at : null;
               return (
                 <li
                   key={channel.id}
                   className="flex items-center gap-2 px-3.5 py-2.5 transition-colors hover:bg-accent/40"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setChannelCtx({
+                      id: channel.id,
+                      at: contextPoint(e),
+                    });
+                  }}
                 >
                   <button
                     type="button"
@@ -1919,6 +1994,11 @@ function ProjectSetupTab({
                     project={project}
                     channel={channel}
                     onAsk={onAsk}
+                    open={ctx ? true : undefined}
+                    at={ctx}
+                    onOpenChange={(open) => {
+                      if (!open && ctx) setChannelCtx(null);
+                    }}
                     trigger={
                       <IconButton
                         icon={Ellipsis}

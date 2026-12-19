@@ -178,6 +178,7 @@ export function ThreadMenu({
   align = 'end',
   open,
   at,
+  headless = false,
   onOpenChange,
   onClosed,
   onRename,
@@ -196,6 +197,8 @@ export function ThreadMenu({
   open?: boolean;
   /** Where the mouse asked for it, in the window. Otherwise it is at the button. */
   at?: { x: number; y: number } | null;
+  /** Render only the cursor-anchored trigger (no visible ••• button). */
+  headless?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** It is gone, and something else may have the focus already. */
   onClosed?: () => void;
@@ -367,7 +370,9 @@ export function ThreadMenu({
   return (
     <>
       <DropdownMenu open={open} onOpenChange={onOpenChange}>
-        {at && <IconButton {...button} onClick={() => onOpenChange?.(true)} />}
+        {at && !headless && (
+          <IconButton {...button} onClick={() => onOpenChange?.(true)} />
+        )}
         <DropdownMenu.Trigger asChild>
           {at ? (
             <span

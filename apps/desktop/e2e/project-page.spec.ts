@@ -154,9 +154,12 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
     await h.call('POST', `projects/${project.id}/notes`, n);
   }
 
-  // Open Parser 3 -> Board 5.1 Activity tab.
+  // Open Parser 3 via right-click -> Board 5.1 Activity tab.
   const side = page.getByRole('navigation', { name: 'Threads' });
-  await side.getByRole('button', { name: 'Parser 3', exact: true }).click();
+  await side
+    .getByRole('button', { name: 'Parser 3', exact: true })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open the project' }).click();
   await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
   await expect(
     page.getByRole('tab', { name: 'Activity', selected: true })

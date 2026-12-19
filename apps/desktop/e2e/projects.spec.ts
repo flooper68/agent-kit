@@ -176,7 +176,10 @@ test('makes a project, adds its agents, and writes to the head of staff', async 
   const builder = (await projectsOf())[0]!.members[1]!;
   expect(threads.map((t) => t.member)).toEqual([builder.id]);
   await expect(side.getByText('No threads yet')).toBeVisible();
-  await side.getByRole('button', { name: 'Parser 3', exact: true }).click();
+  await side
+    .getByRole('button', { name: 'Parser 3', exact: true })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open the project' }).click();
   await page.getByRole('tab', { name: 'Setup' }).click();
 
   // Removing an agent leaves its threads; a project goes once it has none.
@@ -545,23 +548,20 @@ test('keeps the agents in the order given, by dragging or by the menu, the head 
   await expect.poll(agents).toEqual(['Planner', 'Tester', 'Writer']);
   await expect(row('Planner')).not.toHaveAttribute('draggable', 'true');
 
-  // The menu moves it too, and offers no step past an end.
-  await row('Writer').hover();
-  await page.getByRole('button', { name: 'Actions for Writer' }).click();
+  // The right-click menu moves it too, and offers no step past an end.
+  await row('Writer').click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Move down' })).toHaveCount(
     0
   );
   await page.getByRole('menuitem', { name: 'Move up' }).click();
   await expect.poll(recorded).toEqual(['Planner', 'Writer', 'Tester']);
-  await row('Writer').hover();
-  await page.getByRole('button', { name: 'Actions for Writer' }).click();
+  await row('Writer').click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  // With the keys, the focus stays on the row that moved.
+  // With the keys, Shift+F10 opens the menu and focus stays on the moved row.
   await row('Writer').locator('.row-open').focus();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('Shift+F10');
   await page.getByRole('menuitem', { name: 'Move down' }).focus();
   await page.keyboard.press('Enter');
   await expect.poll(agents).toEqual(['Planner', 'Tester', 'Writer']);
@@ -577,7 +577,8 @@ test('keeps the agents in the order given, by dragging or by the menu, the head 
   await page
     .getByRole('navigation', { name: 'Threads' })
     .getByRole('button', { name: 'Garden planner', exact: true })
-    .click();
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open the project' }).click();
   await page.getByRole('tab', { name: 'Setup' }).click();
   await expect(
     page.getByRole('region', { name: 'Agents', exact: true }).locator('li b')
@@ -644,13 +645,12 @@ test('reorders projects by drag and menu, and archives and restores them', async
 
   // Drop Beta onto the Projects heading to move it to the top.
   await projectRow('Beta').dragTo(
-    side.getByRole('heading', { name: 'Projects' })
+    side.getByRole('button', { name: 'Projects' })
   );
   await expect.poll(activeNames).toEqual(['Beta', 'Gamma', 'Alpha']);
 
-  // Menu Move down / Move up also reorders, without stepping past an end.
-  await projectRow('Beta').hover();
-  await activeList.getByRole('button', { name: 'Actions for Beta' }).click();
+  // Right-click menu Move down / Move up also reorders, without stepping past an end.
+  await projectRow('Beta').click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'Move down' }).click();
   await expect.poll(activeNames).toEqual(['Gamma', 'Beta', 'Alpha']);
@@ -661,9 +661,8 @@ test('reorders projects by drag and menu, and archives and restores them', async
     page.getByRole('main').locator('article.home-project-card b')
   ).toHaveText(['Gamma', 'Beta', 'Alpha']);
 
-  // Archive Beta from its menu: it leaves active Projects and enters folded Archived.
-  await projectRow('Beta').hover();
-  await activeList.getByRole('button', { name: 'Actions for Beta' }).click();
+  // Archive Beta from its right-click menu: it leaves active Projects and enters folded Archived.
+  await projectRow('Beta').click({ button: 'right' });
   await page.getByRole('menuitem', { name: /^Archive project/ }).click();
   await expect.poll(activeNames).toEqual(['Gamma', 'Alpha']);
   const archivedToggle = side.getByRole('button', { name: 'Archived' });
@@ -725,11 +724,7 @@ test('reorders projects by drag and menu, and archives and restores them', async
       .getByRole('list', { name: 'Projects', exact: true })
       .locator('.project-row')
       .filter({ has: page.getByRole('button', { name, exact: true }) });
-    await row.hover();
-    await sideAfter
-      .getByRole('list', { name: 'Projects', exact: true })
-      .getByRole('button', { name: `Actions for ${name}`, exact: true })
-      .click();
+    await row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: /^Archive project/ }).click();
   }
   await expect(

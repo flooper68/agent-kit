@@ -275,6 +275,8 @@ test('goes through the rows and their buttons with the arrow keys', async () => 
   // After New thread, Home and the button of Projects.
   await side().getByRole('button', { name: 'New project' }).focus();
   await page.keyboard.press('Tab');
+  expect(await focused()).toBe('Threads');
+  await page.keyboard.press('Tab');
   expect(await focused()).toBe('Boss');
   const fold = row('Boss').getByRole('button', { name: '1 child thread' });
   if ((await fold.getAttribute('aria-expanded')) === 'true')

@@ -1,9 +1,10 @@
-import type { KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import {
   AGENT_COLORS,
   PROJECT_COLORS,
   PROJECT_ICONS,
   type AgentColor,
+  type ChannelMessage,
   type MachineKind,
   type Project,
   type ProjectColor,
@@ -27,8 +28,10 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-react';
+import { mergeChannelStreams } from './channels.ts';
 import type { Client } from './client.ts';
 import { FILES } from './opening.tsx';
+import { channelsOf } from './projects.ts';
 
 // Shared Slack-style visual primitives used across Sidebar, Channels (Boards 2.1–2.4),
 // Agent Messages & Work (Boards 3.1–3.4), Inbox & Home (Boards 4.1–4.2), and
@@ -304,34 +307,35 @@ export function AgentAvatar({
   color,
   size = 'md',
   online,
+  offline,
   className,
 }: {
   name: string;
   color?: AgentColor;
   size?: 'xs' | 'sm' | 'md';
   online?: boolean;
+  offline?: boolean;
   className?: string;
 }) {
   const dims =
     size === 'xs'
-      ? 'h-4 w-4 rounded text-[9.5px]'
+      ? 'h-5 w-5 rounded-[5px] text-[11px]'
       : size === 'sm'
         ? 'h-6 w-6 rounded-md text-[11px]'
         : 'h-8 w-8 rounded-lg text-[13px]';
+  const dimmed = offline ?? online === false;
   return (
     <span
       className={cn(
         'relative inline-flex shrink-0 items-center justify-center font-semibold',
         dims,
         agentTint(name, color),
+        dimmed && 'opacity-50',
         className
       )}
       aria-hidden="true"
     >
       {name.slice(0, 1).toUpperCase()}
-      {online && (
-        <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border-[1.5px] border-background bg-emerald-500" />
-      )}
     </span>
   );
 }
@@ -390,7 +394,7 @@ function platformLabelOf(client?: Client): string {
   return '';
 }
 
-function shortFolderPath(folder?: string): string {
+export function shortFolderPath(folder?: string): string {
   if (!folder) return '';
   return folder.replace(
     /^(?:\/(?:Users|home)\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/,
@@ -698,6 +702,137 @@ export function subscribeChannelRead(fn: () => void): () => void {
   return () => {
     channelReadListeners.delete(fn);
   };
+}
+
+export interface ChannelStat {
+  /** Unread Inbox-worthy topics (replied / mentions you / includes person). */
+  unread: number;
+  /** Unread topics mentioning `@you`. */
+  mentions: number;
+  /** Any unread agent message in the channel (for bold sidebar state). */
+  hasUnread: boolean;
+  /** Newest messages for hover detail cards (newest first, up to 3). */
+  recent: ChannelMessage[];
+}
+
+/**
+ * Shared live channel unread, `@you` mention, and recent-message stats across
+ * Sidebar, ProjectsSection, and Home so counts and bold states stay in sync.
+ */
+export function useChannelStats(
+  projects: readonly Project[],
+  clients: readonly Client[]
+): Map<string, ChannelStat> {
+  const [tick, setTick] = useState(0);
+  const activeProjects = useMemo(
+    () => projects.filter((p) => !p.archived),
+    [projects]
+  );
+  const onlineChatClients = useMemo(
+    () =>
+      clients.filter(
+        (c) => c.state === 'online' && Boolean(c.machine?.channelChat)
+      ),
+    [clients]
+  );
+  const chatSig = onlineChatClients
+    .map((c) => c.connection.id)
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    const unsubs = [
+      subscribeChannelRead(() => setTick((n) => n + 1)),
+      ...onlineChatClients.map((c) =>
+        c.channelChanged.subscribe(() => setTick((n) => n + 1))
+      ),
+    ];
+    return () => unsubs.forEach((u) => u());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by chatSig
+  }, [chatSig]);
+
+  const channelIdsSig = activeProjects
+    .flatMap((p) => channelsOf(p).map((c) => c.id))
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!onlineChatClients.length || !channelIdsSig) return;
+    let cancelled = false;
+    const ids = channelIdsSig.split(',');
+    void Promise.all(
+      ids.flatMap((chId) =>
+        onlineChatClients.map(async (client) => {
+          try {
+            const { messages } = await client.call<{
+              messages: ChannelMessage[];
+            }>('GET', `channels/${chId}/messages`);
+            if (cancelled) return;
+            for (const m of messages) client.putChannelMessage(m);
+          } catch {
+            /* ignore unavailable channel */
+          }
+        })
+      )
+    ).then(() => {
+      if (!cancelled) setTick((n) => n + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by channelIdsSig + chatSig
+  }, [channelIdsSig, chatSig]);
+
+  return useMemo(() => {
+    void tick;
+    const byChannel = new Map<string, ChannelStat>();
+    for (const project of activeProjects) {
+      for (const ch of channelsOf(project)) {
+        const stream = mergeChannelStreams(
+          onlineChatClients.map((c) => c.channelMessagesOf(ch.id))
+        );
+        if (!stream.length) continue;
+        const roots: ChannelMessage[] = [];
+        const repliesByRoot = new Map<string, ChannelMessage[]>();
+        for (const msg of stream) {
+          if (msg.replyTo) {
+            const list = repliesByRoot.get(msg.replyTo) ?? [];
+            list.push(msg);
+            repliesByRoot.set(msg.replyTo, list);
+          } else {
+            roots.push(msg);
+          }
+        }
+        let unread = 0;
+        let mentions = 0;
+        let hasUnread = false;
+        for (const root of roots) {
+          const replies = repliesByRoot.get(root.id) ?? [];
+          const full = [root, ...replies];
+          const updatedAt = Math.max(...full.map((m) => m.createdAt));
+          const lastMsg = full.at(-1)!;
+          const isTopicUnread =
+            lastMsg.author.kind !== 'person' &&
+            updatedAt > getChannelReadAt(root.id);
+          if (isTopicUnread) hasUnread = true;
+          const mentionsYou = full.some(
+            (m) => m.author.kind !== 'person' && hasYouMention(m.text)
+          );
+          const hasPerson = full.some((m) => m.author.kind === 'person');
+          if (!replies.length && !mentionsYou && !hasPerson) continue;
+          if (isTopicUnread) {
+            unread += 1;
+            if (mentionsYou) mentions += 1;
+          }
+        }
+        const recent = [...stream]
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, 3);
+        byChannel.set(ch.id, { unread, mentions, hasUnread, recent });
+      }
+    }
+    return byChannel;
+  }, [activeProjects, onlineChatClients, tick]);
 }
 
 /**

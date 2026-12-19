@@ -23,11 +23,14 @@ import { cn, Popover } from '@agent-kit/ui';
 import {
   ArrowUp,
   CircleAlert,
+  Copy,
   Crown,
   Ellipsis,
+  ExternalLink,
   Hash,
   History,
   Layers,
+  MailOpen,
   MessageSquare,
   Paperclip,
   Pencil,
@@ -70,6 +73,7 @@ import {
 } from './projects.ts';
 import { ConnectionBanner } from './Service.tsx';
 import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
+import { ThreadMenu } from './ThreadMenu.tsx';
 import {
   TERMINAL_TOGGLE,
   TerminalButton,
@@ -91,10 +95,13 @@ import {
 import {
   Banner,
   Button,
+  contextPoint,
   Field,
   IconButton,
   Input,
+  MenuItem,
   Option,
+  PointMenu,
   Spin,
   TextArea,
 } from './ui.tsx';
@@ -332,8 +339,47 @@ function DirectMessageItem({
     .reverse()
     .find((e) => e.kind === 'out' || e.kind === 'ask');
 
+  const [ctxAt, setCtxAt] = useState<{ x: number; y: number } | null>(null);
   const openTarget = (e: { ctrlKey: boolean; metaKey: boolean }) =>
     toPage(e) ? open(keyOf(client, thread)) : onShow();
+  const handleCtx = (e: React.MouseEvent) => {
+    if (window.getSelection()?.toString()) return;
+    e.preventDefault();
+    setCtxAt(contextPoint(e));
+  };
+  const copyBody =
+    (lastOut && 'text' in lastOut ? lastOut.text : null) ??
+    (firstIn?.kind === 'in' ? firstIn.text : null) ??
+    thread.title;
+  const ctxMenu = (
+    <PointMenu at={ctxAt} onClose={() => setCtxAt(null)}>
+      <MenuItem icon={MessageSquare} onSelect={onShow}>
+        Open topic in panel
+      </MenuItem>
+      <MenuItem
+        icon={ExternalLink}
+        onSelect={() => open(keyOf(client, thread))}
+      >
+        Open in full view
+      </MenuItem>
+      <MenuItem
+        icon={Copy}
+        onSelect={() => void navigator.clipboard.writeText(copyBody)}
+      >
+        Copy message
+      </MenuItem>
+      {!thread.unread && client.state === 'online' && (
+        <MenuItem
+          icon={MailOpen}
+          onSelect={() =>
+            void client.call('PATCH', `threads/${thread.id}`, { unread: true })
+          }
+        >
+          Mark unread
+        </MenuItem>
+      )}
+    </PointMenu>
+  );
 
   // 1. Work done in a channel: rendered as a shared message ("I answered in #channel").
   if (channel) {
@@ -349,7 +395,9 @@ function DirectMessageItem({
         data-shown={shown || undefined}
         data-thread={thread.id}
         aria-label={`${member.name} in #${channel.name}`}
+        onContextMenu={handleCtx}
       >
+        {ctxMenu}
         <div className="channel-msg-gutter">
           <AgentAvatar name={member.name} color={member.color} />
         </div>
@@ -359,11 +407,6 @@ function DirectMessageItem({
               {member.name}
             </span>
             <span className="agent-badge">AGENT</span>
-            <MachineBadge
-              machine={member.machine}
-              client={client}
-              folder={member.folder}
-            />
             <time className="text-[11.5px] tabular-nums text-muted-foreground">
               {clock(at)}
             </time>
@@ -433,7 +476,9 @@ function DirectMessageItem({
         data-shown={shown || undefined}
         data-thread={thread.id}
         aria-label={`Topic from ${senderName}: ${thread.title}`}
+        onContextMenu={handleCtx}
       >
+        {ctxMenu}
         <div className="channel-msg-gutter">
           <AgentAvatar name={member.name} color={member.color} />
         </div>
@@ -443,11 +488,6 @@ function DirectMessageItem({
               {member.name}
             </span>
             <span className="agent-badge">AGENT</span>
-            <MachineBadge
-              machine={member.machine}
-              client={client}
-              folder={member.folder}
-            />
             <time className="text-[11.5px] tabular-nums text-muted-foreground">
               {clock(firstIn.at)}
             </time>
@@ -508,7 +548,9 @@ function DirectMessageItem({
       data-shown={shown || undefined}
       data-thread={thread.id}
       aria-label={`Topic: ${thread.title}`}
+      onContextMenu={handleCtx}
     >
+      {ctxMenu}
       <div className="channel-msg-gutter">
         <PersonAvatar />
       </div>
@@ -1127,6 +1169,11 @@ export function AgentPage({
   const client = clientOf(clients, member);
   const [tab, setTab] = useState<AgentTab>('messages');
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [workMenu, setWorkMenu] = useState<{
+    entry: Entry;
+    at: { x: number; y: number };
+    open: boolean;
+  } | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [more, setMore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -1764,6 +1811,15 @@ export function AgentPage({
                                   data-shown={isShown || undefined}
                                   aria-expanded={isShown}
                                   className="work-row w-full"
+                                  onContextMenu={(e) => {
+                                    if (!entry) return;
+                                    e.preventDefault();
+                                    setWorkMenu({
+                                      entry,
+                                      at: contextPoint(e),
+                                      open: true,
+                                    });
+                                  }}
                                   onClick={(e) => {
                                     if (toPage(e)) {
                                       if (entry) open(entry.key);
@@ -1958,6 +2014,19 @@ export function AgentPage({
           folder={member.folder}
           open={terminalOpen}
           onClose={() => setTerminalOpen(false)}
+        />
+      )}
+      {workMenu && (
+        <ThreadMenu
+          entry={workMenu.entry}
+          selected={shown?.key === workMenu.entry.key}
+          open={workMenu.open}
+          at={workMenu.at}
+          headless
+          onRename={() => open(workMenu.entry.key)}
+          onOpenChange={(next) => {
+            setWorkMenu((prev) => (prev ? { ...prev, open: next } : null));
+          }}
         />
       )}
       <Asked ask={ask} onClose={() => setAsk(null)} />

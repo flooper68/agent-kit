@@ -82,8 +82,11 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
     side.getByRole('button', { name: 'Parser 3', exact: true })
   ).toBeVisible();
 
-  // Open Project page, switch to Setup tab, and create #parser-rewrite.
-  await side.getByRole('button', { name: 'Parser 3', exact: true }).click();
+  // Open Project page via right-click, switch to Setup tab, and create #parser-rewrite.
+  await side
+    .getByRole('button', { name: 'Parser 3', exact: true })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open the project' }).click();
   await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
   await page.getByRole('tab', { name: 'Setup' }).click();
 
