@@ -6,6 +6,35 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-19
+
+### Added
+
+- **Managed machines (persistent pause-and-resume Docker & Kubernetes):** run a
+  persistent container or Kubernetes `StatefulSet` backed by named Docker
+  volumes or a Kubernetes `PersistentVolumeClaim` (with optional `StorageClass`)
+  that preserves `/workspace` and Claude session state across pauses, shares
+  multiple concurrent threads on one instance, and deletes its disk cleanly when
+  removed.
+- **Automatic pause and wake with Keep awake:** managed machines pause
+  automatically when idle (only when no turns, background tasks, terminals, or
+  port forwards are active), stay asleep when reading threads, listing
+  terminals, or deleting threads, and wake automatically on follow-up messages,
+  scheduled turns, project agent `@mention`s, new terminals, or folder browsing.
+  Pause, wake, or toggle **Keep awake** directly from **Settings → Machines**.
+- **Unified folder picker for managed machines:** browse and create folders
+  inside a managed machine’s persistent `/workspace` directly from **New
+  thread** and **Agent → Setup**, using the same folder dialog as physical
+  machines while waking paused machines on demand.
+- **Flexible Claude credentials & outbound proxy rules:** authenticate managed
+  machines with host-injected proxy credentials (**Setup token** or **API
+  key**), or sign in once with **Persistent login** stored on the machine’s
+  disk, while keeping full outbound egress rules, audit logging, integrated
+  terminals, and port forwarding.
+- **Updated Managed & scalable machines documentation:** expanded the public
+  docs guide, README, and homepage to cover both persistent managed machines
+  and ephemeral scalable pools.
+
 ## [0.8.1] - 2026-12-19
 
 ### Fixed
@@ -508,7 +537,8 @@ pause` / `project pause`, or with `paused` in `agent_update` and
 - Scheduled messages, usage limits and going on after a limit, control from
   outside the app, and search.
 
-[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/flooper68/agent-kit/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/flooper68/agent-kit/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/flooper68/agent-kit/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/flooper68/agent-kit/compare/v0.7.0...v0.7.1
