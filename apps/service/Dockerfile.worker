@@ -1,0 +1,38 @@
+# Reusable non-root base image for both `agent-kit worker` and `agent-kit egress-proxy`.
+# Build from repository root after `bun run --cwd apps/service build`:
+#   docker build -f apps/service/Dockerfile.worker -t agent-kit-worker:latest .
+
+FROM node:24-bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3 \
+      ca-certificates \
+      curl \
+      git \
+      ripgrep \
+      gh \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install --global @anthropic-ai/claude-code \
+    && npm cache clean --force
+
+# Prepare non-root workspace & data directories (uid 1000 `node`).
+# Running as non-root is required so Claude Code accepts `permission: 'full'`.
+RUN mkdir -p /workspace /var/lib/agent-kit/attachments /var/lib/agent-kit/claude /opt/agent-kit \
+    && chown -R node:node /workspace /var/lib/agent-kit /opt/agent-kit
+
+COPY --chown=node:node apps/service/dist/agent-kit.js /opt/agent-kit/agent-kit.js
+RUN printf '#!/bin/sh\nexec node /opt/agent-kit/agent-kit.js "$@"\n' > /usr/local/bin/agent-kit \
+    && chmod 0755 /usr/local/bin/agent-kit
+
+ENV NO_PROXY=127.0.0.1,localhost,::1 \
+    no_proxy=127.0.0.1,localhost,::1 \
+    CLAUDE_CONFIG_DIR=/var/lib/agent-kit/claude \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    AGENT_KIT_WORKSPACE=/workspace \
+    AGENT_KIT_DATA_DIR=/var/lib/agent-kit
+
+WORKDIR /workspace
+USER node
+
+EXPOSE 4780
+CMD ["agent-kit", "worker"]
