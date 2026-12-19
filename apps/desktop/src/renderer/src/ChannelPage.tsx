@@ -26,7 +26,7 @@ import {
   MessageSquare,
   MessageSquareText,
   Paperclip,
-  SmilePlus,
+  Pencil,
   ThumbsUp,
   X,
 } from 'lucide-react';
@@ -34,13 +34,13 @@ import { isPicture } from './attached.ts';
 import { escapes, PANEL } from './AgentPage.tsx';
 import { useRoom, useWindowWidth } from './Activity.tsx';
 import {
-  PICKER_EMOJIS,
   reactionSummary,
   useChannelChat,
   type ReactionSummary,
 } from './channels.ts';
 import type { Client } from './client.ts';
 import { Composer } from './Composer.tsx';
+import { EmojiPickerButton } from './EmojiPicker.tsx';
 import { FileChip, ShotButton } from './FileChip.tsx';
 import { useHoverCard } from './HoverCard.tsx';
 import { useStored } from './hooks.ts';
@@ -89,59 +89,6 @@ import { useWorld, type Entry } from './world.ts';
 const openChannelThreads = new Map<string, string>();
 
 const GROUP_WINDOW_MS = 5 * 60_000;
-
-function EmojiPickerButton({
-  onPick,
-  compact = false,
-}: {
-  onPick: (emoji: string) => void;
-  compact?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          className={compact ? 'reaction-add' : 'channel-action-btn'}
-          aria-label="Add reaction"
-          data-tip="Add reaction"
-        >
-          <SmilePlus size={compact ? 13 : 15} strokeWidth={1.75} />
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          side="top"
-          align="end"
-          sideOffset={6}
-          collisionPadding={8}
-          aria-label="Choose a reaction"
-          className="emoji-picker"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') e.stopPropagation();
-          }}
-        >
-          {PICKER_EMOJIS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              className="emoji-choice"
-              aria-label={`React with ${emoji}`}
-              onClick={() => {
-                setOpen(false);
-                onPick(emoji);
-              }}
-            >
-              {emoji}
-            </button>
-          ))}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
 
 function ReactionPill({
   reaction,
@@ -613,6 +560,7 @@ export function ChannelPage({
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [alsoSendToChannel, setAlsoSendToChannel] = useState(false);
   const [draggingPane, setDraggingPane] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
   const [collapsedDays, setCollapsedDays] = useState<Set<string>>(
     () => new Set()
   );
@@ -647,6 +595,7 @@ export function ChannelPage({
     setInspectRef(null);
     setProblem(null);
     setAlsoSendToChannel(false);
+    setMembersOpen(false);
     setCollapsedDays(new Set());
   }, [channel.id]);
 
@@ -1018,34 +967,102 @@ export function ChannelPage({
               />
               <h1 className="truncate font-medium">{channel.name}</h1>
               {channel.description && (
-                <span className="ml-2 hidden truncate text-[13px] text-muted-foreground md:inline">
+                <span
+                  data-tip={channel.description}
+                  data-tip-cut
+                  className="ml-2 hidden truncate text-[13px] text-muted-foreground md:inline"
+                >
                   {channel.description}
                 </span>
               )}
             </nav>
             {participating.length > 0 && (
-              <div
-                className="mr-1 hidden items-center gap-1 rounded-lg border bg-card px-1.5 py-1 lg:flex"
-                aria-label="Channel members"
-                data-tip={participating
-                  .map(
-                    (m) =>
-                      `${m.name} (${m.machine}${isMemberOnline(m) ? '' : ', offline'})`
-                  )
-                  .join(', ')}
-              >
-                {participating.slice(0, 4).map((m) => (
-                  <AgentAvatar
-                    key={m.id}
-                    name={m.name}
-                    color={m.color}
-                    size="xs"
-                  />
-                ))}
-                <span className="px-0.5 text-[11.5px] font-medium tabular-nums text-muted-foreground">
-                  {participating.length + 1}
-                </span>
-              </div>
+              <Popover.Root open={membersOpen} onOpenChange={setMembersOpen}>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    className="mr-1 hidden items-center gap-1 rounded-lg border bg-card px-1.5 py-1 transition-colors hover:bg-accent lg:flex"
+                    aria-label="Channel members"
+                    data-tip="View channel members"
+                  >
+                    {participating.slice(0, 4).map((m) => (
+                      <AgentAvatar
+                        key={m.id}
+                        name={m.name}
+                        color={m.color}
+                        size="xs"
+                      />
+                    ))}
+                    <span className="px-0.5 text-[11.5px] font-medium tabular-nums text-muted-foreground">
+                      {participating.length + 1}
+                    </span>
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="end"
+                    sideOffset={6}
+                    collisionPadding={8}
+                    aria-label={`Members of #${channel.name}`}
+                    className="z-50 max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto rounded-xl border bg-popover p-2 text-[13px] text-popover-foreground shadow-pop outline-none"
+                  >
+                    <div className="px-2 pb-1.5 pt-0.5 text-xs font-medium text-muted-foreground">
+                      {count(participating.length + 1, 'member', 'members')} in
+                      #{channel.name}
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      <div className="flex items-center gap-2 rounded-lg px-2 py-1.5">
+                        <PersonAvatar size="xs" />
+                        <span className="truncate font-medium">You</span>
+                      </div>
+                      {participating.map((m) => {
+                        const online = isMemberOnline(m);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent"
+                            onClick={() => {
+                              setMembersOpen(false);
+                              showPage({ kind: 'member', id: m.id });
+                            }}
+                          >
+                            <AgentAvatar
+                              name={m.name}
+                              color={m.color}
+                              size="xs"
+                              offline={!online}
+                            />
+                            <span className="min-w-0 flex-1 truncate font-medium">
+                              {m.name}
+                            </span>
+                            <span className="shrink-0 text-[11.5px] text-muted-foreground">
+                              {!online
+                                ? 'offline'
+                                : moreThanOne
+                                  ? m.machine
+                                  : 'online'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="mt-1.5 border-t pt-1.5">
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                        onClick={() => {
+                          setMembersOpen(false);
+                          setAsk({ kind: 'edit-channel', project, channel });
+                        }}
+                      >
+                        <Pencil size={13} strokeWidth={1.75} />
+                        Edit channel members
+                      </button>
+                    </div>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
             )}
             {terminalClient && terminalMember && (
               <TerminalButton
@@ -1085,7 +1102,7 @@ export function ChannelPage({
             ref={feedBox}
             className="min-h-0 flex-1 overflow-y-auto pb-4 pt-3"
           >
-            <div className="flex w-full flex-col">
+            <div className="flex min-h-full w-full flex-col justify-end">
               {problem && (
                 <p role="alert" className="mb-3 px-5 text-destructive-text">
                   {problem}
@@ -1100,22 +1117,40 @@ export function ChannelPage({
                   </Banner>
                 </div>
               )}
-              {chat.supported && !rootMessages.length && chat.loaded && (
-                <div className="max-w-[520px] px-5 py-10">
-                  <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-foreground">
-                    <Hash size={18} strokeWidth={2} />
-                  </div>
-                  <h2 className="text-base font-semibold">#{channel.name}</h2>
+              {chat.supported && chat.loaded && (
+                <div
+                  className={
+                    rootMessages.length > 0
+                      ? 'px-5 pb-3 pt-4'
+                      : 'max-w-[520px] px-5 py-10'
+                  }
+                >
+                  {!rootMessages.length && (
+                    <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-foreground">
+                      <Hash size={18} strokeWidth={2} />
+                    </div>
+                  )}
+                  <h2
+                    className={
+                      rootMessages.length > 0
+                        ? 'text-[15px] font-semibold'
+                        : 'text-base font-semibold'
+                    }
+                  >
+                    #{channel.name}
+                  </h2>
                   {channel.description && (
-                    <p className="mt-1.5 text-[13.5px] text-muted-foreground">
+                    <p className="mt-1 text-[13px] text-muted-foreground">
                       {channel.description}
                     </p>
                   )}
-                  <p className="mt-2 text-[13px] text-muted-foreground">
-                    {participating.length > 0
-                      ? `Shared room for ${participating.map((m) => m.name).join(', ')}. Mention @Agent to start a topic, reply in topics, or react to messages.`
-                      : 'Add agents to this channel to start discussing here.'}
-                  </p>
+                  {!rootMessages.length && (
+                    <p className="mt-2 text-[13px] text-muted-foreground">
+                      {participating.length > 0
+                        ? `Shared room for ${participating.map((m) => m.name).join(', ')}. Mention @Agent to start a topic, reply in topics, or react to messages.`
+                        : 'Add agents to this channel to start discussing here.'}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1193,6 +1228,7 @@ export function ChannelPage({
                 client={composerClient}
                 clients={clients}
                 folder={composerFolder}
+                workspaceFolder={composerFolder || undefined}
                 draftKey={`channel/${project.id}/${channel.id}`}
                 commands={[]}
                 placeholder={`Message #${channel.name}`}
@@ -1418,12 +1454,13 @@ export function ChannelPage({
                   )}
                 </div>
                 {composerClient && (
-                  <div className="border-t px-3 py-3">
+                  <div className="w-full px-4 pb-3">
                     <Composer
                       key={`thread:${openRoot.id}`}
                       client={composerClient}
                       clients={clients}
                       folder={composerFolder}
+                      workspaceFolder={composerFolder || undefined}
                       draftKey={`channel-thread/${project.id}/${channel.id}/${openRoot.id}`}
                       commands={[]}
                       placeholder="Reply…"

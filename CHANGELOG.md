@@ -8,6 +8,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ### Changed
 
+- **Slack-style Inbox, full searchable emoji picker, channel member popover & bottom-anchored streams:**
+  unified Inbox into a single combined feed (dropping the extra `Topics / Mentions / All` tab strip and `@ Mentions you` badge), made cards full-width
+  with channel/agent titles outside the card box, and replaced bare reply inputs
+  with the unified full composer (`+` attachments, `@` mentions, searchable
+  emoji picker, multiline) across Channels, Topics, Agent DMs, Inbox, and
+  Threads; upgraded the
+  reaction picker to a full searchable Unicode emoji picker with category tabs,
+  frequently used history, and hover previews; made the channel header member
+  chip an interactive popover listing online/offline participants with quick
+  access to edit members and added hover tooltips for truncated channel
+  descriptions; added rich hover detail cards for Project Activity and Agent
+  Work rows; added a hover `+` quick-add menu on sidebar projects and hid the
+  empty `Threads` section when active projects exist; bottom-anchored short
+  Channel and Agent DM streams above the composer with compact welcome headers;
+  and made the `New` unread divider span full width edge-to-edge with its label
+  on the left.
 - **Full-width Slack streams, zero-gap hover rows & full-height panels:**
   removed horizontal centering across Channels, Agent DMs, and Threads so
   every stream and composer fills the full pane width; channel and DM messages

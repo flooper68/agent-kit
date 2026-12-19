@@ -197,6 +197,19 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   );
   await expect(builderCard).toBeVisible();
 
+  // Interactive Channel members popover lists You + channel agents and Edit channel members.
+  await page.getByRole('button', { name: 'Channel members' }).click();
+  const membersPopover = page.getByRole('dialog', {
+    name: 'Members of #parser-rewrite',
+  });
+  await expect(membersPopover).toBeVisible();
+  await expect(membersPopover).toContainText('3 members in #parser-rewrite');
+  await expect(
+    membersPopover.getByRole('button', { name: 'Edit channel members' })
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(membersPopover).toBeHidden();
+
   // Hover Builder's message: edge-to-edge zero-gap row with monochrome Slack action icons.
   await builderCard.hover();
   await expect(builderCard).toHaveCSS('border-radius', '0px');
@@ -207,6 +220,9 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
     builderCard.getByRole('button', { name: 'More message actions' })
   ).toBeVisible();
   await builderCard.getByRole('button', { name: 'Add reaction' }).click();
+  const emojiSearch = page.getByRole('searchbox', { name: 'Search all emoji' });
+  await expect(emojiSearch).toBeVisible();
+  await emojiSearch.fill('thumbs up');
   await page.getByRole('button', { name: 'React with 👍' }).click();
   const thumbsPill = builderCard
     .locator('.reaction-pill')

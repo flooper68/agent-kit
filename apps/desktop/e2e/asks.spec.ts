@@ -130,7 +130,7 @@ async function setupProjects() {
   return { p1, p2 };
 }
 
-test('Inbox shows Slack-like Topics / Mentions / All cards and replies in place; Home shows project cards', async () => {
+test('Inbox shows unified Slack-like topic cards with full composers and replies in place; Home shows project cards', async () => {
   await resize(1380, 840);
   const { p1 } = await setupProjects();
 
@@ -179,15 +179,11 @@ test('Inbox shows Slack-like Topics / Mentions / All cards and replies in place;
   await expect(parserCard).toContainText('unit-8');
   await shot('home-projects');
 
-  // Board 4.1: Inbox has Topics / Mentions / All tabs and Slack-like topic cards.
+  // Board 4.1: Unified Slack-like Inbox combining topics and mentions with full composers.
   await side.getByRole('button', { name: /^Inbox/ }).click();
-  const tabs = page.getByRole('tablist', { name: 'Inbox filter' });
-  await expect(tabs.getByRole('tab', { name: /^Topics/ })).toHaveAttribute(
-    'aria-selected',
-    'true'
+  await expect(page.getByRole('tablist', { name: 'Inbox filter' })).toHaveCount(
+    0
   );
-  await expect(tabs.getByRole('tab', { name: /^Mentions/ })).toBeVisible();
-  await expect(tabs.getByRole('tab', { name: 'All' })).toBeVisible();
 
   const cards = page.locator('article.inbox-topic-card');
   await expect(cards).toHaveCount(2);
@@ -195,18 +191,24 @@ test('Inbox shows Slack-like Topics / Mentions / All cards and replies in place;
   const builderCard = page.getByRole('article', { name: 'Topic in Builder' });
   await expect(unit8Card).toContainText('Join unit 8 with unit 4?');
   await expect(builderCard).toContainText('May I merge unit 6?');
+  // Opening Inbox must not auto-focus the bottom card's composer.
+  await expect(
+    unit8Card.getByPlaceholder('Reply in the topic…')
+  ).not.toBeFocused();
   await shot('inbox-topics');
 
-  // Switch to Mentions tab: both topics mention @you / ask you.
-  await tabs.getByRole('tab', { name: /^Mentions/ }).click();
-  await expect(cards).toHaveCount(2);
+  // Mention popup inside an Inbox card renders unclipped above the composer.
+  await unit8Card.getByRole('button', { name: 'Mention an agent' }).click();
+  await expect(page.getByRole('option', { name: /Lead/ })).toBeVisible();
+  await page.keyboard.press('Escape');
 
   // Reply in place inside the #unit-8 topic card -> marks read and posts reply into the channel topic!
+  await expect(unit8Card).toHaveAttribute('data-unread', 'true');
   const replyInput = unit8Card.getByPlaceholder('Reply in the topic…');
   await replyInput.fill('Yes, join unit 8 with unit 4.');
   await replyInput.press('Enter');
   await expect(unit8Card).toContainText('Yes, join unit 8 with unit 4.');
-  await expect(unit8Card).toContainText('Read');
+  await expect(unit8Card).not.toHaveAttribute('data-unread');
 
   // Answer Builder's direct question right inside its Inbox card.
   await builderCard.getByRole('button', { name: 'Merge now' }).click();

@@ -21,6 +21,7 @@ export interface HoverCardData {
     label: string;
     tone?: 'working' | 'paused' | 'offline' | 'unread' | 'muted';
   };
+  body?: string;
   meta: Array<{ icon: ReactNode; text: string }>;
   items?: Array<{
     kind: 'working' | 'done' | 'unread' | 'muted';
@@ -202,6 +203,11 @@ export function HoverCardProvider({ children }: { children: ReactNode }) {
               </span>
             )}
           </div>
+          {shown.data.body && (
+            <p className="mb-2 line-clamp-3 break-words whitespace-pre-wrap text-[12px] leading-[17px] text-muted-foreground">
+              {shown.data.body}
+            </p>
+          )}
           {shown.data.meta.length > 0 && (
             <div className="flex flex-col gap-1 text-[12px] text-muted-foreground">
               {shown.data.meta.map((row, idx) => (

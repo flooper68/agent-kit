@@ -166,13 +166,20 @@ test('calm Slack sidebar: project toggle, bold unread, merged status, hover card
   await expect(projectBtn).toHaveAttribute('aria-expanded', 'true');
   await expect(unit8Row).toBeVisible();
 
-  // Collapsible Projects and Threads section headings toggle cleanly.
-  const threadsHeading = side.getByRole('button', { name: 'Threads' });
-  await expect(threadsHeading).toHaveAttribute('aria-expanded', 'true');
-  await threadsHeading.click();
-  await expect(threadsHeading).toHaveAttribute('aria-expanded', 'false');
-  await threadsHeading.click();
-  await expect(threadsHeading).toHaveAttribute('aria-expanded', 'true');
+  // Empty Threads section stays hidden when active projects exist with no standalone threads.
+  await expect(side.getByRole('button', { name: 'Threads' })).toHaveCount(0);
+  await expect(side.getByText('No threads yet')).toHaveCount(0);
+
+  // Quick + affordance on a project row opens New channel / Add an agent / Open the project.
+  await projectBtn.hover();
+  await side.getByRole('button', { name: 'Add to Parser 3' }).click();
+  await expect(
+    page.getByRole('menuitem', { name: 'New channel…' })
+  ).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'Add an agent…' })
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
 
   // Right-click on sidebar project, channel, and agent opens context menus.
   await projectBtn.click({ button: 'right' });
