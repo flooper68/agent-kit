@@ -484,7 +484,9 @@ export function MachinePicker({
                 key={`${host.connection.id}:${summary.id}`}
                 icon={Box}
                 about={[
-                  summary.driver === 'kubernetes' ? 'Kubernetes' : 'Docker',
+                  summary.driver === 'k8s' || summary.driver === 'kubernetes'
+                    ? 'Kubernetes'
+                    : 'Docker',
                   clients.length > 1 && `on ${host.name}`,
                   `${summary.activeInstances}/${summary.maxInstances} running`,
                 ]

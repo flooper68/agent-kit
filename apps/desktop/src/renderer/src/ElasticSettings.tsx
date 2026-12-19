@@ -42,6 +42,7 @@ export interface ElasticTarget {
 
 const DRIVER_LABEL: Record<string, string> = {
   docker: 'Docker',
+  k8s: 'Kubernetes',
   kubernetes: 'Kubernetes',
 };
 
@@ -380,7 +381,7 @@ export function AddElasticMachine({
           kind: 'scalable',
           driver,
           driverConfig:
-            driver === 'kubernetes'
+            driver === 'k8s'
               ? { namespace: k8sNamespace.trim() || 'agent-kit' }
               : {},
           defaultCwd: '/workspace',
@@ -460,7 +461,7 @@ export function AddElasticMachine({
             className={SEGMENTS_AUTO}
             options={[
               { key: 'docker', text: 'Docker' },
-              { key: 'kubernetes', text: 'Kubernetes' },
+              { key: 'k8s', text: 'Kubernetes' },
             ]}
             value={driver}
             onChange={setDriver}
@@ -484,7 +485,7 @@ export function AddElasticMachine({
         </div>
       </div>
 
-      {driver === 'kubernetes' && (
+      {driver === 'k8s' && (
         <Field
           label="Kubernetes namespace"
           help="Pods, Secrets, and NetworkPolicies are created in this namespace."
