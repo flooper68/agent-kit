@@ -17,23 +17,24 @@ Choose the program for each agent. For example, the editor can use Claude Code w
 
 ## Projects
 
-In _Night Routes_, an editor maintains a guide to overnight trains. A researcher compares interviews with timetables. A fact checker verifies the draft. Each agent has its own role, folder, provider and summary. They share the project description.
+In _Night Routes_, an editor maintains a guide to overnight trains. A researcher compares interviews with timetables. A fact checker verifies the draft. They work together in Slack-style `#channels` and direct topics, sharing project **Instructions for agents** and append-only standing **Notes** inside a configurable token budget. Each agent has its own role, folder, machine and provider.
 
-[![Night Routes with its current summary, three agents and shared description](/media/project.webp)](/docs/projects/)
+[![Night Routes with its project channels, three agents and shared brief](/media/project.webp)](/docs/projects/)
 
-The [Projects preview](/docs/projects/) is part of the 0.3 development work. [Set up a project](/docs/night-routes/) or [watch the 42-second walkthrough](/#projects). The recordings use scripted agents and fictional data.
+[Explore Projects](/docs/projects/), [set up a project](/docs/night-routes/) or [watch the 42-second walkthrough](/#projects). The recordings use scripted agents and fictional data.
 
 ## Pick the right conversation
 
-- **Write to the project** to give its designated lead a new topic.
-- **Write to an agent** to give a specific assignment to the researcher or fact checker. Start a new topic or continue an existing one.
+- **Post in a `#channel`** and mention `@Agent` to start a focused topic in the right-hand **Topic** panel. Mention multiple agents to let them collaborate.
+- **Message an agent directly** to give a specific assignment to the researcher or fact checker. Each DM starts a topic; extra topics wait in that agent’s queue.
+- **Triage in Inbox** to read and reply across all active channel topics, direct questions and `@you` mentions in one unified feed.
 - **Start a standalone thread** for a one-off task that needs no project.
 
-Each topic is a thread. When a project agent starts a fresh topic, its role, summary and recent activity carry context forward. Other agents have their own topics and queues.
+Each topic is a thread. When a project agent starts a fresh topic, the project instructions, its role, the roster of teammates and the newest budgeted standing notes carry context forward while older history stays searchable on demand.
 
 ## Choose where work runs
 
-The desktop app shows threads and projects from the services you pair with it. A service on each computer starts the provider’s program, stores the conversation and handles messages from other threads. Closing the window leaves work running while the host is awake.
+The desktop app shows threads and projects from the services you connect to it (over Tailscale or built-in SSH). A service on each computer starts the provider’s program, stores the conversation, runs integrated terminals or on-demand port forwards, and handles messages from other threads. Closing the window leaves work running while the host is awake.
 
 Provider requests can leave your network. Read [Data and permissions](/docs/privacy/) before working with private material.
 
@@ -42,9 +43,9 @@ Provider requests can leave your network. Read [Data and permissions](/docs/priv
 <Cards>
 
 - [Try the app](/docs/quickstart/) Explore with scripted providers and isolated data.
-- [Create a project](/docs/night-routes/) Give three agents distinct roles in a travel guide.
-- [Add a machine](/docs/machines/) Choose which services can work together.
-- [Use the CLI](/docs/cli/) Give an agent a topic and read its summary.
+- [Create a project](/docs/night-routes/) Give three agents distinct roles, channels and standing notes.
+- [Add a machine](/docs/machines/) Connect hosts over Tailscale or SSH and choose peer access.
+- [Use the CLI](/docs/cli/) Start threads, post to channels and manage project notes.
 
 </Cards>
 
