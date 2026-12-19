@@ -22,6 +22,7 @@ const {
   ofAgent,
   outbox,
   projectsOf,
+  queueProjectSave,
   removeChannel,
   removeMember,
   syncProjects,
@@ -344,4 +345,49 @@ it('preserves project colour/icon and agent colour across older services without
     outbox.written.some((p) => p.id === 'p_parser' && p.color === 'teal')
   ).toBe(true);
   outbox.forget({ written: ['p_parser'] });
+});
+
+it('serialises back-to-back project saves without losing the earlier edit', async () => {
+  const initial = project({ updated: 100 });
+  const box = machine('mac', [initial]);
+  let lastPut: Project | undefined;
+  box.client.call = (async (_method: string, _path: string, body?: unknown) => {
+    await new Promise((r) => setTimeout(r, 5));
+    const p = body as Project;
+    if (p?.name === 'Should fail') {
+      throw new Error('temporary refusal');
+    }
+    lastPut = p;
+    return body;
+  }) as Client['call'];
+
+  // Two back-to-back mutations before `box.client.machine.projects` updates:
+  // the second must build on the first's saved snapshot instead of overwriting it.
+  const first = queueProjectSave([box.client], initial, (base) =>
+    changeProject(base, { color: 'emerald' })
+  );
+  const second = queueProjectSave([box.client], initial, (base) =>
+    changeProject(base, { icon: 'terminal' })
+  );
+  const [saved1, saved2] = await Promise.all([first, second]);
+  expect(saved1?.color).toBe('emerald');
+  expect(saved2?.color).toBe('emerald');
+  expect(saved2?.icon).toBe('terminal');
+  expect(lastPut?.color).toBe('emerald');
+  expect(lastPut?.icon).toBe('terminal');
+
+  // A failing save must not block or corrupt the next queued save.
+  const failing = queueProjectSave([box.client], initial, (base) =>
+    changeProject(base, { name: 'Should fail' })
+  );
+  const afterFail = queueProjectSave([box.client], initial, (base) =>
+    changeProject(base, { notesBudget: 3200 })
+  );
+  await expect(failing).rejects.toThrow('temporary refusal');
+  const saved3 = await afterFail;
+  expect(saved3?.name).toBe('Parser');
+  expect(saved3?.color).toBe('emerald');
+  expect(saved3?.icon).toBe('terminal');
+  expect(saved3?.notesBudget).toBe(3200);
+  outbox.forget({ written: [initial.id] });
 });
