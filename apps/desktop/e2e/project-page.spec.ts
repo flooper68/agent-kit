@@ -240,7 +240,7 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
   await expect(page.getByLabel('Notes token budget')).toHaveValue('1500');
   await shot('project-setup');
 
-  // Change project colour & icon via badge popover (autosaves immediately).
+  // Change project colour & icon back-to-back via badge popover and verify both persist.
   const appearanceBtn = page.getByRole('button', {
     name: 'Change icon and colour',
   });
@@ -249,6 +249,33 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
   await page.getByRole('radio', { name: 'terminal' }).click();
   await shot('project-setup-appearance');
   await page.keyboard.press('Escape');
+  await expect
+    .poll(async () => {
+      const { projects } = await h.call<{ projects: Project[] }>(
+        'GET',
+        'machine'
+      );
+      const saved = projects.find((p) => p.id === project.id);
+      return `${saved?.color ?? ''}:${saved?.icon ?? ''}`;
+    })
+    .toBe('emerald:terminal');
+
+  // Back-to-back text edit + budget change both persist without racing.
+  const nameInput = page.getByLabel('Project name');
+  await nameInput.fill('Parser 3 Next');
+  const setupBudgetInput = page.getByLabel('Notes token budget');
+  await setupBudgetInput.fill('2400');
+  await setupBudgetInput.press('Enter');
+  await expect
+    .poll(async () => {
+      const { projects } = await h.call<{ projects: Project[] }>(
+        'GET',
+        'machine'
+      );
+      const saved = projects.find((p) => p.id === project.id);
+      return `${saved?.name ?? ''}:${saved?.notesBudget ?? ''}:${saved?.color ?? ''}:${saved?.icon ?? ''}`;
+    })
+    .toBe('Parser 3 Next:2400:emerald:terminal');
 
   // Direct inline Pause / Resume project action on Setup page.
   await page.getByRole('button', { name: 'Pause project' }).click();

@@ -41,7 +41,8 @@ import { Asked, ProjectMenu, useOpenChannel, type Ask } from './Projects.tsx';
 import {
   changeProject,
   channelsOf,
-  saveProject,
+  latestProjectOf,
+  queueProjectSave,
   useProjects,
 } from './projects.ts';
 import {
@@ -142,29 +143,68 @@ function BudgetInput({
   const [value, setValue] = useState(String(budget));
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const latestSaved = useRef(budget);
-  latestSaved.current = budget;
+  const mountedRef = useRef(true);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+  const prevBudgetRef = useRef(budget);
+  const budgetRef = useRef(budget);
+  budgetRef.current = budget;
+  const lastCommittedRef = useRef(budget);
+  const pendingRef = useRef(0);
 
   useEffect(() => {
-    setValue(String(budget));
+    const prev = prevBudgetRef.current;
+    prevBudgetRef.current = budget;
+    if (pendingRef.current === 0 && timer.current === undefined) {
+      lastCommittedRef.current = budget;
+      if (valueRef.current === String(prev)) {
+        setValue(String(budget));
+        valueRef.current = String(budget);
+      }
+    }
   }, [budget]);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  const commit = (rawVal: string) => {
+  const commit = (rawVal: string, silent = false) => {
     clearTimeout(timer.current);
+    timer.current = undefined;
     const raw = rawVal.trim();
     const parsed = Number(raw);
     if (!raw || !Number.isInteger(parsed) || parsed < 0 || parsed > 20_000) {
-      setError('Enter a whole number between 0 and 20,000.');
+      if (!silent && mountedRef.current) {
+        setError('Enter a whole number between 0 and 20,000.');
+      }
       return;
     }
-    setError(null);
-    if (parsed === latestSaved.current) return;
-    void onSave(parsed).catch((e: unknown) => {
-      setError(e instanceof Error ? e.message : 'Could not save budget.');
-    });
+    if (!silent && mountedRef.current) setError(null);
+    if (parsed === lastCommittedRef.current) return;
+    lastCommittedRef.current = parsed;
+    pendingRef.current += 1;
+    void onSaveRef
+      .current(parsed)
+      .catch((e: unknown) => {
+        if (lastCommittedRef.current === parsed) {
+          lastCommittedRef.current = budgetRef.current;
+        }
+        if (!silent && mountedRef.current) {
+          setError(e instanceof Error ? e.message : 'Could not save budget.');
+        }
+      })
+      .finally(() => {
+        pendingRef.current = Math.max(0, pendingRef.current - 1);
+      });
   };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timer.current !== undefined) {
+        commit(valueRef.current, true);
+      }
+    };
+  }, []);
 
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -179,6 +219,7 @@ function BudgetInput({
         onChange={(e) => {
           const next = e.target.value;
           setValue(next);
+          valueRef.current = next;
           setError(null);
           clearTimeout(timer.current);
           timer.current = setTimeout(() => commit(next), 500);
@@ -419,7 +460,11 @@ function ProjectNotesView({
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5 tabular-nums">
             <span>about {selection.usedTokens.toLocaleString()} of</span>
-            <BudgetInput budget={budgetTokens} onSave={onChangeBudget} />
+            <BudgetInput
+              key={project.id}
+              budget={budgetTokens}
+              onSave={onChangeBudget}
+            />
             <span>tokens</span>
           </span>
           {!addingNote && (
@@ -880,7 +925,7 @@ function ProjectActivityTab({
               {q
                 ? 'No activity matches your search.'
                 : project.members.length === 0
-                  ? 'No activity yet. Add an agent in Setup to get started.'
+                  ? 'No activity yet. Add an agent from the sidebar or project menu to get started.'
                   : 'No activity yet.'}
             </p>
           ) : (
@@ -1223,7 +1268,6 @@ function ProjectSetupTab({
   onChangeBudget: (next: number) => Promise<void>;
 }) {
   const { clients } = useProjects();
-  const attempt = useAttempt();
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
   const [appearanceDraft, setAppearanceDraft] = useState<{
@@ -1239,130 +1283,260 @@ function ProjectSetupTab({
   projectRef.current = project;
   const clientsRef = useRef(clients);
   clientsRef.current = clients;
+  const mountedRef = useRef(true);
   const genRef = useRef(0);
-  const updatedRef = useRef(0);
-  const saveQueue = useRef(Promise.resolve());
+  const pendingSavesRef = useRef(0);
+  const pendingTextSavesRef = useRef(0);
+  const pendingAppearanceRef = useRef(0);
   const textTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined
   );
   const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined
   );
+  const pendingTextRef = useRef<{
+    project: Project;
+    name: string;
+    description: string;
+  } | null>(null);
+  const committedTextRef = useRef({
+    id: project.id,
+    name: project.name,
+    description: project.description,
+  });
   const prevBaseline = useRef({
     id: project.id,
     name: project.name,
     description: project.description,
   });
 
+  const enqueueSave = (
+    target: Project,
+    mutate: (base: Project) => Project | null,
+    opts?: {
+      kind?: 'text' | 'appearance';
+      silent?: boolean;
+      onError?: () => void;
+    }
+  ) => {
+    const gen = genRef.current;
+    const isCurrent = () => mountedRef.current && genRef.current === gen;
+    if (!opts?.silent && isCurrent()) {
+      pendingSavesRef.current += 1;
+      if (opts?.kind === 'text') pendingTextSavesRef.current += 1;
+      if (opts?.kind === 'appearance') pendingAppearanceRef.current += 1;
+      setSaveState('saving');
+      setProblem(null);
+      clearTimeout(savedTimer.current);
+    }
+    let failed = false;
+    void queueProjectSave(clientsRef.current, target, mutate)
+      .then((saved) => {
+        if (!saved) return;
+        if (!opts?.silent && isCurrent()) {
+          committedTextRef.current = {
+            id: saved.id,
+            name: saved.name,
+            description: saved.description,
+          };
+        }
+      })
+      .catch((e: unknown) => {
+        failed = true;
+        opts?.onError?.();
+        if (!opts?.silent && isCurrent()) {
+          setProblem(
+            e instanceof Error ? e.message : 'Could not save changes.'
+          );
+        }
+      })
+      .finally(() => {
+        if (opts?.silent || !isCurrent()) return;
+        pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1);
+        if (opts?.kind === 'text') {
+          pendingTextSavesRef.current = Math.max(
+            0,
+            pendingTextSavesRef.current - 1
+          );
+        }
+        if (opts?.kind === 'appearance') {
+          pendingAppearanceRef.current = Math.max(
+            0,
+            pendingAppearanceRef.current - 1
+          );
+          if (pendingAppearanceRef.current === 0) {
+            setAppearanceDraft({});
+          }
+        }
+        if (pendingSavesRef.current === 0) {
+          if (failed) {
+            setSaveState('idle');
+          } else {
+            setSaveState('saved');
+            clearTimeout(savedTimer.current);
+            savedTimer.current = setTimeout(() => {
+              if (isCurrent() && pendingSavesRef.current === 0) {
+                setSaveState('idle');
+              }
+            }, 1600);
+          }
+        }
+      });
+  };
+
+  const commitText = (
+    nextName: string,
+    nextDescription: string,
+    target: Project = projectRef.current,
+    silent = false
+  ) => {
+    clearTimeout(textTimer.current);
+    textTimer.current = undefined;
+    pendingTextRef.current = null;
+    const cleanName = nextName.trim();
+    const committed =
+      committedTextRef.current.id === target.id
+        ? committedTextRef.current
+        : latestProjectOf(target);
+    if (
+      cleanName === committed.name &&
+      nextDescription === committed.description
+    ) {
+      return;
+    }
+    if (!cleanName) {
+      if (!silent) setProblem('Give the project a name.');
+      return;
+    }
+    const prevCommitted = { ...committedTextRef.current };
+    if (!silent && committedTextRef.current.id === target.id) {
+      committedTextRef.current = {
+        id: target.id,
+        name: cleanName,
+        description: nextDescription,
+      };
+    }
+    enqueueSave(
+      target,
+      (base) => {
+        if (cleanName === base.name && nextDescription === base.description) {
+          return null;
+        }
+        return changeProject(base, {
+          name: cleanName,
+          description: nextDescription,
+        });
+      },
+      {
+        kind: 'text',
+        silent,
+        onError: () => {
+          if (
+            !silent &&
+            committedTextRef.current.id === target.id &&
+            committedTextRef.current.name === cleanName &&
+            committedTextRef.current.description === nextDescription
+          ) {
+            committedTextRef.current = prevCommitted;
+          }
+        },
+      }
+    );
+  };
+
   useEffect(() => {
     const prev = prevBaseline.current;
     if (prev.id !== project.id) {
+      if (pendingTextRef.current) {
+        const p = pendingTextRef.current;
+        commitText(p.name, p.description, p.project, true);
+      }
       genRef.current += 1;
-      updatedRef.current = 0;
+      pendingSavesRef.current = 0;
+      pendingTextSavesRef.current = 0;
+      pendingAppearanceRef.current = 0;
       clearTimeout(textTimer.current);
+      textTimer.current = undefined;
       clearTimeout(savedTimer.current);
-      setName(project.name);
-      setDescription(project.description);
+      const latest = latestProjectOf(project);
+      setName(latest.name);
+      setDescription(latest.description);
       setAppearanceDraft({});
       setSaveState('idle');
       setProblem(null);
-    } else {
+      committedTextRef.current = {
+        id: latest.id,
+        name: latest.name,
+        description: latest.description,
+      };
+    } else if (
+      pendingTextSavesRef.current === 0 &&
+      textTimer.current === undefined
+    ) {
       setName((cur) => (cur === prev.name ? project.name : cur));
       setDescription((cur) =>
         cur === prev.description ? project.description : cur
       );
-      setAppearanceDraft({});
+      committedTextRef.current = {
+        id: project.id,
+        name: project.name,
+        description: project.description,
+      };
     }
     prevBaseline.current = {
       id: project.id,
       name: project.name,
       description: project.description,
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- flush old project and sync unchanged fields
   }, [project.id, project.name, project.description]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (pendingTextRef.current) {
+        const p = pendingTextRef.current;
+        commitText(p.name, p.description, p.project, true);
+      }
       clearTimeout(textTimer.current);
+      textTimer.current = undefined;
       clearTimeout(savedTimer.current);
-    },
-    []
-  );
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- unmount cleanup only
+  }, []);
 
   useEffect(() => {
     if (!focusInstructions) return;
-    document.getElementById(`project-instructions-${project.id}`)?.focus();
-    onClearFocusInstructions();
-  }, [focusInstructions, onClearFocusInstructions, project.id]);
-
-  const enqueueSave = (mutate: (base: Project) => Project | null) => {
-    const gen = genRef.current;
-    setSaveState('saving');
-    setProblem(null);
-    saveQueue.current = saveQueue.current
-      .then(async () => {
-        if (genRef.current !== gen) return;
-        const latest = projectRef.current;
-        const base = {
-          ...latest,
-          updated: Math.max(latest.updated, updatedRef.current),
-        };
-        const next = mutate(base);
-        if (!next) {
-          setSaveState('idle');
-          return;
-        }
-        updatedRef.current = next.updated;
-        await saveProject(clientsRef.current, next);
-        if (genRef.current !== gen) return;
-        setSaveState('saved');
-        clearTimeout(savedTimer.current);
-        savedTimer.current = setTimeout(() => {
-          if (genRef.current === gen) setSaveState('idle');
-        }, 1600);
-      })
-      .catch((e: unknown) => {
-        if (genRef.current !== gen) return;
-        setSaveState('idle');
-        setProblem(e instanceof Error ? e.message : 'Could not save changes.');
-      });
-  };
-
-  const commitText = (nextName: string, nextDescription: string) => {
-    clearTimeout(textTimer.current);
-    const cleanName = nextName.trim();
-    const cur = projectRef.current;
-    if (cleanName === cur.name && nextDescription === cur.description) return;
-    if (!cleanName) {
-      setProblem('Give the project a name.');
-      return;
-    }
-    enqueueSave((base) => {
-      if (cleanName === base.name && nextDescription === base.description) {
-        return null;
-      }
-      return changeProject(base, {
-        name: cleanName,
-        description: nextDescription,
-      });
+    const id = requestAnimationFrame(() => {
+      document.getElementById(`project-instructions-${project.id}`)?.focus();
     });
-  };
+    onClearFocusInstructions();
+    return () => cancelAnimationFrame(id);
+  }, [focusInstructions, onClearFocusInstructions, project.id]);
 
   const scheduleTextSave = (nextName: string, nextDescription: string) => {
     clearTimeout(textTimer.current);
     setProblem(null);
+    pendingTextRef.current = {
+      project: projectRef.current,
+      name: nextName,
+      description: nextDescription,
+    };
     textTimer.current = setTimeout(
       () => commitText(nextName, nextDescription),
       450
     );
   };
 
+  const latestBase = latestProjectOf(project);
   const effectiveProject = useMemo(
     () => ({
-      ...project,
-      color: appearanceDraft.color ?? project.color,
-      icon: appearanceDraft.icon ?? project.icon,
+      ...latestBase,
+      color: appearanceDraft.color ?? latestBase.color,
+      icon: appearanceDraft.icon ?? latestBase.icon,
     }),
-    [project, appearanceDraft.color, appearanceDraft.icon]
+    [latestBase, appearanceDraft.color, appearanceDraft.icon]
   );
 
   const changeAppearance = (next: {
@@ -1370,16 +1544,20 @@ function ProjectSetupTab({
     icon?: Project['icon'];
   }) => {
     setAppearanceDraft((prev) => ({ ...prev, ...next }));
-    enqueueSave((base) =>
-      changeProject(base, {
-        color: next.color ?? base.color,
-        icon: next.icon ?? base.icon,
-      })
+    enqueueSave(
+      projectRef.current,
+      (base) =>
+        changeProject(base, {
+          color: next.color ?? base.color,
+          icon: next.icon ?? base.icon,
+        }),
+      { kind: 'appearance' }
     );
   };
 
-  const budgetTokens = project.notesBudget ?? DEFAULT_NOTES_BUDGET;
-  const projectPaused = Boolean(project.paused);
+  const budgetTokens = latestBase.notesBudget ?? DEFAULT_NOTES_BUDGET;
+  const projectPaused = Boolean(latestBase.paused);
+  const projectArchived = Boolean(latestBase.archived);
 
   return (
     <div className="mx-auto flex w-full max-w-[640px] flex-col gap-5 py-6 pb-10">
@@ -1481,6 +1659,7 @@ function ProjectSetupTab({
             </p>
           </div>
           <BudgetInput
+            key={project.id}
             id={`project-budget-${project.id}`}
             budget={budgetTokens}
             onSave={onChangeBudget}
@@ -1514,7 +1693,7 @@ function ProjectSetupTab({
             small
             kind="second"
             onClick={() =>
-              enqueueSave((base) =>
+              enqueueSave(projectRef.current, (base) =>
                 changeProject(base, { paused: !base.paused })
               )
             }
@@ -1536,10 +1715,10 @@ function ProjectSetupTab({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card/50 px-3.5 py-3">
           <div className="min-w-0">
             <div className="text-[13.5px] font-medium text-foreground">
-              {project.archived ? 'Project is archived' : 'Archive project'}
+              {projectArchived ? 'Project is archived' : 'Archive project'}
             </div>
             <p className="text-xs text-muted-foreground">
-              {project.archived
+              {projectArchived
                 ? 'Moves this project back into the active Projects list.'
                 : 'Hides this project under Archived in the sidebar. Its agents and threads stay intact.'}
             </p>
@@ -1548,22 +1727,12 @@ function ProjectSetupTab({
             small
             kind="second"
             onClick={() =>
-              void attempt(
-                saveProject(
-                  clients,
-                  changeProject(project, { archived: !project.archived })
-                )
-              ).then((ok) => {
-                if (!ok) return;
-                document
-                  .querySelector<HTMLElement>(
-                    '[role="tablist"][aria-label="Views"] [aria-selected="true"]'
-                  )
-                  ?.focus();
-              })
+              enqueueSave(projectRef.current, (base) =>
+                changeProject(base, { archived: !base.archived })
+              )
             }
           >
-            {project.archived ? (
+            {projectArchived ? (
               <>
                 <ArchiveRestore size={13} strokeWidth={1.75} />
                 Restore project
@@ -1818,11 +1987,19 @@ export function ProjectPage({
   };
 
   const changeBudget = async (notesBudget: number) => {
-    await saveProject(clients, changeProject(project, { notesBudget }));
+    await queueProjectSave(clients, project, (base) =>
+      (base.notesBudget ?? DEFAULT_NOTES_BUDGET) === notesBudget
+        ? null
+        : changeProject(base, { notesBudget })
+    );
   };
+
+  const pendingDescriptionFocusRef = useRef(false);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
 
   const onAsk = (next: Ask) => {
     if (next.kind === 'description') {
+      pendingDescriptionFocusRef.current = true;
       setTabs({ ...tabs, [project.id]: 'setup' });
       setFocusInstructions(true);
       return;
@@ -1854,8 +2031,24 @@ export function ProjectPage({
         <ProjectMenu
           project={project}
           onAsk={onAsk}
+          onClosed={() => {
+            if (pendingDescriptionFocusRef.current) {
+              pendingDescriptionFocusRef.current = false;
+              requestAnimationFrame(() => {
+                document
+                  .getElementById(`project-instructions-${project.id}`)
+                  ?.focus();
+              });
+            } else {
+              menuTriggerRef.current?.focus();
+            }
+          }}
           trigger={
-            <IconButton icon={Ellipsis} label={`Actions for ${project.name}`} />
+            <IconButton
+              ref={menuTriggerRef}
+              icon={Ellipsis}
+              label={`Actions for ${project.name}`}
+            />
           }
         />
       </Header>
@@ -1899,9 +2092,8 @@ export function ProjectPage({
                 kind="second"
                 onClick={() =>
                   void attempt(
-                    saveProject(
-                      clients,
-                      changeProject(project, { archived: false })
+                    queueProjectSave(clients, project, (base) =>
+                      changeProject(base, { archived: false })
                     )
                   ).then((ok) => {
                     if (!ok) return;

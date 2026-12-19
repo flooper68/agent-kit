@@ -1,12 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type {
-  AgentColor,
-  Channel,
-  Member,
-  Project,
-  ProjectHistory,
-  Version,
-} from '@agent-kit/protocol';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
+import type { AgentColor, Channel, Member, Project } from '@agent-kit/protocol';
 import { cn, DropdownMenu } from '@agent-kit/ui';
 import {
   Archive,
@@ -18,7 +11,6 @@ import {
   Ellipsis,
   Folder,
   Hash,
-  History,
   House,
   MessageSquare,
   MessagesSquare,
@@ -1930,89 +1922,6 @@ export function Home({ before, now }: { before: ReactNode; now: number }) {
       </div>
       <Asked ask={ask} onClose={() => setAsk(null)} />
     </>
-  );
-}
-
-/** Where the history of a project is: a machine that is online and has it. */
-export const historyOf = (clients: Client[], project: Project) => {
-  const client = clients.find(
-    (c) =>
-      c.state === 'online' &&
-      c.machine?.projects?.some((p) => p.id === project.id)
-  );
-  if (!client) throw new Error('No machine with this project is online.');
-  return client.call<ProjectHistory>('GET', `projects/${project.id}/history`);
-};
-
-/** Earlier texts, newest first; the first one is the current one. */
-export function Versions({
-  project,
-  what,
-  load,
-  after,
-  onUse,
-  onClose,
-}: {
-  project: Project;
-  /** `the description`, `the role`. */
-  what: string;
-  load: (clients: Client[]) => Promise<Version[]>;
-  /** What happens when an earlier one is used. */
-  after: string;
-  onUse: (text: string) => void;
-  onClose: () => void;
-}) {
-  const { clients } = useProjects();
-  const [versions, setVersions] = useState<Version[]>([]);
-  const [chosen, setChosen] = useState(0);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    load(clients).then(setVersions, (e: Error) => setProblem(e.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once
-  }, []);
-  const shown = versions[chosen];
-  return (
-    <section className="card mt-2 p-3 text-[13px]" aria-label="Versions">
-      <div className="mb-1 flex items-center font-medium text-muted-foreground">
-        Earlier versions of {what}
-        <Button small kind="quiet" className="ml-auto" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-      {problem && <p className="text-destructive-text">{problem}</p>}
-      {!problem && versions.length < 2 && (
-        <p className="text-muted-foreground">No earlier version yet.</p>
-      )}
-      <ul>
-        {versions.map((v, i) => (
-          <li key={`${v.at}-${i}`}>
-            <button
-              type="button"
-              aria-current={i === chosen || undefined}
-              className="nav h-7 text-[13px]"
-              onClick={() => setChosen(i)}
-            >
-              <History size={13} strokeWidth={1.75} />
-              {dayAndTime(v.at)}, by {by(v.by, project)}
-              {i === 0 && (
-                <span className="ml-auto text-muted-foreground">now</span>
-              )}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {shown && chosen > 0 && (
-        <div className="mt-2 rounded-lg border p-2.5">
-          <p className="whitespace-pre-wrap">{shown.text}</p>
-          <div className="mt-2 flex items-center gap-2">
-            <Button small onClick={() => onUse(shown.text)}>
-              Use this version
-            </Button>
-            <span className="text-xs text-muted-foreground">{after}</span>
-          </div>
-        </div>
-      )}
-    </section>
   );
 }
 
