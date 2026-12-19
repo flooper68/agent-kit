@@ -20,13 +20,15 @@ import type {
   Schedule,
   SendMessage,
   ServerEvent,
+  SessionContextMessage,
+  SessionInjectedContext,
   StartThread,
   Task,
   Thread,
   ThreadChange,
   TitleModel,
 } from '@agent-kit/protocol';
-import { tokensText } from '@agent-kit/protocol';
+import { estimateTokens, tokensText } from '@agent-kit/protocol';
 import type {
   AgentAdapter,
   AgentEvent,
@@ -49,7 +51,7 @@ import type { Db, ThreadSecret } from './db.ts';
 import type { Events, Reasons } from './events.ts';
 import { isImagePath, isPicture, type Files } from './files.ts';
 import { ASK_OWNER } from './feed.ts';
-import type { Found } from './projects.ts';
+import type { Found, SessionContextSnapshot } from './projects.ts';
 import { noFolder } from './folders.ts';
 import { isInside } from './places.ts';
 import { isUiUri } from './mcp-apps.ts';
@@ -98,7 +100,14 @@ export const RESTARTED = 'The service restarted during this turn.';
 
 export interface Deps {
   /** A topic of an agent of a project gets the agent's choices. */
-  forStart?: (input: StartThread) => StartThread & { of?: Found };
+  forStart?: (
+    input: StartThread
+  ) => StartThread & { of?: Found; injectedContext?: SessionContextSnapshot };
+  /** Both text and structured context snapshot for a fresh (/clear) agent start. */
+  freshContext?: (
+    member: string,
+    channel?: string
+  ) => { text: string; snapshot: SessionContextSnapshot } | null;
   /** What a thread of this agent starts again with, while the agent is here. */
   freshText?: (member: string, channel?: string) => string | null;
   db: Db;
@@ -645,12 +654,24 @@ export function createThreads(deps: Deps) {
    * `/clear` in a thread of an agent: a new conversation that starts with the
    * text of this moment, so with the notes as they are now. No turn runs for it.
    */
-  const startFresh = (t: Live, item: Message, text: string) => {
+  const contextMetaKey = (id: string) => `thread-context/${id}`;
+
+  const startFresh = (
+    t: Live,
+    item: Message,
+    text: string,
+    snapshot?: SessionContextSnapshot
+  ) => {
     closeSession(t);
     t.secret.sessionId = null;
     if (t.secret.sessions) delete t.secret.sessions[t.thread.agent];
     t.secret.handover = null;
     t.thread.instructions = text;
+    if (snapshot) {
+      db.setMeta(contextMetaKey(t.thread.id), JSON.stringify(snapshot));
+    } else {
+      db.deleteMeta(contextMetaKey(t.thread.id));
+    }
     item.turn = t.turn;
     item.order = ++t.order;
     item.state = 'done';
@@ -707,13 +728,16 @@ export function createThreads(deps: Deps) {
     // A command works only at the start, and only from a person.
     const command =
       commands(item.content.from) && /^\//.test(item.content.text);
-    const fresh =
-      t.thread.member &&
-      command &&
-      item.content.text.trim() === '/clear' &&
-      deps.freshText?.(t.thread.member, t.thread.channel);
-    if (fresh) {
-      startFresh(t, item, fresh);
+    const freshCtx =
+      t.thread.member && command && item.content.text.trim() === '/clear'
+        ? (deps.freshContext?.(t.thread.member, t.thread.channel) ??
+          (() => {
+            const text = deps.freshText?.(t.thread.member, t.thread.channel);
+            return text ? { text, snapshot: undefined } : null;
+          })())
+        : null;
+    if (freshCtx) {
+      startFresh(t, item, freshCtx.text, freshCtx.snapshot);
       return startNext(t);
     }
     if (t.thread.member && busyMember(t.thread.member, t)) return false;
@@ -1620,7 +1644,10 @@ export function createThreads(deps: Deps) {
     held = false,
     heldFrom?: PermissionLevel
   ): Promise<Thread> => {
-    const input: StartThread & { of?: Found } = deps.forStart?.(asked) ?? asked;
+    const input: StartThread & {
+      of?: Found;
+      injectedContext?: SessionContextSnapshot;
+    } = deps.forStart?.(asked) ?? asked;
     const of = input.of;
     const before =
       input.id && [...live.values()].find((t) => t.secret.call === input.id);
@@ -1695,6 +1722,9 @@ export function createThreads(deps: Deps) {
       }
     );
     save(t);
+    if (input.injectedContext) {
+      db.setMeta(contextMetaKey(id), JSON.stringify(input.injectedContext));
+    }
     if (of && input.instructions)
       addItem(
         t,
@@ -2183,19 +2213,120 @@ export function createThreads(deps: Deps) {
     t.stale = false;
   };
 
+  const formatSender = (from: Sender): string => {
+    switch (from.kind) {
+      case 'person':
+        return 'You';
+      case 'thread':
+        return from.agent || from.title;
+      case 'outside':
+        return from.title;
+      case 'schedule':
+        return from.by ? `Scheduled (${from.by})` : 'Scheduled';
+      case 'restart':
+        return 'Service restart';
+      case 'report':
+        return `Report from ${from.title}`;
+    }
+  };
+
+  const MAX_CONTEXT_MESSAGES = 40;
+  const MAX_CONTEXT_MESSAGE_CHARS = 8_000;
+
+  const parseSnapshot = (raw: string): SessionContextSnapshot | undefined => {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return undefined;
+      }
+      const s = parsed as Partial<SessionContextSnapshot>;
+      const validNotes =
+        s.notes && typeof s.notes === 'object' && Array.isArray(s.notes.items)
+          ? s.notes
+          : undefined;
+      return {
+        capturedAt:
+          typeof s.capturedAt === 'number' ? s.capturedAt : Date.now(),
+        ...(typeof s.instructions === 'string' && {
+          instructions: s.instructions,
+        }),
+        ...(s.project &&
+          typeof s.project === 'object' && { project: s.project }),
+        ...(s.channel &&
+          typeof s.channel === 'object' && { channel: s.channel }),
+        ...(s.role && typeof s.role === 'object' && { role: s.role }),
+        ...(validNotes && { notes: validNotes }),
+      };
+    } catch {
+      return undefined;
+    }
+  };
+
+  const injectedOf = (t: Live): SessionInjectedContext | undefined => {
+    const raw = db.getMeta(contextMetaKey(t.thread.id));
+    const snapshot = raw ? parseSnapshot(raw) : undefined;
+    const items = db.items(t.thread.id);
+    let afterOrder = 0;
+    for (const item of items) {
+      if (item.content.kind === 'notice' && item.content.start) {
+        afterOrder = item.order;
+      }
+    }
+    const allMessages: SessionContextMessage[] = [];
+    for (const item of items) {
+      if (item.order <= afterOrder) continue;
+      if (
+        item.content.kind !== 'user' ||
+        item.state === 'queued' ||
+        item.state === 'cancelled'
+      )
+        continue;
+      const rawText = item.content.text;
+      const text =
+        rawText.length > MAX_CONTEXT_MESSAGE_CHARS
+          ? `${rawText.slice(0, MAX_CONTEXT_MESSAGE_CHARS)}… [truncated]`
+          : rawText;
+      allMessages.push({
+        id: item.id,
+        from: formatSender(item.content.from),
+        text,
+        at: item.createdAt,
+        tokens: estimateTokens(rawText),
+      });
+    }
+    const messages = allMessages.slice(-MAX_CONTEXT_MESSAGES);
+    const instructions =
+      snapshot?.instructions ?? t.thread.instructions ?? undefined;
+    if (!snapshot && !instructions && messages.length === 0) return undefined;
+    const totalTokens =
+      estimateTokens(instructions ?? '') +
+      allMessages.reduce((sum, m) => sum + m.tokens, 0);
+    return {
+      capturedAt: snapshot?.capturedAt ?? t.thread.createdAt,
+      ...(instructions !== undefined && { instructions }),
+      ...(snapshot?.project && { project: snapshot.project }),
+      ...(snapshot?.channel && { channel: snapshot.channel }),
+      ...(snapshot?.role && { role: snapshot.role }),
+      ...(snapshot?.notes && { notes: snapshot.notes }),
+      messages,
+      totalTokens,
+    };
+  };
+
   /** What the context is made of now, where the agent says it; else used and limit. */
   const context = async (id: string): Promise<ContextDetail> => {
     const t = get(id);
     const usage = t.thread.usage ?? { used: 0, total: 0 };
+    const injected = injectedOf(t);
     const detail = await t.session?.context?.().catch(() => null);
-    if (!detail) return { ...usage };
+    if (!detail) return { ...usage, ...(injected && { injected }) };
     // What the conversation measures counts for the thread too.
     const { used, total } = detail;
     if (used !== usage.used || total !== usage.total) {
       t.thread.usage = { used, total };
       save(t, false);
     }
-    return detail;
+    return { ...detail, ...(injected && { injected }) };
   };
 
   const compacts = (thread: Thread) =>
@@ -2331,6 +2462,7 @@ export function createThreads(deps: Deps) {
     deps.onSettled?.(id);
     reportWorking();
     const attached = db.items(id).flatMap((i) => files.idsIn(i.content));
+    db.deleteMeta(contextMetaKey(id));
     publish({ type: 'thread_deleted', seq: db.deleteThread(id), id });
     await files.release(attached);
     // Removes a folder made for a thread only when nothing was left in it, and

@@ -30,6 +30,7 @@ import {
   type ProjectSearchHit,
   type ProjectSearchResult,
   type ServerEvent,
+  type SessionInjectedContext,
   type StartThread,
   type Summary,
   type SummaryVersions,
@@ -288,12 +289,16 @@ const cut = (text: string, longest: number) =>
   text.length > longest ? `${text.slice(0, longest - 1)}…` : text;
 const firstLine = (text: string) => text.trim().split('\n')[0]?.trim() ?? '';
 
+export type SessionContextSnapshot = Omit<
+  SessionInjectedContext,
+  'messages' | 'totalTokens'
+>;
+
 /**
- * What a session of an agent starts with: project instructions, optional
- * channel context, the agent's role, the other agents, the newest project
- * notes within the token budget, and how this works.
+ * Builds both the start instructions text and the structured context snapshot
+ * actually injected into an agent's session (single source of truth).
  */
-export function startText({
+export function startContext({
   project,
   member,
   notes = [],
@@ -303,10 +308,13 @@ export function startText({
   notes?: ProjectNote[];
   channel?: Channel;
   legacySummary?: string | null;
-}) {
+}): { text: string; snapshot: SessionContextSnapshot } {
   const others = project.members.filter((m) => m.id !== member.id);
   const budget = project.notesBudget ?? DEFAULT_NOTES_BUDGET;
-  const { included, omittedCount } = selectNotesForBudget(notes, budget);
+  const { included, usedTokens, omittedCount } = selectNotesForBudget(
+    notes,
+    budget
+  );
   let notesSection: string;
   if (included.length) {
     const lines = included.map(formatProjectNoteLine);
@@ -323,28 +331,32 @@ export function startText({
   } else {
     notesSection = 'No project notes yet.';
   }
-  return [
+  const projectInstructions =
+    project.description.trim() || 'The project has no instructions yet.';
+  const channelText = channel
+    ? [
+        channel.description?.trim(),
+        `This topic is in the shared project channel #${channel.name}.`,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    : undefined;
+  const isHead = project.head === member.id;
+  const roleBody = [
+    isHead &&
+      'You are the head of staff. You coordinate the project, can delegate to other agents, and can remove outdated project notes with `note_remove`.',
+    member.role.trim() || 'You have no role yet.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  const text = [
     `# The project: ${project.name}`,
-    project.description.trim() || 'The project has no instructions yet.',
-    ...(channel
-      ? [
-          `# Channel: #${channel.name}`,
-          [
-            channel.description?.trim(),
-            `This topic is in the shared project channel #${channel.name}.`,
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-        ]
+    projectInstructions,
+    ...(channel && channelText
+      ? [`# Channel: #${channel.name}`, channelText]
       : []),
     `# Your role: you are ${member.name}`,
-    [
-      project.head === member.id &&
-        'You are the head of staff. You coordinate the project, can delegate to other agents, and can remove outdated project notes with `note_remove`.',
-      member.role.trim() || 'You have no role yet.',
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
+    roleBody,
     '# The other agents of the project',
     others.length
       ? others
@@ -359,6 +371,70 @@ export function startText({
     '# How this works',
     HOW_IT_WORKS,
   ].join('\n\n');
+
+  const snapshot: SessionContextSnapshot = {
+    capturedAt: Date.now(),
+    instructions: text,
+    project: {
+      id: project.id,
+      name: project.name,
+      instructions: project.description.trim(),
+      tokens: estimateTokens(project.description.trim()),
+    },
+    ...(channel &&
+      channelText !== undefined && {
+        channel: {
+          id: channel.id,
+          name: channel.name,
+          ...(channel.description?.trim() && {
+            description: channel.description.trim(),
+          }),
+          tokens: estimateTokens(channelText),
+        },
+      }),
+    role: {
+      memberId: member.id,
+      memberName: member.name,
+      isHead,
+      text: member.role.trim(),
+      tokens: estimateTokens(roleBody),
+    },
+    notes: {
+      items: included.map((n) => ({
+        id: n.id,
+        text: n.text,
+        by: n.by,
+        ...(n.byName && { byName: n.byName }),
+        at: n.at,
+        tokens: estimateTokens(formatProjectNoteLine(n)),
+      })),
+      budgetTokens: budget,
+      usedTokens:
+        !included.length && !omittedCount && legacySummary?.trim()
+          ? estimateTokens(legacySummary.trim())
+          : usedTokens,
+      omittedCount,
+      ...(!included.length &&
+        !omittedCount &&
+        legacySummary?.trim() && { legacySummary: legacySummary.trim() }),
+    },
+  };
+  return { text, snapshot };
+}
+
+/**
+ * What a session of an agent starts with: project instructions, optional
+ * channel context, the agent's role, the other agents, the newest project
+ * notes within the token budget, and how this works.
+ */
+export function startText(
+  args: Found & {
+    notes?: ProjectNote[];
+    channel?: Channel;
+    legacySummary?: string | null;
+  }
+) {
+  return startContext(args).text;
 }
 
 export interface Found {
@@ -740,10 +816,10 @@ export function createProjects(deps: {
   };
 
   /** Built once, when a thread starts or starts fresh. */
-  const textFor = (found: Found, channel?: Channel) => {
+  const contextFor = (found: Found, channel?: Channel) => {
     const projectNotes = db.projectNotes(found.project.id);
     const hasActiveNotes = projectNotes.some((n) => !n.removed);
-    return startText({
+    return startContext({
       ...found,
       channel,
       notes: projectNotes,
@@ -752,6 +828,8 @@ export function createProjects(deps: {
         : (current(found.member.id)?.text ?? null),
     });
   };
+  const textFor = (found: Found, channel?: Channel) =>
+    contextFor(found, channel).text;
 
   /** Estimated token breakdown of a project's start context. */
   const contextBudget = (
@@ -1152,7 +1230,9 @@ export function createProjects(deps: {
   };
 
   /** A topic of an agent starts with the agent's choices, whatever was sent. */
-  const forStart = (input: StartThread): StartThread & { of?: Found } => {
+  const forStart = (
+    input: StartThread
+  ): StartThread & { of?: Found; injectedContext?: SessionContextSnapshot } => {
     if (input.member === undefined) return input;
     const found = member(input.member);
     if (!found)
@@ -1164,9 +1244,11 @@ export function createProjects(deps: {
         throw new UserError('This project has no such channel.', 404);
     }
     const { agent, model, effort, permission, folder } = found.member;
+    const built = contextFor(found, channel);
     return {
       ...input,
-      instructions: textFor(found, channel),
+      instructions: built.text,
+      injectedContext: built.snapshot,
       agent,
       model,
       effort,
@@ -1177,15 +1259,19 @@ export function createProjects(deps: {
     };
   };
 
-  /** The text for a fresh start of a thread of this agent, while it is here. */
-  const freshText = (memberId: string, channelId?: string) => {
+  /** Both the text and structured snapshot for a fresh start (/clear) of an agent thread. */
+  const freshContext = (memberId: string, channelId?: string) => {
     const found = member(memberId);
     if (!found) return null;
     const channel = channelId
       ? found.project.channels?.find((c) => c.id === channelId)
       : undefined;
-    return textFor(found, channel);
+    return contextFor(found, channel);
   };
+
+  /** The text for a fresh start of a thread of this agent, while it is here. */
+  const freshText = (memberId: string, channelId?: string) =>
+    freshContext(memberId, channelId)?.text ?? null;
 
   return {
     list,
@@ -1195,6 +1281,7 @@ export function createProjects(deps: {
     history,
     member,
     forStart,
+    freshContext,
     freshText,
     summary,
     writeSummary,

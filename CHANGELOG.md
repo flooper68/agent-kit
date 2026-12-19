@@ -41,6 +41,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   `agent_add` / `agent_update` MCP support, with an Initial letter option to
   switch back), and raised New thread **Quick setup** from 4 recent
   configurations to 10 by default with a **Load more** button for older ones.
+- **Full main thread view in run side panels, Session context breakdown & clickable Viewer:**
+  upgraded every agent run side panel (Agent `Work`, Agent `Messages` DM panel,
+  and Channel `Inspect run`) to the full main thread view with the Activity
+  drawer, Terminal button/drawer, inline rename, and full `⋯` thread actions
+  menu alongside `< Back to topic`, expand, and close; captured and returned
+  actual injected session context (`project`, `channel`, `role`, budgeted
+  `notes` + omitted count, and delivered `messages`) on
+  `GET /threads/:id/context`; surfaced a **Session context** section in the
+  Activity panel; and made **Instructions** and every Session context item
+  clickable to inspect full text in a formatted/raw **Viewer** modal.
 
 ## [0.6.1] - 2026-12-19
 
