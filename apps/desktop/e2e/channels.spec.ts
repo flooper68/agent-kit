@@ -154,7 +154,7 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await page.keyboard.type('outline the AST node layout for binary operators.');
   await page.keyboard.press('Enter');
 
-  // Person message appears with its attachment; once Lead finishes, seen-by, ✅, and 1 reply appear.
+  // Person message appears with its attachment; once Lead finishes, seen-by and 1 reply appear (transient 👀 cleared, no lingering ✅).
   const rootMsg = stream
     .locator('article.channel-msg')
     .filter({ hasText: 'outline the AST node layout' });
@@ -177,7 +177,10 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await expect(rootMsg.getByLabel('Seen by Lead')).toBeVisible();
   await expect(
     rootMsg.locator('.reaction-pill').filter({ hasText: '✅' })
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(
+    rootMsg.locator('.reaction-pill').filter({ hasText: '👀' })
+  ).toHaveCount(0);
   await expect(rootMsg.locator('.mention-agent')).toContainText('@Lead');
 
   // Builder joins the channel stream with a follow-up note.
@@ -210,7 +213,7 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await page.keyboard.press('Escape');
   await expect(membersPopover).toBeHidden();
 
-  // Hover Builder's message: edge-to-edge zero-gap row with monochrome Slack action icons.
+  // Hover Builder's message: edge-to-edge zero-gap row with inline Slack action icons (no ⋮ overflow menu).
   await builderCard.hover();
   await expect(builderCard).toHaveCSS('border-radius', '0px');
   await expect(
@@ -218,6 +221,12 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   ).toHaveCount(0);
   await expect(
     builderCard.getByRole('button', { name: 'More message actions' })
+  ).toHaveCount(0);
+  await expect(
+    builderCard.getByRole('button', { name: 'Copy message' })
+  ).toBeVisible();
+  await expect(
+    builderCard.getByRole('button', { name: /Mark (read|unread)/ })
   ).toBeVisible();
   await builderCard.getByRole('button', { name: 'Add reaction' }).click();
   const emojiSearch = page.getByRole('searchbox', { name: 'Search all emoji' });

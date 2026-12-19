@@ -12,6 +12,7 @@ import {
   Inbox as Tray,
   Laptop,
   PanelLeft,
+  Plus,
   Search,
   Settings,
   SquarePen,
@@ -363,12 +364,14 @@ function Row({
 function Section({
   title,
   note,
+  action,
   folded,
   onFold,
   drop,
 }: {
   title: string;
   note?: ReactNode;
+  action?: ReactNode;
   folded?: boolean;
   onFold?: () => void;
   /** A row dragged onto the heading lands first in the section. */
@@ -393,7 +396,12 @@ function Section({
       ) : (
         <h2>{title}</h2>
       )}
-      <span className="ml-auto pr-1 font-normal">{note}</span>
+      {(note || action) && (
+        <span className="ml-auto flex items-center gap-1 font-normal">
+          {note && <span className="pr-1">{note}</span>}
+          {action}
+        </span>
+      )}
     </div>
   );
 }
@@ -794,6 +802,15 @@ export function Sidebar({
                     {awayAt(clients[0]!, now)}
                   </span>
                 )
+              }
+              action={
+                <IconButton
+                  icon={Plus}
+                  size={14}
+                  label="New thread"
+                  className="section-add"
+                  onClick={() => onPane('new')}
+                />
               }
               drop={drag.target('threads', null)}
             />

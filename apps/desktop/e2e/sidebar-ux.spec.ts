@@ -157,13 +157,25 @@ test('calm Slack sidebar: project toggle, bold unread, merged status, hover card
   await expect(hoverCard).toContainText('studio-mac · online');
   await shot('sidebar-hover-card');
 
-  // Clicking the project row toggles collapse/expand.
-  await expect(projectBtn).toHaveAttribute('aria-expanded', 'true');
-  await projectBtn.click();
-  await expect(projectBtn).toHaveAttribute('aria-expanded', 'false');
+  // Clicking ONLY the collapse chevron collapses/expands without navigating to or selecting the project.
+  const projectRow = side.locator('.project-row').filter({ hasText: 'Parser 3' });
+  const projectChevron = projectRow.locator('.project-fold-chevron');
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
+  await expect(projectRow).not.toHaveAttribute('data-selected');
+  await projectChevron.click();
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'false');
   await expect(unit8Row).toHaveCount(0);
+  await expect(projectRow).not.toHaveAttribute('data-selected');
+  await projectChevron.click();
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
+  await expect(unit8Row).toBeVisible();
+
+  // Clicking the project name opens the Project page AND toggles collapse.
   await projectBtn.click();
-  await expect(projectBtn).toHaveAttribute('aria-expanded', 'true');
+  await expect(projectRow).toHaveAttribute('data-selected', 'true');
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'false');
+  await projectChevron.click();
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
   await expect(unit8Row).toBeVisible();
 
   // Empty Threads section stays hidden when active projects exist with no standalone threads.
@@ -181,7 +193,15 @@ test('calm Slack sidebar: project toggle, bold unread, merged status, hover card
   ).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // Right-click on sidebar project, channel, and agent opens context menus.
+  // Right-click on sidebar project, channel, and agent opens context menus; hovering menu actions must NOT trigger the hover card.
+  await builderRow.click({ button: 'right' });
+  const pauseItem = page.getByRole('menuitem', { name: /Pause|Resume/ });
+  await expect(pauseItem).toBeVisible();
+  await pauseItem.hover();
+  await page.waitForTimeout(400);
+  await expect(hoverCard).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
   await projectBtn.click({ button: 'right' });
   await expect(
     page.getByRole('menuitem', { name: 'Open the project' })

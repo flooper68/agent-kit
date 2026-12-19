@@ -28,6 +28,7 @@ import { keysOf } from './keys.ts';
 import { ForwardPortDialog } from './PortForwards.tsx';
 import { useRestart } from './restart.tsx';
 import { Schedules } from './Schedules.tsx';
+import { markThreadUnreadState } from './slack.tsx';
 import { Button, Dialog, IconButton, MenuItem } from './ui.tsx';
 import { count, dayAndTime } from './words.ts';
 import { findEntry, threadsBelow, useWorld, type Entry } from './world.ts';
@@ -170,7 +171,7 @@ export function usePlace(entry: Entry) {
 /** What can be done with a thread. */
 export function ThreadMenu({
   entry,
-  selected = false,
+  selected: _selected = false,
   className,
   tip = 'Actions for this thread',
   size,
@@ -247,19 +248,19 @@ export function ThreadMenu({
               id: 'read' as const,
               icon: CheckCheck,
               label: 'Mark as read',
-              run: () => call('PATCH', path, { unread: false }),
+              run: () =>
+                markThreadUnreadState(client, thread.id, entry.key, false),
             },
           ]
-        : selected
-          ? []
-          : [
-              {
-                id: 'unread' as const,
-                icon: CircleDot,
-                label: 'Mark as unread',
-                run: () => call('PATCH', path, { unread: true }),
-              },
-            ]),
+        : [
+            {
+              id: 'unread' as const,
+              icon: CircleDot,
+              label: 'Mark as unread',
+              run: () =>
+                markThreadUnreadState(client, thread.id, entry.key, true),
+            },
+          ]),
     {
       id: 'schedule',
       icon: Clock,

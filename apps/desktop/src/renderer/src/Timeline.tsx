@@ -16,12 +16,14 @@ import {
   type AgentKind,
   type Attachment,
   type Item,
+  type Member,
 } from '@agent-kit/protocol';
 import { cn, MarkdownRenderer } from '@agent-kit/ui';
 import {
   Ban,
   Bot,
   Brain,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -30,12 +32,14 @@ import {
   CircleStop,
   CircleX,
   Clock,
+  Copy,
   CornerDownRight,
   GitBranch,
   Image as ImageIcon,
   ImageOff,
   Images,
   Layers,
+  MailOpen,
   RotateCw,
   Send,
   SquareTerminal,
@@ -64,7 +68,16 @@ import {
   toolDetails,
   toolName,
 } from './tools.ts';
-import { Button, CopyButton, Spin, WithCode } from './ui.tsx';
+import { AgentAvatar } from './slack.tsx';
+import {
+  Button,
+  contextPoint,
+  CopyButton,
+  MenuItem,
+  PointMenu,
+  Spin,
+  WithCode,
+} from './ui.tsx';
 import {
   agentName,
   clock,
@@ -87,6 +100,11 @@ interface Place {
   /** The thread's folder: paths inside it are shown short. */
   folder: string;
   onHelper: (callId: string) => void;
+  /** Project agent owning this thread (shows Seen by receipts on processed user messages). */
+  seenBy?: Member;
+  /** Current unread state of the thread (for manual Mark read / Mark unread on messages). */
+  unread?: boolean;
+  onToggleUnread?: (nextUnread: boolean) => void;
 }
 
 const small = { size: 14, strokeWidth: 1.75 } as const;
@@ -656,13 +674,18 @@ function Restarted({
 function UserMessage({
   row: { item },
   client,
+  seenBy,
+  unread,
+  onToggleUnread,
 }: { row: RowOf<'user'> } & Place) {
   const { all, open } = useWorld();
+  const [ctxAt, setCtxAt] = useState<{ x: number; y: number } | null>(null);
   const { from, text, attachments, steered } = item.content;
   const entry = 'ref' in from ? findEntry(all, from.ref, client) : undefined;
   const onOpen = entry && (() => open(entry.key));
   const pictures = attachments.filter((a) => isPicture(a.mimeType));
   const files = attachments.filter((a) => !isPicture(a.mimeType));
+  const seen = Boolean(seenBy && item.state !== 'queued');
 
   if (from.kind === 'report' && from.removed)
     return (
@@ -757,7 +780,31 @@ function UserMessage({
     <div
       className="group relative mt-3 flex flex-col items-end gap-1 hover:z-10 focus-within:z-10"
       data-pictures=""
+      onContextMenu={(e) => {
+        if (window.getSelection()?.toString()) return;
+        if (!text && !onToggleUnread) return;
+        e.preventDefault();
+        setCtxAt(contextPoint(e));
+      }}
     >
+      <PointMenu at={ctxAt} onClose={() => setCtxAt(null)}>
+        {text && (
+          <MenuItem
+            icon={Copy}
+            onSelect={() => void navigator.clipboard.writeText(text)}
+          >
+            Copy message
+          </MenuItem>
+        )}
+        {onToggleUnread && (
+          <MenuItem
+            icon={unread ? CheckCheck : MailOpen}
+            onSelect={() => onToggleUnread(!unread)}
+          >
+            {unread ? 'Mark read' : 'Mark unread'}
+          </MenuItem>
+        )}
+      </PointMenu>
       {pictures.length > 0 && (
         <div className="flex flex-wrap justify-end gap-2">
           {pictures.map(({ id, name }) => (
@@ -786,10 +833,21 @@ function UserMessage({
         </span>
       )}
       {text && (
-        <div className="bubble">
-          {withMentions(
-            text,
-            (ref) => findEntry(all, ref, client)?.thread.title
+        <div className="flex items-end gap-1.5">
+          <div className="bubble">
+            {withMentions(
+              text,
+              (ref) => findEntry(all, ref, client)?.thread.title
+            )}
+          </div>
+          {seen && seenBy && (
+            <span
+              className="inline-flex shrink-0 pb-0.5"
+              data-tip={`Seen by ${seenBy.name}`}
+              aria-label={`Seen by ${seenBy.name}`}
+            >
+              <AgentAvatar name={seenBy.name} color={seenBy.color} size="xs" />
+            </span>
           )}
         </div>
       )}
@@ -802,6 +860,21 @@ function UserMessage({
           {clock(item.createdAt)}
         </span>
         {text && <CopyButton text={text} label="Copy message" />}
+        {onToggleUnread && (
+          <button
+            type="button"
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            aria-label={unread ? 'Mark read' : 'Mark unread'}
+            data-tip={unread ? 'Mark read' : 'Mark unread'}
+            onClick={() => onToggleUnread(!unread)}
+          >
+            {unread ? (
+              <CheckCheck size={13} strokeWidth={1.75} />
+            ) : (
+              <MailOpen size={13} strokeWidth={1.75} />
+            )}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1183,19 +1256,48 @@ function StepsLine({ row: line, ...place }: { row: RowOf<'steps'> } & Place) {
 function AssistantMessage({
   row,
   foundHere,
+  unread,
+  onToggleUnread,
 }: {
   row: RowOf<'text'>;
   foundHere?: boolean;
+  unread?: boolean;
+  onToggleUnread?: (nextUnread: boolean) => void;
 }) {
   const { item } = row;
   const text = item.content.text;
   const live = item.state === 'open';
   const at = row.at ?? item.createdAt;
+  const [ctxAt, setCtxAt] = useState<{ x: number; y: number } | null>(null);
   return (
     <div
       className="group relative hover:z-10 focus-within:z-10"
       data-agent-message=""
+      onContextMenu={(e) => {
+        if (window.getSelection()?.toString()) return;
+        if (live || (!text.trim() && !onToggleUnread)) return;
+        e.preventDefault();
+        setCtxAt(contextPoint(e));
+      }}
     >
+      <PointMenu at={ctxAt} onClose={() => setCtxAt(null)}>
+        {text.trim() && (
+          <MenuItem
+            icon={Copy}
+            onSelect={() => void navigator.clipboard.writeText(text)}
+          >
+            Copy reply
+          </MenuItem>
+        )}
+        {onToggleUnread && (
+          <MenuItem
+            icon={unread ? CheckCheck : MailOpen}
+            onSelect={() => onToggleUnread(!unread)}
+          >
+            {unread ? 'Mark read' : 'Mark unread'}
+          </MenuItem>
+        )}
+      </PointMenu>
       <div data-key={row.key} className={foundHere ? 'found-here' : undefined}>
         <MarkdownRenderer
           className="md"
@@ -1212,6 +1314,21 @@ function AssistantMessage({
           data-agent-controls=""
         >
           <CopyButton text={text} label="Copy reply" className="-ml-1" />
+          {onToggleUnread && (
+            <button
+              type="button"
+              className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              aria-label={unread ? 'Mark read' : 'Mark unread'}
+              data-tip={unread ? 'Mark read' : 'Mark unread'}
+              onClick={() => onToggleUnread(!unread)}
+            >
+              {unread ? (
+                <CheckCheck size={13} strokeWidth={1.75} />
+              ) : (
+                <MailOpen size={13} strokeWidth={1.75} />
+              )}
+            </button>
+          )}
           <span data-tip={new Date(at).toLocaleString(window.desktop.locale)}>
             {clock(at)}
           </span>
@@ -1229,7 +1346,14 @@ function RowBody(props: { row: Row; foundHere?: boolean } & Place) {
     case 'turn':
       return <TurnLine row={row} />;
     case 'text':
-      return <AssistantMessage row={row} foundHere={foundHere} />;
+      return (
+        <AssistantMessage
+          row={row}
+          foundHere={foundHere}
+          unread={props.unread}
+          onToggleUnread={props.onToggleUnread}
+        />
+      );
     case 'thinking':
       return <Thinking row={row} />;
     case 'tool':

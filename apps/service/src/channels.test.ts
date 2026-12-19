@@ -476,7 +476,7 @@ it('rejects spoofed peer channel relays in postFromPeer', async () => {
   ).toThrow(/not authorized/);
 });
 
-it('creates one session per agent and topic, delivers unseen-only follow-ups, records seenBy, and auto-reacts ✅ on completion', async () => {
+it('creates one session per agent and topic, delivers unseen-only follow-ups, records seenBy, and clears 👀 on completion', async () => {
   await boot();
   const project = await setupProject();
 
@@ -506,15 +506,15 @@ it('creates one session per agent and topic, delivers unseen-only follow-ups, re
   expect(topic1Threads).toHaveLength(1);
   const t1 = topic1Threads[0]!;
 
-  // After turn completes cleanly, root1 has seenBy Lead and ✅ reaction (👍 cleared).
+  // After turn completes cleanly, root1 has seenBy Lead and transient 👀 is cleared (no lingering ✅).
   const root1After = service.db.channelMessage(root1.id)!;
   expect(root1After.seenBy?.map((s) => s.id)).toContain('m_lead');
   expect(
-    root1After.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_lead')?.on
-  ).toBe(true);
-  expect(
-    root1After.reactions?.find((r) => r.emoji === '👍' && r.by === 'm_lead')?.on
+    root1After.reactions?.find((r) => r.emoji === '👀' && r.by === 'm_lead')?.on
   ).toBe(false);
+  expect(
+    root1After.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_lead')?.on
+  ).toBeFalsy();
 
   // Follow-up reply inside Topic 1 reuses t1 and delivers ONLY the unseen message, NOT root1 again.
   const { message: followUp } = (await call(
@@ -532,9 +532,9 @@ it('creates one session per agent and topic, delivers unseen-only follow-ups, re
     const followAfter = service.db.channelMessage(followUp.id);
     expect(followAfter?.seenBy?.map((s) => s.id)).toContain('m_lead');
     expect(
-      followAfter?.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_lead')
+      followAfter?.reactions?.find((r) => r.emoji === '👀' && r.by === 'm_lead')
         ?.on
-    ).toBe(true);
+    ).toBe(false);
   });
 
   // Still only one thread for Lead on topic 1, and its second user prompt only sent followUp.
@@ -588,7 +588,7 @@ it('creates one session per agent and topic, delivers unseen-only follow-ups, re
   ]);
 });
 
-it('shows neither seenBy nor 👍 while a channel wake is held for permission approval, then shows both once approved', async () => {
+it('shows neither seenBy nor 👀 while a channel wake is held for permission approval, then marks seenBy and clears 👀 once approved', async () => {
   await boot();
   const work = join(home, 'channel-held-seen');
   mkdirSync(work, { recursive: true });
@@ -646,18 +646,18 @@ it('shows neither seenBy nor 👍 while a channel wake is held for permission ap
   expect(before.seenBy).toBeUndefined();
   expect(before.reactions).toBeUndefined();
 
-  // Approve the held message -> High receives it, marks seenBy, and completes with ✅.
+  // Approve the held message -> High receives it, marks seenBy, and clears 👀 on completion.
   await call('POST', `threads/${highThread.id}/queue/${heldItemId}`);
   await vi.waitFor(() => {
     const after = service.db.channelMessage(msg.id)!;
     expect(after.seenBy?.map((s) => s.id)).toContain('m_high');
     expect(
-      after.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_high')?.on
-    ).toBe(true);
+      after.reactions?.find((r) => r.emoji === '👀' && r.by === 'm_high')?.on
+    ).toBe(false);
   });
 });
 
-it('does not falsely mark seenBy on direct thread messages, clears 👍 on failure/stop, and preserves root when a held wake precedes a direct mention', async () => {
+it('does not falsely mark seenBy on direct thread messages, clears 👀 on failure/stop, and preserves root when a held wake precedes a direct mention', async () => {
   await boot();
   const work = join(home, 'channel-edge');
   mkdirSync(work, { recursive: true });
@@ -725,8 +725,8 @@ it('does not falsely mark seenBy on direct thread messages, clears 👍 on failu
     const after = service.db.channelMessage(reply1.id)!;
     expect(after.seenBy?.map((s) => s.id)).toContain('m_high');
     expect(
-      after.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_high')?.on
-    ).toBe(true);
+      after.reactions?.find((r) => r.emoji === '👀' && r.by === 'm_high')?.on
+    ).toBe(false);
   });
 
   const highThread = service.threads
@@ -782,7 +782,7 @@ it('does not falsely mark seenBy on direct thread messages, clears 👍 on failu
   );
   expect(service.threads.get(highThread.id).status).toBe('idle');
 
-  // 3. Failed channel wake clears 👍 and does NOT set ✅.
+  // 3. Failed channel wake clears 👀 and leaves no lingering ✅.
   const { message: failMsg } = (await call(
     'POST',
     'channels/c_general/messages',
@@ -804,7 +804,7 @@ it('does not falsely mark seenBy on direct thread messages, clears 👍 on failu
   const failAfter = service.db.channelMessage(failMsg.id)!;
   expect(failAfter.seenBy?.map((s) => s.id)).toContain('m_high');
   expect(
-    failAfter.reactions?.find((r) => r.emoji === '👍' && r.by === 'm_high')?.on
+    failAfter.reactions?.find((r) => r.emoji === '👀' && r.by === 'm_high')?.on
   ).toBe(false);
   expect(
     failAfter.reactions?.find((r) => r.emoji === '✅' && r.by === 'm_high')?.on

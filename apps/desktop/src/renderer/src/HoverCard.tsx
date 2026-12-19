@@ -70,13 +70,20 @@ export function HoverCardProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const show = useCallback((el: HTMLElement, data: HoverCardData) => {
+    if (document.querySelector('[role="menu"]')) return;
     clearTimeout(timer.current);
     const alreadyShown = shownTarget.current !== null;
     const warm =
       alreadyShown || performance.now() - goneAt.current < WARM_DELAY_MS;
     activeTarget.current = el;
     const commit = () => {
-      if (activeTarget.current !== el || !el.isConnected) return;
+      if (
+        activeTarget.current !== el ||
+        !el.isConnected ||
+        document.querySelector('[role="menu"]')
+      ) {
+        return;
+      }
       shownTarget.current = el;
       setShown({ target: el, data });
     };
@@ -280,6 +287,11 @@ export function useHoverCard(getData: () => HoverCardData) {
   return {
     onPointerEnter: (e: ReactPointerEvent<HTMLElement>) => {
       if (e.pointerType === 'touch' || !api) return;
+      // Ignore synthetic events bubbling from portaled menus/dialogs outside the row DOM.
+      if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) {
+        return;
+      }
+      if (document.querySelector('[role="menu"]')) return;
       api.show(e.currentTarget, dataRef.current());
     },
     onPointerLeave: (e: ReactPointerEvent<HTMLElement>) => {

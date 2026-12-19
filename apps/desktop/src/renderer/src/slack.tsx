@@ -390,11 +390,11 @@ export function PersonAvatar({
 }) {
   const dims =
     size === 'xs'
-      ? 'h-4 w-4 rounded'
+      ? 'h-5 w-5 rounded-[5px]'
       : size === 'sm'
         ? 'h-6 w-6 rounded-md'
         : 'h-8 w-8 rounded-lg';
-  const iconSize = size === 'xs' ? 10 : size === 'sm' ? 13 : 15;
+  const iconSize = size === 'xs' ? 11 : size === 'sm' ? 13 : 15;
   return (
     <span
       className={cn(
@@ -736,6 +736,43 @@ export function markChannelTopicsRead(
 
 export function markChannelTopicRead(rootId: string, at: number): boolean {
   return markChannelTopicsRead([{ rootId, at }]);
+}
+
+/** Explicitly sets a topic's read cursor (supports moving backwards for Mark unread). */
+export function setChannelTopicReadAt(rootId: string, at: number): boolean {
+  const map = loadChannelReadMap();
+  const next = Math.max(0, at);
+  if ((map[rootId] ?? 0) === next) return false;
+  if (next === 0) delete map[rootId];
+  else map[rootId] = next;
+  saveChannelReadMap(map);
+  for (const fn of channelReadListeners) fn();
+  return true;
+}
+
+/** Threads explicitly marked unread during this visit (prevents auto-read from undoing it). */
+const manuallyUnreadThreads = new Set<string>();
+
+export function isThreadManuallyUnread(key: string): boolean {
+  return manuallyUnreadThreads.has(key);
+}
+
+export function clearThreadManuallyUnread(key: string): void {
+  manuallyUnreadThreads.delete(key);
+}
+
+export function markThreadUnreadState(
+  client: Client,
+  threadId: string,
+  key: string,
+  nextUnread: boolean
+): void {
+  if (nextUnread) manuallyUnreadThreads.add(key);
+  else manuallyUnreadThreads.delete(key);
+  if (client.state !== 'online') return;
+  void client
+    .call('PATCH', `threads/${threadId}`, { unread: nextUnread })
+    .catch(() => {});
 }
 
 export function subscribeChannelRead(fn: () => void): () => void {
