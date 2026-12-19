@@ -1109,13 +1109,19 @@ function SessionContext({
   onView: (doc: ViewerDoc) => void;
 }) {
   const { client, thread } = entry;
-  useSignal(items.changed);
+  const itemsRev = useSignal(items.changed);
+  useSignal(client.changed);
   const [injected, setInjected] = useState<SessionInjectedContext | null>(null);
   const working = thread.startedAt !== null;
+  const isProjectThread = Boolean(thread.project || thread.member);
+
+  useEffect(() => {
+    setInjected(null);
+  }, [client, thread.id]);
 
   useEffect(() => {
     let live = true;
-    if (client.state !== 'online') return;
+    if (!isProjectThread || client.state !== 'online') return;
     client
       .call<ContextDetail>('GET', `threads/${thread.id}/context`)
       .then((detail) => {
@@ -1125,10 +1131,19 @@ function SessionContext({
     return () => {
       live = false;
     };
-  }, [client, thread.id, thread.updatedAt, thread.instructions, working]);
+  }, [
+    client,
+    client.state,
+    isProjectThread,
+    thread.id,
+    thread.updatedAt,
+    thread.instructions,
+    working,
+  ]);
 
   // Fallback message history from live timeline when talking to an older service.
   const fallbackMessages = useMemo<SessionContextMessage[]>(() => {
+    void itemsRev;
     const ordered = [...items.items.values()].sort((a, b) => a.order - b.order);
     let afterOrder = 0;
     for (const item of ordered) {
@@ -1139,7 +1154,12 @@ function SessionContext({
     const out: SessionContextMessage[] = [];
     for (const item of ordered) {
       if (item.order <= afterOrder) continue;
-      if (item.content.kind !== 'user' || item.state === 'queued') continue;
+      if (
+        item.content.kind !== 'user' ||
+        item.state === 'queued' ||
+        item.state === 'cancelled'
+      )
+        continue;
       out.push({
         id: item.id,
         from: senderLabel(item.content.from),
@@ -1149,7 +1169,7 @@ function SessionContext({
       });
     }
     return out;
-  }, [items, items.items.size, thread.updatedAt]);
+  }, [items, itemsRev]);
 
   const hasProjectContext = Boolean(
     thread.project ||
@@ -1432,15 +1452,25 @@ export const Activity = memo(function Activity({
     if (shape !== 'card' || viewerDoc) return;
     const onKey = (e: KeyboardEvent) => {
       // A menu or a dialog above it closes first.
-      if (e.key === 'Escape' && !e.defaultPrevented) onClose();
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !document.querySelector(
+          '[role="menu"], [role="dialog"], [role="listbox"], [role="alertdialog"]'
+        )
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onClose();
+      }
     };
     const onPointer = (e: PointerEvent) => {
       if ((e.target as Element).closest('.log')) onClose();
     };
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('pointerdown', onPointer);
     return () => {
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('pointerdown', onPointer);
     };
   }, [shape, onClose, viewerDoc]);

@@ -2230,16 +2230,41 @@ export function createThreads(deps: Deps) {
     }
   };
 
+  const MAX_CONTEXT_MESSAGES = 40;
+  const MAX_CONTEXT_MESSAGE_CHARS = 8_000;
+
+  const parseSnapshot = (raw: string): SessionContextSnapshot | undefined => {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return undefined;
+      }
+      const s = parsed as Partial<SessionContextSnapshot>;
+      const validNotes =
+        s.notes && typeof s.notes === 'object' && Array.isArray(s.notes.items)
+          ? s.notes
+          : undefined;
+      return {
+        capturedAt:
+          typeof s.capturedAt === 'number' ? s.capturedAt : Date.now(),
+        ...(typeof s.instructions === 'string' && {
+          instructions: s.instructions,
+        }),
+        ...(s.project &&
+          typeof s.project === 'object' && { project: s.project }),
+        ...(s.channel &&
+          typeof s.channel === 'object' && { channel: s.channel }),
+        ...(s.role && typeof s.role === 'object' && { role: s.role }),
+        ...(validNotes && { notes: validNotes }),
+      };
+    } catch {
+      return undefined;
+    }
+  };
+
   const injectedOf = (t: Live): SessionInjectedContext | undefined => {
     const raw = db.getMeta(contextMetaKey(t.thread.id));
-    let snapshot: SessionContextSnapshot | undefined;
-    if (raw) {
-      try {
-        snapshot = JSON.parse(raw) as SessionContextSnapshot;
-      } catch {
-        snapshot = undefined;
-      }
-    }
+    const snapshot = raw ? parseSnapshot(raw) : undefined;
     const items = db.items(t.thread.id);
     let afterOrder = 0;
     for (const item of items) {
@@ -2247,25 +2272,35 @@ export function createThreads(deps: Deps) {
         afterOrder = item.order;
       }
     }
-    const messages: SessionContextMessage[] = [];
+    const allMessages: SessionContextMessage[] = [];
     for (const item of items) {
       if (item.order <= afterOrder) continue;
-      if (item.content.kind !== 'user' || item.state === 'queued') continue;
-      const text = item.content.text;
-      messages.push({
+      if (
+        item.content.kind !== 'user' ||
+        item.state === 'queued' ||
+        item.state === 'cancelled'
+      )
+        continue;
+      const rawText = item.content.text;
+      const text =
+        rawText.length > MAX_CONTEXT_MESSAGE_CHARS
+          ? `${rawText.slice(0, MAX_CONTEXT_MESSAGE_CHARS)}… [truncated]`
+          : rawText;
+      allMessages.push({
         id: item.id,
         from: formatSender(item.content.from),
         text,
         at: item.createdAt,
-        tokens: estimateTokens(text),
+        tokens: estimateTokens(rawText),
       });
     }
+    const messages = allMessages.slice(-MAX_CONTEXT_MESSAGES);
     const instructions =
       snapshot?.instructions ?? t.thread.instructions ?? undefined;
     if (!snapshot && !instructions && messages.length === 0) return undefined;
     const totalTokens =
       estimateTokens(instructions ?? '') +
-      messages.reduce((sum, m) => sum + m.tokens, 0);
+      allMessages.reduce((sum, m) => sum + m.tokens, 0);
     return {
       capturedAt: snapshot?.capturedAt ?? t.thread.createdAt,
       ...(instructions !== undefined && { instructions }),

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog as Base, MarkdownRenderer } from '@agent-kit/ui';
 import { X } from 'lucide-react';
+import { FILES } from './opening.tsx';
 import { CopyButton, IconButton } from './ui.tsx';
 
 export interface ViewerDoc {
@@ -23,6 +24,9 @@ export function TextViewer({
   onClose: () => void;
 }) {
   const [raw, setRaw] = useState(!doc.markdown);
+  useEffect(() => {
+    setRaw(!doc.markdown);
+  }, [doc]);
   return (
     <Base open onOpenChange={(open) => !open && onClose()}>
       <Base.Content
@@ -86,9 +90,7 @@ export function TextViewer({
               {doc.text}
             </pre>
           ) : (
-            <div className="prose-chat">
-              <MarkdownRenderer content={doc.text} />
-            </div>
+            <MarkdownRenderer content={doc.text} parts={FILES} className="md" />
           )}
         </div>
       </Base.Content>

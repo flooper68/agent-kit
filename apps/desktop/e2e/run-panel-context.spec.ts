@@ -156,6 +156,10 @@ test('Agent Work and Channel Inspect run side panels show full thread controls, 
   await shot('instructions-viewer');
   await page.keyboard.press('Escape');
   await expect(instViewer).toHaveCount(0);
+  // Pressing Escape again closes only the Activity card while keeping the run side panel open.
+  await page.keyboard.press('Escape');
+  await expect(activity).toHaveCount(0);
+  await expect(panel).toBeVisible();
 
   // 2. Open #general -> Inspect run side panel and verify full controls + Channel context.
   await page

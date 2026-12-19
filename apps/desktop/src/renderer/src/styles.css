@@ -1678,7 +1678,7 @@ input:focus-visible,
     @apply h-full shrink-0 border-l;
   }
   .activity[data-shape='card'] {
-    @apply z-10 col-start-1 row-start-2 mr-3 max-h-[calc(100%-12px)] self-start justify-self-end rounded-xl bg-popover shadow-pop;
+    @apply z-10 col-start-1 row-start-2 mr-3 max-h-[calc(100%-12px)] max-w-[calc(100%-24px)] self-start justify-self-end rounded-xl bg-popover shadow-pop;
   }
   .activity .sections {
     @apply min-h-0 flex-1 overflow-y-auto px-3 pb-4;

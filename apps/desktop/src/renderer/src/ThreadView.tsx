@@ -176,7 +176,7 @@ const PanelHead = ({
 );
 
 /** For a view that has no activity panel. */
-export const NO_ACTIVITY: ActivityState = {
+const NO_ACTIVITY: ActivityState = {
   shape: null,
   toggle: () => {},
   closeCard: () => {},
@@ -365,12 +365,25 @@ export function ThreadView({
   const [taken, setTaken] = useState(0);
   const [unopened, setUnopened] = useState<{ text: string } | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const terminalOpenRef = useRef(terminalOpen);
+  terminalOpenRef.current = terminalOpen;
   useEffect(() => {
-    if (panel) return;
-    const onToggle = () => setTerminalOpen((v) => !v);
-    window.addEventListener(TERMINAL_TOGGLE, onToggle);
-    return () => window.removeEventListener(TERMINAL_TOGGLE, onToggle);
-  }, [panel]);
+    const onToggle = (e: Event) => {
+      if (panel) {
+        const focusedInPanel = Boolean(
+          document.activeElement?.closest('aside.topic-panel')
+        );
+        if (!terminalOpenRef.current && !panel.narrow && !focusedInPanel)
+          return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      setTerminalOpen((v) => !v);
+    };
+    window.addEventListener(TERMINAL_TOGGLE, onToggle, Boolean(panel));
+    return () =>
+      window.removeEventListener(TERMINAL_TOGGLE, onToggle, Boolean(panel));
+  }, [panel, panel?.narrow]);
   /** Where the links to files are. Beside a helper there is no composer. */
   const [inThread, inHelper] = useMemo(() => {
     const where = { client, thread: thread.id, folder: thread.folder };

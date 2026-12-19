@@ -145,12 +145,12 @@ const openTopics = new Map<string, string>();
 export const toPage = (e: { ctrlKey: boolean; metaKey: boolean }) =>
   e.ctrlKey || e.metaKey;
 
-/** Escape closes the panel, unless a menu, a dialog or a list has it. */
+/** Escape closes the panel, unless a menu, a dialog, a list or the Activity card has it. */
 export const escapes = (e: KeyboardEvent) =>
   e.key === 'Escape' &&
   !e.defaultPrevented &&
   !document.querySelector(
-    '[role="menu"], [role="dialog"], [role="listbox"], [role="alertdialog"]'
+    '[role="menu"], [role="dialog"], [role="listbox"], [role="alertdialog"], aside#activity[data-shape="card"]'
   );
 
 /** How long a message is on screen, with the window in front, to be read. */
@@ -1899,7 +1899,10 @@ export function AgentPage({
 
   const [terminalOpen, setTerminalOpen] = useState(false);
   useEffect(() => {
-    const onToggle = () => setTerminalOpen((v) => !v);
+    const onToggle = (e: Event) => {
+      if (e.defaultPrevented) return;
+      setTerminalOpen((v) => !v);
+    };
     window.addEventListener(TERMINAL_TOGGLE, onToggle);
     return () => window.removeEventListener(TERMINAL_TOGGLE, onToggle);
   }, []);

@@ -409,7 +409,10 @@ export function startContext({
         tokens: estimateTokens(formatProjectNoteLine(n)),
       })),
       budgetTokens: budget,
-      usedTokens,
+      usedTokens:
+        !included.length && !omittedCount && legacySummary?.trim()
+          ? estimateTokens(legacySummary.trim())
+          : usedTokens,
       omittedCount,
       ...(!included.length &&
         !omittedCount &&

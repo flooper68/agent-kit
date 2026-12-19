@@ -869,7 +869,10 @@ export function ChannelPage({
   }, [panelOpen, inspectEntry, openRootId, channel.id]);
 
   useEffect(() => {
-    const onToggle = () => setTerminalOpen((v) => !v);
+    const onToggle = (e: Event) => {
+      if (e.defaultPrevented) return;
+      setTerminalOpen((v) => !v);
+    };
     window.addEventListener(TERMINAL_TOGGLE, onToggle);
     return () => window.removeEventListener(TERMINAL_TOGGLE, onToggle);
   }, []);
