@@ -62,7 +62,7 @@ const USAGE = `Agent Kit
                                     \`project restore\` brings it back
   agent-kit agent add <project> <name> [--role <text>] [--folder <path>]
                       [--agent <kind>] [--model <id>] [--effort <level>]
-                      [--permission <level>] [--color <color>] [--head]
+                      [--permission <level>] [--color <color>] [--icon <icon>] [--head]
                                     On this machine. --head: the head of staff
   agent-kit agent update <agent> [--name <text>] [--role <text>] [the same]
   agent-kit agent remove <agent>    Its threads stay

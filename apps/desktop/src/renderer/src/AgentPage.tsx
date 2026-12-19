@@ -14,6 +14,7 @@ import type {
   FeedEntry,
   Member,
   Project,
+  ProjectIcon,
   SendMessage,
   Thread,
   Topic,
@@ -84,8 +85,8 @@ import { Failed, Safe } from './Safe.tsx';
 import { readStored, useAttempt, useStored } from './hooks.ts';
 import { useHoverCard, type HoverCardData } from './HoverCard.tsx';
 import {
+  AgentAppearancePicker,
   AgentAvatar,
-  AgentColorPicker,
   clearThreadManuallyUnread,
   DayDivider,
   dayLabel,
@@ -328,7 +329,14 @@ function StatusReactionPill({
     state: { label: status, tone: 'muted' },
     meta: [
       {
-        icon: <AgentAvatar name={member.name} color={member.color} size="xs" />,
+        icon: (
+          <AgentAvatar
+            name={member.name}
+            color={member.color}
+            icon={member.icon}
+            size="xs"
+          />
+        ),
         text: `${member.name} ${status}`,
       },
     ],
@@ -351,6 +359,7 @@ function WorkRow({
   isShown,
   starter,
   starterColor,
+  starterIcon,
   channel,
   subtitle,
   isWorking,
@@ -365,6 +374,7 @@ function WorkRow({
   isShown: boolean;
   starter: string;
   starterColor?: AgentColor;
+  starterIcon?: ProjectIcon;
   channel?: Channel;
   subtitle: string | null;
   isWorking: boolean;
@@ -390,7 +400,12 @@ function WorkRow({
         {starter === 'You' ? (
           <PersonAvatar size="sm" />
         ) : (
-          <AgentAvatar name={starter} color={starterColor} size="sm" />
+          <AgentAvatar
+            name={starter}
+            color={starterColor}
+            icon={starterIcon}
+            size="sm"
+          />
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -581,7 +596,11 @@ function DirectMessageItem({
       >
         {ctxMenu}
         <div className="channel-msg-gutter">
-          <AgentAvatar name={member.name} color={member.color} />
+          <AgentAvatar
+            name={member.name}
+            color={member.color}
+            icon={member.icon}
+          />
         </div>
         <div className="min-w-0 flex-1">
           <header className="mb-0.5 flex flex-wrap items-center gap-1.5">
@@ -612,7 +631,12 @@ function DirectMessageItem({
               aria-expanded={shown}
               onClick={openTarget}
             >
-              <AgentAvatar name={member.name} color={member.color} size="xs" />
+              <AgentAvatar
+                name={member.name}
+                color={member.color}
+                icon={member.icon}
+                size="xs"
+              />
               <span className="font-semibold text-info-text">
                 {count(replies.length, 'reply', 'replies')}
               </span>
@@ -691,7 +715,12 @@ function DirectMessageItem({
             onClick={openTarget}
           >
             <span className="flex items-center gap-1" aria-hidden="true">
-              <AgentAvatar name={member.name} color={member.color} size="xs" />
+              <AgentAvatar
+                name={member.name}
+                color={member.color}
+                icon={member.icon}
+                size="xs"
+              />
               {hasPersonReply && <PersonAvatar size="xs" />}
             </span>
             <span className="font-semibold text-info-text">
@@ -726,7 +755,12 @@ function DirectMessageItem({
           data-tip={`Seen by ${member.name}${thread.startedAt ? ` · ${clock(thread.startedAt)}` : ''}`}
           aria-label={`Seen by ${member.name}`}
         >
-          <AgentAvatar name={member.name} color={member.color} size="xs" />
+          <AgentAvatar
+            name={member.name}
+            color={member.color}
+            icon={member.icon}
+            size="xs"
+          />
         </span>
       )}
       {hoverActions}
@@ -766,10 +800,10 @@ function AgentSetup({
 
   const [name, setName] = useState(latestMember.name);
   const [role, setRole] = useState(latestMember.role);
-  const [colorDraft, setColorDraft] = useState<AgentColor | undefined>(
-    undefined
-  );
-  const [colorDraftSet, setColorDraftSet] = useState(false);
+  const [appearanceDraft, setAppearanceDraft] = useState<{
+    color?: AgentColor;
+    icon?: ProjectIcon | null;
+  }>({});
   const [placeState, setPlaceState] = useState<Partial<Place>>(() =>
     initialPlace(latestMember)
   );
@@ -820,6 +854,7 @@ function AgentSetup({
     member.name,
     member.role,
     member.color ?? '',
+    member.icon ?? '',
     member.machine,
     client?.connection.id ?? '',
     member.folder,
@@ -889,8 +924,7 @@ function AgentSetup({
         if (opts?.kind === 'color') {
           pendingColorRef.current = Math.max(0, pendingColorRef.current - 1);
           if (pendingColorRef.current === 0) {
-            setColorDraftSet(false);
-            setColorDraft(undefined);
+            setAppearanceDraft({});
           }
         }
         if (opts?.kind === 'place') {
@@ -1014,8 +1048,7 @@ function AgentSetup({
       const latestM = latestP.members.find((m) => m.id === member.id) ?? member;
       setName(latestM.name);
       setRole(latestM.role);
-      setColorDraftSet(false);
-      setColorDraft(undefined);
+      setAppearanceDraft({});
       setPlaceState(initialPlace(latestM));
       setPlaceTouched(false);
       setSaveState('idle');
@@ -1185,7 +1218,11 @@ function AgentSetup({
   };
 
   const box = 'flex h-[34px] items-center rounded-lg border px-1';
-  const effectiveColor = colorDraftSet ? colorDraft : latestMember.color;
+  const effectiveColor = appearanceDraft.color ?? latestMember.color;
+  const effectiveIcon =
+    appearanceDraft.icon !== undefined
+      ? (appearanceDraft.icon ?? undefined)
+      : latestMember.icon;
   const memberPaused = Boolean(latestMember.paused);
   const needsFolderForMachine = Boolean(
     placeTouched && pickedClient && !place.folder
@@ -1211,13 +1248,14 @@ function AgentSetup({
                 <Popover.Trigger asChild>
                   <button
                     type="button"
-                    aria-label="Change avatar colour"
-                    data-tip="Change avatar colour"
+                    aria-label="Change icon and colour"
+                    data-tip="Change icon and colour"
                     className="rounded-lg ring-1 ring-border ring-offset-2 ring-offset-background transition-shadow hover:ring-foreground/50"
                   >
                     <AgentAvatar
                       name={name.trim() || member.name}
                       color={effectiveColor}
+                      icon={effectiveIcon}
                       size="md"
                     />
                   </button>
@@ -1226,22 +1264,26 @@ function AgentSetup({
                   <Popover.Content
                     align="start"
                     sideOffset={6}
-                    className="z-50 w-auto rounded-xl border bg-popover p-2.5 shadow-pop"
+                    className="z-50 w-[320px] rounded-xl border bg-popover p-3 shadow-pop"
                   >
-                    <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-                      Avatar colour
-                    </div>
-                    <AgentColorPicker
+                    <AgentAppearancePicker
                       name={name.trim() || member.name}
                       color={effectiveColor}
-                      onChange={(nextColor) => {
-                        setColorDraft(nextColor);
-                        setColorDraftSet(true);
+                      icon={effectiveIcon}
+                      onChange={(next) => {
+                        setAppearanceDraft((prev) => ({ ...prev, ...next }));
                         enqueueSave(
                           projectRef.current,
                           memberRef.current.id,
                           (base, latest) =>
-                            changeMember(base, latest.id, { color: nextColor }),
+                            changeMember(base, latest.id, {
+                              ...(next.color !== undefined && {
+                                color: next.color,
+                              }),
+                              ...(next.icon !== undefined && {
+                                icon: next.icon,
+                              }),
+                            }),
                           { kind: 'color' }
                         );
                       }}
@@ -1897,6 +1939,7 @@ export function AgentPage({
               <AgentAvatar
                 name={member.name}
                 color={member.color}
+                icon={member.icon}
                 size="sm"
                 offline={!online}
               />
@@ -2011,6 +2054,7 @@ export function AgentPage({
                       <AgentAvatar
                         name={member.name}
                         color={member.color}
+                        icon={member.icon}
                         size="md"
                       />
                       <div className="min-w-0">
@@ -2301,12 +2345,14 @@ export function AgentPage({
                                 : opening && opening !== thread.title
                                   ? opening
                                   : undefined;
-                              const starterColor =
+                              const starterMember =
                                 starter === 'You'
                                   ? undefined
                                   : project.members.find(
                                       (m) => m.name === starter
-                                    )?.color;
+                                    );
+                              const starterColor = starterMember?.color;
+                              const starterIcon = starterMember?.icon;
                               const workCard: HoverCardData = {
                                 title: thread.title,
                                 state: workState,
@@ -2349,6 +2395,7 @@ export function AgentPage({
                                   isShown={isShown}
                                   starter={starter}
                                   starterColor={starterColor}
+                                  starterIcon={starterIcon}
                                   channel={ch}
                                   subtitle={subtitle}
                                   isWorking={isWorking}

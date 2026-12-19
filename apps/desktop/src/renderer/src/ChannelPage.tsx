@@ -98,11 +98,11 @@ const GROUP_WINDOW_MS = 5 * 60_000;
 
 function ReactionPill({
   reaction,
-  colorByName,
+  memberByName,
   onReact,
 }: {
   reaction: ReactionSummary;
-  colorByName: Map<string, Member['color']>;
+  memberByName: Map<string, Member>;
   onReact: (emoji: string) => void;
 }) {
   const hover = useHoverCard(() => ({
@@ -117,19 +117,18 @@ function ReactionPill({
       label: reaction.count === 1 ? 'reacted' : `${reaction.count} reacted`,
       tone: 'muted',
     },
-    meta: reaction.names.map((who) => ({
-      icon:
-        who === 'You' ? (
-          <PersonAvatar size="xs" />
-        ) : (
-          <AgentAvatar
-            name={who}
-            color={colorByName.get(who.toLowerCase())}
-            size="xs"
-          />
-        ),
-      text: who,
-    })),
+    meta: reaction.names.map((who) => {
+      const m = memberByName.get(who.toLowerCase());
+      return {
+        icon:
+          who === 'You' ? (
+            <PersonAvatar size="xs" />
+          ) : (
+            <AgentAvatar name={who} color={m?.color} icon={m?.icon} size="xs" />
+          ),
+        text: who,
+      };
+    }),
   }));
   return (
     <button
@@ -211,6 +210,7 @@ function ChannelMessageRow({
       label: string;
       isPerson: boolean;
       color?: Member['color'];
+      icon?: Member['icon'];
     }[] = [];
     for (const r of replies) {
       const k = r.author.kind === 'person' ? 'person' : r.author.id;
@@ -223,15 +223,16 @@ function ChannelMessageRow({
         label: r.author.kind === 'person' ? 'You' : (m?.name ?? r.author.name),
         isPerson: r.author.kind === 'person',
         color: m?.color,
+        icon: m?.icon,
       });
     }
     return out;
   }, [replies, membersById]);
 
-  const colorByName = useMemo(() => {
-    const map = new Map<string, Member['color']>();
+  const memberByName = useMemo(() => {
+    const map = new Map<string, Member>();
     for (const m of membersById.values()) {
-      if (m.color) map.set(m.name.toLowerCase(), m.color);
+      map.set(m.name.toLowerCase(), m);
     }
     return map;
   }, [membersById]);
@@ -254,7 +255,12 @@ function ChannelMessageRow({
               data-tip={`Seen by ${name} · ${clock(s.at)}`}
               className="inline-flex"
             >
-              <AgentAvatar name={name} color={seenMember?.color} size="xs" />
+              <AgentAvatar
+                name={name}
+                color={seenMember?.color}
+                icon={seenMember?.icon}
+                size="xs"
+              />
             </span>
           );
         })}
@@ -336,7 +342,11 @@ function ChannelMessageRow({
         ) : isPerson ? (
           <PersonAvatar />
         ) : (
-          <AgentAvatar name={authorName} color={member?.color} />
+          <AgentAvatar
+            name={authorName}
+            color={member?.color}
+            icon={member?.icon}
+          />
         )}
       </div>
       <div className="min-w-0 flex-1">
@@ -432,7 +442,7 @@ function ChannelMessageRow({
                 <ReactionPill
                   key={r.emoji}
                   reaction={r}
-                  colorByName={colorByName}
+                  memberByName={memberByName}
                   onReact={onReact}
                 />
               ))}
@@ -461,6 +471,7 @@ function ChannelMessageRow({
                           key={p.key}
                           name={p.label}
                           color={p.color}
+                          icon={p.icon}
                           size="xs"
                         />
                       )
@@ -1084,6 +1095,7 @@ export function ChannelPage({
                         key={m.id}
                         name={m.name}
                         color={m.color}
+                        icon={m.icon}
                         size="xs"
                       />
                     ))}
@@ -1124,6 +1136,7 @@ export function ChannelPage({
                             <AgentAvatar
                               name={m.name}
                               color={m.color}
+                              icon={m.icon}
                               size="xs"
                               offline={!online}
                             />

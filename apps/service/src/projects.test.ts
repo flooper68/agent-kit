@@ -884,6 +884,7 @@ it('archives and restores a project via PUT and project_update', async () => {
 it('persists and validates project colour, project icon, agent colour, and machine kind', async () => {
   const info = await call<Machine>('GET', 'machine');
   expect(info.projectAppearance).toBe(true);
+  expect(info.expandedIcons).toBe(true);
   expect(['desktop', 'laptop', 'server']).toContain(info.kind);
 
   const refused = async (p: unknown) =>
@@ -899,17 +900,23 @@ it('persists and validates project colour, project icon, agent colour, and machi
       project({ members: [builder({ color: 'gold' as Member['color'] })] })
     )
   ).toContain('"color" of an agent must be one of:');
+  expect(
+    await refused(
+      project({ members: [builder({ icon: 'unicorn' as Member['icon'] })] })
+    )
+  ).toContain('"icon" of an agent must be one of:');
 
   const saved = await put(
     project({
       color: 'teal',
-      icon: 'terminal',
-      members: [builder({ color: 'violet' })],
+      icon: 'cpu',
+      members: [builder({ color: 'violet', icon: 'bot' })],
     })
   );
   expect(saved.color).toBe('teal');
-  expect(saved.icon).toBe('terminal');
+  expect(saved.icon).toBe('cpu');
   expect(saved.members[0]?.color).toBe('violet');
+  expect(saved.members[0]?.icon).toBe('bot');
 
   const me = await start('Appearance check');
   await until(me.id, 'idle');
@@ -917,28 +924,49 @@ it('persists and validates project colour, project icon, agent colour, and machi
   const updatedProject = await tool(me.id, 'project_update', {
     project: 'Parser',
     color: 'rose',
-    icon: 'globe',
+    icon: 'palette',
   });
   expect(updatedProject).toContain('Changed Parser');
   const afterProject = (await projects())[0]!;
   expect(afterProject.color).toBe('rose');
-  expect(afterProject.icon).toBe('globe');
+  expect(afterProject.icon).toBe('palette');
 
   const updatedAgent = await tool(me.id, 'agent_update', {
     agent: 'Builder',
     color: 'amber',
+    icon: 'wrench',
   });
   expect(updatedAgent).toContain('Builder');
   expect((await projects())[0]?.members[0]?.color).toBe('amber');
+  expect((await projects())[0]?.members[0]?.icon).toBe('wrench');
+
+  await tool(me.id, 'agent_update', {
+    agent: 'Builder',
+    icon: null,
+  });
+  expect((await projects())[0]?.members[0]?.icon).toBeUndefined();
+
+  await tool(me.id, 'agent_add', {
+    project: 'Parser',
+    name: 'Designer',
+    role: 'Owns the visuals.',
+    color: 'rose',
+    icon: 'pen-tool',
+  });
+  const designer = (await projects())[0]?.members.find(
+    (m) => m.name === 'Designer'
+  );
+  expect(designer?.color).toBe('rose');
+  expect(designer?.icon).toBe('pen-tool');
 
   const created = await tool(me.id, 'project_create', {
     name: 'Widgets',
     description: 'UI components',
     color: 'indigo',
-    icon: 'rocket',
+    icon: 'blocks',
   });
   expect(created).toContain('Widgets');
   const widgets = (await projects()).find((p) => p.name === 'Widgets')!;
   expect(widgets.color).toBe('indigo');
-  expect(widgets.icon).toBe('rocket');
+  expect(widgets.icon).toBe('blocks');
 });

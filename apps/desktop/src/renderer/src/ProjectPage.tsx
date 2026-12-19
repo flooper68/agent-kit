@@ -376,6 +376,7 @@ function ProjectNotesView({
             <AgentAvatar
               name={authorName}
               color={member?.color}
+              icon={member?.icon}
               size="xs"
               className="h-5 w-5"
             />
@@ -992,6 +993,7 @@ function ProjectActivityTab({
                           <AgentAvatar
                             name={who}
                             color={actorMember?.color}
+                            icon={actorMember?.icon}
                             size="xs"
                             className="h-5 w-5"
                           />
@@ -1020,10 +1022,12 @@ function ProjectActivityTab({
                               : entry.status === 'failed'
                                 ? 'failed:'
                                 : 'needs you:';
+                        const workMember = membersById.get(entry.member);
                         iconNode = (
                           <AgentAvatar
                             name={entry.memberName}
-                            color={membersById.get(entry.member)?.color}
+                            color={workMember?.color}
+                            icon={workMember?.icon}
                             size="xs"
                             className="h-5 w-5"
                           />
@@ -1047,15 +1051,16 @@ function ProjectActivityTab({
                             entry.messageId &&
                             entry.topicId !== entry.messageId
                         );
-                        const authorColor = !isPerson
-                          ? project.members.find((m) => m.name === who)?.color
+                        const authorMember = !isPerson
+                          ? project.members.find((m) => m.name === who)
                           : undefined;
                         iconNode = isPerson ? (
                           <PersonAvatar size="xs" className="h-5 w-5" />
                         ) : (
                           <AgentAvatar
                             name={who}
-                            color={authorColor}
+                            color={authorMember?.color}
+                            icon={authorMember?.icon}
                             size="xs"
                             className="h-5 w-5"
                           />

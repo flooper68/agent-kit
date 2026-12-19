@@ -11,7 +11,9 @@ import { readProject } from './projects.ts';
 // The changes that the app, the agents and `agent-kit` make to a project. Each
 // gives the whole new record, which the service checks and keeps when newer.
 
-export type MemberFields = Partial<Omit<Member, 'id'>>;
+export type MemberFields = Partial<Omit<Member, 'id' | 'icon'>> & {
+  icon?: ProjectIcon | null;
+};
 
 const later = (project: Project, now: number) =>
   Math.max(now, project.updated + 1);
@@ -186,16 +188,19 @@ export const changeMember = (
 ) =>
   checked({
     ...project,
-    members: project.members.map((m) =>
-      m.id === id
-        ? {
-            ...m,
-            ...Object.fromEntries(
-              Object.entries(fields).filter(([, v]) => v !== undefined)
-            ),
-          }
-        : m
-    ),
+    members: project.members.map((m) => {
+      if (m.id !== id) return m;
+      const next: Member = {
+        ...m,
+        ...(Object.fromEntries(
+          Object.entries(fields).filter(
+            ([k, v]) => v !== undefined && !(k === 'icon' && v === null)
+          )
+        ) as Partial<Member>),
+      };
+      if (fields.icon === null) delete next.icon;
+      return next;
+    }),
     updated: later(project, now),
   });
 

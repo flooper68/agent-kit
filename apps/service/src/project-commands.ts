@@ -101,6 +101,7 @@ export const agentAdd = ([project, name]: string[], o: ProjectOptions) =>
     permission: o.permission,
     head: o.head || undefined,
     color: o.color,
+    icon: o.icon,
   });
 
 export const agentUpdate = ([agent]: string[], o: ProjectOptions) =>
@@ -115,6 +116,12 @@ export const agentUpdate = ([agent]: string[], o: ProjectOptions) =>
     permission: o.permission,
     head: o.head || undefined,
     color: o.color,
+    icon:
+      o.icon === undefined
+        ? undefined
+        : o.icon === '' || o.icon === 'none'
+          ? null
+          : o.icon,
   });
 
 export const agentRemove = ([agent]: string[]) =>
