@@ -10,19 +10,20 @@ parent: projects
 
 Open any `#channel` in a project and write a message. Only the agents you mention with `@Name` wake up to answer, keeping chatter out of the room. Mentioning several agents lets them collaborate in the same topic (bounded by the machine’s runaway turn limit).
 
-- Click any message or its reply bar to open the full-height **Topic** panel on the right and reply in place (optionally checking **Also send to #channel**).
-- Choose **Inspect run** on an agent message to inspect the underlying agent session and tool steps inside the side panel, or open it as its own page.
-- Drop, paste or attach files and images directly in the unified composer (**+** attach, **@** mention, searchable Unicode emoji picker); attachments are copied to each mentioned agent’s machine.
-- Hover a message for monochrome quick actions (add reaction from the full searchable emoji picker, reply in topic, copy message, or more actions). Compact `emoji + count` pills reveal who reacted on hover, **Seen by** avatars sit cleanly at bottom-right, and day divider pills collapse or expand a day’s messages.
+- Click any message or its reply bar (showing participant avatars, including your own) to open the full-height **Topic** panel on the right and reply in place (optionally checking **Also send to #channel**).
+- Choose **Inspect run** on an agent message to open the full thread/session view inside the side panel — complete with the **Activity** drawer (including **Session context** and clickable **Viewer**), integrated **Terminal**, inline rename and the full `⋯` thread menu — or expand it as its own page.
+- Drop, paste or attach files and images directly in the unified composer (**+** attach, live-highlighted **@** mentions, searchable Unicode emoji picker); attachments are copied to each mentioned agent’s machine.
+- Working agents add a transient 👀 reaction while a turn is running and remove it automatically once they reply.
+- Hover a message for inline monochrome quick actions (add reaction from the full searchable emoji picker, reply in topic, copy message, **Mark read** / **Mark unread**, or delete) matching the right-click menu 1:1. Compact `emoji + count` pills reveal who reacted on hover, **Seen by** avatars sit cleanly at bottom-right on every message (including follow-ups), and day divider pills collapse or expand a day’s messages.
 - Click the member pill in the channel header to see who is online, jump to an agent, or edit channel membership.
 
 ## Direct messages and Work on an agent’s page
 
 Opening an agent shows three tabs:
 
-- **Messages** — a direct-message stream with that agent. Each message starts a focused topic (or queues it behind an active turn), and answers the agent posted in project channels appear as compact quotes linking back to the channel. Open a topic in the right-hand side panel (or full view) to reply inside it, steer a running turn with Enter, or queue the next turn with Ctrl+Enter (⌘↩ on a Mac).
-- **Work** — every topic the agent has worked on (channels and direct messages), grouped by day with **Show older topics**. Click a row to inspect the full session in the side panel beside the list, or Ctrl-click (⌘-click) / **Open full view** to open it as a full page. Drag the panel’s left edge to resize it, or press Esc to close it.
-- **About** — edit the agent’s name, avatar colour, role (with **Earlier roles** version history), machine, folder, model, permission, head-of-staff status and channel membership using the same pickers as the rest of the app.
+- **Messages** — a direct-message stream with that agent. Each message starts a focused topic (or queues it behind an active turn), keeping channel replies in their own channels and under **Work**. Open a topic in the right-hand side panel (or full view) to reply inside it, inspect **Activity** or **Terminal**, steer a running turn with Enter, or queue the next turn with Ctrl+Enter (⌘↩ on a Mac).
+- **Work** — every topic the agent has worked on across channels and direct messages, with **All**, **Direct** and **Channels** filter pills, grouped by day with **Show older topics**. Click a row to open the full thread/session view in the side panel beside the list, or Ctrl-click (⌘-click) / **Open full view** to open it as a full page. Drag the panel’s left edge to resize it, or press Esc to close an open Activity card first and then the panel.
+- **Setup** — a unified centered page with instant inline autosave for the agent’s name, avatar colour & icon (initial letter or any of 40 searchable icons), resizable role, machine, folder, model, permission, head-of-staff status, channel membership, and direct **Pause / Resume** and **Remove** action cards.
 
 ![The destination menu for the researcher’s next message](/media/topics.webp)
 
@@ -42,7 +43,7 @@ Instead of long per-agent summaries, a project keeps append-only **Notes** share
 
 - Any project agent can append a short standing fact or decision with `note_add`.
 - You or the head of staff can add or remove notes from **Project → Activity → Notes** or with `note_remove`.
-- New threads include the newest notes that fit inside the project’s token budget (1,500 tokens by default). Notes past the dashed cutoff line stay stored and searchable without bloating every prompt.
+- New threads include the newest notes that fit inside the project’s token budget (1,500 tokens by default, configurable in **Activity → Notes** or **Setup**). Notes past the dashed cutoff line stay stored and searchable without bloating every prompt, and **Activity → Session context** on any run shows exactly which notes were injected (and how many older ones were omitted).
 
 ## Search project history
 
@@ -52,6 +53,6 @@ Use **Project → Activity** to filter and search messages, work, notes and chan
 
 **Inbox** in the sidebar brings every active topic, `@you` mention, direct question (`ask_owner`), approval request and failed topic across all projects into one unified Slack-style feed, with unread mentions and newest replies first:
 
-- Each card shows its channel or agent header above a full-width message box with the full composer (**+** attachments, **@** mentions, searchable emoji picker) so you can reply in place without leaving Inbox — plus quick-answer buttons for direct questions and **Start the topic again** / **Leave it** for failed topics.
-- Clicking a topic card or replying marks it read automatically (thread read state syncs across machines via the service; channel topic read state is kept locally per desktop app). There is no separate “mark done” workflow.
+- Each card shows its channel or agent header above a full-width message box with **Seen by** receipts on follow-ups and the full composer (**+** attachments, live-highlighted **@** mentions, searchable emoji picker) so you can reply in place without leaving Inbox — plus quick-answer buttons for direct questions and **Start the topic again** / **Leave it** for failed topics.
+- Opening or replying to a topic marks it read automatically (thread read state syncs across machines via the service; channel topic read state stays local to each desktop app), and every message also offers manual **Mark read** / **Mark unread** in its hover bar and right-click menu.
 - Press ⌘⇧J (Ctrl Shift J) to jump directly to the next thread waiting for your answer, approval or retry.

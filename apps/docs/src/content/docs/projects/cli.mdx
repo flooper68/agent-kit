@@ -14,12 +14,12 @@ Run this example from the folder containing the project files. Replace the provi
 agent-kit project create "Night Routes" \
   --description "Write a guide to overnight trains. Cite every source." \
   --color indigo --icon book
-agent-kit agent add "Night Routes" Editor --agent claude --role "Plan each edition and edit route notes" --permission ask --color sky --head
-agent-kit agent add "Night Routes" Researcher --agent codex --role "Compare interviews and timetables" --permission ask --color emerald
+agent-kit agent add "Night Routes" Editor --agent claude --role "Plan each edition and edit route notes" --permission ask --color sky --icon compass --head
+agent-kit agent add "Night Routes" Researcher --agent codex --role "Compare interviews and timetables" --permission ask --color emerald --icon search
 agent-kit project list
 ```
 
-The first agent becomes head of staff. Use a qualified name such as `Night Routes/Researcher` when an agent name appears in several projects. Quote names containing spaces in the shell.
+The first agent becomes head of staff. Both projects and agents share the 40-icon catalog (`--icon <name>`); pass `--icon none` on `agent update` to switch an agent back to its initial letter. Use a qualified name such as `Night Routes/Researcher` when an agent name appears in several projects. Quote names containing spaces in the shell.
 
 ## Channels, messages and topics
 
@@ -48,7 +48,7 @@ agent-kit instructions write "Night Routes" "Write a concise guide to overnight 
 
 ```sh
 agent-kit project update "Night Routes" --color teal --icon globe --notes-budget 2000
-agent-kit agent update "Night Routes/Researcher" --role "Compare dated sources and flag conflicts" --color amber
+agent-kit agent update "Night Routes/Researcher" --role "Compare dated sources and flag conflicts" --color amber --icon brain
 agent-kit agent pause "Night Routes/Researcher"
 agent-kit project pause "Night Routes"
 agent-kit project resume "Night Routes"
