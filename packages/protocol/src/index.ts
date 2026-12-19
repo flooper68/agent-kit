@@ -1,6 +1,14 @@
 // Types shared by the service and the app, and the few lines both need.
 
 import type { Shortcuts } from './commands.ts';
+import type {
+  EgressAuditEntry,
+  ElasticInstance,
+  ElasticMachine,
+  ElasticMachineSummary,
+  ThreadElastic,
+  WorkspaceSource,
+} from './elastic.ts';
 
 /** The service and the app compare this number when they connect. */
 export const PROTOCOL_VERSION = 4;
@@ -94,6 +102,8 @@ export interface Thread {
   setup?: SessionSetup;
   /** The id of the program's own session, for whoever looks into it. */
   session?: string;
+  /** Present when this thread runs on an Elastic or Managed Machine. */
+  elastic?: ThreadElastic;
 }
 
 /** Names and states only: never addresses, settings or keys. */
@@ -593,6 +603,10 @@ export interface Machine {
   projectAppearance?: true;
   /** Supports the expanded 40-icon catalog and per-agent `Member.icon`. */
   expandedIcons?: true;
+  /** Supports Elastic (Scalable) and Managed Machines (`/api/v1/elastic/*`). */
+  elastic?: true;
+  /** Elastic/Managed machines hosted on this computer, advertised to apps and peers. */
+  elasticMachines?: ElasticMachineSummary[];
   /** Physical or hosting kind of this machine, used for its compact icon. */
   kind?: MachineKind;
   /** Operating system platform of this machine, shown in the machine hover card. */
@@ -1161,6 +1175,8 @@ export interface Member {
   role: string;
   /** The name of the machine its threads run on. */
   machine: string;
+  /** Optional Elastic/Managed machine id hosted on `machine`. */
+  elasticMachine?: string;
   folder: string;
   agent: AgentKind;
   model: string | null;
@@ -1467,6 +1483,10 @@ export interface StartThread {
   channel?: string;
   /** Root channel message id when replying inside a Slack-style channel thread. */
   channelReplyTo?: string;
+  /** Target Elastic or Managed machine id hosted on this service. */
+  elasticMachine?: string;
+  /** Workspace setup for a Scalable machine (`blank` or `git`). */
+  workspace?: WorkspaceSource;
 }
 
 export interface SendMessage {
@@ -1575,6 +1595,30 @@ export type ServerEvent =
   | { type: 'machine'; machine: Machine }
   /** Active on-demand port forwards on this machine (full snapshot). */
   | { type: 'forwards'; forwards: PortForward[] }
+  /** Initial snapshot of Elastic/Managed machines and live instances on connect. */
+  | {
+      type: 'elastic_state';
+      machines: ElasticMachine[];
+      instances: ElasticInstance[];
+    }
+  /** One Elastic/Managed machine config created, updated, or removed (`removed: true`). */
+  | {
+      type: 'elastic_machine';
+      machine: ElasticMachine;
+      removed?: boolean;
+    }
+  /** Live Elastic/Managed instance status or phase change. */
+  | { type: 'elastic_instance'; instance: ElasticInstance }
+  /** Streaming line from a Docker image build or readiness check. */
+  | {
+      type: 'elastic_build_log';
+      machineId: string;
+      line: string;
+      done?: boolean;
+      error?: string;
+    }
+  /** New DAM egress proxy audit entry. */
+  | { type: 'elastic_audit'; entry: EgressAuditEntry }
   /** Sent every few seconds. Without it the machine is asleep or unreachable. */
   | { type: 'alive' }
   /** Streaming text. `at` is the length of the item's text before this piece. */
@@ -1774,6 +1818,8 @@ export interface PortForward {
   port: number;
   /** Optional short label, such as "Dev server". */
   label?: string;
+  /** True when the port lives inside a remote/elastic container rather than host loopback. */
+  remote?: boolean;
   createdAt: number;
 }
 
@@ -1830,3 +1876,5 @@ export type McpAppBridgeRequest =
   | { action: 'readResource'; uri: string }
   | { action: 'getToolInfo'; tool: string }
   | { action: 'callTool'; tool: string; arguments?: Record<string, unknown> };
+
+export * from './elastic.ts';

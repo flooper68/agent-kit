@@ -17,6 +17,8 @@ import {
 import { BUSY, installRemote, updateAll } from './remote.ts';
 import * as project from './project-commands.ts';
 import { runService } from './run.ts';
+import { runEgressProxyCli } from './elastic/egress-proxy.ts';
+import { runWorkerCli } from './elastic/worker.ts';
 import { logFile, servicePort, THREAD_ENV } from './system.ts';
 import { publishProblem } from './tailscale.ts';
 import { readHistory } from './usage/process.ts';
@@ -122,7 +124,9 @@ const USAGE = `Agent Kit
                                     Give all of those this version. It waits
                                     while a thread works on one of them; inside
                                     a thread it starts when the turn has ended
-  agent-kit run                     Run the service in this terminal`;
+  agent-kit run                     Run the service in this terminal
+  agent-kit worker [options]        Run stateless elastic worker mode (:4780)
+  agent-kit egress-proxy [options]  Run hardened DAM egress proxy (:3128/:4781)`;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const checkName = (name?: string) => {
@@ -464,6 +468,14 @@ const minutes = (given: string | boolean) => {
 };
 
 const main = async () => {
+  if (process.argv[2] === 'worker') {
+    await runWorkerCli(process.argv.slice(3));
+    return;
+  }
+  if (process.argv[2] === 'egress-proxy') {
+    await runEgressProxyCli(process.argv.slice(3));
+    return;
+  }
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     allowNegative: true,

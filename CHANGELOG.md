@@ -6,6 +6,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Added
+
+- **Elastic & Managed Machines foundation (T-12, PR 1):** added backend-agnostic
+  elastic machine contracts to `@agent-kit/protocol` (keeping
+  `PROTOCOL_VERSION = 4` with `Machine.elastic`), implemented the stateless
+  `agent-kit worker` mode (`X-Agent-Kit-Worker-Token`, active-only long-poll,
+  verbatim `/mcp` & unprivileged CLI socket relays, hardened guest file &
+  Claude session sync, and WS terminal/port-forward bridge), added the hardened
+  DAM-style `agent-kit egress-proxy` subcommand (pure-Node X.509 MITM, Bearer &
+  Git Basic credential injection, SSRF/Host/path-traversal guards, audit log,
+  and internal worker tunnel), and added the non-root `Dockerfile.worker`.
+
 ## [0.7.1] - 2026-12-19
 
 ### Added
