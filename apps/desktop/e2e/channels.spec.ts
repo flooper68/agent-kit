@@ -82,18 +82,14 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
     side.getByRole('button', { name: 'Parser 3', exact: true })
   ).toBeVisible();
 
-  // Open Project page via right-click, switch to Setup tab, and create #parser-rewrite.
-  await side
-    .getByRole('button', { name: 'Parser 3', exact: true })
-    .click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Open the project' }).click();
-  await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
-  await page.getByRole('tab', { name: 'Setup' }).click();
-
-  // Create #parser-rewrite from Project Setup.
-  const channelsSection = page.getByRole('region', { name: 'Channels' });
-  await expect(channelsSection).toContainText('general');
-  await channelsSection.getByRole('button', { name: 'New channel' }).click();
+  // Create #parser-rewrite via the sidebar quick-add + button on Parser 3.
+  const projectBtn = side.getByRole('button', {
+    name: 'Parser 3',
+    exact: true,
+  });
+  await projectBtn.hover();
+  await side.getByRole('button', { name: 'Add to Parser 3' }).click();
+  await page.getByRole('menuitem', { name: 'New channel…' }).click();
   const dialog = page.getByRole('dialog', { name: 'New channel in Parser 3' });
   await dialog.getByLabel('Name').fill('#parser-rewrite');
   await dialog
@@ -334,10 +330,12 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await builderCard.getByRole('button', { name: 'Mark read' }).click();
   await expect(rewriteRow).not.toHaveAttribute('data-unread');
 
-  // On Builder's agent page, channel work appears as a shared quote in Messages and under Work.
+  // On Builder's agent page, channel work appears under Work -> Channels (not cluttering the DM Messages stream).
   await side.getByRole('button', { name: 'Builder', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Builder' })).toBeVisible();
-  await expect(
-    page.getByRole('log', { name: 'Messages with Builder' })
-  ).toContainText('I answered in #parser-rewrite');
+  await page.getByRole('tab', { name: 'Work' }).click();
+  await page.getByRole('button', { name: 'Channels', exact: true }).click();
+  await expect(page.getByLabel('Work', { exact: true })).toContainText(
+    '#parser-rewrite'
+  );
 });

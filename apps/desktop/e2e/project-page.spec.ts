@@ -187,12 +187,13 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
     'You changed the instructions for agents'
   );
 
-  // Board 5.2: Switch to Notes filter -> budget banner + dashed cutoff divider.
+  // Board 5.2: Switch to Notes filter -> inline autosave budget input + dashed cutoff divider.
   await page.getByRole('button', { name: 'Notes', exact: true }).click();
   const notesRegion = page.getByRole('region', { name: 'Project notes' });
   await expect(notesRegion).toContainText('In every new thread now:');
   await expect(notesRegion).toContainText('of 5 notes');
-  await expect(notesRegion).toContainText('of 95 tokens, estimated');
+  const budgetInput = notesRegion.getByLabel('Notes token budget');
+  await expect(budgetInput).toHaveValue('95');
   await expect(notesRegion).toContainText('not in new threads');
   await shot('project-notes');
 
@@ -212,59 +213,50 @@ test('Project page shows Activity, Notes with token budget cutoff, Setup, and In
   await expect(notesRegion).toContainText('of 5 notes');
 
   // Empty budget input shows validation error instead of silently saving 0.
-  await notesRegion.getByRole('button', { name: 'Change' }).click();
-  await notesRegion.getByLabel('Notes token budget').fill('');
-  await notesRegion.getByRole('button', { name: 'Save' }).click();
+  await budgetInput.fill('');
+  await budgetInput.blur();
   await expect(notesRegion.getByRole('alert')).toContainText(
     'Enter a whole number'
   );
-  // Change notes token budget inline -> all 5 notes fit.
-  await notesRegion.getByLabel('Notes token budget').fill('1500');
-  await notesRegion.getByRole('button', { name: 'Save' }).click();
+  // Change notes token budget inline (autosaves on blur/Enter) -> all 5 notes fit.
+  await budgetInput.fill('1500');
+  await budgetInput.press('Enter');
   await expect(notesRegion).toContainText('the newest 5 of 5 notes');
-  await expect(notesRegion).toContainText('of 1,500 tokens, estimated');
+  await expect(budgetInput).toHaveValue('1500');
 
-  // Board 5.3: Switch to Setup tab.
-  // Sidebar shows project badge, channels, and agents directly with no group labels.
+  // Unified Setup tab: centered inline-autosave editor matching Agent Setup (no redundant Agents/Channels lists, no separate Instructions subview).
   await expect(side.locator('.project-group')).toHaveCount(0);
   await page.getByRole('tab', { name: 'Setup' }).click();
   await expect(page.getByRole('heading', { name: 'Setup' })).toBeVisible();
   await expect(
     page.getByRole('region', { name: 'Agents', exact: true })
-  ).toContainText('Lead');
-  await expect(
-    page.getByRole('region', { name: 'Agents', exact: true })
-  ).toContainText('Builder');
-  await expect(page.getByRole('region', { name: 'Channels' })).toContainText(
-    'unit-8'
-  );
+  ).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Channels' })).toHaveCount(0);
+  const instructionsBox = page.getByRole('textbox', {
+    name: 'Instructions for agents',
+  });
+  await expect(instructionsBox).toBeVisible();
+  await expect(instructionsBox).toHaveCSS('resize', 'vertical');
+  await expect(page.getByLabel('Notes token budget')).toHaveValue('1500');
   await shot('project-setup');
 
-  // Change project colour & icon inline from Setup -> "Colour and icon".
-  const appearanceRow = page.getByRole('region', { name: 'Colour and icon' });
-  await appearanceRow.getByRole('button', { name: 'Change' }).click();
-  await appearanceRow.getByRole('radio', { name: 'Emerald' }).click();
-  await appearanceRow.getByRole('radio', { name: 'terminal' }).click();
-  await shot('project-setup-appearance');
-  await expect(appearanceRow).toContainText('Emerald · terminal');
-  await appearanceRow.getByRole('button', { name: 'Done' }).click();
-
-  // Board 5.4: Open Instructions for agents subview.
-  await page
-    .getByRole('region', { name: 'Instructions for agents' })
-    .getByRole('button', { name: 'Open' })
-    .click();
-  await expect(
-    page.getByRole('heading', { name: 'Instructions for agents' })
-  ).toBeVisible();
-  const startsWith = page.getByRole('region', {
-    name: 'What a thread starts with',
+  // Change project colour & icon via badge popover (autosaves immediately).
+  const appearanceBtn = page.getByRole('button', {
+    name: 'Change icon and colour',
   });
-  await expect(startsWith).toContainText('These instructions');
-  await expect(startsWith).toContainText('The role of the agent');
-  await expect(startsWith).toContainText('The other agents');
-  await expect(startsWith).toContainText('Latest notes');
-  await expect(startsWith).toContainText('up to 1,500');
-  await expect(startsWith).toContainText('How Agent Kit works');
-  await shot('project-instructions');
+  await appearanceBtn.click();
+  await page.getByRole('radio', { name: 'Emerald' }).click();
+  await page.getByRole('radio', { name: 'terminal' }).click();
+  await shot('project-setup-appearance');
+  await page.keyboard.press('Escape');
+
+  // Direct inline Pause / Resume project action on Setup page.
+  await page.getByRole('button', { name: 'Pause project' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Resume project' })
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Resume project' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Pause project' })
+  ).toBeVisible();
 });

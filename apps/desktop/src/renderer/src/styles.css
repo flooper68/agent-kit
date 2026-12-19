@@ -165,6 +165,9 @@ input:focus-visible,
   textarea.field {
     @apply h-auto resize-none py-2 leading-5;
   }
+  textarea.field.resize-y {
+    resize: vertical;
+  }
   .field:focus {
     border-color: hsl(var(--ring));
     box-shadow: 0 0 0 3px hsl(var(--ring) / 0.18);

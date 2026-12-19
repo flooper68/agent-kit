@@ -25,6 +25,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
   agent threads; fixed channel/Inbox auto-read syncing linked threads; and
   added manual `Mark read` / `Mark unread` controls to every message without
   auto-read reverting them.
+- **Unified centered Setup pages with inline autosave & cleaner Agent tabs:**
+  renamed Agent `About` to `Setup` and unified Agent Setup and Project Setup
+  into a single centered (`640px`) layout with direct inline autosaving inputs,
+  resizable `Role` and `Instructions for agents` textareas, direct
+  pause/resume, archive/restore, and remove action cards, and inline
+  autosaving `Notes token budget`; removed the separate Project `Instructions`
+  sub-screen, redundant `Agents` and `Channels` lists from Project Setup, and
+  `Earlier roles` history chrome; filtered Agent `Messages` to direct messages
+  only and added `All | Direct | Channels` filter pills to Agent `Work`.
 
 ## [0.6.1] - 2026-12-19
 

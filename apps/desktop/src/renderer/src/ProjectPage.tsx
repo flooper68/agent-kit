@@ -8,7 +8,6 @@ import {
 } from 'react';
 import {
   DEFAULT_NOTES_BUDGET,
-  estimateTokens,
   mergeProjectNote,
   NOTE_LONGEST,
   selectNotesForBudget,
@@ -16,22 +15,20 @@ import {
   type ActivityFilter,
   type Project,
   type ProjectActivity,
-  type ProjectContextBudget,
-  type ProjectHistory,
   type ProjectNote,
   type ProjectNotesList,
 } from '@agent-kit/protocol';
-import { cn, MarkdownRenderer, useToast } from '@agent-kit/ui';
+import { cn, Popover, useToast } from '@agent-kit/ui';
 import {
   Archive,
   ArchiveRestore,
   Copy,
   Ellipsis,
-  Folder,
   Hash,
   History,
   MessageSquare,
-  Pencil,
+  Pause,
+  Play,
   Plus,
   StickyNote,
   Trash2,
@@ -40,25 +37,10 @@ import {
 import type { Client } from './client.ts';
 import { useHoverCard, type HoverCardData } from './HoverCard.tsx';
 import { useAttempt, useStored } from './hooks.ts';
-import { FILES } from './opening.tsx';
-import {
-  Asked,
-  by,
-  ChannelMenu,
-  historyOf,
-  MemberMenu,
-  ProjectMenu,
-  useOpenChannel,
-  useOpenMember,
-  Versions,
-  type Ask,
-} from './Projects.tsx';
+import { Asked, ProjectMenu, useOpenChannel, type Ask } from './Projects.tsx';
 import {
   changeProject,
-  channelMembersOf,
   channelsOf,
-  clientOf,
-  membersOf,
   saveProject,
   useProjects,
 } from './projects.ts';
@@ -66,12 +48,9 @@ import {
   AgentAvatar,
   dayLabel,
   hasYouMention,
-  MachineBadge,
   PersonAvatar,
-  projectAppearance,
   ProjectAppearancePicker,
   ProjectBadge,
-  shortFolderPath,
 } from './slack.tsx';
 import { Header } from './ThreadView.tsx';
 import {
@@ -83,27 +62,12 @@ import {
   PointMenu,
   TextArea,
 } from './ui.tsx';
-import { agentName, clock, count, firstLine } from './words.ts';
+import { clock, count, firstLine } from './words.ts';
 import { useWorld } from './world.ts';
 
-// T-11 Boards 5.1–5.4: Project page (Activity, Notes, Setup, and Instructions).
-// No summary, no mentions, no bottom message box.
+// Project page: Activity (including Notes) and unified Setup (inline autosave).
 
 type ProjectTab = 'activity' | 'setup';
-
-/** Strip Markdown syntax for clean prose previews without mangling snake_case identifiers. */
-function plainPreview(md: string): string {
-  return md
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '')
-    .replace(/^\s*>\s?/gm, '')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/(\*\*|__|~~|`)/g, '')
-    .replace(/(^|\s)[*_]([^*_]+)[*_](?=\s|[.,;:!?]|$)/g, '$1$2')
-    .replace(/^\s*[-*_]{3,}\s*$/gm, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 const ACTIVITY_FILTERS: readonly [ActivityFilter, string][] = [
   ['all', 'All'],
@@ -117,7 +81,6 @@ const INITIAL_NOTES_SHOWN = 5;
 const OLDER_NOTES_STEP = 10;
 const ACTIVITY_PAGE = 40;
 const NOTES_SYNC_CHUNK = 500;
-const BASE_AGENT_KIT_TOKENS = 250;
 
 const isOwnerAuthor = (byValue: string) => byValue.toLowerCase() === 'owner';
 
@@ -164,74 +127,77 @@ function mergeNotesAcross(lists: ProjectNote[][]): ProjectNote[] {
   );
 }
 
-/** Inline numeric editor for `project.notesBudget`. */
-function BudgetEditor({
+/** Direct inline autosave numeric input for `project.notesBudget`. */
+function BudgetInput({
   budget,
   onSave,
-  onCancel,
+  id,
+  className = 'h-7 w-20 text-xs tabular-nums',
 }: {
   budget: number;
   onSave: (next: number) => Promise<void>;
-  onCancel: () => void;
+  id?: string;
+  className?: string;
 }) {
   const [value, setValue] = useState(String(budget));
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const latestSaved = useRef(budget);
+  latestSaved.current = budget;
 
-  const submit = async () => {
-    const raw = value.trim();
+  useEffect(() => {
+    setValue(String(budget));
+  }, [budget]);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const commit = (rawVal: string) => {
+    clearTimeout(timer.current);
+    const raw = rawVal.trim();
     const parsed = Number(raw);
     if (!raw || !Number.isInteger(parsed) || parsed < 0 || parsed > 20_000) {
       setError('Enter a whole number between 0 and 20,000.');
       return;
     }
-    setBusy(true);
     setError(null);
-    try {
-      await onSave(parsed);
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
+    if (parsed === latestSaved.current) return;
+    void onSave(parsed).catch((e: unknown) => {
+      setError(e instanceof Error ? e.message : 'Could not save budget.');
+    });
   };
 
   return (
-    <form
-      className="inline-flex flex-wrap items-center gap-1.5"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          onCancel();
-        }
-      }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
+    <span className="inline-flex flex-wrap items-center gap-1.5">
       <Input
-        autoFocus
+        id={id}
         type="number"
         min={0}
         max={20000}
         step={100}
         aria-label="Notes token budget"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
-        className="h-7 w-24 text-xs tabular-nums"
+        onChange={(e) => {
+          const next = e.target.value;
+          setValue(next);
+          setError(null);
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => commit(next), 500);
+        }}
+        onBlur={() => commit(value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit(value);
+          }
+        }}
+        className={className}
       />
-      <Button small type="submit" disabled={busy}>
-        Save
-      </Button>
-      <Button small kind="quiet" onClick={onCancel} disabled={busy}>
-        Cancel
-      </Button>
       {error && (
         <span role="alert" className="text-xs text-destructive-text">
           {error}
         </span>
       )}
-    </form>
+    </span>
   );
 }
 
@@ -254,7 +220,6 @@ function ProjectNotesView({
   onChangeBudget: (next: number) => Promise<void>;
 }) {
   const { all } = useWorld();
-  const [editingBudget, setEditingBudget] = useState(false);
   const [addingNote, setAddingNote] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -452,30 +417,11 @@ function ProjectNotesView({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {editingBudget ? (
-            <BudgetEditor
-              budget={budgetTokens}
-              onSave={async (next) => {
-                await onChangeBudget(next);
-                setEditingBudget(false);
-              }}
-              onCancel={() => setEditingBudget(false)}
-            />
-          ) : (
-            <>
-              <span className="tabular-nums">
-                about {selection.usedTokens.toLocaleString()} of{' '}
-                {budgetTokens.toLocaleString()} tokens, estimated
-              </span>
-              <button
-                type="button"
-                className="font-medium text-info-text hover:underline"
-                onClick={() => setEditingBudget(true)}
-              >
-                Change
-              </button>
-            </>
-          )}
+          <span className="inline-flex items-center gap-1.5 tabular-nums">
+            <span>about {selection.usedTokens.toLocaleString()} of</span>
+            <BudgetInput budget={budgetTokens} onSave={onChangeBudget} />
+            <span>tokens</span>
+          </span>
           {!addingNote && (
             <button
               type="button"
@@ -1262,378 +1208,153 @@ function ProjectActivityTab({
   );
 }
 
-/** Board 5.4: Instructions for agents subview inside Setup. */
-function ProjectInstructionsView({
+/** Unified Project Setup tab: centered inline-autosave editor matching Agent Setup. */
+function ProjectSetupTab({
   project,
-  now,
-  notes,
-  initialEditing,
-  onClearInitialEditing,
+  focusInstructions,
+  onClearFocusInstructions,
+  onAsk,
   onChangeBudget,
 }: {
   project: Project;
-  now: number;
-  notes: ProjectNote[];
-  initialEditing: boolean;
-  onClearInitialEditing: () => void;
+  focusInstructions: boolean;
+  onClearFocusInstructions: () => void;
+  onAsk: (ask: Ask) => void;
   onChangeBudget: (next: number) => Promise<void>;
 }) {
   const { clients } = useProjects();
-  const [editing, setEditing] = useState(initialEditing);
-  const [text, setText] = useState(project.description);
-  const [versionsOpen, setVersionsOpen] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [editingBudget, setEditingBudget] = useState(false);
-  const [budgetInfo, setBudgetInfo] = useState<ProjectContextBudget | null>(
-    null
-  );
-  const [lastVersion, setLastVersion] = useState<{
-    by: string;
-    at: number;
-  } | null>(null);
-
-  useEffect(() => {
-    if (initialEditing) {
-      setEditing(true);
-      setText(project.description);
-      onClearInitialEditing();
-    }
-  }, [initialEditing, project.description, onClearInitialEditing]);
-
-  useEffect(() => {
-    if (!editing) setText(project.description);
-  }, [editing, project.description]);
-
-  const onlineClient = useMemo(
-    () =>
-      clients.find(
-        (c) =>
-          c.state === 'online' &&
-          Boolean(c.machine?.projectNotes) &&
-          c.machine?.projects?.some((p) => p.id === project.id)
-      ) ??
-      clients.find(
-        (c) =>
-          c.state === 'online' &&
-          c.machine?.projects?.some((p) => p.id === project.id)
-      ),
-    [clients, project.id]
-  );
-
-  // Load context budget breakdown and latest description version metadata.
-  useEffect(() => {
-    if (!onlineClient) return;
-    let cancelled = false;
-    const sampleMember = project.head ?? project.members[0]?.id;
-    const qs = sampleMember
-      ? `?member=${encodeURIComponent(sampleMember)}`
-      : '';
-    void onlineClient
-      .call<ProjectContextBudget>(
-        'GET',
-        `projects/${project.id}/context-budget${qs}`
-      )
-      .then((res) => {
-        if (!cancelled) setBudgetInfo(res);
-      })
-      .catch(() => {});
-    void onlineClient
-      .call<ProjectHistory>('GET', `projects/${project.id}/history`)
-      .then((hist) => {
-        if (cancelled) return;
-        const newest = hist.description[0];
-        if (newest) setLastVersion({ by: newest.by, at: newest.at });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    onlineClient,
-    project.id,
-    project.head,
-    project.members,
-    project.updated,
-  ]);
-
-  const save = async (description: string) => {
-    setSaving(true);
-    try {
-      await saveProject(clients, changeProject(project, { description }));
-      setProblem(null);
-      setEditing(false);
-      setVersionsOpen(false);
-    } catch (e) {
-      setProblem((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const notesBudget = project.notesBudget ?? DEFAULT_NOTES_BUDGET;
-  const liveNotesTokens = useMemo(
-    () => selectNotesForBudget(notes, notesBudget).usedTokens,
-    [notes, notesBudget]
-  );
-  const notesTokens = notes.length
-    ? liveNotesTokens
-    : (budgetInfo?.notesTokens ?? 0);
-  const instructionsTokens = estimateTokens(
-    editing ? text : project.description
-  );
-  const sampleMember =
-    project.members.find((m) => m.id === project.head) ?? project.members[0];
-  const roleTokens =
-    budgetInfo?.roleTokens ?? estimateTokens(sampleMember?.role ?? '');
-  const otherAgentsText = project.members
-    .filter((m) => m.id !== sampleMember?.id)
-    .map((m) => `${m.name}: ${firstLine(m.role)}`)
-    .join('\n');
-  const otherAgentsTokens = Math.max(
-    estimateTokens(otherAgentsText),
-    project.members.length > 1 ? 20 : 0
-  );
-  const totalEstimated =
-    instructionsTokens +
-    roleTokens +
-    otherAgentsTokens +
-    notesTokens +
-    BASE_AGENT_KIT_TOKENS;
-
-  return (
-    <div className="pt-4">
-      <section aria-label="Instructions for agents">
-        <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span>
-            One text, written by you. It goes into the system prompt of every
-            thread of {project.name}.
-          </span>
-          <span className="ml-auto flex items-center gap-1.5">
-            {lastVersion && (
-              <span>
-                Changed by {by(lastVersion.by, project)} ·{' '}
-                {formatNoteTime(lastVersion.at, now)}
-              </span>
-            )}
-            <IconButton
-              icon={History}
-              size={14}
-              label="Earlier versions"
-              className="h-7 w-7"
-              onClick={() => setVersionsOpen((v) => !v)}
-            />
-            <IconButton
-              icon={Pencil}
-              size={14}
-              label="Edit the instructions"
-              className="h-7 w-7"
-              onClick={() => {
-                setText(project.description);
-                setEditing(true);
-              }}
-            />
-          </span>
-        </div>
-
-        {editing ? (
-          <form
-            className="rounded-xl border bg-card p-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save(text);
-            }}
-          >
-            <TextArea
-              autoFocus
-              aria-label="Instructions for agents"
-              rows={10}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-            />
-            {problem && (
-              <p role="alert" className="mt-1.5 text-xs text-destructive-text">
-                {problem}
-              </p>
-            )}
-            <div className="mt-3 flex justify-end gap-2">
-              <Button
-                kind="second"
-                disabled={saving}
-                onClick={() => setEditing(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={saving}>
-                Save
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <div className="rounded-xl border bg-card p-5 text-[13.5px] leading-6">
-            {project.description ? (
-              <MarkdownRenderer
-                className="md"
-                content={project.description}
-                parts={FILES}
-              />
-            ) : (
-              <p className="text-muted-foreground">
-                No instructions yet. Say what the project is, where things are,
-                and your rules.
-              </p>
-            )}
-          </div>
-        )}
-
-        {problem && !editing && (
-          <p role="alert" className="mt-2 text-xs text-destructive-text">
-            {problem}
-          </p>
-        )}
-
-        {versionsOpen && (
-          <Versions
-            project={project}
-            what="the instructions"
-            load={async (list) => (await historyOf(list, project)).description}
-            after="Every new thread of the project gets it."
-            onUse={(old) => void save(old)}
-            onClose={() => setVersionsOpen(false)}
-          />
-        )}
-      </section>
-
-      <section aria-label="What a thread starts with" className="mt-6">
-        <div className="mb-2 flex items-center justify-between gap-2 text-xs">
-          <h2 className="font-medium text-foreground">
-            What a thread starts with
-          </h2>
-          <span className="tabular-nums text-muted-foreground">
-            about {totalEstimated.toLocaleString()} tokens, estimated
-          </span>
-        </div>
-        <div className="card divide-y overflow-hidden text-[13px]">
-          <div className="grid grid-cols-[180px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-[640px]:grid-cols-1">
-            <span className="font-medium text-foreground">
-              These instructions
-            </span>
-            <span className="text-muted-foreground">the text above, whole</span>
-            <span className="tabular-nums text-muted-foreground">
-              about {instructionsTokens.toLocaleString()}
-            </span>
-          </div>
-          <div className="grid grid-cols-[180px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-[640px]:grid-cols-1">
-            <span className="font-medium text-foreground">
-              The role of the agent
-            </span>
-            <span className="text-muted-foreground">its own, from About</span>
-            <span className="tabular-nums text-muted-foreground">
-              about {roleTokens.toLocaleString()}
-            </span>
-          </div>
-          <div className="grid grid-cols-[180px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-[640px]:grid-cols-1">
-            <span className="font-medium text-foreground">
-              The other agents
-            </span>
-            <span className="text-muted-foreground">a line for each</span>
-            <span className="tabular-nums text-muted-foreground">
-              about {otherAgentsTokens.toLocaleString()}
-            </span>
-          </div>
-          <div className="grid grid-cols-[180px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-[640px]:grid-cols-1">
-            <span className="font-medium text-foreground">Latest notes</span>
-            <span className="text-muted-foreground">
-              the newest that fit; older ones stay in Activity
-            </span>
-            <div className="flex items-center gap-2.5">
-              {editingBudget ? (
-                <BudgetEditor
-                  budget={notesBudget}
-                  onSave={async (next) => {
-                    await onChangeBudget(next);
-                    setEditingBudget(false);
-                  }}
-                  onCancel={() => setEditingBudget(false)}
-                />
-              ) : (
-                <>
-                  <span className="tabular-nums text-muted-foreground">
-                    up to {notesBudget.toLocaleString()}
-                  </span>
-                  <Button
-                    small
-                    kind="second"
-                    onClick={() => setEditingBudget(true)}
-                  >
-                    Change
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="grid grid-cols-[180px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-[640px]:grid-cols-1">
-            <span className="font-medium text-foreground">
-              How Agent Kit works
-            </span>
-            <span className="text-muted-foreground">
-              from the app, the same for all
-            </span>
-            <span className="tabular-nums text-muted-foreground">
-              about {BASE_AGENT_KIT_TOKENS.toLocaleString()}
-            </span>
-          </div>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-/** Board 5.3: Setup tab (identity, instructions preview, agents, channels, remove). */
-function ProjectSetupTab({
-  project,
-  now,
-  onAsk,
-  onOpenInstructions,
-}: {
-  project: Project;
-  now: number;
-  onAsk: (ask: Ask) => void;
-  onOpenInstructions: (edit?: boolean) => void;
-}) {
-  const { clients } = useProjects();
-  const openMember = useOpenMember();
-  const openChannel = useOpenChannel();
   const attempt = useAttempt();
-  const { addToast } = useToast();
-  const [renaming, setRenaming] = useState(false);
-  const [editingAppearance, setEditingAppearance] = useState(false);
+  const [name, setName] = useState(project.name);
+  const [description, setDescription] = useState(project.description);
   const [appearanceDraft, setAppearanceDraft] = useState<{
     color?: Project['color'];
     icon?: Project['icon'];
   }>({});
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>(
+    'idle'
+  );
+  const [problem, setProblem] = useState<string | null>(null);
+
   const projectRef = useRef(project);
   projectRef.current = project;
   const clientsRef = useRef(clients);
   clientsRef.current = clients;
-  const setupGenRef = useRef(0);
-  const appearanceDraftRef = useRef<{
-    color?: Project['color'];
-    icon?: Project['icon'];
-  }>({});
-  const appearancePendingRef = useRef(0);
-  const setupUpdatedRef = useRef(0);
-  const setupQueue = useRef(Promise.resolve());
+  const genRef = useRef(0);
+  const updatedRef = useRef(0);
+  const saveQueue = useRef(Promise.resolve());
+  const textTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  );
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  );
+  const prevBaseline = useRef({
+    id: project.id,
+    name: project.name,
+    description: project.description,
+  });
 
   useEffect(() => {
-    setupGenRef.current += 1;
-    setRenaming(false);
-    setEditingAppearance(false);
-    setAppearanceDraft({});
-    appearanceDraftRef.current = {};
-    appearancePendingRef.current = 0;
-    setupUpdatedRef.current = 0;
-  }, [project.id]);
+    const prev = prevBaseline.current;
+    if (prev.id !== project.id) {
+      genRef.current += 1;
+      updatedRef.current = 0;
+      clearTimeout(textTimer.current);
+      clearTimeout(savedTimer.current);
+      setName(project.name);
+      setDescription(project.description);
+      setAppearanceDraft({});
+      setSaveState('idle');
+      setProblem(null);
+    } else {
+      setName((cur) => (cur === prev.name ? project.name : cur));
+      setDescription((cur) =>
+        cur === prev.description ? project.description : cur
+      );
+      setAppearanceDraft({});
+    }
+    prevBaseline.current = {
+      id: project.id,
+      name: project.name,
+      description: project.description,
+    };
+  }, [project.id, project.name, project.description]);
+
+  useEffect(
+    () => () => {
+      clearTimeout(textTimer.current);
+      clearTimeout(savedTimer.current);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!focusInstructions) return;
+    document.getElementById(`project-instructions-${project.id}`)?.focus();
+    onClearFocusInstructions();
+  }, [focusInstructions, onClearFocusInstructions, project.id]);
+
+  const enqueueSave = (mutate: (base: Project) => Project | null) => {
+    const gen = genRef.current;
+    setSaveState('saving');
+    setProblem(null);
+    saveQueue.current = saveQueue.current
+      .then(async () => {
+        if (genRef.current !== gen) return;
+        const latest = projectRef.current;
+        const base = {
+          ...latest,
+          updated: Math.max(latest.updated, updatedRef.current),
+        };
+        const next = mutate(base);
+        if (!next) {
+          setSaveState('idle');
+          return;
+        }
+        updatedRef.current = next.updated;
+        await saveProject(clientsRef.current, next);
+        if (genRef.current !== gen) return;
+        setSaveState('saved');
+        clearTimeout(savedTimer.current);
+        savedTimer.current = setTimeout(() => {
+          if (genRef.current === gen) setSaveState('idle');
+        }, 1600);
+      })
+      .catch((e: unknown) => {
+        if (genRef.current !== gen) return;
+        setSaveState('idle');
+        setProblem(e instanceof Error ? e.message : 'Could not save changes.');
+      });
+  };
+
+  const commitText = (nextName: string, nextDescription: string) => {
+    clearTimeout(textTimer.current);
+    const cleanName = nextName.trim();
+    const cur = projectRef.current;
+    if (cleanName === cur.name && nextDescription === cur.description) return;
+    if (!cleanName) {
+      setProblem('Give the project a name.');
+      return;
+    }
+    enqueueSave((base) => {
+      if (cleanName === base.name && nextDescription === base.description) {
+        return null;
+      }
+      return changeProject(base, {
+        name: cleanName,
+        description: nextDescription,
+      });
+    });
+  };
+
+  const scheduleTextSave = (nextName: string, nextDescription: string) => {
+    clearTimeout(textTimer.current);
+    setProblem(null);
+    textTimer.current = setTimeout(
+      () => commitText(nextName, nextDescription),
+      450
+    );
+  };
 
   const effectiveProject = useMemo(
     () => ({
@@ -1648,539 +1369,225 @@ function ProjectSetupTab({
     color?: Project['color'];
     icon?: Project['icon'];
   }) => {
-    const gen = setupGenRef.current;
-    const merged = { ...appearanceDraftRef.current, ...next };
-    appearanceDraftRef.current = merged;
-    setAppearanceDraft(merged);
-    appearancePendingRef.current += 1;
-    setupQueue.current = setupQueue.current
-      .then(async () => {
-        if (setupGenRef.current !== gen) return;
-        const latest = projectRef.current;
-        const base = {
-          ...latest,
-          updated: Math.max(latest.updated, setupUpdatedRef.current),
-        };
-        const delta = {
-          color: appearanceDraftRef.current.color ?? latest.color,
-          icon: appearanceDraftRef.current.icon ?? latest.icon,
-        };
-        const updated = changeProject(base, delta);
-        setupUpdatedRef.current = updated.updated;
-        await saveProject(clientsRef.current, updated);
+    setAppearanceDraft((prev) => ({ ...prev, ...next }));
+    enqueueSave((base) =>
+      changeProject(base, {
+        color: next.color ?? base.color,
+        icon: next.icon ?? base.icon,
       })
-      .catch((e: Error) => {
-        if (setupGenRef.current === gen) addToast({ message: e.message });
-      })
-      .finally(() => {
-        if (setupGenRef.current !== gen) return;
-        appearancePendingRef.current = Math.max(
-          0,
-          appearancePendingRef.current - 1
-        );
-        if (appearancePendingRef.current === 0) {
-          appearanceDraftRef.current = {};
-          setAppearanceDraft({});
-        }
-      });
+    );
   };
-  const [nameDraft, setNameDraft] = useState(project.name);
-  const [renameBusy, setRenameBusy] = useState(false);
-  const [lastVersion, setLastVersion] = useState<{
-    by: string;
-    at: number;
-  } | null>(null);
 
-  useEffect(() => {
-    setNameDraft(project.name);
-  }, [project.name]);
-
-  const onlineClient = useMemo(
-    () =>
-      clients.find(
-        (c) =>
-          c.state === 'online' &&
-          c.machine?.projects?.some((p) => p.id === project.id)
-      ),
-    [clients, project.id]
-  );
-
-  useEffect(() => {
-    if (!onlineClient) return;
-    let cancelled = false;
-    void onlineClient
-      .call<ProjectHistory>('GET', `projects/${project.id}/history`)
-      .then((hist) => {
-        if (cancelled) return;
-        const newest = hist.description[0];
-        if (newest) setLastVersion({ by: newest.by, at: newest.at });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [onlineClient, project.id, project.updated]);
-
-  const lastChanged = lastVersion
-    ? `changed by ${by(lastVersion.by, project)}, ${formatNoteTime(lastVersion.at, now)}`
-    : null;
-
-  const [memberCtx, setMemberCtx] = useState<{
-    id: string;
-    at: { x: number; y: number };
-  } | null>(null);
-  const [channelCtx, setChannelCtx] = useState<{
-    id: string;
-    at: { x: number; y: number };
-  } | null>(null);
-
-  const accent = projectAppearance(effectiveProject);
-  const orderedMembers = membersOf(project);
-  const channels = channelsOf(project);
-  const firstWithFolder = orderedMembers.find((m) => m.folder);
-  const firstClient = firstWithFolder
-    ? clientOf(clients, firstWithFolder)
-    : undefined;
-
-  const saveName = async () => {
-    const clean = nameDraft.trim();
-    if (!clean || clean === project.name) {
-      setRenaming(false);
-      setNameDraft(project.name);
-      return;
-    }
-    const gen = setupGenRef.current;
-    setRenameBusy(true);
-    const run = setupQueue.current.then(async () => {
-      if (setupGenRef.current !== gen) return;
-      const latest = projectRef.current;
-      const base = {
-        ...latest,
-        updated: Math.max(latest.updated, setupUpdatedRef.current),
-      };
-      const updated = changeProject(base, {
-        name: clean,
-        ...(appearanceDraftRef.current.color !== undefined
-          ? { color: appearanceDraftRef.current.color }
-          : {}),
-        ...(appearanceDraftRef.current.icon !== undefined
-          ? { icon: appearanceDraftRef.current.icon }
-          : {}),
-      });
-      setupUpdatedRef.current = updated.updated;
-      await saveProject(clientsRef.current, updated);
-    });
-    setupQueue.current = run.catch(() => {});
-    try {
-      await run;
-      if (setupGenRef.current === gen) setRenaming(false);
-    } catch (e) {
-      if (setupGenRef.current === gen)
-        addToast({ message: (e as Error).message });
-    } finally {
-      if (setupGenRef.current === gen) setRenameBusy(false);
-    }
-  };
+  const budgetTokens = project.notesBudget ?? DEFAULT_NOTES_BUDGET;
+  const projectPaused = Boolean(project.paused);
 
   return (
-    <div className="flex flex-col gap-6 pt-4 pb-8">
-      {/* Top grouped identity card */}
-      <div className="card divide-y overflow-hidden text-[13.5px]">
-        <div className="grid grid-cols-[150px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
-          <span className="text-[13px] text-muted-foreground">Name</span>
-          {renaming ? (
-            <form
-              className="col-span-2 flex items-center gap-2"
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setRenaming(false);
-                  setNameDraft(project.name);
-                }
-              }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                void saveName();
-              }}
+    <div className="mx-auto flex w-full max-w-[640px] flex-col gap-5 py-6 pb-10">
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor={`project-name-${project.id}`}
+              className="font-medium"
             >
-              <Input
-                autoFocus
-                maxLength={100}
-                aria-label="Project name"
-                value={nameDraft}
-                onChange={(e) => setNameDraft(e.target.value)}
-                className="h-8 max-w-[260px]"
-              />
-              <Button
-                small
-                type="submit"
-                disabled={!nameDraft.trim() || renameBusy}
-              >
-                Save
-              </Button>
-              <Button
-                small
-                kind="quiet"
-                disabled={renameBusy}
-                onClick={() => {
-                  setRenaming(false);
-                  setNameDraft(project.name);
-                }}
-              >
-                Cancel
-              </Button>
-            </form>
-          ) : (
-            <>
-              <span className="truncate font-semibold text-foreground">
-                {project.name}
+              Name
+            </label>
+            {saveState !== 'idle' && (
+              <span role="status" className="text-xs text-muted-foreground">
+                {saveState === 'saving' ? 'Saving…' : 'Saved'}
               </span>
-              <Button small kind="second" onClick={() => setRenaming(true)}>
-                Rename
-              </Button>
-            </>
-          )}
-        </div>
-
-        <div role="region" aria-label="Colour and icon" className="px-4 py-3">
-          <div className="grid grid-cols-[150px_minmax(0,1fr)_auto] items-center gap-3">
-            <span className="text-[13px] text-muted-foreground">
-              Colour and icon
-            </span>
-            <span className="flex items-center gap-2 text-foreground">
-              <ProjectBadge project={effectiveProject} size="sm" />
-              <span className="truncate text-[13px]">
-                {accent.name} · {accent.iconName}
-              </span>
-            </span>
-            <Button
-              small
-              kind="second"
-              onClick={() => setEditingAppearance((v) => !v)}
-            >
-              {editingAppearance ? 'Done' : 'Change'}
-            </Button>
+            )}
           </div>
-          {editingAppearance && (
-            <div className="mt-3 border-t pt-3 pl-[162px] max-[640px]:pl-0">
-              <ProjectAppearancePicker
-                name={effectiveProject.name}
-                color={effectiveProject.color}
-                icon={effectiveProject.icon}
-                onChange={changeAppearance}
-              />
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-[150px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
-          <span className="text-[13px] text-muted-foreground">Folder</span>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
-            {firstWithFolder ? (
-              <>
-                <span
-                  className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[12.5px] text-foreground"
-                  data-tip={firstWithFolder.folder}
+          <div className="flex items-center gap-2.5">
+            <Popover.Root>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label="Change icon and colour"
+                  data-tip="Change icon and colour"
+                  className="rounded-lg ring-1 ring-border ring-offset-2 ring-offset-background transition-shadow hover:ring-foreground/50"
                 >
-                  <Folder
-                    size={13}
-                    strokeWidth={1.75}
-                    className="shrink-0 text-muted-foreground"
+                  <ProjectBadge project={effectiveProject} size="md" />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  align="start"
+                  sideOffset={6}
+                  className="z-50 w-[320px] rounded-xl border bg-popover p-3 shadow-pop"
+                >
+                  <ProjectAppearancePicker
+                    name={name.trim() || project.name}
+                    color={effectiveProject.color}
+                    icon={effectiveProject.icon}
+                    onChange={changeAppearance}
                   />
-                  <span className="truncate">
-                    {shortFolderPath(firstWithFolder.folder)}
-                  </span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <MachineBadge
-                    machine={firstWithFolder.machine}
-                    client={firstClient}
-                    folder={firstWithFolder.folder}
-                  />
-                  {firstWithFolder.machine}
-                </span>
-              </>
-            ) : (
-              <span className="text-muted-foreground">
-                Chosen per agent when you add one
-              </span>
-            )}
-          </span>
-          {firstWithFolder && (
-            <Button
-              small
-              kind="second"
-              onClick={() =>
-                onAsk({ kind: 'edit', project, member: firstWithFolder })
-              }
-            >
-              Change
-            </Button>
-          )}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+            <Input
+              id={`project-name-${project.id}`}
+              maxLength={100}
+              aria-label="Project name"
+              value={name}
+              onChange={(e) => {
+                const next = e.target.value;
+                setName(next);
+                scheduleTextSave(next, description);
+              }}
+              onBlur={() => commitText(name, description)}
+              className="flex-1"
+            />
+          </div>
         </div>
-      </div>
 
-      {/* Instructions for agents preview card */}
-      <section aria-label="Instructions for agents">
-        <h2 className="mb-2 text-xs font-medium text-muted-foreground">
-          Instructions for agents
-        </h2>
-        <div className="card p-4">
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor={`project-instructions-${project.id}`}
+            className="font-medium"
+          >
+            Instructions for agents
+          </label>
+          <TextArea
+            id={`project-instructions-${project.id}`}
+            rows={6}
+            value={description}
+            placeholder="Describe what this project is, where plans and docs live, and any standing rules for its agents."
+            onChange={(e) => {
+              const next = e.target.value;
+              setDescription(next);
+              scheduleTextSave(name, next);
+            }}
+            onBlur={() => commitText(name, description)}
+            className="min-h-[140px] resize-y"
+          />
           <p className="text-xs text-muted-foreground">
-            Goes into every thread of {project.name} · about{' '}
-            {estimateTokens(project.description).toLocaleString()} tokens
-            {lastChanged ? ` · ${lastChanged}` : ''}
+            Goes into the system prompt of every thread in {project.name}.
+            Changes save automatically and apply from the next thread.
           </p>
-          <p className="mt-1.5 line-clamp-2 text-[13.5px] leading-5 text-foreground">
-            {plainPreview(project.description) || (
-              <span className="text-muted-foreground">
-                No instructions yet. Say what the project is, where things are,
-                and your rules.
-              </span>
-            )}
-          </p>
-          <button
-            type="button"
-            className="mt-2 text-[13px] font-medium text-info-text hover:underline"
-            onClick={() => onOpenInstructions(false)}
-          >
-            Open
-          </button>
         </div>
-      </section>
 
-      {/* Agents · N */}
-      <section aria-label="Agents">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <h2 className="text-xs font-medium text-muted-foreground">
-            Agents · {project.members.length}
-          </h2>
-          <Button
-            small
-            kind="second"
-            aria-label="Add an agent"
-            onClick={() => onAsk({ kind: 'add', project })}
-          >
-            <Plus size={13} strokeWidth={2} />
-            Add agent
-          </Button>
-        </div>
-        {orderedMembers.length === 0 ? (
-          <div className="card p-4 text-[13px] leading-5">
-            <p className="text-muted-foreground">
-              <b className="font-semibold text-foreground">
-                Add the first agent.
-              </b>{' '}
-              It becomes the head of staff and coordinates work for{' '}
-              {project.name}.
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card/50 px-3.5 py-3">
+          <div className="min-w-0">
+            <label
+              htmlFor={`project-budget-${project.id}`}
+              className="text-[13.5px] font-medium text-foreground"
+            >
+              Notes token budget
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Newest project notes included automatically in each new thread
+              (0–20,000 tokens).
             </p>
           </div>
-        ) : (
-          <ul className="card divide-y overflow-hidden">
-            {orderedMembers.map((member) => {
-              const memberClient = clientOf(clients, member);
-              const ctx = memberCtx?.id === member.id ? memberCtx.at : null;
-              return (
-                <li
-                  key={member.id}
-                  className="flex items-center gap-2 px-3.5 py-2.5 transition-colors hover:bg-accent/40"
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setMemberCtx({
-                      id: member.id,
-                      at: contextPoint(e),
-                    });
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    onClick={() => openMember(member)}
-                  >
-                    <AgentAvatar
-                      name={member.name}
-                      color={member.color}
-                      size="sm"
-                      offline={memberClient?.state !== 'online'}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5">
-                        <b className="truncate text-[13.5px] font-semibold text-foreground">
-                          {member.name}
-                        </b>
-                        {project.head === member.id && (
-                          <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                            Head of staff
-                          </span>
-                        )}
-                        <MachineBadge
-                          machine={member.machine}
-                          client={memberClient}
-                          folder={member.folder}
-                        />
-                      </span>
-                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                        {member.role ? firstLine(member.role) : 'No role yet'}
-                      </span>
-                    </span>
-                    <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-                      {agentName(member.agent)}
-                      {member.model ? ` · ${member.model}` : ''}
-                    </span>
-                  </button>
-                  <MemberMenu
-                    project={project}
-                    member={member}
-                    onAsk={onAsk}
-                    onOpen={() => openMember(member)}
-                    open={ctx ? true : undefined}
-                    at={ctx}
-                    onOpenChange={(open) => {
-                      if (!open && ctx) setMemberCtx(null);
-                    }}
-                    trigger={
-                      <IconButton
-                        icon={Ellipsis}
-                        size={15}
-                        label={`Actions for ${member.name}`}
-                        tip="More"
-                        className="h-7 w-7 shrink-0"
-                      />
-                    }
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+          <BudgetInput
+            id={`project-budget-${project.id}`}
+            budget={budgetTokens}
+            onSave={onChangeBudget}
+            className="h-8 w-24 text-sm tabular-nums"
+          />
+        </div>
 
-      {/* Channels · N */}
-      <section aria-label="Channels">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <h2 className="text-xs font-medium text-muted-foreground">
-            Channels · {channels.length}
-          </h2>
+        {problem && (
+          <p role="alert" className="text-xs text-destructive-text">
+            {problem}
+          </p>
+        )}
+      </div>
+
+      <section
+        aria-label="Project actions"
+        className="flex flex-col gap-3 border-t pt-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card/50 px-3.5 py-3">
+          <div className="min-w-0">
+            <div className="text-[13.5px] font-medium text-foreground">
+              {projectPaused ? 'Project is paused' : 'Pause project'}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {projectPaused
+                ? 'All agents in this project are paused until you resume.'
+                : 'Pauses every agent in this project after its current turn.'}
+            </p>
+          </div>
           <Button
             small
             kind="second"
-            onClick={() => onAsk({ kind: 'new-channel', project })}
+            onClick={() =>
+              enqueueSave((base) =>
+                changeProject(base, { paused: !base.paused })
+              )
+            }
           >
-            <Plus size={13} strokeWidth={2} />
-            New channel
+            {projectPaused ? (
+              <>
+                <Play size={13} strokeWidth={2} />
+                Resume project
+              </>
+            ) : (
+              <>
+                <Pause size={13} strokeWidth={2} />
+                Pause project
+              </>
+            )}
           </Button>
         </div>
-        {channels.length === 0 ? (
-          <div className="card p-4 text-[13px] leading-5 text-muted-foreground">
-            Create a shared channel for a feature, release, or topic where
-            multiple agents collaborate in one timeline.
-          </div>
-        ) : (
-          <ul className="card divide-y overflow-hidden">
-            {channels.map((channel) => {
-              const participating = channelMembersOf(project, channel);
-              const ctx = channelCtx?.id === channel.id ? channelCtx.at : null;
-              return (
-                <li
-                  key={channel.id}
-                  className="flex items-center gap-2 px-3.5 py-2.5 transition-colors hover:bg-accent/40"
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setChannelCtx({
-                      id: channel.id,
-                      at: contextPoint(e),
-                    });
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    onClick={() => openChannel(project, channel)}
-                  >
-                    <Hash
-                      size={15}
-                      strokeWidth={2}
-                      className="shrink-0 text-muted-foreground"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <b className="block truncate text-[13.5px] font-semibold text-foreground">
-                        {channel.name}
-                      </b>
-                      {channel.description && (
-                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                          {channel.description}
-                        </span>
-                      )}
-                    </span>
-                    {participating.length > 0 && (
-                      <span
-                        className="hidden shrink-0 items-center gap-1 sm:flex"
-                        aria-label={`${participating.length} agents`}
-                      >
-                        {participating.slice(0, 5).map((m) => (
-                          <AgentAvatar
-                            key={m.id}
-                            name={m.name}
-                            color={m.color}
-                            size="xs"
-                          />
-                        ))}
-                      </span>
-                    )}
-                  </button>
-                  <ChannelMenu
-                    project={project}
-                    channel={channel}
-                    onAsk={onAsk}
-                    open={ctx ? true : undefined}
-                    at={ctx}
-                    onOpenChange={(open) => {
-                      if (!open && ctx) setChannelCtx(null);
-                    }}
-                    trigger={
-                      <IconButton
-                        icon={Ellipsis}
-                        size={15}
-                        label={`Actions for #${channel.name}`}
-                        tip="More"
-                        className="h-7 w-7 shrink-0"
-                      />
-                    }
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
 
-      {/* Bottom project actions (Archive / Remove) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {!project.archived && (
-            <Button
-              small
-              kind="second"
-              onClick={() =>
-                void attempt(
-                  saveProject(
-                    clients,
-                    changeProject(project, { archived: true })
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card/50 px-3.5 py-3">
+          <div className="min-w-0">
+            <div className="text-[13.5px] font-medium text-foreground">
+              {project.archived ? 'Project is archived' : 'Archive project'}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {project.archived
+                ? 'Moves this project back into the active Projects list.'
+                : 'Hides this project under Archived in the sidebar. Its agents and threads stay intact.'}
+            </p>
+          </div>
+          <Button
+            small
+            kind="second"
+            onClick={() =>
+              void attempt(
+                saveProject(
+                  clients,
+                  changeProject(project, { archived: !project.archived })
+                )
+              ).then((ok) => {
+                if (!ok) return;
+                document
+                  .querySelector<HTMLElement>(
+                    '[role="tablist"][aria-label="Views"] [aria-selected="true"]'
                   )
-                ).then((ok) => {
-                  if (!ok) return;
-                  document
-                    .querySelector<HTMLElement>(
-                      '[role="tablist"][aria-label="Views"] [aria-selected="true"]'
-                    )
-                    ?.focus();
-                })
-              }
-            >
-              <Archive size={13} strokeWidth={1.75} />
-              Archive project
-            </Button>
-          )}
+                  ?.focus();
+              })
+            }
+          >
+            {project.archived ? (
+              <>
+                <ArchiveRestore size={13} strokeWidth={1.75} />
+                Restore project
+              </>
+            ) : (
+              <>
+                <Archive size={13} strokeWidth={1.75} />
+                Archive project
+              </>
+            )}
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-card/50 px-3.5 py-3">
+          <div className="min-w-0">
+            <div className="text-[13.5px] font-medium text-foreground">
+              Remove project
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {project.members.length > 0
+                ? `Remove its ${count(project.members.length, 'agent')} first to remove this project.`
+                : `Deletes ${project.name} from your projects list.`}
+            </p>
+          </div>
           <span
             data-tip={
               project.members.length > 0
@@ -2190,7 +1597,8 @@ function ProjectSetupTab({
           >
             <Button
               small
-              kind="danger"
+              kind="second"
+              className="text-destructive-text hover:text-destructive-text"
               disabled={project.members.length > 0}
               onClick={() => onAsk({ kind: 'remove', project })}
             >
@@ -2199,18 +1607,12 @@ function ProjectSetupTab({
             </Button>
           </span>
         </div>
-        {project.members.length > 0 && (
-          <span className="text-xs text-muted-foreground">
-            Remove its {count(project.members.length, 'agent')} first to remove
-            this project.
-          </span>
-        )}
-      </div>
+      </section>
     </div>
   );
 }
 
-/** T-11 Project Page: Activity (Boards 5.1 & 5.2) and Setup (Boards 5.3 & 5.4). */
+/** Project Page: Activity (including Notes) and unified Setup. */
 export function ProjectPage({
   project,
   before,
@@ -2256,32 +1658,26 @@ export function ProjectPage({
       ? storedTab
       : (defaultByProject[project.id] ??
         (project.members.length === 0 ? 'setup' : 'activity'));
-  const [instructionsOpen, setInstructionsOpen] = useState(
-    Boolean(editInstructions)
-  );
-  const [editInstructionsOnOpen, setEditInstructionsOnOpen] = useState(
+  const [focusInstructions, setFocusInstructions] = useState(
     Boolean(editInstructions)
   );
   const [noteTick, setNoteTick] = useState(0);
   const [notesLoaded, setNotesLoaded] = useState(false);
 
-  // Reset subview when switching projects, or open Instructions when requested.
   useEffect(() => {
     if (editInstructions) {
       if (tabs[project.id] !== 'setup') {
         setTabs({ ...tabs, [project.id]: 'setup' });
       }
-      setInstructionsOpen(true);
-      setEditInstructionsOnOpen(true);
+      setFocusInstructions(true);
     } else {
-      setInstructionsOpen(false);
-      setEditInstructionsOnOpen(false);
+      setFocusInstructions(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only respond to project switch or explicit editInstructions
   }, [project.id, editInstructions]);
 
   const setTab = (next: ProjectTab) => {
-    setInstructionsOpen(false);
+    setFocusInstructions(false);
     setTabs({ ...tabs, [project.id]: next });
   };
 
@@ -2407,7 +1803,6 @@ export function ProjectPage({
     if (!noteClients.length) {
       throw new Error('No online machine supports project notes.');
     }
-    // Target a machine that already has the note so multi-machine deletions never 404.
     const primary =
       noteClients.find((c) =>
         c.projectNotesOf(project.id).some((n) => n.id === noteId)
@@ -2429,15 +1824,14 @@ export function ProjectPage({
   const onAsk = (next: Ask) => {
     if (next.kind === 'description') {
       setTabs({ ...tabs, [project.id]: 'setup' });
-      setInstructionsOpen(true);
-      setEditInstructionsOnOpen(true);
+      setFocusInstructions(true);
       return;
     }
     setAsk(next);
   };
 
-  const clearInitialEditing = useCallback(
-    () => setEditInstructionsOnOpen(false),
+  const clearFocusInstructions = useCallback(
+    () => setFocusInstructions(false),
     []
   );
 
@@ -2449,39 +1843,13 @@ export function ProjectPage({
           className="flex min-w-0 flex-1 items-center gap-1.5"
         >
           <ProjectBadge project={project} size="sm" />
-          {tab === 'setup' && instructionsOpen ? (
-            <button
-              type="button"
-              className="truncate text-[14px] text-muted-foreground hover:text-foreground"
-              onClick={() => setInstructionsOpen(false)}
-            >
-              {project.name}
-            </button>
-          ) : (
-            <span className="truncate text-[14px] text-muted-foreground">
-              {project.name}
-            </span>
-          )}
+          <span className="truncate text-[14px] text-muted-foreground">
+            {project.name}
+          </span>
           <span className="text-muted-foreground">/</span>
-          {tab === 'setup' && instructionsOpen ? (
-            <>
-              <button
-                type="button"
-                className="shrink-0 text-[14px] text-muted-foreground hover:text-foreground"
-                onClick={() => setInstructionsOpen(false)}
-              >
-                Setup
-              </button>
-              <span className="text-muted-foreground">/</span>
-              <h1 className="truncate font-semibold text-foreground">
-                Instructions for agents
-              </h1>
-            </>
-          ) : (
-            <h1 className="truncate font-semibold text-foreground">
-              {tab === 'activity' ? 'Activity' : 'Setup'}
-            </h1>
-          )}
+          <h1 className="truncate font-semibold text-foreground">
+            {tab === 'activity' ? 'Activity' : 'Setup'}
+          </h1>
         </nav>
         <ProjectMenu
           project={project}
@@ -2513,7 +1881,7 @@ export function ProjectPage({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
         <div className="w-full">
-          {project.archived && (
+          {project.archived && tab === 'activity' && (
             <div
               role="status"
               className="card mt-4 flex items-center gap-3 px-3.5 py-2.5 text-[13px]"
@@ -2560,24 +1928,13 @@ export function ProjectPage({
               onRemoveNote={removeNote}
               onChangeBudget={changeBudget}
             />
-          ) : instructionsOpen ? (
-            <ProjectInstructionsView
-              project={project}
-              now={now}
-              notes={notes}
-              initialEditing={editInstructionsOnOpen}
-              onClearInitialEditing={clearInitialEditing}
-              onChangeBudget={changeBudget}
-            />
           ) : (
             <ProjectSetupTab
               project={project}
-              now={now}
+              focusInstructions={focusInstructions}
+              onClearFocusInstructions={clearFocusInstructions}
               onAsk={onAsk}
-              onOpenInstructions={(edit) => {
-                setEditInstructionsOnOpen(Boolean(edit));
-                setInstructionsOpen(true);
-              }}
+              onChangeBudget={changeBudget}
             />
           )}
         </div>
