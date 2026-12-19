@@ -106,7 +106,7 @@ it('takes one update at a time, from a checkout, by a thread with full access', 
     'idle'
   );
   expect((await said(low.id))[0]).toContain(
-    'Only a thread with full access may ask'
+    'Only a host thread with full access may ask'
   );
   const me = await until((await start(use({ folder: home }))).id, 'idle');
   expect((await said(me.id))[0]).toContain('no checkout of Agent Kit');
