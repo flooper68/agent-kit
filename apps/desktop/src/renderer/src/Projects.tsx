@@ -888,9 +888,9 @@ export function ProjectsSection({
         </button>
         <IconButton
           icon={Plus}
-          size={15}
+          size={14}
           label="New project"
-          className="ml-auto h-6 w-6"
+          className="section-add"
           onClick={() => onAsk({ kind: 'new' })}
         />
       </div>
@@ -1131,6 +1131,13 @@ function ProjectRow({
         setAt(e.button < 0 ? null : { x: e.clientX, y: e.clientY });
         setMenu(true);
       }}
+      onClick={(e) => {
+        const on = e.target as Element;
+        if (!e.currentTarget.contains(on)) return;
+        if (on.closest('button')) return;
+        onOpen();
+        if (hasChildren) onToggle();
+      }}
       onKeyDown={(e) => {
         if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
           e.preventDefault();
@@ -1139,25 +1146,40 @@ function ProjectRow({
         }
       }}
     >
-      <button
-        type="button"
-        aria-label={project.name}
-        aria-expanded={hasChildren ? open : undefined}
-        className="project-open"
-        onClick={() => (hasChildren ? onToggle() : onOpen())}
-      >
-        <ProjectBadge project={project} size="xs" />
-        <span className="truncate">{project.name}</span>
+      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+        <button
+          type="button"
+          aria-label={project.name}
+          className="project-open"
+          onClick={() => {
+            onOpen();
+            if (hasChildren) onToggle();
+          }}
+        >
+          <ProjectBadge project={project} size="xs" />
+          <span className="truncate">{project.name}</span>
+        </button>
         {hasChildren && (
-          <span className="project-fold-chevron" aria-hidden="true">
+          <button
+            type="button"
+            className="project-fold-chevron"
+            aria-label={
+              open ? `Collapse ${project.name}` : `Expand ${project.name}`
+            }
+            aria-expanded={open}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggle();
+            }}
+          >
             {open ? (
               <ChevronDown size={14} strokeWidth={1.75} />
             ) : (
               <ChevronRight size={14} strokeWidth={1.75} />
             )}
-          </span>
+          </button>
         )}
-      </button>
+      </div>
       <DropdownMenu>
         <DropdownMenu.Trigger asChild>
           <button

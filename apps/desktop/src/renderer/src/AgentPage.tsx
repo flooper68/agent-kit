@@ -22,6 +22,7 @@ import type {
 import { cn, Popover } from '@agent-kit/ui';
 import {
   ArrowUp,
+  CheckCheck,
   ChevronRight,
   CircleAlert,
   Copy,
@@ -87,10 +88,13 @@ import { useHoverCard, type HoverCardData } from './HoverCard.tsx';
 import {
   AgentAvatar,
   AgentColorPicker,
+  clearThreadManuallyUnread,
   DayDivider,
   dayLabel,
   elapsedOf,
+  isThreadManuallyUnread,
   MachineBadge,
+  markThreadUnreadState,
   PersonAvatar,
   ProjectBadge,
   SlackBody,
@@ -177,14 +181,20 @@ export function useReadOnScreen(
     watch.observe(box);
     return () => watch.disconnect();
   }, [card]);
-  const reads = seen && open && isUnread(thread) && client.state === 'online';
+  const threadKey = keyOf(client, thread);
+  const reads =
+    seen &&
+    open &&
+    isUnread(thread) &&
+    client.state === 'online' &&
+    !isThreadManuallyUnread(threadKey);
   useEffect(() => {
     if (!reads) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (document.hasFocus())
+        if (document.hasFocus() && !isThreadManuallyUnread(threadKey))
           client
             .call('PATCH', `threads/${thread.id}`, { unread: false })
             .catch(() => {});
@@ -196,7 +206,7 @@ export function useReadOnScreen(
       clearTimeout(timer);
       window.removeEventListener('focus', look);
     };
-  }, [reads, client, thread.id]);
+  }, [reads, client, thread.id, threadKey]);
 }
 
 export const isMessage = (e: FeedEntry) =>
@@ -449,7 +459,9 @@ function DirectMessageItem({
 }) {
   const { open } = useWorld();
   const thread = client.threads.get(topic.thread.id) ?? topic.thread;
+  const threadKey = keyOf(client, thread);
   const rowRef = useRef<HTMLElement>(null);
+  useEffect(() => () => clearThreadManuallyUnread(threadKey), [threadKey]);
   useReadOnScreen(rowRef, client, thread, true);
 
   const messageEntries = topic.entries.filter(isMessage);
@@ -476,9 +488,14 @@ function DirectMessageItem({
     (lastOut && 'text' in lastOut ? lastOut.text : null) ??
     (firstIn?.kind === 'in' ? firstIn.text : null) ??
     thread.title;
+  const online = client.state === 'online';
+  const unreadHere = Boolean(thread.unread);
+  const toggleUnread = () => {
+    markThreadUnreadState(client, thread.id, threadKey, !unreadHere, true);
+  };
   const ctxMenu = (
     <PointMenu at={ctxAt} onClose={() => setCtxAt(null)}>
-      <MenuItem icon={MessageSquare} onSelect={onShow}>
+      <MenuItem icon={MessageSquareText} onSelect={onShow}>
         Open topic in panel
       </MenuItem>
       <MenuItem
@@ -487,23 +504,72 @@ function DirectMessageItem({
       >
         Open in full view
       </MenuItem>
-      <MenuItem
-        icon={Copy}
-        onSelect={() => void navigator.clipboard.writeText(copyBody)}
-      >
-        Copy message
-      </MenuItem>
-      {!thread.unread && client.state === 'online' && (
+      {copyBody && (
         <MenuItem
-          icon={MailOpen}
-          onSelect={() =>
-            void client.call('PATCH', `threads/${thread.id}`, { unread: true })
-          }
+          icon={Copy}
+          onSelect={() => void navigator.clipboard.writeText(copyBody)}
         >
-          Mark unread
+          Copy message
+        </MenuItem>
+      )}
+      {online && (
+        <MenuItem
+          icon={unreadHere ? CheckCheck : MailOpen}
+          onSelect={toggleUnread}
+        >
+          {unreadHere ? 'Mark read' : 'Mark unread'}
         </MenuItem>
       )}
     </PointMenu>
+  );
+  const hoverActions = (
+    <div
+      className="channel-msg-actions"
+      role="toolbar"
+      aria-label="Topic actions"
+    >
+      <button
+        type="button"
+        className="channel-action-btn"
+        aria-label="Open topic in panel"
+        data-tip="Open topic in panel"
+        onClick={onShow}
+      >
+        <MessageSquareText size={15} strokeWidth={1.75} />
+      </button>
+      <button
+        type="button"
+        className="channel-action-btn"
+        aria-label="Open in full view"
+        data-tip="Open in full view"
+        onClick={() => open(keyOf(client, thread))}
+      >
+        <ExternalLink size={15} strokeWidth={1.75} />
+      </button>
+      {copyBody && (
+        <CopyButton
+          text={copyBody}
+          label="Copy message"
+          size={15}
+          className="channel-action-btn h-7 w-7"
+        />
+      )}
+      {online && (
+        <button
+          type="button"
+          className="channel-action-btn"
+          aria-label={unreadHere ? 'Mark read' : 'Mark unread'}
+          data-tip={unreadHere ? 'Mark read' : 'Mark unread'}
+          onClick={toggleUnread}
+        >
+          {unreadHere ? (
+            <CheckCheck size={15} strokeWidth={1.75} />
+          ) : (
+            <MailOpen size={15} strokeWidth={1.75} />
+          )}
+        </button>
+      )}
+    </div>
   );
 
   // 1. Work done in a channel: rendered as a shared message ("I answered in #channel").
@@ -586,6 +652,7 @@ function DirectMessageItem({
             </div>
           </div>
         </div>
+        {hoverActions}
       </article>
     );
   }
@@ -652,6 +719,7 @@ function DirectMessageItem({
             </button>
           )}
         </div>
+        {hoverActions}
       </article>
     );
   }
@@ -663,8 +731,6 @@ function DirectMessageItem({
   const agentSeen =
     !waits && (thread.startedAt !== undefined || replies.length > 0);
   const workingHere = thread.status === 'working';
-  const doneHere =
-    !waits && !workingHere && thread.status === 'idle' && agentSeen;
   const hasPersonReply = replies.some(
     (r) => r.kind === 'in' && r.from === null
   );
@@ -697,12 +763,12 @@ function DirectMessageItem({
         <div className="channel-msg-body">
           <SlackBody content={openingText} memberNames={memberNames} math />
         </div>
-        {(workingHere || doneHere) && (
+        {workingHere && (
           <div className="mt-1.5 flex items-center gap-1.5">
             <StatusReactionPill
-              emoji={workingHere ? '👍' : '✅'}
+              emoji="👀"
               member={member}
-              status={workingHere ? 'is working on it' : 'finished'}
+              status="is working on it"
             />
           </div>
         )}
@@ -716,11 +782,7 @@ function DirectMessageItem({
           >
             <span className="flex items-center gap-1" aria-hidden="true">
               <AgentAvatar name={member.name} color={member.color} size="xs" />
-              {hasPersonReply && (
-                <span className="inline-flex h-4 items-center rounded bg-accent px-1 text-[10px] font-medium text-muted-foreground">
-                  you
-                </span>
-              )}
+              {hasPersonReply && <PersonAvatar size="xs" />}
             </span>
             <span className="font-semibold text-info-text">
               {count(replies.length, 'reply', 'replies')}
@@ -757,29 +819,7 @@ function DirectMessageItem({
           <AgentAvatar name={member.name} color={member.color} size="xs" />
         </span>
       )}
-      <div
-        className="channel-msg-actions"
-        role="toolbar"
-        aria-label="Topic actions"
-      >
-        <button
-          type="button"
-          className="channel-action-btn"
-          aria-label="Reply in topic"
-          data-tip="Reply in topic"
-          onClick={openTarget}
-        >
-          <MessageSquareText size={15} strokeWidth={1.75} />
-        </button>
-        {openingText && (
-          <CopyButton
-            text={openingText}
-            label="Copy message"
-            size={15}
-            className="channel-action-btn h-7 w-7"
-          />
-        )}
-      </div>
+      {hoverActions}
     </article>
   );
 }

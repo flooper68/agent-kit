@@ -132,16 +132,13 @@ test('marks agents and a folded project, reads a topic on screen, and marks all 
   await expect(builder.getByRole('img', { name: 'Not read' })).toHaveCount(0);
   await expect(row('Tester')).not.toHaveAttribute('data-unread');
 
-  // Clicking the project row toggles fold/unfold; folded, the project turns bold.
+  // Clicking the collapse chevron toggles fold/unfold; folded, the project turns bold.
   const project = side().locator('.project-row').filter({ hasText: 'Parser' });
-  const projectBtn = project.getByRole('button', {
-    name: 'Parser',
-    exact: true,
-  });
+  const projectChevron = project.locator('.project-fold-chevron');
   await expect(project).not.toHaveAttribute('data-unread');
-  await expect(projectBtn).toHaveAttribute('aria-expanded', 'true');
-  await projectBtn.click();
-  await expect(projectBtn).toHaveAttribute('aria-expanded', 'false');
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
+  await projectChevron.click();
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'false');
   await expect(project).toHaveAttribute('data-unread', 'true');
   await shot('unread-project');
 
@@ -150,8 +147,8 @@ test('marks agents and a folded project, reads a topic on screen, and marks all 
   await page.getByRole('menuitem', { name: 'Mark as read' }).click();
   await expect(project).not.toHaveAttribute('data-unread');
   expect((await thread(older.id)).unread).toBe(false);
-  await projectBtn.click();
-  await expect(projectBtn).toHaveAttribute('aria-expanded', 'true');
+  await projectChevron.click();
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
   await builder.click({ button: 'right' });
   await expect(
     page.getByRole('menuitem', { name: 'Mark as read' })
@@ -164,13 +161,19 @@ test('marks agents and a folded project, reads a topic on screen, and marks all 
   await unread(third);
   await expect(builder).toHaveAttribute('data-unread', 'true');
   await side().getByRole('button', { name: 'Builder', exact: true }).click();
-  const card = page.locator('section.topic').last();
-  await expect(card.getByRole('separator', { name: 'New' })).toBeVisible();
+  const main = page.getByRole('main');
+  await expect(main.getByRole('separator', { name: 'New' })).toBeVisible();
   await expect.poll(async () => (await thread(third.id)).unread).toBe(false);
   await expect(builder).not.toHaveAttribute('data-unread');
-  await expect(card.getByRole('separator', { name: 'New' })).toBeVisible();
-  expect(await card.innerText()).toMatch(
-    /You[\s\S]*third topic[\s\S]*New[\s\S]*Builder[\s\S]*third topic/
-  );
+  await expect(main.getByRole('separator', { name: 'New' })).toBeVisible();
+  expect(await main.innerText()).toMatch(/New[\s\S]*You[\s\S]*third topic/);
+  // Manual Mark unread on the message marks it unread and stays unread (no auto-revert).
+  const thirdRow = main
+    .locator('article.channel-msg')
+    .filter({ hasText: 'third topic' });
+  await thirdRow.hover();
+  await thirdRow.getByRole('button', { name: 'Mark unread' }).click();
+  await expect.poll(async () => (await thread(third.id)).unread).toBe(true);
+  await expect(builder).toHaveAttribute('data-unread', 'true');
   await shot('topic-new');
 });

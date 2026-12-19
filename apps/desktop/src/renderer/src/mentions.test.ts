@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest';
-import { fromSent, mentionTitle, splitSent, toSent } from './mentions.tsx';
+import {
+  fromSent,
+  inDraft,
+  mentionTitle,
+  splitSent,
+  toSent,
+} from './mentions.tsx';
 
 it('makes a sent text into a draft again, with the same addresses', () => {
   const sent =
@@ -35,5 +41,20 @@ it('keeps an "@" in a title, and finds the mention again by its thread', () => {
   ]);
   expect(splitSent('no mention (mac/t_1)')).toEqual([
     { text: 'no mention (mac/t_1)' },
+  ]);
+});
+
+it('highlights matched @Agent names in draft alongside thread mentions without matching partial words, emails, or code spans', () => {
+  const parts = inDraft(
+    'Hey @Product Manager and @QA, email foo@QA.dev, `@QA`, or @Prod',
+    [],
+    ['Product Manager', 'QA', 'Product']
+  );
+  expect(parts).toEqual([
+    { text: 'Hey ' },
+    { text: '@Product Manager', agent: true },
+    { text: ' and ' },
+    { text: '@QA', agent: true },
+    { text: ', email foo@QA.dev, `@QA`, or @Prod' },
   ]);
 });

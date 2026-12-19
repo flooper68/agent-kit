@@ -85,16 +85,66 @@ export function moved(
   );
 }
 
-/** Splits a draft into its words and its mentions. */
-export function inDraft(text: string, mentions: Mention[]) {
-  const parts: { text: string; mention?: Mention }[] = [];
-  let done = 0;
+const isMentionWord = (ch: string | undefined) =>
+  Boolean(ch && /[\p{L}\p{N}_-]/u.test(ch));
+const isMentionBeforeBlocked = (ch: string | undefined) =>
+  Boolean(ch && /[\p{L}\p{N}_\-/:]/u.test(ch));
+
+/** Splits a draft into its words, thread mentions, and matched `@Agent` mentions. */
+export function inDraft(
+  text: string,
+  mentions: Mention[],
+  agentNames: readonly string[] = []
+) {
+  type Span = {
+    start: number;
+    end: number;
+    mention?: Mention;
+    agent?: boolean;
+  };
+  const spans: Span[] = [];
   for (const mention of [...mentions].sort((a, b) => a.at - b.at)) {
     const { at, title } = mention;
-    if (at < done || !text.startsWith(`@${title}`, at)) continue;
-    if (at > done) parts.push({ text: text.slice(done, at) });
-    done = endOf(mention);
-    parts.push({ text: text.slice(at, done), mention });
+    if (!text.startsWith(`@${title}`, at)) continue;
+    spans.push({ start: at, end: endOf(mention), mention });
+  }
+  if (agentNames.length && text.includes('@')) {
+    const sorted = [...agentNames]
+      .filter((n) => n.trim().length > 0)
+      .sort((a, b) => b.length - a.length);
+    // Mask fenced and inline code spans so `@Agent` inside code is not highlighted as a live mention.
+    const masked = text
+      .replace(/```[\s\S]*?```/g, (m) => ' '.repeat(m.length))
+      .replace(/`[^`\n]*`/g, (m) => ' '.repeat(m.length));
+    const lower = masked.toLowerCase();
+    for (let i = 0; i < lower.length; i++) {
+      if (lower[i] !== '@') continue;
+      if (i > 0 && isMentionBeforeBlocked(lower[i - 1])) continue;
+      if (spans.some((s) => i >= s.start && i < s.end)) continue;
+      for (const name of sorted) {
+        const needle = name.toLowerCase();
+        if (!lower.startsWith(needle, i + 1)) continue;
+        const end = i + 1 + name.length;
+        if (isMentionWord(lower[end])) continue;
+        if (spans.some((s) => s.start < end && s.end > i)) continue;
+        spans.push({ start: i, end, agent: true });
+        i = end - 1;
+        break;
+      }
+    }
+  }
+  spans.sort((a, b) => a.start - b.start);
+  const parts: { text: string; mention?: Mention; agent?: boolean }[] = [];
+  let done = 0;
+  for (const span of spans) {
+    if (span.start < done) continue;
+    if (span.start > done) parts.push({ text: text.slice(done, span.start) });
+    parts.push({
+      text: text.slice(span.start, span.end),
+      ...(span.mention ? { mention: span.mention } : {}),
+      ...(span.agent ? { agent: true } : {}),
+    });
+    done = span.end;
   }
   if (done < text.length) parts.push({ text: text.slice(done) });
   return parts;

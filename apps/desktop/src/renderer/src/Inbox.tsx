@@ -7,8 +7,10 @@ import {
   ExternalLink,
   Hash,
   Inbox as Tray,
+  MailOpen,
 } from 'lucide-react';
 import type {
+  AgentColor,
   Channel,
   ChannelMessage,
   Feed,
@@ -34,8 +36,10 @@ import {
   AgentAvatar,
   getChannelReadAt,
   hasYouMention,
+  isChannelTopicManualUnread,
   markChannelTopicRead,
   PersonAvatar,
+  setChannelTopicReadAt,
   SlackBody,
   subscribeChannelRead,
 } from './slack.tsx';
@@ -43,6 +47,7 @@ import { Header } from './ThreadView.tsx';
 import {
   Button,
   contextPoint,
+  CopyButton,
   IconButton,
   MenuItem,
   PointMenu,
@@ -62,6 +67,7 @@ interface CardMsg {
   isHead?: boolean;
   text: string;
   at: number;
+  seenBy?: Array<{ id: string; name: string; color?: AgentColor; at?: number }>;
 }
 
 interface ChannelTopicCard {
@@ -175,12 +181,14 @@ function InboxTopicCardView({
   highlighted,
   clients,
   onMarkRead,
+  onMarkUnread,
 }: {
   card: InboxCardItem;
   now: number;
   highlighted: boolean;
   clients: Client[];
   onMarkRead: () => void;
+  onMarkUnread: () => void;
 }) {
   const { open } = useWorld();
   const { showPage } = useProjects();
@@ -497,13 +505,21 @@ function InboxTopicCardView({
         }))
       : undefined;
 
+  const openLabel =
+    card.kind === 'channel'
+      ? `Open in #${card.channel.name}`
+      : card.member
+        ? `Open in ${card.member.name}`
+        : 'Open thread';
+  const latestText = card.messages.at(-1)?.text ?? '';
+
   return (
     <article
       ref={cardRef}
       data-inbox-id={card.id}
       data-unread={card.unread || undefined}
       aria-label={`Topic in ${titleLabel}`}
-      className="inbox-topic-card"
+      className="inbox-topic-card group"
       onClick={(e) => {
         if (window.getSelection()?.toString()) return;
         if (
@@ -530,26 +546,25 @@ function InboxTopicCardView({
     >
       <PointMenu at={ctxAt} onClose={() => setCtxAt(null)}>
         <MenuItem icon={ExternalLink} onSelect={openTarget}>
-          {card.kind === 'channel'
-            ? `Open in #${card.channel.name}`
-            : card.member
-              ? `Open in ${card.member.name}`
-              : 'Open thread'}
+          {openLabel}
         </MenuItem>
-        {card.unread && (
+        {card.unread ? (
           <MenuItem icon={CheckCheck} onSelect={markRead}>
             Mark as read
           </MenuItem>
+        ) : (
+          <MenuItem icon={MailOpen} onSelect={onMarkUnread}>
+            Mark as unread
+          </MenuItem>
         )}
-        <MenuItem
-          icon={Copy}
-          onSelect={() => {
-            const text = card.messages.at(-1)?.text ?? '';
-            if (text) void navigator.clipboard.writeText(text);
-          }}
-        >
-          Copy latest message
-        </MenuItem>
+        {latestText && (
+          <MenuItem
+            icon={Copy}
+            onSelect={() => void navigator.clipboard.writeText(latestText)}
+          >
+            Copy latest message
+          </MenuItem>
+        )}
       </PointMenu>
       <header className="flex items-start gap-2.5 px-0.5">
         <div className="min-w-0 flex-1">
@@ -604,6 +619,49 @@ function InboxTopicCardView({
             {subline}
           </p>
         </div>
+        <div
+          className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+          role="toolbar"
+          aria-label="Topic actions"
+        >
+          <button
+            type="button"
+            className="channel-action-btn"
+            aria-label={openLabel}
+            data-tip={openLabel}
+            onClick={(e) => {
+              e.stopPropagation();
+              openTarget();
+            }}
+          >
+            <ExternalLink size={14} strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            className="channel-action-btn"
+            aria-label={card.unread ? 'Mark as read' : 'Mark as unread'}
+            data-tip={card.unread ? 'Mark as read' : 'Mark as unread'}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (card.unread) markRead();
+              else onMarkUnread();
+            }}
+          >
+            {card.unread ? (
+              <CheckCheck size={14} strokeWidth={1.75} />
+            ) : (
+              <MailOpen size={14} strokeWidth={1.75} />
+            )}
+          </button>
+          {latestText && (
+            <CopyButton
+              text={latestText}
+              label="Copy latest message"
+              size={14}
+              className="channel-action-btn h-7 w-7"
+            />
+          )}
+        </div>
       </header>
 
       <div
@@ -655,6 +713,23 @@ function InboxTopicCardView({
                     />
                   </div>
                 </div>
+                {msg.seenBy && msg.seenBy.length > 0 && (
+                  <div
+                    className="ml-2 inline-flex shrink-0 items-center gap-0.5 self-end pb-0.5"
+                    role="group"
+                    aria-label={`Seen by ${msg.seenBy.map((s) => s.name).join(', ')}`}
+                  >
+                    {msg.seenBy.map((s) => (
+                      <span
+                        key={s.id}
+                        data-tip={`Seen by ${s.name}${s.at ? ` · ${clock(s.at)}` : ''}`}
+                        className="inline-flex"
+                      >
+                        <AgentAvatar name={s.name} color={s.color} size="xs" />
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -997,6 +1072,15 @@ export function InboxPage({
                 isHead: Boolean(mem && project.head === mem.id),
                 text: body,
                 at: m.createdAt,
+                seenBy: m.seenBy?.map((s) => {
+                  const sm = membersById.get(s.id);
+                  return {
+                    id: s.id,
+                    name: sm?.name ?? s.name,
+                    color: sm?.color,
+                    at: s.at,
+                  };
+                }),
               });
             }
           }
@@ -1004,7 +1088,9 @@ export function InboxPage({
           const updatedAt = Math.max(...full.map((m) => m.createdAt));
           const lastMsg = full.at(-1)!;
           const readAt = getChannelReadAt(root.id);
-          const unread = lastMsg.author.kind !== 'person' && updatedAt > readAt;
+          const unread =
+            isChannelTopicManualUnread(root.id) ||
+            (lastMsg.author.kind !== 'person' && updatedAt > readAt);
           out.push({
             kind: 'channel',
             id: `ch:${root.id}`,
@@ -1063,6 +1149,18 @@ export function InboxPage({
               e.from !== null
                 ? project?.members.find((m) => m.name === e.from)
                 : undefined;
+            const hasLaterAgentStep = feedTopic.entries
+              .slice(idx + 1)
+              .some(
+                (next) =>
+                  next.kind === 'out' ||
+                  next.kind === 'ask' ||
+                  next.kind === 'work'
+              );
+            const seenByAgent =
+              member &&
+              !e.queued &&
+              (hasLaterAgentStep || thread.startedAt !== undefined);
             messages.push({
               id: `${thread.id}:in:${e.at}:${idx}`,
               authorName: e.from ?? 'You',
@@ -1071,6 +1169,18 @@ export function InboxPage({
               isHead: Boolean(fromMember && project?.head === fromMember.id),
               text: e.text,
               at: e.at,
+              ...(seenByAgent && {
+                seenBy: [
+                  {
+                    id: member.id,
+                    name: member.name,
+                    color: member.color,
+                    at: hasLaterAgentStep
+                      ? undefined
+                      : (thread.startedAt ?? undefined),
+                  },
+                ],
+              }),
             });
           } else if (e.kind === 'out') {
             messages.push({
@@ -1160,6 +1270,18 @@ export function InboxPage({
   const markCardRead = (card: InboxCardItem) => {
     if (card.kind === 'channel') {
       markChannelTopicRead(card.root.id, Math.max(Date.now(), card.updatedAt));
+      for (const { client, thread } of all) {
+        if (
+          thread.unread &&
+          client.state === 'online' &&
+          thread.channel === card.channel.id &&
+          thread.channelReplyTo === card.root.id
+        ) {
+          void client
+            .call('PATCH', `threads/${thread.id}`, { unread: false })
+            .catch(() => {});
+        }
+      }
     } else {
       const { client, thread } = card.entry;
       if (isUnread(thread)) {
@@ -1169,6 +1291,32 @@ export function InboxPage({
       }
       if (thread.ask && !thread.ask.wanted) {
         void client.call('DELETE', `threads/${thread.id}/ask`).catch(() => {});
+      }
+    }
+  };
+
+  const markCardUnread = (card: InboxCardItem) => {
+    if (card.kind === 'channel') {
+      const latestAt = card.topicMessages.at(-1)?.createdAt ?? card.updatedAt;
+      setChannelTopicReadAt(card.root.id, Math.max(0, latestAt - 1));
+      for (const { client, thread } of all) {
+        if (
+          !thread.unread &&
+          client.state === 'online' &&
+          thread.channel === card.channel.id &&
+          thread.channelReplyTo === card.root.id
+        ) {
+          void client
+            .call('PATCH', `threads/${thread.id}`, { unread: true })
+            .catch(() => {});
+        }
+      }
+    } else {
+      const { client, thread } = card.entry;
+      if (client.state === 'online') {
+        void client
+          .call('PATCH', `threads/${thread.id}`, { unread: true })
+          .catch(() => {});
       }
     }
   };
@@ -1224,6 +1372,7 @@ export function InboxPage({
                 highlighted={Boolean(focusedId && card.id === focusedId)}
                 clients={clients}
                 onMarkRead={() => markCardRead(card)}
+                onMarkUnread={() => markCardUnread(card)}
               />
             ))
           )}

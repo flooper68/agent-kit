@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -174,6 +175,7 @@ export function Composer({
   const [hasSelection, setHasSelection] = useState(false);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
   const files = useRef<HTMLInputElement>(null);
   // Asked from the palette.
   useEffect(() => {
@@ -195,6 +197,16 @@ export function Composer({
   const others = attachments.filter((a) => !isPicture(a.mimeType));
   const empty = !text.trim() && !attachments.length;
 
+  const draftParts = useMemo(() => {
+    const agentNames = agents?.map((a) => a.name) ?? [];
+    return mentions.length > 0 || (agentNames.length > 0 && text.includes('@'))
+      ? inDraft(text, mentions, agentNames)
+      : null;
+  }, [agents, mentions, text]);
+  const hasDraftHighlight = Boolean(
+    draftParts?.some((p) => p.mention || p.agent)
+  );
+
   useEffect(() => {
     if (autoFocus || focus > 0) input.current?.focus();
   }, [draftKey, focus, autoFocus]);
@@ -203,7 +215,10 @@ export function Composer({
     box.style.height = 'auto';
     box.style.height = `${Math.min(280, box.scrollHeight)}px`;
     box.style.overflowY = box.scrollHeight > 280 ? 'auto' : 'hidden';
-  }, [text]);
+    if (backdrop.current) {
+      backdrop.current.scrollTop = box.scrollTop;
+    }
+  }, [text, hasDraftHighlight]);
 
   // --- commands and mentions
 
@@ -744,13 +759,17 @@ export function Composer({
       )}
       <div className="relative">
         {/* The same text behind the field, where mentions have their colour. */}
-        {mentions.length > 0 && (
+        {hasDraftHighlight && draftParts && (
           <div
+            ref={backdrop}
             aria-hidden
             className="message-box pointer-events-none absolute inset-0 overflow-hidden"
           >
-            {inDraft(text, mentions).map((part, i) => (
-              <span key={i} className={part.mention ? 'chip' : undefined}>
+            {draftParts.map((part, i) => (
+              <span
+                key={i}
+                className={part.mention || part.agent ? 'chip' : undefined}
+              >
                 {part.text}
               </span>
             ))}
@@ -768,10 +787,18 @@ export function Composer({
           disabled={closed}
           className="message-box relative"
           style={
-            mentions.length
-              ? { color: 'transparent', caretColor: 'hsl(var(--foreground))' }
+            hasDraftHighlight
+              ? {
+                  color: 'transparent',
+                  caretColor: 'hsl(var(--foreground))',
+                }
               : undefined
           }
+          onScroll={(e) => {
+            if (backdrop.current) {
+              backdrop.current.scrollTop = e.currentTarget.scrollTop;
+            }
+          }}
           onChange={(e) => {
             const { value, selectionStart, selectionEnd } = e.target;
             setProblems([]);

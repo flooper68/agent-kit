@@ -311,11 +311,11 @@ export function createChannels(deps: {
     if (!map.size) db.deleteMeta(metaKey);
     else db.setMeta(metaKey, JSON.stringify(Object.fromEntries(map)));
   };
-  /** Queued wake metadata keyed by delivery id (persisted across restarts) so `seenBy` and `👍` apply only when the turn starts. */
+  /** Queued wake metadata keyed by delivery id (persisted across restarts) so `seenBy` and `👀` apply only when the turn starts. */
   const pendingDeliveries = loadMap<PendingDelivery>(PENDING_DELIVERIES_KEY);
   /** In-flight non-held queued message ids per `(memberId:topicId)` to avoid repeating lines in back-to-back wakes. */
   const inFlight = new Map<string, Set<string>>();
-  /** Active channel turns (`threadId:turn`) persisted so restarts never leave `👍` stuck. */
+  /** Active channel turns (`threadId:turn`) persisted so restarts never leave `👀` stuck. */
   const activeTurns = loadMap<ActiveChannelTurn>(ACTIVE_TURNS_KEY);
 
   const inFlightKey = (memberId: string, topicId: string) =>
@@ -544,7 +544,7 @@ export function createChannels(deps: {
     messageId: string,
     memberId: string,
     memberName: string,
-    emoji: '👍' | '✅',
+    emoji: '👀' | '👍',
     on: boolean
   ) => {
     const existing = db.channelMessage(messageId);
@@ -1017,7 +1017,7 @@ export function createChannels(deps: {
     }
   };
 
-  /** Records `seenBy` and sets `👍` only once a tracked channel wake actually starts. */
+  /** Records `seenBy` and sets `👀` only once a tracked channel wake actually starts. */
   const onAgentTurnStarted = (
     thread: Thread,
     turn: number,
@@ -1037,14 +1037,7 @@ export function createChannels(deps: {
       pending.triggerId,
       pending.memberId,
       pending.memberName,
-      '✅',
-      false
-    );
-    setAgentReaction(
-      pending.triggerId,
-      pending.memberId,
-      pending.memberName,
-      '👍',
+      '👀',
       true
     );
     activeTurns.set(`${thread.id}:${turn}`, {
@@ -1071,7 +1064,7 @@ export function createChannels(deps: {
       active.triggerId,
       active.memberId,
       active.memberName,
-      '👍',
+      '👀',
       false
     );
   };
@@ -1090,10 +1083,17 @@ export function createChannels(deps: {
       dropInFlight(pending.memberId, pending.topicId, pending.messageIds);
   };
 
-  /** Clears any `👍` reactions left over from turns interrupted by a service restart. */
+  /** Clears any `👀` (or legacy pre-0.7 `👍`) reactions left over from turns interrupted by a service restart. */
   const recover = () => {
     if (activeTurns.size) {
       for (const active of activeTurns.values()) {
+        setAgentReaction(
+          active.triggerId,
+          active.memberId,
+          active.memberName,
+          '👀',
+          false
+        );
         setAgentReaction(
           active.triggerId,
           active.memberId,
@@ -1145,15 +1145,8 @@ export function createChannels(deps: {
         active.triggerId,
         active.memberId,
         active.memberName,
-        '👍',
+        '👀',
         false
-      );
-      setAgentReaction(
-        active.triggerId,
-        active.memberId,
-        active.memberName,
-        '✅',
-        true
       );
     }
     if (postedTurns.has(key)) {
