@@ -249,9 +249,9 @@ export function createUpdates(deps: {
           409
         );
       const thread = deps.thread(id);
-      if (thread?.permission !== 'full')
+      if (thread?.elastic || thread?.permission !== 'full')
         throw new UserError(
-          'Only a thread with full access may ask for the update: it runs the scripts of a folder.',
+          'Only a host thread with full access may ask for the update: it runs the scripts of a folder.',
           403
         );
       const script = scriptOf();

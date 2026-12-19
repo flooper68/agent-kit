@@ -1,5 +1,5 @@
 import { mkdirSync, rmdirSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type {
   ContextDetail,
   AgentKind,
@@ -48,6 +48,7 @@ import {
   within,
 } from './common.ts';
 import type { Db, ThreadSecret } from './db.ts';
+import type { ElasticController } from './elastic/controller.ts';
 import type { Events, Reasons } from './events.ts';
 import { isImagePath, isPicture, type Files } from './files.ts';
 import { ASK_OWNER } from './feed.ts';
@@ -170,6 +171,11 @@ export interface Deps {
   /** Gives a session its access to the agent tools, and takes it away again. */
   grantTools?: (threadId: string) => SessionConfig['tools'];
   revokeTools?: (threadId: string) => void;
+  /** Elastic controller for remote/containerized threads. */
+  elastic?: Pick<
+    ElasticController,
+    'get' | 'capPermission' | 'openSession' | 'fetchGuestFile' | 'abortWake'
+  >;
   log?: (line: string) => void;
   idleMs?: number;
   /** How long it waits for a turn after background work has ended. */
@@ -358,7 +364,10 @@ export function createThreads(deps: Deps) {
     [...live.values()]
       .filter(
         ({ busy, thread }) =>
-          busy && !except.includes(thread.id) && thread.folder === folder
+          busy &&
+          !thread.elastic &&
+          !except.includes(thread.id) &&
+          thread.folder === folder
       )
       .map((t) => structuredClone(t.thread));
 
@@ -405,7 +414,7 @@ export function createThreads(deps: Deps) {
 
   // --- the agent session
 
-  const closeSession = (t: Live, restart = false) => {
+  const closeSession = (t: Live, restart = false): Promise<void> => {
     const session = t.session;
     t.session = null;
     t.stale = false;
@@ -417,9 +426,10 @@ export function createThreads(deps: Deps) {
     }
     t.thread.background = false;
     deps.revokeTools?.(t.thread.id);
-    (restart && session?.restart ? session.restart() : session?.close())?.catch(
-      () => {}
-    );
+    const closing = (
+      restart && session?.restart ? session.restart() : session?.close()
+    )?.catch(() => {});
+    return closing ?? Promise.resolve();
   };
 
   /**
@@ -460,41 +470,69 @@ export function createThreads(deps: Deps) {
 
   const openSession = async (t: Live): Promise<AgentSession> => {
     const tooMuch = less(t.thread.permission, t.allowed);
-    if (t.session && (tooMuch || (t.stale && !t.thread.tasks))) closeSession(t);
+    if (t.session && (tooMuch || (t.stale && !t.thread.tasks))) {
+      const closing = closeSession(t);
+      if (t.thread.elastic) await closing;
+    }
     if (t.session) return t.session;
-    const adapter = adapters.get(t.thread.agent);
-    if (!adapter)
-      throw new Error(`${t.thread.agent} is not available on ${deps.machine}.`);
     const { model, effort, permission, folder, instructions, id } = t.thread;
     t.stale = false;
     // Events from a session that was replaced are ignored.
     let session: AgentSession | null = null;
     let closed = false;
-    session = await adapter.open(
-      {
-        threadId: id,
-        folder,
-        model,
-        effort,
-        fast: Boolean(t.thread.fast),
-        compactAt: t.thread.compactAt ?? null,
-        permission,
-        instructions,
-        sessionId: t.secret.sessionId,
-        tools: deps.grantTools?.(id) ?? null,
-        attachments: files.folder,
-        log: deps.log,
-      },
-      deps.setup(t.thread.agent, id),
-      (event) => {
-        if (session && t.session !== session) return;
-        if (event.type === 'closed' && !session) {
-          closed = true;
-          return;
-        }
-        onEvent(t, event);
+    const onSessionEvent = (event: AgentEvent) => {
+      if (session && t.session !== session) return;
+      if (event.type === 'closed' && !session) {
+        closed = true;
+        return;
       }
-    );
+      onEvent(t, event);
+    };
+    const sessionConfig: SessionConfig = {
+      threadId: id,
+      folder,
+      model,
+      effort,
+      fast: Boolean(t.thread.fast),
+      compactAt: t.thread.compactAt ?? null,
+      permission,
+      instructions,
+      sessionId: t.secret.sessionId,
+      tools: deps.grantTools?.(id) ?? null,
+      attachments: files.folder,
+      log: deps.log,
+    };
+
+    if (t.thread.elastic) {
+      if (!deps.elastic)
+        throw new Error('Elastic machines are not enabled on this service.');
+      session = await deps.elastic.openSession(
+        structuredClone(t.thread),
+        sessionConfig,
+        onSessionEvent,
+        {
+          onResumeMissed: () => {
+            t.secret.handover = {
+              from: t.thread.agent,
+              after: null,
+              shown: false,
+            };
+            save(t, false);
+          },
+        }
+      );
+    } else {
+      const adapter = adapters.get(t.thread.agent);
+      if (!adapter)
+        throw new Error(
+          `${t.thread.agent} is not available on ${deps.machine}.`
+        );
+      session = await adapter.open(
+        sessionConfig,
+        deps.setup(t.thread.agent, id),
+        onSessionEvent
+      );
+    }
     if (closed) throw new Error('The agent stopped before it was ready.');
     if (!live.has(id)) {
       await session.close().catch(() => {});
@@ -741,10 +779,12 @@ export function createThreads(deps: Deps) {
       return startNext(t);
     }
     if (t.thread.member && busyMember(t.thread.member, t)) return false;
-    // The messages to an agent wait while its program is off or signed out.
+    // The messages to a host agent wait while its host program is off or signed out.
+    // Elastic threads run their own provider inside the container and bypass host gates.
     if (
-      providers.isOff(t.thread.agent) ||
-      (t.thread.member && deps.signedIn?.(t.thread.agent) === false)
+      !t.thread.elastic &&
+      (providers.isOff(t.thread.agent) ||
+        (t.thread.member && deps.signedIn?.(t.thread.agent) === false))
     ) {
       t.secret.held = true;
       return false;
@@ -1246,7 +1286,22 @@ export function createThreads(deps: Deps) {
             filePath &&
             (flagged || (item.content.name === 'Read' && isImagePath(filePath)))
           ) {
-            snapPromise = files.snapshot(filePath, t.thread.folder);
+            if (t.thread.elastic) {
+              // Never read from the host filesystem for an elastic thread!
+              snapPromise = deps.elastic
+                ? deps.elastic
+                    .fetchGuestFile(t.thread.id, filePath, t.thread.folder)
+                    .then(({ data }) =>
+                      files.storeBuffer(basename(filePath), data, {
+                        maxBytes: 25_000_000,
+                        imageOnly: true,
+                      })
+                    )
+                    .catch(() => null)
+                : null;
+            } else {
+              snapPromise = files.snapshot(filePath, t.thread.folder);
+            }
           }
         }
         saveItem(item);
@@ -1380,6 +1435,7 @@ export function createThreads(deps: Deps) {
     // What comes by itself waits. A person or an agent hears it and can act.
     // The messages of an agent wait in its queue until the program is on.
     if (
+      !t.thread.elastic &&
       providers.isOff(t.thread.agent) &&
       !t.thread.member &&
       from.kind !== 'schedule' &&
@@ -1544,7 +1600,7 @@ export function createThreads(deps: Deps) {
     const t = get(id);
     const item = waitingMessage(t, itemId);
     const { content } = item;
-    if (providers.isOff(t.thread.agent))
+    if (!t.thread.elastic && providers.isOff(t.thread.agent))
       throw new UserError(offText(t.thread.agent), 409);
     if (content.held) {
       delete content.held;
@@ -1652,21 +1708,64 @@ export function createThreads(deps: Deps) {
     const before =
       input.id && [...live.values()].find((t) => t.secret.call === input.id);
     if (before) return structuredClone(before.thread);
-    if (!adapters.has(input.agent))
-      throw new UserError(
-        `${input.agent} is not available on ${deps.machine}.`
-      );
-    if (providers.isOff(input.agent) && !of)
-      throw new UserError(offText(input.agent), 409);
+
+    const elasticMachine = input.elasticMachine
+      ? deps.elastic?.get(input.elasticMachine)
+      : null;
+    if (input.elasticMachine && !elasticMachine)
+      throw new UserError('Elastic machine not found.', 404);
+
+    const VALID_AGENTS: readonly AgentKind[] = [
+      'claude',
+      'codex',
+      'antigravity',
+    ];
+    if (elasticMachine) {
+      if (!VALID_AGENTS.includes(input.agent)) {
+        throw new UserError(`Unknown agent "${String(input.agent)}".`, 400);
+      }
+      if (
+        elasticMachine.limits.allowedAgents?.length &&
+        !elasticMachine.limits.allowedAgents.includes(input.agent)
+      ) {
+        throw new UserError(
+          `${elasticMachine.name} does not allow ${nameOf(input.agent)}.`,
+          403
+        );
+      }
+    } else {
+      if (!adapters.has(input.agent))
+        throw new UserError(
+          `${input.agent} is not available on ${deps.machine}.`
+        );
+      if (providers.isOff(input.agent) && !of)
+        throw new UserError(offText(input.agent), 409);
+    }
     // Before there is a thread: without its message it would be an empty one.
     if (input.message) checkMessage(input.message);
     const id = newId('t');
-    const folder = input.folder
-      ? resolve(input.folder)
-      : join(deps.home, 'folders', id);
-    if (!input.folder) mkdirSync(folder, { recursive: true });
-    else if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
-      throw noFolder(folder, deps.machine);
+    let folder: string;
+    if (elasticMachine) {
+      folder =
+        input.workspace?.kind === 'folder'
+          ? input.workspace.path
+          : input.folder || elasticMachine.defaultCwd || '/workspace';
+    } else {
+      folder = input.folder
+        ? resolve(input.folder)
+        : join(deps.home, 'folders', id);
+      if (!input.folder) mkdirSync(folder, { recursive: true });
+      else if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
+        throw noFolder(folder, deps.machine);
+    }
+    const permission = elasticMachine
+      ? (deps.elastic?.capPermission(
+          elasticMachine.id,
+          input.permission ?? 'ask'
+        ) ??
+        input.permission ??
+        'ask')
+      : (input.permission ?? 'ask');
     const now = Date.now();
     const t = register(
       {
@@ -1683,9 +1782,19 @@ export function createThreads(deps: Deps) {
         model: input.model ?? null,
         effort: input.effort ?? null,
         ...(input.fast && { fast: true }),
-        permission: input.permission ?? 'ask',
+        permission,
         folder,
-        ownFolder: !input.folder,
+        ownFolder: !input.folder && !elasticMachine,
+        ...(elasticMachine && {
+          elastic: {
+            machineId: elasticMachine.id,
+            machineName: elasticMachine.name,
+            kind: elasticMachine.kind,
+            state: 'sleeping' as const,
+            cwd: folder,
+            ...(input.workspace && { workspace: input.workspace }),
+          },
+        }),
         status: 'idle',
         statusReason: null,
         pinned: false,
@@ -1734,10 +1843,12 @@ export function createThreads(deps: Deps) {
     // Another topic of the same agent does not work beside it: this one waits.
     // The agents of a project share its folder on purpose: no news either.
     const project = t.thread.project;
-    const others = workingIn(folder, [id, parent])
-      .filter((o) => !t.thread.member || o.member !== t.thread.member)
-      .filter((o) => !project || o.project !== project)
-      .map((o) => `“${o.title}”`);
+    const others = t.thread.elastic
+      ? []
+      : workingIn(folder, [id, parent])
+          .filter((o) => !t.thread.member || o.member !== t.thread.member)
+          .filter((o) => !project || o.project !== project)
+          .map((o) => `“${o.title}”`);
     if (others.length)
       addItem(
         t,
@@ -1830,6 +1941,7 @@ export function createThreads(deps: Deps) {
       closeSession(t);
       endTurn(t, 'interrupted');
     }, STOP_MS);
+    if (t.thread.elastic) deps.elastic?.abortWake(id);
     await t.session?.interrupt();
     return true;
   };
@@ -1926,8 +2038,14 @@ export function createThreads(deps: Deps) {
   };
 
   /** Raises a topic's permission to match its agent's updated setting. */
-  const raiseOne = async (t: Live, level: PermissionLevel) => {
+  const raiseOne = async (t: Live, requestedLevel: PermissionLevel) => {
     const { thread, session } = t;
+    const level = thread.elastic
+      ? (deps.elastic?.capPermission(
+          thread.elastic.machineId,
+          requestedLevel
+        ) ?? requestedLevel)
+      : requestedLevel;
     const isLess = () =>
       live.get(thread.id) === t &&
       less(thread.permissionNext ?? thread.permission, level);
@@ -2051,9 +2169,18 @@ export function createThreads(deps: Deps) {
           const localSender = [...live.values()].find(
             (o) => deps.refOf(o.thread.id) === from.ref
           );
+          const senderMemberObj = latest.members.find(
+            (m) => m.id === from.member
+          );
           const sentAt = t.secret.heldFrom?.[item.id];
           let senderPerm: PermissionLevel | null = null;
-          if (localSender) {
+          if (
+            !t.thread.elastic &&
+            (localSender?.thread.elastic || senderMemberObj?.elasticMachine)
+          ) {
+            // Sandboxed elastic agents are permanently capped at `'ask'` toward host threads.
+            senderPerm = 'ask';
+          } else if (localSender) {
             senderPerm =
               localSender.thread.permissionNext ??
               localSender.thread.permission;
@@ -2114,6 +2241,13 @@ export function createThreads(deps: Deps) {
     const wasArchived = thread.archived;
     if (input.agent && input.agent !== thread.agent) changeAgent(t, input);
     const { compactAt: compactWindow, ...chosen } = pick(input);
+    if (thread.elastic && chosen.permission) {
+      chosen.permission =
+        deps.elastic?.capPermission(
+          thread.elastic.machineId,
+          chosen.permission
+        ) ?? chosen.permission;
+    }
     if (compactWindow && !compacts(thread)) refuseWindow(thread);
     const changed = (Object.keys(chosen) as (keyof typeof chosen)[]).filter(
       (key) => chosen[key] !== thread[key]
@@ -2172,9 +2306,30 @@ export function createThreads(deps: Deps) {
     const before = thread.agent;
     const agent = input.agent!;
     const [was, next] = [nameOf(before), nameOf(agent)];
-    if (!adapters.has(agent))
-      throw new UserError(`${next} is not available on ${deps.machine}.`, 409);
-    if (providers.isOff(agent)) throw new UserError(offText(agent), 409);
+    if (thread.elastic) {
+      const VALID_AGENTS: readonly AgentKind[] = [
+        'claude',
+        'codex',
+        'antigravity',
+      ];
+      if (!VALID_AGENTS.includes(agent)) {
+        throw new UserError(`Unknown agent "${String(agent)}".`, 400);
+      }
+      const em = deps.elastic?.get(thread.elastic.machineId);
+      if (
+        em?.limits.allowedAgents?.length &&
+        !em.limits.allowedAgents.includes(agent)
+      ) {
+        throw new UserError(`${em.name} does not allow ${next}.`, 403);
+      }
+    } else {
+      if (!adapters.has(agent))
+        throw new UserError(
+          `${next} is not available on ${deps.machine}.`,
+          409
+        );
+      if (providers.isOff(agent)) throw new UserError(offText(agent), 409);
+    }
     if (t.busy || t.requests.size)
       throw new UserError(
         `${was} works here now. Stop it first, then ${next} can go on.`,
@@ -2440,6 +2595,7 @@ export function createThreads(deps: Deps) {
     if (t.stopTimer) clearTimeout(t.stopTimer);
     if (t.quietTimer) clearTimeout(t.quietTimer);
     for (const { timer } of t.texts.values()) if (timer) clearTimeout(timer);
+    if (t.thread.elastic) deps.elastic?.abortWake(id);
     closeSession(t);
     if (wasBusy) {
       try {
@@ -2463,6 +2619,7 @@ export function createThreads(deps: Deps) {
     reportWorking();
     const attached = db.items(id).flatMap((i) => files.idsIn(i.content));
     db.deleteMeta(contextMetaKey(id));
+    db.deleteSessionBundle(id);
     publish({ type: 'thread_deleted', seq: db.deleteThread(id), id });
     await files.release(attached);
     // Removes a folder made for a thread only when nothing was left in it, and
@@ -2866,7 +3023,7 @@ export function createThreads(deps: Deps) {
     /** The next turn of each thread starts the agent's program again. */
     restart: (agent: AgentKind) => {
       for (const t of live.values())
-        if (t.thread.agent === agent) t.stale = true;
+        if (t.thread.agent === agent && !t.thread.elastic) t.stale = true;
     },
     /** The agent is on again: what was kept goes on. */
     release: (agent: AgentKind) => {
@@ -2889,11 +3046,12 @@ export function createThreads(deps: Deps) {
     /** A person lets a paused tree go on. */
     continue: (id: string) => personIsHere(get(id)),
     startedBy,
-    /** Whether a person lets a thread do this much in a folder around it. */
+    /** Whether a person lets a host thread do this much in a folder around it. Elastic threads never qualify. */
     isAllowedIn: (folder: string, level: PermissionLevel) =>
       [...live.values()].some(
         ({ thread }) =>
           !thread.parent &&
+          !thread.elastic &&
           !less(thread.permission, level) &&
           isInside(folder, thread.folder) &&
           startedBy(thread.id)?.kind !== 'outside'

@@ -485,6 +485,10 @@ export function createProviders(deps: Deps) {
       }
       return end;
     },
+    /** Registers an external secret value (e.g. from elastic-secrets.json) for redaction. */
+    registerHidden(value: string) {
+      if (value && value.length >= MIN_HIDDEN) hidden.add(value);
+    },
     /** The same text or data without any value of a secret. */
     hide<T>(value: T): T {
       if (!hidden.size) return value;

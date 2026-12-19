@@ -427,6 +427,13 @@ export function createElasticWorker(
   const host = options.host ?? '0.0.0.0';
   const port = options.port ?? DEFAULT_WORKER_PORT;
   const workspaceRoot = resolve(options.workspaceRoot ?? '/workspace');
+  const resolveWorkdir = (p?: string | null): string => {
+    if (!p || p === '/workspace') return workspaceRoot;
+    if (workspaceRoot !== '/workspace' && p.startsWith('/workspace/')) {
+      return resolve(workspaceRoot, p.slice('/workspace/'.length));
+    }
+    return resolve(p);
+  };
   const dataDir = resolve(options.dataDir ?? serviceHome());
   const attachmentsDir = join(dataDir, 'attachments');
   const claudeConfigDir = resolve(
@@ -653,7 +660,7 @@ export function createElasticWorker(
 
     const mcpToken = randomBytes(24).toString('hex');
     mcpTokens.set(mcpToken, cmd.threadId);
-    const folder = resolve(cmd.folder || workspaceRoot);
+    const folder = resolveWorkdir(cmd.folder);
     mkdirSync(folder, { recursive: true });
 
     let liveRef: LiveWorkerThread | null = null;
@@ -915,7 +922,7 @@ export function createElasticWorker(
           : undefined;
         workspaceReady = false;
         setupError = undefined;
-        const cwd = resolve(cmd.cwd || workspaceRoot);
+        const cwd = resolveWorkdir(cmd.cwd);
         mkdirSync(cwd, { recursive: true });
         let sha: string | undefined;
         try {
@@ -1116,15 +1123,18 @@ export function createElasticWorker(
 
         // GET /file?path=...&cwd=... — hardened guest file streaming.
         if (req.method === 'GET' && path === '/file') {
-          const filePath = parsed.searchParams.get('path') ?? '';
+          const rawPath = parsed.searchParams.get('path') ?? '';
+          const filePath =
+            workspaceRoot !== '/workspace' && rawPath.startsWith('/workspace/')
+              ? resolve(workspaceRoot, rawPath.slice('/workspace/'.length))
+              : rawPath;
           const cwdParam = parsed.searchParams.get('cwd');
-          const allowedRoots = cwdParam
-            ? [resolve(cwdParam), attachmentsDir]
-            : [workspaceRoot, attachmentsDir];
+          const resolvedCwd = resolveWorkdir(cwdParam);
+          const allowedRoots = [resolvedCwd, workspaceRoot, attachmentsDir];
           const opened = resolveSafeGuestFile(
             filePath,
             allowedRoots,
-            cwdParam ? resolve(cwdParam) : workspaceRoot
+            resolvedCwd
           );
           res.writeHead(200, {
             'content-type': 'application/octet-stream',
@@ -1147,7 +1157,7 @@ export function createElasticWorker(
 
         // GET /workspace?q=...&cwd=... — workspace file search for `@file`.
         if (req.method === 'GET' && path === '/workspace') {
-          const cwd = resolve(parsed.searchParams.get('cwd') || workspaceRoot);
+          const cwd = resolveWorkdir(parsed.searchParams.get('cwd'));
           const q = parsed.searchParams.get('q') ?? '';
           if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory())
             throw new UserError('Workspace directory does not exist.', 404);
@@ -1168,7 +1178,7 @@ export function createElasticWorker(
         // GET & PUT /session/:threadId?cwd=...&sessionId=... — hardened Claude session sync.
         const sessionMatch = /^\/session\/([^/]+)$/.exec(path);
         if (sessionMatch) {
-          const cwd = resolve(parsed.searchParams.get('cwd') || workspaceRoot);
+          const cwd = resolveWorkdir(parsed.searchParams.get('cwd'));
           const sessionId =
             parsed.searchParams.get('sessionId') ||
             threads.get(sessionMatch[1]!)?.currentSessionId ||
@@ -1225,7 +1235,7 @@ export function createElasticWorker(
           const body = await readJson<CreateTerminal>(req);
           const info = terminals.create({
             ...body,
-            folder: body.folder || workspaceRoot,
+            folder: resolveWorkdir(body.folder),
           });
           return sendJson(res, 201, info);
         }

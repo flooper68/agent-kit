@@ -9,7 +9,7 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs';
-import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Transform } from 'node:stream';
@@ -423,12 +423,55 @@ export function createFiles(
         ? (content.images ?? []).map((a) => a.id)
         : [];
 
+  /** Stores a buffer fetched from a remote/elastic guest into the attachment store. */
+  const storeBuffer = async (
+    rawName: string,
+    data: Buffer,
+    opts?: { maxBytes?: number; imageOnly?: boolean }
+  ): Promise<Attachment> => {
+    const limit = opts?.maxBytes ?? LARGEST;
+    if (!data.byteLength) throw new UserError('File is empty.');
+    if (data.byteLength > limit)
+      throw new UserError(`File exceeds size limit.`, 413);
+    const name = cleanName(rawName);
+    const ext = /\.([a-z\d]+)$/i.exec(name)?.[1]?.toLowerCase() ?? '';
+    const detected =
+      magicMime(data) ?? IMAGE_EXTS[ext] ?? 'application/octet-stream';
+    if (opts?.imageOnly && !INLINE_IMAGE_MIMES.has(detected)) {
+      throw new UserError('File is not a supported image.', 400);
+    }
+    const id = newId('f');
+    const place = join(root, id);
+    try {
+      await mkdir(place, { mode: 0o700 });
+      await writeFile(join(place, name), data, { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      await rm(place, { recursive: true, force: true });
+      throw error;
+    }
+    const file: Attachment = {
+      id,
+      name,
+      mimeType: detected,
+      size: data.byteLength,
+    };
+    db.run(
+      'INSERT INTO files VALUES (?, ?, ?, ?)',
+      file.id,
+      file.name,
+      file.mimeType,
+      file.size
+    );
+    return file;
+  };
+
   return {
     folder: root,
     pathOf,
     find,
     store,
     storePath,
+    storeBuffer,
     snapshot,
     idsIn,
     /** Those of a thread that is gone. Another one may still name them. */
