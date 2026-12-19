@@ -6,38 +6,32 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-19
+
 ### Added
 
-- **Elastic & Managed Machines foundation (T-12, PR 1):** added backend-agnostic
-  elastic machine contracts to `@agent-kit/protocol` (keeping
-  `PROTOCOL_VERSION = 4` with `Machine.elastic`), implemented the stateless
-  `agent-kit worker` mode (`X-Agent-Kit-Worker-Token`, active-only long-poll,
-  verbatim `/mcp` & unprivileged CLI socket relays, hardened guest file &
-  Claude session sync, and WS terminal/port-forward bridge), added the hardened
-  DAM-style `agent-kit egress-proxy` subcommand (pure-Node X.509 MITM, Bearer &
-  Git Basic credential injection, SSRF/Host/path-traversal guards, audit log,
-  and internal worker tunnel), and added the non-root `Dockerfile.worker`.
-- **Elastic sidecar & Docker/Kubernetes drivers (T-12, PR 2):** added
-  `@agent-kit/elastic` with the generic `ElasticDriver` interface, bundled Node
-  IPC sidecar (`agent-kit elastic-sidecar`) with crash recovery and log
-  streaming, local Docker driver (dual-homed proxy container on `--internal`
-  worker network with CA cert mount and resource/security limits), and
-  Kubernetes driver (Namespace, ConfigMap, Proxy Deployment/ClusterIP Service,
-  `NetworkPolicy` isolation, Pod Proxy HTTP/WS routing, and `k3d image import`).
-- **Elastic service controller & full UX parity (T-12, PR 3):** added SQLite
-  Migration #6 (`elastic_machines`, `elastic_instances`,
-  `elastic_session_bundles`, `elastic_usage`), host-only `elastic-secrets.json`
-  with secret redaction, `createElasticController` with virtual `AgentSession`
-  long-poll + verbatim MCP/CLI relays, Claude `.jsonl` session sync & restore
-  across container restarts, sandbox-to-host permission/filesystem guards, host
-  provider gate bypasses, `Member.elasticMachine` support, remote port-forward
-  & container terminal WS bridging, and `/api/v1/elastic/*` endpoints.
-- **Elastic Machines desktop UI (T-12, PR 4):** added Scalable Machines
-  section and 3-tab detail view (`Overview`, `Environment & Egress`, `Activity &
-Audit`) under `Settings → Machines`, unified Machine & Workspace pickers with
-  host-disabled provider bypass in New Thread and Project Agent setup, live
-  `WakePhase` container status pill in thread headers, and async
-  `PortForwardManager` support for local-remote container port forwards.
+- **Scalable machines (Docker & Kubernetes container pools):** configure
+  ephemeral container pools on any host under **Settings → Machines** with a
+  3-tab detail view (**Overview**, **Environment & Egress**, **Activity &
+  Audit**), live container monitoring, and one-click worker image builds on a
+  pluggable driver architecture ready for future cloud backends.
+- **Host-side proxy credentials & outbound allowlist:** keep provider API keys
+  and Git tokens strictly on the host inside a dedicated secrets store; an
+  isolated outbound proxy (`agent-kit egress-proxy`) injects credentials
+  transparently on allowed hosts, guards against SSRF/host spoofing, and logs
+  every outbound request for auditing.
+- **Full UX parity & automatic Claude session restore:** select scalable
+  machines in **New thread** and **Agent → Setup** (including when the host's
+  own provider is disabled), track live container boot phases in the thread
+  header, and automatically restore Claude Code sessions across container
+  restarts with the same Agent Kit MCP tools, `agent-kit` CLI relay, integrated
+  container terminals, and sandbox-to-host permission and file isolation.
+- **Container port forwarding:** forward dev server ports running inside
+  scalable containers to `127.0.0.1` on the desktop app through the host
+  service (via `port_forward` or **Forward port…**).
+- **Scalable machines guide & refreshed homepage:** published the new
+  **Scalable machines** documentation guide and refreshed the website and
+  README for `0.8.0`.
 
 ## [0.7.1] - 2026-12-19
 
@@ -501,7 +495,8 @@ pause` / `project pause`, or with `paused` in `agent_update` and
 - Scheduled messages, usage limits and going on after a limit, control from
   outside the app, and search.
 
-[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/flooper68/agent-kit/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/flooper68/agent-kit/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/flooper68/agent-kit/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/flooper68/agent-kit/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/flooper68/agent-kit/compare/v0.6.0...v0.6.1
