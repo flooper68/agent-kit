@@ -128,28 +128,31 @@ test('marks agents and a folded project, reads a topic on screen, and marks all 
   await h.call('PATCH', `threads/${newer.id}`, { unread: false });
   const builder = row('Builder');
   await expect(builder).toHaveAttribute('data-unread', 'true');
-  await expect(builder.getByRole('img', { name: 'Not read' })).toHaveCount(1);
+  // Slack-style bold unread: no blue unread dot on agent rows.
+  await expect(builder.getByRole('img', { name: 'Not read' })).toHaveCount(0);
   await expect(row('Tester')).not.toHaveAttribute('data-unread');
 
-  // Folded, the project row shows it; open, its agents do.
+  // Clicking the project row toggles fold/unfold; folded, the project turns bold.
   const project = side().locator('.project-row').filter({ hasText: 'Parser' });
+  const projectBtn = project.getByRole('button', {
+    name: 'Parser',
+    exact: true,
+  });
   await expect(project).not.toHaveAttribute('data-unread');
-  await project.getByRole('button', { name: 'Fold' }).click();
+  await expect(projectBtn).toHaveAttribute('aria-expanded', 'true');
+  await projectBtn.click();
+  await expect(projectBtn).toHaveAttribute('aria-expanded', 'false');
   await expect(project).toHaveAttribute('data-unread', 'true');
-  // Its buttons cover the dot while the mouse is on the row.
-  await page.mouse.move(600, 400);
-  await expect(project.getByRole('img', { name: '1 not read' })).toHaveCount(1);
   await shot('unread-project');
 
-  // "Mark as read" in the project's menu reads all its topics.
-  await project.hover();
-  await project.getByRole('button', { name: 'Actions for Parser' }).click();
+  // "Mark as read" in the project's right-click menu reads all its topics.
+  await project.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Mark as read' }).click();
   await expect(project).not.toHaveAttribute('data-unread');
   expect((await thread(older.id)).unread).toBe(false);
-  await project.getByRole('button', { name: 'Unfold' }).click();
-  await builder.hover();
-  await builder.getByRole('button', { name: 'Actions for Builder' }).click();
+  await projectBtn.click();
+  await expect(projectBtn).toHaveAttribute('aria-expanded', 'true');
+  await builder.click({ button: 'right' });
   await expect(
     page.getByRole('menuitem', { name: 'Mark as read' })
   ).toBeDisabled();

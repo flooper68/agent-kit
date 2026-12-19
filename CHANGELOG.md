@@ -6,6 +6,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Changed
+
+- **Calm Slack-style sidebar, hover detail cards & right-click menus:**
+  removed `•••` hover buttons, machine icons, timestamps, and always-on dots
+  from sidebar project, channel, and agent rows; unread channels and agents use
+  high-contrast bold typography, agents show a single merged status slot only
+  when working or paused, collapse chevrons sit inline beside titles (clicking
+  a project row toggles collapse/expand), hovering shows rich detail cards with
+  machine/folder/model/runs, right-click context menus work across the sidebar,
+  messages, Inbox, Home, and Project Setup, and Inbox counts stay unified across
+  views.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added

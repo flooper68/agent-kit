@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cn, useToast } from '@agent-kit/ui';
-import { ArrowDown, Crown, Hash, Inbox as Tray } from 'lucide-react';
+import {
+  ArrowDown,
+  CheckCheck,
+  Copy,
+  Crown,
+  ExternalLink,
+  Hash,
+  Inbox as Tray,
+} from 'lucide-react';
 import type {
   Channel,
   ChannelMessage,
@@ -25,7 +33,6 @@ import {
   AgentAvatar,
   getChannelReadAt,
   hasYouMention,
-  MachineBadge,
   markChannelTopicRead,
   PersonAvatar,
   ProjectBadge,
@@ -33,7 +40,13 @@ import {
   subscribeChannelRead,
 } from './slack.tsx';
 import { Header } from './ThreadView.tsx';
-import { Button, IconButton } from './ui.tsx';
+import {
+  Button,
+  contextPoint,
+  IconButton,
+  MenuItem,
+  PointMenu,
+} from './ui.tsx';
 import { isUnread } from './When.tsx';
 import { clock, count } from './words.ts';
 import { inbox, useWorld, type Entry, type InboxEntry } from './world.ts';
@@ -178,6 +191,7 @@ function InboxTopicCardView({
   const [reply, setReply] = useState('');
   const [busy, setBusy] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
+  const [ctxAt, setCtxAt] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (highlighted) {
@@ -414,7 +428,41 @@ function InboxTopicCardView({
         }
         markRead();
       }}
+      onContextMenu={(e) => {
+        if (window.getSelection()?.toString()) return;
+        if (
+          e.target instanceof Element &&
+          e.target.closest('input, textarea')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setCtxAt(contextPoint(e));
+      }}
     >
+      <PointMenu at={ctxAt} onClose={() => setCtxAt(null)}>
+        <MenuItem icon={ExternalLink} onSelect={openTarget}>
+          {card.kind === 'channel'
+            ? `Open in #${card.channel.name}`
+            : card.member
+              ? `Open in ${card.member.name}`
+              : 'Open thread'}
+        </MenuItem>
+        {card.unread && (
+          <MenuItem icon={CheckCheck} onSelect={markRead}>
+            Mark as read
+          </MenuItem>
+        )}
+        <MenuItem
+          icon={Copy}
+          onSelect={() => {
+            const text = card.messages.at(-1)?.text ?? '';
+            if (text) void navigator.clipboard.writeText(text);
+          }}
+        >
+          Copy latest message
+        </MenuItem>
+      </PointMenu>
       <header className="flex items-start gap-2.5 border-b px-4 py-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
@@ -511,9 +559,6 @@ function InboxTopicCardView({
 
         <div className="flex flex-col gap-3">
           {visibleMessages.map((msg) => {
-            const msgClient = msg.member
-              ? clientOf(clients, msg.member)
-              : undefined;
             return (
               <div key={msg.id} className="flex items-start gap-2.5">
                 {msg.isPerson ? (
@@ -540,13 +585,6 @@ function InboxTopicCardView({
                     )}
                     {!msg.isPerson && (
                       <span className="agent-badge">AGENT</span>
-                    )}
-                    {!msg.isPerson && msg.member && (
-                      <MachineBadge
-                        machine={msg.member.machine}
-                        client={msgClient}
-                        folder={msg.member.folder}
-                      />
                     )}
                     <time className="text-[11.5px] tabular-nums text-muted-foreground">
                       {formatInboxTime(msg.at, now)}

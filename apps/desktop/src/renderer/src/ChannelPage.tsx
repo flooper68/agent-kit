@@ -16,7 +16,9 @@ import type {
 import { Popover } from '@agent-kit/ui';
 import {
   ArrowLeft,
+  Check,
   CircleAlert,
+  Copy,
   Crown,
   Ellipsis,
   ExternalLink,
@@ -24,6 +26,7 @@ import {
   MessageSquare,
   Paperclip,
   SmilePlus,
+  ThumbsUp,
   X,
 } from 'lucide-react';
 import { isPicture } from './attached.ts';
@@ -52,7 +55,6 @@ import {
   AgentAvatar,
   dayLabel,
   elapsedOf,
-  MachineBadge,
   markChannelTopicRead,
   markChannelTopicsRead,
   PersonAvatar,
@@ -65,7 +67,15 @@ import {
   TerminalDrawer,
 } from './TerminalDrawer.tsx';
 import { Header, NO_ACTIVITY, ThreadView } from './ThreadView.tsx';
-import { Banner, CopyButton, IconButton, Spin } from './ui.tsx';
+import {
+  Banner,
+  contextPoint,
+  CopyButton,
+  IconButton,
+  MenuItem,
+  PointMenu,
+  Spin,
+} from './ui.tsx';
 import { clock, count, dayAndTime } from './words.ts';
 import { useWorld, type Entry } from './world.ts';
 
@@ -166,13 +176,12 @@ function ChannelMessageRow({
   onInspect?: () => void;
   canInspect?: boolean;
 }) {
-  const { clients } = useProjects();
   const isPerson = message.author.kind === 'person';
   const member =
     message.author.kind === 'member'
       ? membersById.get(message.author.id)
       : undefined;
-  const memberClient = member ? clientOf(clients, member) : undefined;
+  const [ctxAt, setCtxAt] = useState<{ x: number; y: number } | null>(null);
   const isHead = Boolean(member && headId === member.id);
   const authorName =
     message.author.kind === 'person'
@@ -250,7 +259,38 @@ function ChannelMessageRow({
       data-shown={shown || undefined}
       data-message-id={message.id}
       aria-label={`Message from ${authorName}`}
+      onContextMenu={(e) => {
+        if (window.getSelection()?.toString()) return;
+        e.preventDefault();
+        setCtxAt(contextPoint(e));
+      }}
     >
+      <PointMenu at={ctxAt} onClose={() => setCtxAt(null)}>
+        {onReply && (
+          <MenuItem icon={MessageSquare} onSelect={onReply}>
+            Reply in topic
+          </MenuItem>
+        )}
+        <MenuItem icon={ThumbsUp} onSelect={() => onReact('👍')}>
+          React 👍
+        </MenuItem>
+        <MenuItem icon={Check} onSelect={() => onReact('✅')}>
+          React ✅
+        </MenuItem>
+        {message.text && (
+          <MenuItem
+            icon={Copy}
+            onSelect={() => void navigator.clipboard.writeText(message.text)}
+          >
+            Copy message
+          </MenuItem>
+        )}
+        {canInspect && onInspect && (
+          <MenuItem icon={ExternalLink} onSelect={onInspect}>
+            Inspect agent run
+          </MenuItem>
+        )}
+      </PointMenu>
       <div className="channel-msg-gutter">
         {compact ? (
           <span
@@ -284,13 +324,6 @@ function ChannelMessageRow({
               </span>
             )}
             {!isPerson && <span className="agent-badge">AGENT</span>}
-            {!isPerson && member && (
-              <MachineBadge
-                machine={member.machine}
-                client={memberClient}
-                folder={member.folder}
-              />
-            )}
             {!isPerson && member && moreThanOne && (
               <span className="sr-only">{member.machine}</span>
             )}
