@@ -3,6 +3,7 @@ import type {
   DriverBuildRequest,
   DriverCreateRequest,
   DriverPoolProxyRequest,
+  DriverWakeOptions,
   ElasticDriver,
 } from './driver.ts';
 import { createDockerDriver } from './drivers/docker.ts';
@@ -22,7 +23,10 @@ export type SidecarMethod =
   | 'destroy'
   | 'inspect'
   | 'list'
-  | 'logs';
+  | 'logs'
+  | 'sleep'
+  | 'wake'
+  | 'deleteDisk';
 
 export interface SidecarRequest {
   kind: 'req';
@@ -124,6 +128,32 @@ export async function dispatchSidecarRequest(
         params.tail as number | undefined,
         params.driverConfig as Record<string, unknown> | undefined
       );
+    case 'sleep':
+      if (!driver.sleep) {
+        throw new Error(`Driver "${driver.id}" does not support sleep.`);
+      }
+      await driver.sleep(
+        String(params.externalId ?? ''),
+        params.driverConfig as Record<string, unknown> | undefined
+      );
+      return { ok: true };
+    case 'wake':
+      if (!driver.wake) {
+        throw new Error(`Driver "${driver.id}" does not support wake.`);
+      }
+      return driver.wake(
+        String(params.externalId ?? ''),
+        params.opts as DriverWakeOptions | undefined
+      );
+    case 'deleteDisk':
+      if (!driver.deleteDisk) {
+        throw new Error(`Driver "${driver.id}" does not support deleteDisk.`);
+      }
+      await driver.deleteDisk(
+        String(params.diskId ?? ''),
+        params.driverConfig as Record<string, unknown> | undefined
+      );
+      return { ok: true };
     default:
       throw new Error(`Unknown sidecar method: "${String(req.method)}"`);
   }

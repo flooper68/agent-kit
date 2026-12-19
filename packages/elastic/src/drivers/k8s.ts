@@ -23,6 +23,7 @@ import {
   type DriverListedInstance,
   type DriverPoolProxyHandle,
   type DriverPoolProxyRequest,
+  type DriverWakeOptions,
   type ElasticDriver,
 } from '../driver.ts';
 import { createDockerDriver } from './docker.ts';
@@ -60,13 +61,13 @@ export interface K8sDriverOptions {
 }
 
 const K8S_CAPABILITIES: DriverCapabilities = {
-  kinds: ['scalable'],
+  kinds: ['scalable', 'managed'],
   environmentKind: 'image',
   buildLocalImage: true,
-  sleep: false,
+  sleep: true,
   hibernate: false,
-  persistentDisk: false,
-  browseFolders: false,
+  persistentDisk: true,
+  browseFolders: true,
   adoptExisting: false,
   networkPolicy: true,
   proxyInjection: true,
@@ -284,19 +285,41 @@ const k8sTls = (conn: K8sConnection) =>
       }
     : undefined;
 
-const parseExternalPodId = (
+const SAFE_K8S_SUBDOMAIN =
+  /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/;
+
+const assertSafeStorageClass = (value: string): string => {
+  if (!value || value.length > 253 || !SAFE_K8S_SUBDOMAIN.test(value)) {
+    throw new Error(`Invalid Kubernetes storageClass: "${value}"`);
+  }
+  return value;
+};
+
+const parseExternalId = (
   externalId: string,
   fallbackNs: string
-): { ns: string; podName: string } => {
+): { kind: 'pod' | 'sts'; ns: string; name: string } => {
   const trimmed = externalId.trim();
-  const [rawNs, rawPod] = trimmed.includes('/')
-    ? trimmed.split('/', 2)
-    : [fallbackNs, trimmed];
+  const isSts = trimmed.startsWith('sts:');
+  const body = isSts ? trimmed.slice(4) : trimmed;
+  const parts = body.split('/');
+  if (parts.length > 2) {
+    throw new Error(`Invalid Kubernetes externalId: "${externalId}"`);
+  }
+  const [rawNs, rawName] = parts.length === 2 ? parts : [fallbackNs, body];
   return {
+    kind: isSts ? 'sts' : 'pod',
     ns: assertSafeK8sName(rawNs ?? '', 'namespace'),
-    podName: assertSafeK8sName(rawPod ?? '', 'pod name'),
+    name: assertSafeK8sName(
+      rawName ?? '',
+      isSts ? 'statefulset name' : 'pod name'
+    ),
   };
 };
+
+const pvcName = (diskId: string) => `ak-pvc-${sanitizeName(diskId, 32)}`;
+const managedStsName = (instanceId: string) =>
+  `ak-managed-${sanitizeName(instanceId, 36)}`;
 
 export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
   const execFn = options.exec ?? defaultExec;
@@ -398,6 +421,7 @@ export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
     podName: string
   ): Promise<DriverInspectResult> => {
     const res = await k8sRequest<{
+      metadata?: { deletionTimestamp?: string };
       status?: {
         phase?: string;
         containerStatuses?: {
@@ -413,6 +437,12 @@ export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
     if (res.status === 404) return { state: 'missing' };
     if (res.status !== 200)
       return { state: 'missing', message: `HTTP ${res.status}` };
+
+    // A pod with `deletionTimestamp` is still terminating (e.g. after StatefulSet scale-down);
+    // never report it as `running` or as a crashed startup while waiting for replacement.
+    if (res.body?.metadata?.deletionTimestamp) {
+      return { state: 'creating', message: 'Pod is terminating' };
+    }
 
     const phase = res.body?.status?.phase;
     const cs = res.body?.status?.containerStatuses?.[0];
@@ -869,7 +899,17 @@ export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
       const conn = await getConn(req.driverConfig);
       await ensureNamespace(conn);
       const ns = conn.namespace;
-      const podName = workerPodName(req.instanceId);
+      const isManaged = req.kind === 'managed' || Boolean(req.persistentDiskId);
+      const podName = isManaged
+        ? `${managedStsName(req.instanceId)}-0`
+        : workerPodName(req.instanceId);
+      const stsName = isManaged ? managedStsName(req.instanceId) : null;
+      const diskId = isManaged
+        ? assertSafeTokenArg(
+            req.persistentDiskId || req.poolId,
+            'persistentDiskId'
+          )
+        : null;
       const poolLabel = sanitizeName(req.poolId, 63);
       const envMap = buildWorkerContainerEnv(req);
 
@@ -907,67 +947,201 @@ export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
         });
       }
 
-      const podManifest = {
-        apiVersion: 'v1',
-        kind: 'Pod',
-        metadata: {
-          name: podName,
-          namespace: ns,
-          labels: {
-            'agent-kit.elastic': 'true',
-            'agent-kit.elastic-role': 'worker',
-            'agent-kit.pool': poolLabel,
-            'agent-kit.instance': sanitizeName(req.instanceId, 63),
-          },
-          annotations: {
-            'agent-kit.io/pool-id': req.poolId,
-            'agent-kit.io/instance-id': req.instanceId,
-          },
-        },
-        spec: {
-          restartPolicy: 'Never',
-          automountServiceAccountToken: false,
-          securityContext: { runAsNonRoot: true, runAsUser: 1000 },
-          containers: [
-            {
-              name: 'worker',
-              image,
-              imagePullPolicy: 'IfNotPresent',
-              args: [
-                'agent-kit',
-                'worker',
-                '--host',
-                '0.0.0.0',
-                '--port',
-                String(DEFAULT_WORKER_PORT),
-              ],
-              env: Object.entries(envMap).map(([name, value]) => ({
-                name,
-                value,
-              })),
-              ports: [{ name: 'worker', containerPort: DEFAULT_WORKER_PORT }],
-              securityContext: {
-                allowPrivilegeEscalation: false,
-                capabilities: { drop: ['ALL'] },
+      if (isManaged && diskId && stsName) {
+        const claimName = pvcName(diskId);
+        const existingPvc = await k8sRequest(
+          conn,
+          'GET',
+          `/api/v1/namespaces/${ns}/persistentvolumeclaims/${claimName}`
+        );
+        if (existingPvc.status === 404) {
+          const rawDiskGb = req.limits.diskGb;
+          const storageGb =
+            typeof rawDiskGb === 'number' && Number.isFinite(rawDiskGb)
+              ? Math.max(1, Math.floor(rawDiskGb))
+              : 10;
+          const storageClass =
+            typeof req.driverConfig?.storageClass === 'string' &&
+            req.driverConfig.storageClass.trim()
+              ? assertSafeStorageClass(req.driverConfig.storageClass.trim())
+              : undefined;
+          const pvcManifest = {
+            apiVersion: 'v1',
+            kind: 'PersistentVolumeClaim',
+            metadata: {
+              name: claimName,
+              namespace: ns,
+              labels: {
+                'agent-kit.elastic': 'true',
+                'agent-kit.disk': sanitizeName(diskId, 63),
               },
-              ...(Object.keys(resources.limits).length > 0 && { resources }),
-              ...(volumeMounts.length > 0 && { volumeMounts }),
+              annotations: {
+                'agent-kit.io/disk-id': diskId,
+              },
             },
-          ],
-          ...(volumes.length > 0 && { volumes }),
+            spec: {
+              accessModes: ['ReadWriteOnce'],
+              ...(storageClass && { storageClassName: storageClass }),
+              resources: {
+                requests: { storage: `${storageGb}Gi` },
+              },
+            },
+          };
+          const createdPvc = await k8sRequest(
+            conn,
+            'POST',
+            `/api/v1/namespaces/${ns}/persistentvolumeclaims`,
+            pvcManifest
+          );
+          if (
+            createdPvc.status !== 409 &&
+            (createdPvc.status < 200 || createdPvc.status >= 300)
+          ) {
+            throw new Error(
+              `Failed to create PVC ${claimName} (${createdPvc.status}): ${createdPvc.raw}`
+            );
+          }
+        } else if (existingPvc.status !== 200) {
+          throw new Error(
+            `Failed to inspect PVC ${claimName} (${existingPvc.status}): ${existingPvc.raw}`
+          );
+        }
+
+        volumes.push({
+          name: 'managed-disk',
+          persistentVolumeClaim: { claimName },
+        });
+        volumeMounts.push(
+          {
+            name: 'managed-disk',
+            mountPath: '/workspace',
+            subPath: 'workspace',
+          },
+          {
+            name: 'managed-disk',
+            mountPath: '/var/lib/agent-kit',
+            subPath: 'agent-kit',
+          }
+        );
+      }
+
+      const containerSpec = {
+        name: 'worker',
+        image,
+        imagePullPolicy: 'IfNotPresent',
+        args: [
+          'agent-kit',
+          'worker',
+          '--host',
+          '0.0.0.0',
+          '--port',
+          String(DEFAULT_WORKER_PORT),
+        ],
+        env: Object.entries(envMap).map(([name, value]) => ({
+          name,
+          value,
+        })),
+        ports: [{ name: 'worker', containerPort: DEFAULT_WORKER_PORT }],
+        securityContext: {
+          allowPrivilegeEscalation: false,
+          capabilities: { drop: ['ALL'] },
         },
+        ...(Object.keys(resources.limits).length > 0 && { resources }),
+        ...(volumeMounts.length > 0 && { volumeMounts }),
       };
 
-      const created = await k8sRequest(
-        conn,
-        'POST',
-        `/api/v1/namespaces/${ns}/pods`,
-        podManifest
-      );
-      if (created.status < 200 || created.status >= 300) {
-        throw new Error(
-          `Failed to create worker Pod ${podName} (${created.status}): ${created.raw}`
+      const podLabels = {
+        'agent-kit.elastic': 'true',
+        'agent-kit.elastic-role': 'worker',
+        'agent-kit.elastic-kind': isManaged ? 'managed' : 'scalable',
+        'agent-kit.pool': poolLabel,
+        'agent-kit.instance': sanitizeName(req.instanceId, 63),
+        ...(diskId && { 'agent-kit.disk': sanitizeName(diskId, 63) }),
+      };
+      const podAnnotations = {
+        'agent-kit.io/pool-id': req.poolId,
+        'agent-kit.io/instance-id': req.instanceId,
+        ...(diskId && { 'agent-kit.io/disk-id': diskId }),
+      };
+
+      if (isManaged && stsName) {
+        const stsManifest = {
+          apiVersion: 'apps/v1',
+          kind: 'StatefulSet',
+          metadata: {
+            name: stsName,
+            namespace: ns,
+            labels: podLabels,
+            annotations: podAnnotations,
+          },
+          spec: {
+            serviceName: stsName,
+            replicas: 1,
+            selector: {
+              matchLabels: {
+                'agent-kit.elastic': 'true',
+                'agent-kit.elastic-kind': 'managed',
+                'agent-kit.instance': sanitizeName(req.instanceId, 63),
+              },
+            },
+            template: {
+              metadata: {
+                labels: podLabels,
+                annotations: podAnnotations,
+              },
+              spec: {
+                automountServiceAccountToken: false,
+                enableServiceLinks: false,
+                securityContext: {
+                  runAsNonRoot: true,
+                  runAsUser: 1000,
+                  runAsGroup: 1000,
+                  fsGroup: 1000,
+                  fsGroupChangePolicy: 'OnRootMismatch',
+                },
+                containers: [containerSpec],
+                ...(volumes.length > 0 && { volumes }),
+              },
+            },
+          },
+        };
+        await upsertResource(
+          conn,
+          `/apis/apps/v1/namespaces/${ns}/statefulsets`,
+          `/apis/apps/v1/namespaces/${ns}/statefulsets/${stsName}`,
+          stsManifest
         );
+      } else {
+        const podManifest = {
+          apiVersion: 'v1',
+          kind: 'Pod',
+          metadata: {
+            name: podName,
+            namespace: ns,
+            labels: podLabels,
+            annotations: podAnnotations,
+          },
+          spec: {
+            restartPolicy: 'Never',
+            automountServiceAccountToken: false,
+            enableServiceLinks: false,
+            securityContext: { runAsNonRoot: true, runAsUser: 1000 },
+            containers: [containerSpec],
+            ...(volumes.length > 0 && { volumes }),
+          },
+        };
+
+        const created = await k8sRequest(
+          conn,
+          'POST',
+          `/api/v1/namespaces/${ns}/pods`,
+          podManifest
+        );
+        if (created.status < 200 || created.status >= 300) {
+          throw new Error(
+            `Failed to create worker Pod ${podName} (${created.status}): ${created.raw}`
+          );
+        }
       }
 
       // Wait until the Pod reaches Running, reusing `conn` and cleaning up on failure/timeout.
@@ -995,11 +1169,19 @@ export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
           );
         }
       } catch (err) {
-        await k8sRequest(
-          conn,
-          'DELETE',
-          `/api/v1/namespaces/${ns}/pods/${podName}?gracePeriodSeconds=0`
-        ).catch(() => {});
+        if (isManaged && stsName) {
+          await k8sRequest(
+            conn,
+            'DELETE',
+            `/apis/apps/v1/namespaces/${ns}/statefulsets/${stsName}`
+          ).catch(() => {});
+        } else {
+          await k8sRequest(
+            conn,
+            'DELETE',
+            `/api/v1/namespaces/${ns}/pods/${podName}?gracePeriodSeconds=0`
+          ).catch(() => {});
+        }
         throw err;
       }
 
@@ -1010,7 +1192,8 @@ export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
         : undefined;
 
       return {
-        externalId: `${ns}/${podName}`,
+        externalId:
+          isManaged && stsName ? `sts:${ns}/${stsName}` : `${ns}/${podName}`,
         workerUrl: `${conn.server}${proxyPath}`,
         workerHeaders: authHeaders,
         wsUrl: `${wsServer}${proxyPath}/ws`,
@@ -1021,18 +1204,47 @@ export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
 
     async destroy(externalId, driverConfig): Promise<void> {
       const conn = await getConn(driverConfig);
-      const { ns, podName } = parseExternalPodId(externalId, conn.namespace);
+      const parsed = parseExternalId(externalId, conn.namespace);
+      if (parsed.kind === 'sts') {
+        await k8sRequest(
+          conn,
+          'DELETE',
+          `/apis/apps/v1/namespaces/${parsed.ns}/statefulsets/${parsed.name}`
+        ).catch(() => {});
+        return;
+      }
       await k8sRequest(
         conn,
         'DELETE',
-        `/api/v1/namespaces/${ns}/pods/${podName}?gracePeriodSeconds=0`
+        `/api/v1/namespaces/${parsed.ns}/pods/${parsed.name}?gracePeriodSeconds=0`
       ).catch(() => {});
     },
 
     async inspect(externalId, driverConfig): Promise<DriverInspectResult> {
       const conn = await getConn(driverConfig);
-      const { ns, podName } = parseExternalPodId(externalId, conn.namespace);
-      return inspectWithConn(conn, ns, podName);
+      const parsed = parseExternalId(externalId, conn.namespace);
+      if (parsed.kind === 'sts') {
+        const res = await k8sRequest<{
+          spec?: { replicas?: number };
+          status?: { readyReplicas?: number };
+        }>(
+          conn,
+          'GET',
+          `/apis/apps/v1/namespaces/${parsed.ns}/statefulsets/${parsed.name}`
+        );
+        if (res.status === 404) return { state: 'missing' };
+        if (res.status !== 200) {
+          return {
+            state: 'missing',
+            message: `K8s inspect statefulset failed (${res.status})`,
+          };
+        }
+        if ((res.body?.spec?.replicas ?? 0) === 0) {
+          return { state: 'sleeping' };
+        }
+        return inspectWithConn(conn, parsed.ns, `${parsed.name}-0`);
+      }
+      return inspectWithConn(conn, parsed.ns, parsed.name);
     },
 
     async list(poolId, driverConfig): Promise<DriverListedInstance[]> {
@@ -1041,31 +1253,58 @@ export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
       const selector = poolId
         ? `agent-kit.elastic=true,agent-kit.pool=${sanitizeName(poolId, 63)}`
         : 'agent-kit.elastic=true';
-      const res = await k8sRequest<{
-        items?: {
-          metadata?: {
-            name?: string;
-            namespace?: string;
-            labels?: Record<string, string>;
-            annotations?: Record<string, string>;
-          };
-          status?: { phase?: string };
-        }[];
-      }>(
-        conn,
-        'GET',
-        `/api/v1/namespaces/${ns}/pods?labelSelector=${encodeURIComponent(selector)}`
-      );
-      if (res.status === 404) return [];
-      if (res.status !== 200) {
-        throw new Error(`K8s list pods failed (${res.status}): ${res.raw}`);
+      const [podRes, stsRes] = await Promise.all([
+        k8sRequest<{
+          items?: {
+            metadata?: {
+              name?: string;
+              namespace?: string;
+              labels?: Record<string, string>;
+              annotations?: Record<string, string>;
+            };
+            status?: { phase?: string };
+          }[];
+        }>(
+          conn,
+          'GET',
+          `/api/v1/namespaces/${ns}/pods?labelSelector=${encodeURIComponent(selector)}`
+        ),
+        k8sRequest<{
+          items?: {
+            metadata?: {
+              name?: string;
+              namespace?: string;
+              labels?: Record<string, string>;
+              annotations?: Record<string, string>;
+            };
+            spec?: { replicas?: number };
+            status?: { readyReplicas?: number };
+          }[];
+        }>(
+          conn,
+          'GET',
+          `/apis/apps/v1/namespaces/${ns}/statefulsets?labelSelector=${encodeURIComponent(selector)}`
+        ),
+      ]);
+      if (podRes.status !== 404 && podRes.status !== 200) {
+        throw new Error(
+          `K8s list pods failed (${podRes.status}): ${podRes.raw}`
+        );
       }
-      return (res.body?.items ?? []).map((p) => {
+      if (stsRes.status !== 404 && stsRes.status !== 200) {
+        throw new Error(
+          `K8s list statefulsets failed (${stsRes.status}): ${stsRes.raw}`
+        );
+      }
+      const out: DriverListedInstance[] = [];
+      for (const p of podRes.status === 200 ? (podRes.body?.items ?? []) : []) {
         const labels = p.metadata?.labels ?? {};
+        // Skip Pods owned by Managed StatefulSets (listed below as `sts:<ns>/<name>`).
+        if (labels['agent-kit.elastic-kind'] === 'managed') continue;
         const annotations = p.metadata?.annotations ?? {};
         const name = p.metadata?.name ?? '';
         const podNs = p.metadata?.namespace ?? ns;
-        return {
+        out.push({
           externalId: `${podNs}/${name}`,
           poolId:
             annotations['agent-kit.io/pool-id'] ??
@@ -1078,21 +1317,194 @@ export function createK8sDriver(options: K8sDriverOptions = {}): ElasticDriver {
           role:
             labels['agent-kit.elastic-role'] === 'proxy' ? 'proxy' : 'worker',
           running: p.status?.phase === 'Running',
-        };
-      });
+        });
+      }
+      if (stsRes.status === 200) {
+        for (const s of stsRes.body?.items ?? []) {
+          const labels = s.metadata?.labels ?? {};
+          const annotations = s.metadata?.annotations ?? {};
+          const name = s.metadata?.name ?? '';
+          const stsNs = s.metadata?.namespace ?? ns;
+          out.push({
+            externalId: `sts:${stsNs}/${name}`,
+            poolId:
+              annotations['agent-kit.io/pool-id'] ??
+              labels['agent-kit.pool'] ??
+              '',
+            instanceId:
+              annotations['agent-kit.io/instance-id'] ??
+              labels['agent-kit.instance'] ??
+              name,
+            role: 'worker',
+            running: (s.status?.readyReplicas ?? 0) > 0,
+          });
+        }
+      }
+      return out;
     },
 
     async logs(externalId, tail = 200, driverConfig): Promise<string> {
       const conn = await getConn(driverConfig);
-      const { ns, podName } = parseExternalPodId(externalId, conn.namespace);
+      const parsed = parseExternalId(externalId, conn.namespace);
+      const podName = parsed.kind === 'sts' ? `${parsed.name}-0` : parsed.name;
       const clamped = Math.max(1, Math.min(2000, Math.floor(tail)));
       const res = await k8sRequest<string>(
         conn,
         'GET',
-        `/api/v1/namespaces/${ns}/pods/${podName}/log?tailLines=${clamped}`
+        `/api/v1/namespaces/${parsed.ns}/pods/${podName}/log?tailLines=${clamped}`
       );
       if (res.status !== 200) return '';
       return res.raw;
+    },
+
+    async sleep(externalId, driverConfig): Promise<void> {
+      const conn = await getConn(driverConfig);
+      const parsed = parseExternalId(externalId, conn.namespace);
+      if (parsed.kind !== 'sts') {
+        throw new Error(
+          `Cannot sleep ephemeral Kubernetes Pod "${externalId}" (only Managed StatefulSets support sleep).`
+        );
+      }
+      const res = await k8sRequest(
+        conn,
+        'PATCH',
+        `/apis/apps/v1/namespaces/${parsed.ns}/statefulsets/${parsed.name}/scale`,
+        { spec: { replicas: 0 } },
+        { 'content-type': 'application/merge-patch+json' }
+      );
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(
+          `Failed to scale StatefulSet ${parsed.name} to 0 (${res.status}): ${res.raw}`
+        );
+      }
+      // Wait briefly until pod-0 terminates so compute is released cleanly.
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        const st = await inspectWithConn(conn, parsed.ns, `${parsed.name}-0`);
+        if (st.state === 'missing') break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    },
+
+    async wake(
+      externalId,
+      opts?: DriverWakeOptions
+    ): Promise<DriverInstanceHandle> {
+      const conn = await getConn(opts?.driverConfig);
+      const parsed = parseExternalId(externalId, conn.namespace);
+      if (parsed.kind !== 'sts') {
+        throw new Error(
+          `Cannot wake ephemeral Kubernetes Pod "${externalId}" (only Managed StatefulSets support wake).`
+        );
+      }
+      // Refresh proxy env vars on the StatefulSet when a current poolProxy is supplied
+      // (e.g. if the ClusterIP Service was recreated while the StatefulSet slept).
+      if (opts?.poolProxy?.workerProxyUrl) {
+        const stsPath = `/apis/apps/v1/namespaces/${parsed.ns}/statefulsets/${parsed.name}`;
+        const existing = await k8sRequest<{
+          spec?: {
+            template?: {
+              spec?: {
+                containers?: {
+                  name?: string;
+                  env?: { name: string; value?: string }[];
+                }[];
+              };
+            };
+          };
+        }>(conn, 'GET', stsPath);
+        if (existing.status === 200) {
+          const worker = existing.body?.spec?.template?.spec?.containers?.find(
+            (c) => c.name === 'worker'
+          );
+          const proxyKeys = new Set([
+            'HTTP_PROXY',
+            'HTTPS_PROXY',
+            'http_proxy',
+            'https_proxy',
+          ]);
+          const nextEnv = [
+            ...(worker?.env ?? []).filter((e) => !proxyKeys.has(e.name)),
+            ...[...proxyKeys].map((name) => ({
+              name,
+              value: opts.poolProxy!.workerProxyUrl,
+            })),
+          ];
+          await k8sRequest(
+            conn,
+            'PATCH',
+            stsPath,
+            {
+              spec: {
+                template: {
+                  spec: {
+                    containers: [{ name: 'worker', env: nextEnv }],
+                  },
+                },
+              },
+            },
+            { 'content-type': 'application/strategic-merge-patch+json' }
+          );
+        }
+      }
+      const res = await k8sRequest(
+        conn,
+        'PATCH',
+        `/apis/apps/v1/namespaces/${parsed.ns}/statefulsets/${parsed.name}/scale`,
+        { spec: { replicas: 1 } },
+        { 'content-type': 'application/merge-patch+json' }
+      );
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(
+          `Failed to scale StatefulSet ${parsed.name} to 1 (${res.status}): ${res.raw}`
+        );
+      }
+      const podName = `${parsed.name}-0`;
+      const deadline = Date.now() + podReadyTimeoutMs;
+      let ready = false;
+      let lastStatus: DriverInspectResult = { state: 'creating' };
+      while (Date.now() < deadline) {
+        lastStatus = await inspectWithConn(conn, parsed.ns, podName);
+        if (lastStatus.state === 'running') {
+          ready = true;
+          break;
+        }
+        if (lastStatus.state === 'oom' || lastStatus.state === 'exited') {
+          throw new Error(
+            lastStatus.message ??
+              `Managed Pod ${podName} terminated during wake (${lastStatus.state}).`
+          );
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      if (!ready) {
+        throw new Error(
+          `Managed Pod ${podName} did not become ready within ${Math.round(podReadyTimeoutMs / 1000)}s${lastStatus.message ? ` (${lastStatus.message})` : ''}.`
+        );
+      }
+      const proxyPath = `/api/v1/namespaces/${parsed.ns}/pods/http:${podName}:${DEFAULT_WORKER_PORT}/proxy`;
+      const wsServer = conn.server.replace(/^http/, 'ws');
+      const authHeaders = conn.bearerToken
+        ? { authorization: `Bearer ${conn.bearerToken}` }
+        : undefined;
+      return {
+        externalId: `sts:${parsed.ns}/${parsed.name}`,
+        workerUrl: `${conn.server}${proxyPath}`,
+        workerHeaders: authHeaders,
+        wsUrl: `${wsServer}${proxyPath}/ws`,
+        wsHeaders: authHeaders,
+        tls: k8sTls(conn),
+      };
+    },
+
+    async deleteDisk(diskId, driverConfig): Promise<void> {
+      const conn = await getConn(driverConfig);
+      const claimName = pvcName(assertSafeTokenArg(diskId, 'diskId'));
+      await k8sRequest(
+        conn,
+        'DELETE',
+        `/api/v1/namespaces/${conn.namespace}/persistentvolumeclaims/${claimName}`
+      ).catch(() => {});
     },
   };
 }

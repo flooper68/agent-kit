@@ -34,6 +34,7 @@ import {
   type DriverListedInstance,
   type DriverPoolProxyHandle,
   type DriverPoolProxyRequest,
+  type DriverWakeOptions,
   type ElasticDriver,
 } from '../driver.ts';
 
@@ -58,13 +59,13 @@ export interface DockerDriverOptions {
 }
 
 const DOCKER_CAPABILITIES: DriverCapabilities = {
-  kinds: ['scalable'],
+  kinds: ['scalable', 'managed'],
   environmentKind: 'dockerfile',
   buildLocalImage: true,
-  sleep: false,
+  sleep: true,
   hibernate: false,
-  persistentDisk: false,
-  browseFolders: false,
+  persistentDisk: true,
+  browseFolders: true,
   adoptExisting: false,
   networkPolicy: true,
   proxyInjection: true,
@@ -431,6 +432,12 @@ export function createDockerDriver(
           );
         }
 
+        const caDir = join(stateDir, 'ca');
+        mkdirSync(caDir, { recursive: true, mode: 0o755 });
+        const caFile = join(caDir, `${sanitizeName(req.poolId, 32)}.crt`);
+        writeFileSync(caFile, req.config.caCertPem, 'utf8');
+        chmodSync(caFile, 0o644);
+
         const userEnc = encodeURIComponent(req.config.proxyUser);
         const passEnc = encodeURIComponent(req.config.proxyPassword);
         return {
@@ -469,6 +476,28 @@ export function createDockerDriver(
 
       const name = workerName(req.instanceId);
       const env = buildWorkerContainerEnv(req);
+      const isManaged = req.kind === 'managed' || Boolean(req.persistentDiskId);
+      const diskId = req.persistentDiskId
+        ? assertSafeTokenArg(req.persistentDiskId, 'persistentDiskId')
+        : isManaged
+          ? assertSafeTokenArg(req.poolId, 'poolId')
+          : null;
+      const wsVol = diskId ? `ak-vol-${sanitizeName(diskId, 32)}-ws` : null;
+      const dataVol = diskId ? `ak-vol-${sanitizeName(diskId, 32)}-data` : null;
+
+      if (diskId && wsVol && dataVol) {
+        for (const vol of [wsVol, dataVol]) {
+          await run([
+            'volume',
+            'create',
+            '--label',
+            'agent-kit.elastic=true',
+            '--label',
+            `agent-kit.disk=${diskId}`,
+            vol,
+          ]);
+        }
+      }
 
       const args: string[] = [
         'run',
@@ -481,9 +510,12 @@ export function createDockerDriver(
         '--label',
         'agent-kit.elastic-role=worker',
         '--label',
+        `agent-kit.elastic-kind=${isManaged ? 'managed' : 'scalable'}`,
+        '--label',
         `agent-kit.pool=${req.poolId}`,
         '--label',
         `agent-kit.instance=${req.instanceId}`,
+        ...(diskId ? ['--label', `agent-kit.disk=${diskId}`] : []),
         '--security-opt',
         'no-new-privileges:true',
         '--cap-drop',
@@ -491,6 +523,11 @@ export function createDockerDriver(
         '--pids-limit',
         '512',
       ];
+
+      if (wsVol && dataVol) {
+        args.push('-v', `${wsVol}:/workspace`);
+        args.push('-v', `${dataVol}:/var/lib/agent-kit`);
+      }
 
       if (req.limits.cpu && req.limits.cpu > 0) {
         args.push('--cpus', String(req.limits.cpu));
@@ -629,6 +666,22 @@ export function createDockerDriver(
             message: 'Container was killed for exceeding its memory limit.',
           };
         }
+        if (state.ExitCode === 0 || state.ExitCode === 143) {
+          try {
+            const lbl = await run([
+              'inspect',
+              '--format',
+              '{{index .Config.Labels "agent-kit.elastic-kind"}}',
+              '--',
+              id,
+            ]);
+            if (lbl.stdout.trim() === 'managed') {
+              return { state: 'sleeping', exitCode: state.ExitCode ?? 0 };
+            }
+          } catch {
+            // Fall through to exited.
+          }
+        }
         return {
           state: 'exited',
           exitCode: state.ExitCode ?? 0,
@@ -687,6 +740,84 @@ export function createDockerDriver(
         id,
       ]);
       return [stdout, stderr].filter(Boolean).join('\n');
+    },
+
+    async sleep(externalId: string): Promise<void> {
+      const id = assertSafeTokenArg(externalId, 'externalId');
+      await run(['stop', '-t', '10', '--', id]);
+    },
+
+    async wake(
+      externalId: string,
+      opts?: DriverWakeOptions
+    ): Promise<DriverInstanceHandle> {
+      const id = assertSafeTokenArg(externalId, 'externalId');
+      if (opts?.poolProxy) {
+        if (!opts.poolProxy.networkId) {
+          throw new Error(
+            'Docker driver requires poolProxy.networkId when poolProxy is set.'
+          );
+        }
+        const netId = assertSafeTokenArg(
+          opts.poolProxy.networkId,
+          'poolProxy.networkId'
+        );
+        // Ensure bind-mounted pool CA file exists and matches the active proxy CA before `docker start`.
+        const caDir = join(stateDir, 'ca');
+        mkdirSync(caDir, { recursive: true, mode: 0o755 });
+        const caFile = join(
+          caDir,
+          `${sanitizeName(opts.poolProxy.poolId, 32)}.crt`
+        );
+        writeFileSync(caFile, opts.poolProxy.caCertPem, 'utf8');
+        chmodSync(caFile, 0o644);
+
+        // Ensure container is attached to the current internal pool network (e.g. if proxy recreated).
+        try {
+          await run(['network', 'connect', '--', netId, id]);
+        } catch (err) {
+          const msg = (err as Error).message;
+          if (!/already exists|already connected/i.test(msg)) {
+            throw err;
+          }
+        }
+      }
+      await run(['start', '--', id]);
+      const nameRes = await run(['inspect', '--format', '{{.Name}}', '--', id]);
+      const containerName = nameRes.stdout.trim().replace(/^\/+/, '') || id;
+      if (opts?.poolProxy) {
+        const wsAdmin = opts.poolProxy.adminUrl.replace(/^http/, 'ws');
+        return {
+          externalId: id,
+          workerUrl: `${opts.poolProxy.adminUrl}/admin/tunnel/${containerName}/${DEFAULT_WORKER_PORT}`,
+          workerHeaders: {
+            [PROXY_ADMIN_TOKEN_HEADER]: opts.poolProxy.adminToken,
+          },
+          wsUrl: `${wsAdmin}/admin/tunnel/${containerName}/${DEFAULT_WORKER_PORT}/ws`,
+          wsHeaders: {
+            [PROXY_ADMIN_TOKEN_HEADER]: opts.poolProxy.adminToken,
+          },
+        };
+      }
+      const portRes = await run(['port', id, `${DEFAULT_WORKER_PORT}/tcp`]);
+      const hostPort = parseHostPort(portRes.stdout);
+      if (!hostPort) {
+        throw new Error(
+          `Could not determine loopback worker port for container ${containerName}.`
+        );
+      }
+      return {
+        externalId: id,
+        workerUrl: `http://127.0.0.1:${hostPort}`,
+        wsUrl: `ws://127.0.0.1:${hostPort}/ws`,
+      };
+    },
+
+    async deleteDisk(diskId: string): Promise<void> {
+      const safe = assertSafeTokenArg(diskId, 'diskId');
+      const wsVol = `ak-vol-${sanitizeName(safe, 32)}-ws`;
+      const dataVol = `ak-vol-${sanitizeName(safe, 32)}-data`;
+      await run(['volume', 'rm', '-f', '--', wsVol, dataVol]).catch(() => {});
     },
   };
 }
