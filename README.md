@@ -116,4 +116,4 @@ bun run build:site
 
 ## Status
 
-A personal project for one owner (currently at `0.7.0`). The desktop app targets macOS. The service runs on macOS and Linux, including WSL. The source is public, with no public installer, support commitment or compatibility guarantee.
+A personal project for one owner (currently at `0.7.1`). The desktop app targets macOS. The service runs on macOS and Linux, including WSL. The source is public, with no public installer, support commitment or compatibility guarantee.
