@@ -18,7 +18,7 @@ import {
   type ProjectNote,
   type ProjectNotesList,
 } from '@agent-kit/protocol';
-import { cn, Popover, useToast } from '@agent-kit/ui';
+import { cn, MarkdownRenderer, Popover, useToast } from '@agent-kit/ui';
 import {
   Archive,
   ArchiveRestore,
@@ -45,10 +45,13 @@ import {
   queueProjectSave,
   useProjects,
 } from './projects.ts';
+import { FILES } from './opening.tsx';
 import {
   AgentAvatar,
+  DayDivider,
   dayLabel,
   hasYouMention,
+  MarkdownField,
   PersonAvatar,
   ProjectAppearancePicker,
   ProjectBadge,
@@ -66,15 +69,14 @@ import {
 import { clock, count, firstLine } from './words.ts';
 import { useWorld } from './world.ts';
 
-// Project page: Activity (including Notes) and unified Setup (inline autosave).
+// Project page: Activity, Notes, and unified Setup (inline autosave).
 
-type ProjectTab = 'activity' | 'setup';
+type ProjectTab = 'activity' | 'notes' | 'setup';
 
 const ACTIVITY_FILTERS: readonly [ActivityFilter, string][] = [
   ['all', 'All'],
   ['messages', 'Messages'],
   ['work', 'Work'],
-  ['notes', 'Notes'],
   ['changes', 'Changes'],
 ];
 
@@ -246,7 +248,6 @@ function BudgetInput({
 function ProjectNotesView({
   project,
   now,
-  query,
   notes,
   onAddNote,
   onRemoveNote,
@@ -254,14 +255,15 @@ function ProjectNotesView({
 }: {
   project: Project;
   now: number;
-  query: string;
   notes: ProjectNote[];
   onAddNote: (text: string) => Promise<void>;
   onRemoveNote: (noteId: string) => Promise<void>;
   onChangeBudget: (next: number) => Promise<void>;
 }) {
   const { all } = useWorld();
+  const [query, setQuery] = useState('');
   const [addingNote, setAddingNote] = useState(false);
+  const [previewDraft, setPreviewDraft] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [showAllIncluded, setShowAllIncluded] = useState(false);
@@ -333,6 +335,7 @@ function ProjectNotesView({
     try {
       await onAddNote(clean);
       setDraft('');
+      setPreviewDraft(false);
       setAddingNote(false);
     } catch (e) {
       addToast({ message: (e as Error).message });
@@ -383,10 +386,14 @@ function ProjectNotesView({
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="whitespace-pre-wrap break-words text-[13.5px] leading-5 text-foreground">
-            {note.text}
-          </p>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+          <div className="text-foreground">
+            <MarkdownRenderer
+              content={note.text}
+              parts={FILES}
+              className="md note-md"
+            />
+          </div>
+          <p className="mt-1 truncate text-xs text-muted-foreground">
             {authorName}
             {contextTitle ? ` · ${contextTitle}` : ''}
           </p>
@@ -414,7 +421,7 @@ function ProjectNotesView({
   };
 
   return (
-    <section aria-label="Project notes" className="mt-4">
+    <section aria-label="Project notes" className="px-5 pt-4">
       <PointMenu at={noteCtx?.at ?? null} onClose={() => setNoteCtx(null)}>
         {noteCtx && (
           <>
@@ -468,6 +475,14 @@ function ProjectNotesView({
             />
             <span>tokens</span>
           </span>
+          <Input
+            type="search"
+            value={query}
+            aria-label="Search the notes"
+            placeholder="Search the notes"
+            onChange={(e) => setQuery(e.target.value)}
+            className="h-7 w-[180px] text-xs"
+          />
           {!addingNote && (
             <button
               type="button"
@@ -483,12 +498,16 @@ function ProjectNotesView({
 
       {addingNote && (
         <form
-          className="mb-3 flex items-center gap-2 rounded-lg border bg-card p-2.5"
+          className="mb-3 flex flex-col gap-2 rounded-lg border bg-card p-3"
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               e.preventDefault();
               setAddingNote(false);
+              setPreviewDraft(false);
               setDraft('');
+            } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              e.preventDefault();
+              void submitNote();
             }
           }}
           onSubmit={(e) => {
@@ -496,29 +515,58 @@ function ProjectNotesView({
             void submitNote();
           }}
         >
-          <Input
-            autoFocus
-            maxLength={NOTE_LONGEST}
-            aria-label="New project note"
-            placeholder="Write one short line every future thread should know…"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            className="flex-1"
-          />
-          <Button small type="submit" disabled={!draft.trim() || busy}>
-            Save
-          </Button>
-          <Button
-            small
-            kind="quiet"
-            disabled={busy}
-            onClick={() => {
-              setAddingNote(false);
-              setDraft('');
-            }}
-          >
-            Cancel
-          </Button>
+          {previewDraft ? (
+            <div className="markdown-field-body min-h-[72px] rounded-lg border bg-background px-3 py-2">
+              {draft.trim() ? (
+                <MarkdownRenderer
+                  content={draft}
+                  parts={FILES}
+                  className="md note-md"
+                />
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Nothing to preview yet.
+                </p>
+              )}
+            </div>
+          ) : (
+            <TextArea
+              autoFocus
+              rows={3}
+              maxLength={NOTE_LONGEST}
+              aria-label="New project note"
+              placeholder="Write a standing note in Markdown that future threads should know…"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              className="min-h-[72px] resize-y"
+            />
+          )}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              className="rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              onClick={() => setPreviewDraft((v) => !v)}
+            >
+              {previewDraft ? 'Write' : 'Preview'}
+            </button>
+            <div className="flex items-center gap-2">
+              <Button
+                small
+                kind="quiet"
+                disabled={busy}
+                onClick={() => {
+                  setAddingNote(false);
+                  setPreviewDraft(false);
+                  setDraft('');
+                }}
+              >
+                Cancel
+              </Button>
+              <Button small type="submit" disabled={!draft.trim() || busy}>
+                Save
+              </Button>
+            </div>
+          </div>
         </form>
       )}
 
@@ -589,34 +637,28 @@ function ActivityRow({
   return clickable ? (
     <button
       type="button"
-      className="flex w-full items-center gap-2.5 px-1.5 py-2.5 text-left transition-colors hover:bg-accent/50"
+      className="work-row w-full"
       onClick={onClick}
       {...hover}
     >
       {children}
     </button>
   ) : (
-    <div className="flex items-center gap-2.5 px-1.5 py-2.5" {...hover}>
+    <div className="work-row w-full" {...hover}>
       {children}
     </div>
   );
 }
 
-/** Board 5.1 & 5.2: Activity tab (All / Messages / Work / Notes / Changes + Search). */
+/** Board 5.1: Activity tab (All / Messages / Work / Changes + Search). */
 function ProjectActivityTab({
   project,
   now,
   notes,
-  onAddNote,
-  onRemoveNote,
-  onChangeBudget,
 }: {
   project: Project;
   now: number;
   notes: ProjectNote[];
-  onAddNote: (text: string) => Promise<void>;
-  onRemoveNote: (noteId: string) => Promise<void>;
-  onChangeBudget: (next: number) => Promise<void>;
 }) {
   const { all, open } = useWorld();
   const { clients } = useProjects();
@@ -629,6 +671,19 @@ function ProjectActivityTab({
   const [loading, setLoading] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [channelTick, setChannelTick] = useState(0);
+  const [collapsedDays, setCollapsedDays] = useState<Set<string>>(
+    () => new Set()
+  );
+  useEffect(() => {
+    setCollapsedDays(new Set());
+  }, [project.id]);
+  const toggleDay = (key: string) =>
+    setCollapsedDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   const onlineProjectClients = useMemo(
     () =>
@@ -860,8 +915,8 @@ function ProjectActivityTab({
   };
 
   return (
-    <div className="pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5">
         <div
           role="group"
           aria-label="Activity filter"
@@ -890,370 +945,362 @@ function ProjectActivityTab({
         <Input
           type="search"
           value={query}
-          aria-label={
-            filter === 'notes' ? 'Search the notes' : 'Search the log'
-          }
-          placeholder={
-            filter === 'notes' ? 'Search the notes' : 'Search the log'
-          }
+          aria-label="Search the log"
+          placeholder="Search the log"
           onChange={(e) => setQuery(e.target.value)}
           className="h-8 w-[210px] text-[13px]"
         />
       </div>
 
-      {filter === 'notes' ? (
-        <ProjectNotesView
-          project={project}
-          now={now}
-          query={query}
-          notes={notes}
-          onAddNote={onAddNote}
-          onRemoveNote={onRemoveNote}
-          onChangeBudget={onChangeBudget}
-        />
-      ) : (
-        <section aria-label="Activity log" className="mt-3">
-          {!onlineProjectClients.length ? (
-            <p className="py-10 text-center text-[13px] text-muted-foreground">
-              No machine with this project is online.
-            </p>
-          ) : loading && filteredEntries.length === 0 ? (
-            <p className="py-10 text-center text-[13px] text-muted-foreground">
-              Loading activity…
-            </p>
-          ) : filteredEntries.length === 0 ? (
-            <p className="py-10 text-center text-[13px] text-muted-foreground">
-              {q
-                ? 'No activity matches your search.'
-                : project.members.length === 0
-                  ? 'No activity yet. Add an agent from the sidebar or project menu to get started.'
-                  : 'No activity yet.'}
-            </p>
-          ) : (
-            <>
-              {dayGroups.map((group) => (
-                <div key={group.key} className="mb-4">
-                  <h2 className="mb-1 mt-3 text-xs font-medium text-muted-foreground">
-                    {group.label}
-                  </h2>
-                  <div className="divide-y divide-border/60">
-                    {group.items.map((entry) => {
-                      const key = activityKey(entry);
-                      const clickable =
-                        entry.kind === 'work'
-                          ? threadIds.has(entry.thread)
-                          : entry.kind === 'message'
-                            ? Boolean(
-                                (entry.channel &&
-                                  channelsById.has(entry.channel)) ||
-                                  (entry.thread && threadIds.has(entry.thread))
-                              )
-                            : false;
+      <section aria-label="Activity log" className="mt-2">
+        {!onlineProjectClients.length ? (
+          <p className="px-5 py-10 text-center text-[13px] text-muted-foreground">
+            No machine with this project is online.
+          </p>
+        ) : loading && filteredEntries.length === 0 ? (
+          <p className="px-5 py-10 text-center text-[13px] text-muted-foreground">
+            Loading activity…
+          </p>
+        ) : filteredEntries.length === 0 ? (
+          <p className="px-5 py-10 text-center text-[13px] text-muted-foreground">
+            {q
+              ? 'No activity matches your search.'
+              : project.members.length === 0
+                ? 'No activity yet. Add an agent from the sidebar or project menu to get started.'
+                : 'No activity yet.'}
+          </p>
+        ) : (
+          <>
+            {dayGroups.map((group) => {
+              const collapsed = collapsedDays.has(group.key);
+              return (
+                <div key={group.key}>
+                  <DayDivider
+                    label={group.label}
+                    collapsed={collapsed}
+                    hiddenCount={group.items.length}
+                    onToggle={() => toggleDay(group.key)}
+                  />
+                  {!collapsed && (
+                    <div className="work-list">
+                      {group.items.map((entry) => {
+                        const key = activityKey(entry);
+                        const clickable =
+                          entry.kind === 'work'
+                            ? threadIds.has(entry.thread)
+                            : entry.kind === 'message'
+                              ? Boolean(
+                                  (entry.channel &&
+                                    channelsById.has(entry.channel)) ||
+                                    (entry.thread &&
+                                      threadIds.has(entry.thread))
+                                )
+                              : false;
 
-                      let iconNode: ReactNode;
-                      let textNode: ReactNode;
-                      let whereLabel = '';
+                        let iconNode: ReactNode;
+                        let authorName = '';
+                        let actionLabel = '';
+                        let bodyText = '';
+                        let whereLabel = '';
+                        let statusNode: ReactNode = null;
 
-                      if (entry.kind === 'note') {
-                        const isOwner = isOwnerAuthor(entry.by);
-                        const who = isOwner
-                          ? 'You'
-                          : (membersById.get(entry.by)?.name ??
-                            entry.byName ??
-                            entry.by);
-                        iconNode = (
-                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-amber-400/20 text-amber-700 dark:text-amber-300">
-                            <StickyNote size={12} strokeWidth={1.75} />
-                          </span>
-                        );
-                        textNode = (
-                          <>
-                            <b className="font-semibold">{who}</b>{' '}
-                            {entry.action === 'removed'
-                              ? 'removed note:'
-                              : 'noted:'}{' '}
-                            {firstLine(entry.text)}
-                          </>
-                        );
-                      } else if (entry.kind === 'change') {
-                        const isOwner = isOwnerAuthor(entry.by);
-                        const actorMember = !isOwner
-                          ? membersById.get(entry.by)
-                          : undefined;
-                        const who = isOwner
-                          ? 'You'
-                          : (actorMember?.name ?? entry.by);
-                        const targetMember = entry.member
-                          ? (membersById.get(entry.member)?.name ??
-                            entry.member)
-                          : undefined;
-                        iconNode = isOwner ? (
-                          <PersonAvatar size="xs" className="h-5 w-5" />
-                        ) : (
-                          <AgentAvatar
-                            name={who}
-                            color={actorMember?.color}
-                            icon={actorMember?.icon}
-                            size="xs"
-                            className="h-5 w-5"
-                          />
-                        );
-                        textNode = (
-                          <>
-                            <b className="font-semibold">{who}</b>{' '}
-                            {entry.what === 'instructions' ? (
-                              'changed the instructions for agents'
+                        if (entry.kind === 'note') {
+                          const isOwner = isOwnerAuthor(entry.by);
+                          authorName = isOwner
+                            ? 'You'
+                            : (membersById.get(entry.by)?.name ??
+                              entry.byName ??
+                              entry.by);
+                          iconNode = (
+                            <span className="channel-msg-avatar bg-amber-400/20 text-amber-700 dark:text-amber-300">
+                              <StickyNote size={15} strokeWidth={1.75} />
+                            </span>
+                          );
+                          actionLabel =
+                            entry.action === 'removed'
+                              ? 'removed note'
+                              : 'noted';
+                          bodyText = firstLine(entry.text);
+                        } else if (entry.kind === 'change') {
+                          const isOwner = isOwnerAuthor(entry.by);
+                          const actorMember = !isOwner
+                            ? membersById.get(entry.by)
+                            : undefined;
+                          authorName = isOwner
+                            ? 'You'
+                            : (actorMember?.name ?? entry.by);
+                          const targetMember = entry.member
+                            ? (membersById.get(entry.member)?.name ??
+                              entry.member)
+                            : undefined;
+                          iconNode = isOwner ? (
+                            <PersonAvatar />
+                          ) : (
+                            <AgentAvatar
+                              name={authorName}
+                              color={actorMember?.color}
+                              icon={actorMember?.icon}
+                            />
+                          );
+                          actionLabel =
+                            entry.what === 'instructions'
+                              ? 'changed the instructions for agents'
+                              : `changed the role of ${targetMember ?? 'an agent'}`;
+                        } else if (entry.kind === 'work') {
+                          const workMember = membersById.get(entry.member);
+                          authorName = entry.memberName;
+                          iconNode = (
+                            <AgentAvatar
+                              name={entry.memberName}
+                              color={workMember?.color}
+                              icon={workMember?.icon}
+                            />
+                          );
+                          whereLabel = entry.channel
+                            ? `#${allChannelsById.get(entry.channel)?.name ?? entry.channel}`
+                            : 'direct message';
+                          actionLabel = whereLabel;
+                          bodyText = entry.title;
+                          statusNode =
+                            entry.status === 'working' ? (
+                              <span className="text-muted-foreground">
+                                Works
+                              </span>
+                            ) : entry.status === 'failed' ? (
+                              <span className="font-medium text-destructive-text">
+                                Failed
+                              </span>
+                            ) : entry.status === 'needs_you' ? (
+                              <span className="inline-flex items-center gap-1 font-medium text-warning-text">
+                                <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                                Needs you
+                              </span>
                             ) : (
-                              <>
-                                changed the role of{' '}
-                                <b className="font-semibold">
-                                  {targetMember ?? 'an agent'}
-                                </b>
-                              </>
-                            )}
-                          </>
-                        );
-                      } else if (entry.kind === 'work') {
-                        const verb =
-                          entry.status === 'working'
-                            ? 'started work:'
-                            : entry.status === 'idle'
-                              ? 'finished:'
-                              : entry.status === 'failed'
-                                ? 'failed:'
-                                : 'needs you:';
-                        const workMember = membersById.get(entry.member);
-                        iconNode = (
-                          <AgentAvatar
-                            name={entry.memberName}
-                            color={workMember?.color}
-                            icon={workMember?.icon}
-                            size="xs"
-                            className="h-5 w-5"
-                          />
-                        );
-                        textNode = (
-                          <>
-                            <b className="font-semibold">{entry.memberName}</b>{' '}
-                            {verb} “{entry.title}”
-                          </>
-                        );
-                        whereLabel = entry.channel
-                          ? `#${allChannelsById.get(entry.channel)?.name ?? entry.channel}`
-                          : 'direct message';
-                      } else {
-                        const isPerson = entry.from === null;
-                        const who = isPerson ? 'You' : entry.from!;
-                        const line = firstLine(entry.text);
-                        const asksYou = !isPerson && hasYouMention(entry.text);
-                        const isTopicReply = Boolean(
-                          entry.topicId &&
-                            entry.messageId &&
-                            entry.topicId !== entry.messageId
-                        );
-                        const authorMember = !isPerson
-                          ? project.members.find((m) => m.name === who)
-                          : undefined;
-                        iconNode = isPerson ? (
-                          <PersonAvatar size="xs" className="h-5 w-5" />
-                        ) : (
-                          <AgentAvatar
-                            name={who}
-                            color={authorMember?.color}
-                            icon={authorMember?.icon}
-                            size="xs"
-                            className="h-5 w-5"
-                          />
-                        );
-                        if (asksYou) {
-                          const cleanAsk = line.replace(/^@you[\s,:—-]+/i, '');
-                          textNode = (
-                            <>
-                              <b className="font-semibold">{who}</b> asked{' '}
-                              <b className="font-semibold">you</b>:{' '}
-                              {cleanAsk || line}
-                            </>
-                          );
-                        } else if (entry.channelName) {
-                          textNode = (
-                            <>
-                              <b className="font-semibold">{who}</b>{' '}
-                              {isTopicReply
-                                ? 'answered in a topic of'
-                                : 'wrote in'}{' '}
-                              <b className="font-semibold">
-                                #{entry.channelName}
-                              </b>
-                              {line ? `: “${line}”` : ''}
-                            </>
-                          );
-                        } else if (entry.to) {
-                          textNode = (
-                            <>
-                              <b className="font-semibold">{who}</b> wrote to{' '}
-                              <b className="font-semibold">{entry.to}</b>:{' '}
-                              {line}
-                            </>
-                          );
+                              <span className="text-muted-foreground">
+                                {entry.channel ? 'Answered' : 'Done'}
+                              </span>
+                            );
                         } else {
-                          textNode = (
-                            <>
-                              <b className="font-semibold">{who}</b>: {line}
-                            </>
+                          const isPerson = entry.from === null;
+                          authorName = isPerson ? 'You' : entry.from!;
+                          const line = firstLine(entry.text);
+                          const asksYou =
+                            !isPerson && hasYouMention(entry.text);
+                          const isTopicReply = Boolean(
+                            entry.topicId &&
+                              entry.messageId &&
+                              entry.topicId !== entry.messageId
                           );
+                          const authorMember = !isPerson
+                            ? project.members.find((m) => m.name === authorName)
+                            : undefined;
+                          iconNode = isPerson ? (
+                            <PersonAvatar />
+                          ) : (
+                            <AgentAvatar
+                              name={authorName}
+                              color={authorMember?.color}
+                              icon={authorMember?.icon}
+                            />
+                          );
+                          whereLabel = entry.channelName
+                            ? `#${entry.channelName}`
+                            : 'direct message';
+                          if (asksYou) {
+                            actionLabel = entry.channelName
+                              ? `asked you in #${entry.channelName}`
+                              : 'asked you';
+                            bodyText =
+                              line.replace(/^@you[\s,:—-]+/i, '') || line;
+                          } else if (entry.channelName) {
+                            actionLabel = isTopicReply
+                              ? `answered in #${entry.channelName}`
+                              : `wrote in #${entry.channelName}`;
+                            bodyText = line;
+                          } else if (entry.to) {
+                            actionLabel = `wrote to ${entry.to}`;
+                            bodyText = line;
+                          } else {
+                            actionLabel = 'direct message';
+                            bodyText = line;
+                          }
                         }
-                        whereLabel = entry.channelName
-                          ? `#${entry.channelName}`
-                          : 'direct message';
-                      }
 
-                      const activityCard: HoverCardData =
-                        entry.kind === 'note'
-                          ? {
-                              title:
-                                entry.action === 'removed'
-                                  ? 'Note removed'
-                                  : 'Project note',
-                              state: { label: clock(entry.at), tone: 'muted' },
-                              body: entry.text,
-                              meta: [
-                                {
-                                  icon: (
-                                    <StickyNote size={12} strokeWidth={1.75} />
-                                  ),
-                                  text: isOwnerAuthor(entry.by)
-                                    ? 'By You'
-                                    : `By ${membersById.get(entry.by)?.name ?? entry.byName ?? entry.by}`,
-                                },
-                              ],
-                            }
-                          : entry.kind === 'change'
+                        const activityCard: HoverCardData =
+                          entry.kind === 'note'
                             ? {
                                 title:
-                                  entry.what === 'instructions'
-                                    ? 'Instructions updated'
-                                    : `Role updated · ${
-                                        entry.member
-                                          ? (membersById.get(entry.member)
-                                              ?.name ?? entry.member)
-                                          : 'agent'
-                                      }`,
+                                  entry.action === 'removed'
+                                    ? 'Note removed'
+                                    : 'Project note',
                                 state: {
                                   label: clock(entry.at),
                                   tone: 'muted',
                                 },
+                                body: entry.text,
                                 meta: [
                                   {
                                     icon: (
-                                      <History size={12} strokeWidth={1.75} />
+                                      <StickyNote
+                                        size={12}
+                                        strokeWidth={1.75}
+                                      />
                                     ),
                                     text: isOwnerAuthor(entry.by)
-                                      ? 'Changed by You'
-                                      : `Changed by ${membersById.get(entry.by)?.name ?? entry.by}`,
+                                      ? 'By You'
+                                      : `By ${membersById.get(entry.by)?.name ?? entry.byName ?? entry.by}`,
                                   },
                                 ],
                               }
-                            : entry.kind === 'work'
+                            : entry.kind === 'change'
                               ? {
-                                  title: entry.memberName,
-                                  state: {
-                                    label: clock(entry.at),
-                                    tone:
-                                      entry.status === 'working'
-                                        ? 'working'
-                                        : 'muted',
-                                  },
-                                  body: entry.title,
-                                  meta: whereLabel
-                                    ? [
-                                        {
-                                          icon: whereLabel.startsWith('#') ? (
-                                            <Hash size={12} strokeWidth={2} />
-                                          ) : (
-                                            <MessageSquare
-                                              size={12}
-                                              strokeWidth={1.75}
-                                            />
-                                          ),
-                                          text: whereLabel,
-                                        },
-                                      ]
-                                    : [],
-                                }
-                              : {
                                   title:
-                                    entry.from === null ? 'You' : entry.from,
+                                    entry.what === 'instructions'
+                                      ? 'Instructions updated'
+                                      : `Role updated · ${
+                                          entry.member
+                                            ? (membersById.get(entry.member)
+                                                ?.name ?? entry.member)
+                                            : 'agent'
+                                        }`,
                                   state: {
                                     label: clock(entry.at),
                                     tone: 'muted',
                                   },
-                                  body: entry.text,
-                                  meta: whereLabel
-                                    ? [
-                                        {
-                                          icon: whereLabel.startsWith('#') ? (
-                                            <Hash size={12} strokeWidth={2} />
-                                          ) : (
-                                            <MessageSquare
-                                              size={12}
-                                              strokeWidth={1.75}
-                                            />
-                                          ),
-                                          text: whereLabel,
-                                        },
-                                      ]
-                                    : [],
-                                };
+                                  meta: [
+                                    {
+                                      icon: (
+                                        <History size={12} strokeWidth={1.75} />
+                                      ),
+                                      text: isOwnerAuthor(entry.by)
+                                        ? 'Changed by You'
+                                        : `Changed by ${membersById.get(entry.by)?.name ?? entry.by}`,
+                                    },
+                                  ],
+                                }
+                              : entry.kind === 'work'
+                                ? {
+                                    title: entry.memberName,
+                                    state: {
+                                      label: clock(entry.at),
+                                      tone:
+                                        entry.status === 'working'
+                                          ? 'working'
+                                          : 'muted',
+                                    },
+                                    body: entry.title,
+                                    meta: whereLabel
+                                      ? [
+                                          {
+                                            icon: whereLabel.startsWith('#') ? (
+                                              <Hash size={12} strokeWidth={2} />
+                                            ) : (
+                                              <MessageSquare
+                                                size={12}
+                                                strokeWidth={1.75}
+                                              />
+                                            ),
+                                            text: whereLabel,
+                                          },
+                                        ]
+                                      : [],
+                                  }
+                                : {
+                                    title:
+                                      entry.from === null ? 'You' : entry.from,
+                                    state: {
+                                      label: clock(entry.at),
+                                      tone: 'muted',
+                                    },
+                                    body: entry.text,
+                                    meta: whereLabel
+                                      ? [
+                                          {
+                                            icon: whereLabel.startsWith('#') ? (
+                                              <Hash size={12} strokeWidth={2} />
+                                            ) : (
+                                              <MessageSquare
+                                                size={12}
+                                                strokeWidth={1.75}
+                                              />
+                                            ),
+                                            text: whereLabel,
+                                          },
+                                        ]
+                                      : [],
+                                  };
 
-                      const rowContent = (
-                        <>
-                          {iconNode}
-                          <span className="min-w-0 flex-1 truncate text-[13.5px] leading-5 text-foreground">
-                            {textNode}
-                          </span>
-                          {whereLabel && (
-                            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-                              {whereLabel}
+                        const rowContent = (
+                          <>
+                            <span className="channel-msg-gutter">
+                              {iconNode}
                             </span>
-                          )}
-                          <time className="shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground">
-                            {clock(entry.at)}
-                          </time>
-                        </>
-                      );
+                            <span className="min-w-0 flex-1">
+                              <span className="mb-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                                <span className="text-[13.5px] font-semibold text-foreground">
+                                  {authorName}
+                                </span>
+                                {actionLabel && (
+                                  <>
+                                    {' '}
+                                    <span className="text-[12px] text-muted-foreground">
+                                      {actionLabel}
+                                    </span>
+                                  </>
+                                )}
+                                <time className="text-[11.5px] tabular-nums text-muted-foreground">
+                                  {clock(entry.at)}
+                                </time>
+                                {statusNode && (
+                                  <span className="ml-auto shrink-0 text-xs">
+                                    {statusNode}
+                                  </span>
+                                )}
+                              </span>
+                              {bodyText && (
+                                <span className="line-clamp-2 block break-words text-[13.5px] leading-[21px] text-foreground">
+                                  {bodyText}
+                                </span>
+                              )}
+                            </span>
+                          </>
+                        );
 
-                      return (
-                        <ActivityRow
-                          key={key}
-                          clickable={clickable}
-                          card={activityCard}
-                          onClick={
-                            clickable ? () => openEntryTarget(entry) : undefined
-                          }
-                        >
-                          {rowContent}
-                        </ActivityRow>
-                      );
-                    })}
-                  </div>
+                        return (
+                          <ActivityRow
+                            key={key}
+                            clickable={clickable}
+                            card={activityCard}
+                            onClick={
+                              clickable
+                                ? () => openEntryTarget(entry)
+                                : undefined
+                            }
+                          >
+                            {rowContent}
+                          </ActivityRow>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              ))}
-              {hasMore && !q && (
-                <div className="mt-4 flex justify-center pb-4">
-                  <Button
-                    small
-                    kind="second"
-                    disabled={loading || loadingOlder}
-                    onClick={() => void loadOlder()}
-                  >
-                    Show older
-                  </Button>
-                </div>
-              )}
-            </>
-          )}
-        </section>
-      )}
+              );
+            })}
+            {hasMore && !q && (
+              <div className="mt-4 flex justify-center pb-4">
+                <Button
+                  small
+                  kind="second"
+                  disabled={loading || loadingOlder}
+                  onClick={() => void loadOlder()}
+                >
+                  Show older
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
     </div>
   );
 }
@@ -1624,31 +1671,22 @@ function ProjectSetupTab({
           </div>
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor={`project-instructions-${project.id}`}
-            className="font-medium"
-          >
-            Instructions for agents
-          </label>
-          <TextArea
-            id={`project-instructions-${project.id}`}
-            rows={6}
-            value={description}
-            placeholder="Describe what this project is, where plans and docs live, and any standing rules for its agents."
-            onChange={(e) => {
-              const next = e.target.value;
-              setDescription(next);
-              scheduleTextSave(name, next);
-            }}
-            onBlur={() => commitText(name, description)}
-            className="min-h-[140px] resize-y"
-          />
-          <p className="text-xs text-muted-foreground">
-            Goes into the system prompt of every thread in {project.name}.
-            Changes save automatically and apply from the next thread.
-          </p>
-        </div>
+        <MarkdownField
+          key={project.id}
+          id={`project-instructions-${project.id}`}
+          label="Instructions for agents"
+          rows={6}
+          minHeightClass="min-h-[140px]"
+          forceEdit={focusInstructions}
+          value={description}
+          placeholder="Describe what this project is, where plans and docs live, and any standing rules for its agents."
+          onChange={(next) => {
+            setDescription(next);
+            scheduleTextSave(name, next);
+          }}
+          onBlur={() => commitText(name, description)}
+          hint={`Goes into the system prompt of every thread in ${project.name}. Changes save automatically and apply from the next thread.`}
+        />
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card/50 px-3.5 py-3">
           <div className="min-w-0">
@@ -1828,7 +1866,7 @@ export function ProjectPage({
   }, [project.id, project.members.length, editInstructions]);
   const storedTab = tabs[project.id];
   const tab: ProjectTab =
-    storedTab === 'activity' || storedTab === 'setup'
+    storedTab === 'activity' || storedTab === 'notes' || storedTab === 'setup'
       ? storedTab
       : (defaultByProject[project.id] ??
         (project.members.length === 0 ? 'setup' : 'activity'));
@@ -2030,7 +2068,11 @@ export function ProjectPage({
           </span>
           <span className="text-muted-foreground">/</span>
           <h1 className="truncate font-semibold text-foreground">
-            {tab === 'activity' ? 'Activity' : 'Setup'}
+            {tab === 'activity'
+              ? 'Activity'
+              : tab === 'notes'
+                ? 'Notes'
+                : 'Setup'}
           </h1>
         </nav>
         <ProjectMenu
@@ -2062,6 +2104,7 @@ export function ProjectPage({
         {(
           [
             ['activity', 'Activity'],
+            ['notes', 'Notes'],
             ['setup', 'Setup'],
           ] as const
         ).map(([key, label]) => (
@@ -2077,12 +2120,17 @@ export function ProjectPage({
         ))}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
+      <div
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto pb-8',
+          tab === 'setup' && 'px-6'
+        )}
+      >
         <div className="w-full">
-          {project.archived && tab === 'activity' && (
+          {project.archived && tab !== 'setup' && (
             <div
               role="status"
-              className="card mt-4 flex items-center gap-3 px-3.5 py-2.5 text-[13px]"
+              className="card mx-5 mt-4 flex items-center gap-3 px-3.5 py-2.5 text-[13px]"
             >
               <Archive
                 size={15}
@@ -2117,7 +2165,9 @@ export function ProjectPage({
           )}
 
           {tab === 'activity' ? (
-            <ProjectActivityTab
+            <ProjectActivityTab project={project} now={now} notes={notes} />
+          ) : tab === 'notes' ? (
+            <ProjectNotesView
               project={project}
               now={now}
               notes={notes}

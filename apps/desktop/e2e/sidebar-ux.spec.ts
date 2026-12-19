@@ -172,12 +172,19 @@ test('calm Slack sidebar: project toggle, bold unread, merged status, hover card
   await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
   await expect(unit8Row).toBeVisible();
 
-  // Clicking the project name opens the Project page AND toggles collapse.
+  // Clicking the project name opens the Project page and keeps an already-expanded project open (never collapses).
   await projectBtn.click();
   await expect(projectRow).toHaveAttribute('data-selected', 'true');
-  await expect(projectChevron).toHaveAttribute('aria-expanded', 'false');
-  await projectChevron.click();
   await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
+  await expect(unit8Row).toBeVisible();
+
+  // Collapsing via the chevron and then clicking the project name expands it again.
+  await projectChevron.click();
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'false');
+  await expect(unit8Row).toHaveCount(0);
+  await projectBtn.click();
+  await expect(projectChevron).toHaveAttribute('aria-expanded', 'true');
+  await expect(unit8Row).toBeVisible();
   await expect(unit8Row).toBeVisible();
 
   // Empty Threads section stays hidden when active projects exist with no standalone threads.

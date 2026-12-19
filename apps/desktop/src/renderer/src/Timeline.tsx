@@ -1578,9 +1578,17 @@ function reveal(range: Range) {
 const NO_ASKING: Asking = {};
 
 /** Above what came since the person last read the thread. */
-export function NewLine() {
+export function NewLine({ unreadCount }: { unreadCount?: number } = {}) {
   return (
-    <div role="separator" aria-label="New" className="new-line">
+    <div
+      role="separator"
+      aria-label="New"
+      className="new-line"
+      data-unread={unreadCount && unreadCount > 0 ? 'true' : undefined}
+      data-unread-count={
+        unreadCount && unreadCount > 0 ? unreadCount : undefined
+      }
+    >
       New
     </div>
   );
@@ -1724,6 +1732,14 @@ export function Timeline({
     [rows.length]
   );
   const drawn = rows.slice(start, stop);
+  const freshIndex = fresh ? rows.findIndex((row) => row.key === fresh) : -1;
+  const freshUnreadCount =
+    freshIndex >= 0
+      ? Math.max(
+          1,
+          rows.slice(freshIndex).filter((row) => row.kind !== 'steps').length
+        )
+      : 0;
   useMarks(resolvedFound, version);
   useEffect(() => {
     if (fresh && drawn.some((row) => row.key === fresh))
@@ -1735,6 +1751,7 @@ export function Timeline({
       follow={follow}
       goTo={drawn.some((row) => row.key === target) ? target : undefined}
       atEnd={stop === rows.length}
+      unreadSignature={fresh ? `${fresh}:${freshUnreadCount}` : ''}
       onNear={onNear}
       onEnd={onEnd}
       onStart={onStart}
@@ -1753,7 +1770,9 @@ export function Timeline({
               )}
             {drawn.map((row, i) => (
               <Fragment key={row.key}>
-                {row.key === fresh && <NewLine />}
+                {row.key === fresh && (
+                  <NewLine unreadCount={freshUnreadCount} />
+                )}
                 <RowView
                   row={row}
                   foundHere={row.key === found?.item}

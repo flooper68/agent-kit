@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ArrowDown } from 'lucide-react';
+import { UnreadJumpPill } from './slack.tsx';
 
 /**
  * A conversation that stays at its end while it grows, until the person scrolls
@@ -24,6 +25,7 @@ export function Log({
   follow,
   goTo,
   atEnd = true,
+  unreadSignature = '',
   onNear,
   onEnd,
   onStart,
@@ -34,6 +36,8 @@ export function Log({
   goTo?: string;
   /** The last row is drawn: the bottom of what is drawn is the end. */
   atEnd?: boolean;
+  /** Changes when unread markers in the conversation change. */
+  unreadSignature?: string;
   /**
    * What is drawn comes near its top or bottom: draw more there. At the end,
    * while it follows, what is far above may go.
@@ -49,6 +53,7 @@ export function Log({
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [away, setAway] = useState(false);
+  const [unreadBottomVisible, setUnreadBottomVisible] = useState(false);
 
   /** At the beginning until what is drawn there has come. */
   const atStart = useRef(false);
@@ -181,7 +186,14 @@ export function Log({
         </div>
         <div ref={below} aria-hidden style={{ height: LASTING }} />
       </div>
-      {away && (
+      <UnreadJumpPill
+        scrollerRef={box}
+        signature={unreadSignature}
+        singular="message"
+        plural="messages"
+        onBottomVisible={setUnreadBottomVisible}
+      />
+      {away && !unreadBottomVisible && (
         <button
           type="button"
           onClick={() => {

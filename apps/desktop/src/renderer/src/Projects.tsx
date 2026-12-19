@@ -84,8 +84,10 @@ import { ago, count, dayAndTime, folderName } from './words.ts';
 import {
   AgentAppearancePicker,
   AgentAvatar,
+  clearThreadManuallyUnread,
   elapsedOf,
   getChannelReadAt,
+  isChannelTopicManualUnread,
   markChannelTopicsRead,
   projectAppearance,
   ProjectAppearancePicker,
@@ -342,20 +344,23 @@ function buildProjectCard(
 }
 
 /** "Mark as read" for all of them, each on its own machine. */
-function useMarkRead() {
+export function useMarkRead() {
   const attempt = useAttempt();
   return (entries: Entry[]) =>
     void attempt(
       Promise.all(
-        entries.map(({ client, thread }) =>
-          client.call('PATCH', `threads/${thread.id}`, { unread: false })
-        )
+        entries.map(({ client, thread, key }) => {
+          clearThreadManuallyUnread(key);
+          return client.call('PATCH', `threads/${thread.id}`, {
+            unread: false,
+          });
+        })
       )
     );
 }
 
 /** Unread channel topic roots across all online clients for the given channels. */
-function unreadChannelUpdates(
+export function unreadChannelUpdates(
   clients: readonly Client[],
   channelIds: readonly string[]
 ): { rootId: string; at: number }[] {
@@ -364,10 +369,11 @@ function unreadChannelUpdates(
   for (const chId of channelIds) {
     for (const c of clients) {
       for (const m of c.channelMessagesOf(chId)) {
-        if (m.author.kind === 'person') continue;
         const rootId = m.replyTo ?? m.id;
+        const manual = isChannelTopicManualUnread(rootId);
+        if (m.author.kind === 'person' && !manual) continue;
         const at = Math.max(m.createdAt, now);
-        if (m.createdAt > getChannelReadAt(rootId)) {
+        if (manual || m.createdAt > getChannelReadAt(rootId)) {
           byRoot.set(rootId, Math.max(byRoot.get(rootId) ?? 0, at));
         }
       }
@@ -1136,7 +1142,7 @@ function ProjectRow({
         if (!e.currentTarget.contains(on)) return;
         if (on.closest('button')) return;
         onOpen();
-        if (hasChildren) onToggle();
+        if (hasChildren && !open) onToggle();
       }}
       onKeyDown={(e) => {
         if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
@@ -1153,7 +1159,7 @@ function ProjectRow({
           className="project-open"
           onClick={() => {
             onOpen();
-            if (hasChildren) onToggle();
+            if (hasChildren && !open) onToggle();
           }}
         >
           <ProjectBadge project={project} size="xs" />

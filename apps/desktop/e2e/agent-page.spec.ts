@@ -176,7 +176,22 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
   await expect(workRows).toHaveCount(3);
 
   // Clicking a Work row highlights it yellow and opens the full session beside it.
+  // Work rows run edge-to-edge full width like channel messages, under collapsible day dividers.
   const firstWorkBtn = workRows.first();
+  const workBounds = await workRegion.boundingBox();
+  const rowBounds = await firstWorkBtn.boundingBox();
+  expect(workBounds).not.toBeNull();
+  expect(rowBounds).not.toBeNull();
+  expect(Math.abs(rowBounds!.width - workBounds!.width)).toBeLessThanOrEqual(2);
+  expect(Math.abs(rowBounds!.x - workBounds!.x)).toBeLessThanOrEqual(2);
+
+  const dayToggle = workRegion.locator('.day-divider-pill').first();
+  await expect(dayToggle).toBeVisible();
+  await dayToggle.click();
+  await expect(workRows).toHaveCount(0);
+  await dayToggle.click();
+  await expect(workRows).toHaveCount(3);
+
   await firstWorkBtn.click();
   await expect(firstWorkBtn).toHaveAttribute('data-shown', 'true');
   const panel = page.getByRole('complementary', {
@@ -210,11 +225,18 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
   ).toBeVisible();
   await side.getByRole('button', { name: 'Builder', exact: true }).click();
 
-  // Switch to Setup tab: centered inline-autosave form, resizable Role (no history), direct Pause/Resume & Remove actions.
+  // Switch to Setup tab: centered inline-autosave form, Markdown-rendered Role (click to edit, resizable), direct Pause/Resume & Remove actions.
   await tabs.getByRole('tab', { name: 'Setup' }).click();
   await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue(
     'Builder'
   );
+  const rolePreview = page.getByRole('button', {
+    name: /Role \(Markdown preview/,
+  });
+  await expect(rolePreview).toContainText(
+    'Writes the code of the parser. Small changes, each with a test.'
+  );
+  await rolePreview.click();
   const roleBox = page.getByRole('textbox', { name: 'Role' });
   await expect(roleBox).toHaveValue(
     'Writes the code of the parser. Small changes, each with a test.'
@@ -236,7 +258,7 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
     page.getByRole('button', { name: 'Permission', exact: true })
   ).toBeVisible();
 
-  // Edit colour & icon via avatar popover and role inline -> autosaves cleanly with no Save/Reset buttons.
+  // Edit colour & icon via avatar popover and role inline (with Markdown) -> autosaves cleanly with no Save/Reset buttons.
   const appearanceBtn = page.getByRole('button', {
     name: 'Change icon and colour',
   });
@@ -247,10 +269,17 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
   await page.getByRole('searchbox', { name: 'Filter agent icons' }).fill('');
   await shot('agent-setup-appearance');
   await page.keyboard.press('Escape');
-  await roleBox.fill(
-    'Writes the code of the parser. Small changes, each with a test. Keeps the examples working.'
+  await page.getByRole('button', { name: /Role \(Markdown preview/ }).click();
+  const roleEdit = page.getByRole('textbox', { name: 'Role' });
+  await roleEdit.fill(
+    'Writes the **code** of the parser. Small changes, each with a test. Keeps the examples working.'
   );
-  await roleBox.blur();
+  await roleEdit.blur();
+  await expect(
+    page
+      .getByRole('button', { name: /Role \(Markdown preview/ })
+      .locator('strong')
+  ).toHaveText('code');
   await expect
     .poll(async () => {
       const { projects } = await h.call<{ projects: Project[] }>(
@@ -261,7 +290,7 @@ test('Agent page matches Boards 3.1 (Messages), 3.2 (Work), and 3.4 (About)', as
       return `${saved?.color ?? ''}:${saved?.icon ?? ''}:${saved?.role ?? ''}`;
     })
     .toBe(
-      'emerald:bot:Writes the code of the parser. Small changes, each with a test. Keeps the examples working.'
+      'emerald:bot:Writes the **code** of the parser. Small changes, each with a test. Keeps the examples working.'
     );
   await appearanceBtn.click();
   await expect(page.getByRole('radio', { name: 'Emerald' })).toHaveAttribute(
