@@ -98,14 +98,14 @@ MCP clients can use `agent-kit mcp` over standard input and output. An external 
 
 ## Development
 
-| Path                                                            | Contents                              |
-| --------------------------------------------------------------- | ------------------------------------- |
-| [apps/desktop](apps/desktop)                                    | Electron and React window             |
-| [apps/service](apps/service)                                    | Background service, CLI and MCP tools |
-| [packages/protocol](packages/protocol)                          | Shared types and commands             |
-| [packages/elastic](packages/elastic)                            | Elastic sidecar & Docker/K8s drivers  |
-| [packages/ui](packages/ui) and [apps/storybook](apps/storybook) | Components and examples               |
-| [apps/docs](apps/docs) and [apps/site](apps/site)               | Public guides, homepage and media     |
+| Path                                                            | Contents                                        |
+| --------------------------------------------------------------- | ----------------------------------------------- |
+| [apps/desktop](apps/desktop)                                    | Electron and React window                       |
+| [apps/service](apps/service)                                    | Background service, CLI and MCP tools           |
+| [packages/protocol](packages/protocol)                          | Shared types and commands                       |
+| [packages/elastic](packages/elastic)                            | Elastic sidecar & Docker/K8s/Cloudflare drivers |
+| [packages/ui](packages/ui) and [apps/storybook](apps/storybook) | Components and examples                         |
+| [apps/docs](apps/docs) and [apps/site](apps/site)               | Public guides, homepage and media               |
 
 ```sh
 bun run check

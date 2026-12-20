@@ -40,12 +40,10 @@ Reading threads, listing terminals, or deleting threads never wakes a paused man
 
 1. Open **Settings → Machines** (List view or the footer strip in Map view) and choose **Add scalable machine**.
 2. Name the pool (for example, `Cloudflare Sandboxes` or `Local Docker Sandbox`) and choose the runtime driver (**Docker**, **Kubernetes**, or **Cloudflare**).
-3. Under **Claude credentials**, choose **Setup token** (from `claude setup-token`) or **API key** and paste your token. Secrets are saved only on the host in `~/.agent-kit/elastic-secrets.json` (`0600`) and are never returned by the API or placed inside container environment variables.
-4. For **Cloudflare**, pick a **Container tier** (`lite` through `standard-4`), set a **Worker name** (and optional **Account ID**, **Cloudflare API token** if not already logged into Wrangler, or an existing **Worker URL** and **Worker admin token**), then create the machine.
+3. For **Cloudflare**, pick a **Container tier** (`lite` through `standard-4`) and set a **Worker name** (plus optional **Cloudflare Account ID**, **Cloudflare API token** if not already logged into Wrangler, or an existing **Worker URL** and **Worker admin token**).
+4. Under **Claude credentials**, choose **Setup token** (from `claude setup-token`) or **API key** and paste your token. Secrets are saved only on the host in `~/.agent-kit/elastic-secrets.json` (`0600`) and are never returned by the API or placed inside container environment variables.
 5. Choose an **Egress policy** (**Allowlist** recommended, or **Open**), set concurrency and permission limits (`Max running instances`, `When at capacity`, `Max permission`, `Destroy container when settled`), and select **Create scalable machine**.
-6. On the **Overview** tab:
-   - For **Docker** and **Kubernetes**, choose **Build worker image** to build the non-root `agent-kit-worker` image from the bundled `Dockerfile.worker` (or supply a custom Dockerfile or pre-built image tag in **Environment & Egress**).
-   - For **Cloudflare**, choose **Deploy worker & container** (or run `agent-kit elastic cloudflare deploy` from a terminal) to build and push the worker container image and deploy the thin compute Worker (`ElasticGuest` + `ElasticRegistry` Durable Objects), then click **Test connection** to verify reachability.
+6. On the **Overview** tab, choose **Build worker image** for **Docker** and **Kubernetes** (or supply a custom Dockerfile or pre-built image tag in **Environment & Egress**). For **Cloudflare**, choose **Deploy worker & container** to build and push the worker container image and deploy the thin compute Worker (`ElasticGuest` + `ElasticRegistry` Durable Objects), then click **Test connection** to verify reachability (if you deployed from a terminal via `agent-kit elastic cloudflare deploy`, save the printed Worker URL and admin token on the machine first).
 
 </Steps>
 
@@ -64,7 +62,7 @@ For local Kubernetes testing, clusters such as `k3d` (which auto-imports built w
 ## Security and isolation
 
 - **Host-side credential injection** — when using proxy credentials (`Setup token`, `API key`, or custom egress rules), containers only receive realistic placeholder values in environment variables (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, or custom rule env vars). Outbound HTTPS requests pass through the outbound egress proxy, which swaps the placeholder for the real secret only on matching host, method, and path rules.
-- **Network isolation** — whenever allowlist egress or proxy credential injection rules are active, Docker workers run on an `--internal` bridge network with no direct internet route, Kubernetes workers are confined by a `NetworkPolicy` that permits egress only to the pool proxy, and Cloudflare Containers disable direct internet access in `allowlist` mode and route all outbound HTTPS through the Durable Object `EgressGateway` (`interceptOutboundHttps`).
+- **Network isolation** — whenever allowlist egress or proxy credential injection rules are active, Docker workers run on an `--internal` bridge network with no direct internet route, Kubernetes workers are confined by a `NetworkPolicy` that permits egress only to the pool proxy, and Cloudflare Containers disable direct internet access in `allowlist` mode and route all outbound HTTPS through the `EgressGateway` Worker entrypoint (`interceptOutboundHttps`).
 - **Audit trail** — open **Activity & Audit** on any managed or scalable machine to inspect outbound proxy allow, inject, and block decisions alongside turn usage history.
 - **Sandbox-to-host boundary** — even a container thread running with `full` permission inside its sandbox is capped at `ask` when messaging host threads or `@mention`ing host project agents, so host actions still wait for your approval. Container threads cannot read host files or trigger host `service_update`.
 
