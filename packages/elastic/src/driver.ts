@@ -78,6 +78,14 @@ export interface DriverWakeOptions {
   /** Current pool proxy handle (needed when Docker proxy was recreated across restarts). */
   poolProxy?: DriverPoolProxyHandle;
   driverConfig?: Record<string, unknown>;
+  /** Fresh startup context for snapshot-backed managed drivers (e.g. Cloudflare). */
+  poolId?: string;
+  instanceId?: string;
+  workerToken?: string;
+  /** Plain + dummy placeholder env vars exposed inside the woken container. NEVER real secrets. */
+  env?: Record<string, string>;
+  limits?: ElasticLimits;
+  machineName?: string;
 }
 
 export interface DriverInstanceHandle {

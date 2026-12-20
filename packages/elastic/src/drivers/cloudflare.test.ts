@@ -11,7 +11,9 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { EgressRule, ElasticLimits } from '@agent-kit/protocol';
 import {
+  cloudflareManagedExternalId,
   createCloudflareDriver,
+  managedCloudflareInactivityMs,
   parseCloudflareConfig,
   prepareIsolatedDockerConfig,
 } from './cloudflare.ts';
@@ -61,6 +63,15 @@ describe('cloudflare worker template & egress rules', () => {
     expect(src).toContain('getTcpPort(WORKER_PORT).fetch(forwarded)');
     expect(src).toContain('new Request(targetUrl.toString(), request)');
     expect(src).toContain('interceptOutboundHttps');
+    expect(src).toContain('snapshotContainer');
+    expect(src).toContain('containerSnapshot');
+    expect(src).toContain('sleepContainer');
+    expect(src).toContain('wakeContainer');
+    expect(src).toContain('purgeDisk');
+    expect(src).toContain('previousSnapshot');
+    expect(src).toContain('snapshotChain');
+    expect(src).toContain('SNAPSHOT_UNRESTORABLE');
+    expect(src).toContain("version: '2'");
     expect(src).toContain("redirect: 'manual'");
     expect(src).toContain("forwarded.headers.delete('authorization')");
     expect(src).toContain('forwarded.headers.delete(PROXY_ADMIN_TOKEN_HEADER)');
@@ -314,7 +325,10 @@ describe('createCloudflareDriver', () => {
 
     const probe = await driver.probe(driverConfig);
     expect(probe.ok).toBe(true);
-    expect(probe.capabilities.kinds).toEqual(['scalable']);
+    expect(probe.capabilities.kinds).toEqual(['scalable', 'managed']);
+    expect(probe.capabilities.sleep).toBe(true);
+    expect(probe.capabilities.persistentDisk).toBe(true);
+    expect(probe.capabilities.browseFolders).toBe(true);
 
     const proxyHandle = await driver.ensurePoolProxy({
       poolId: 'pool_1',
@@ -537,5 +551,286 @@ describe('createCloudflareDriver', () => {
         },
       })
     ).rejects.toThrow(/missing for pool/i);
+  });
+
+  it('supports Cloudflare Managed Machines: pinned DO id, snapshot sleep, wake with DO-memory secrets, preserveSnapshot destroy, and deleteDisk cleanup', async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    let isRunning = false;
+    let hasSnapshot = false;
+
+    const fetchFn = vi.fn(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        let body: unknown;
+        if (typeof init?.body === 'string' && init.body) {
+          body = JSON.parse(init.body);
+        }
+        calls.push({ url, method, body });
+
+        if (url.includes('/admin/pools/') && method === 'PUT') {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.endsWith('/start') && method === 'POST') {
+          isRunning = true;
+          return new Response(JSON.stringify({ state: 'running' }), {
+            status: 200,
+          });
+        }
+        if (url.endsWith('/sleep') && method === 'POST') {
+          isRunning = false;
+          hasSnapshot = true;
+          return new Response(
+            JSON.stringify({
+              state: 'sleeping',
+              snapshot: { id: 'snap_v3', size: 102400, savedAt: Date.now() },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/wake') && method === 'POST') {
+          isRunning = true;
+          return new Response(
+            JSON.stringify({
+              state: 'running',
+              snapshot: { id: 'snap_v3', size: 102400, savedAt: Date.now() },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/inspect') && method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              state: isRunning
+                ? 'running'
+                : hasSnapshot
+                  ? 'sleeping'
+                  : 'exited',
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes('/destroy') && method === 'DELETE') {
+          isRunning = false;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.endsWith('/disk') && method === 'DELETE') {
+          isRunning = false;
+          hasSnapshot = false;
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              deletedSnapshotIds: ['snap_v3', 'snap_v2', 'snap_v1'],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes('/containers/snapshots/') && method === 'DELETE') {
+          return new Response(JSON.stringify({ success: true }), {
+            status: 200,
+          });
+        }
+        return new Response('Not found', { status: 404 });
+      }
+    ) as unknown as typeof fetch;
+
+    const driver = createCloudflareDriver({ fetchFn });
+    const driverConfig = {
+      workerUrl: 'https://managed-cf.example.workers.dev',
+      workerName: 'managed-cf',
+      accountId: 'acc_managed',
+      instanceType: 'standard-2',
+      _adminToken: 'cf-managed-admin-tok',
+      _apiToken: 'cf-managed-api-tok',
+    };
+
+    const proxyHandle = await driver.ensurePoolProxy({
+      poolId: 'el_mgd1',
+      image: 'cloudflare:managed-cf',
+      adminToken: 'unused',
+      config: {
+        poolId: 'el_mgd1',
+        proxyUser: 'u',
+        proxyPassword: 'p',
+        egressMode: 'allowlist',
+        rules: [
+          {
+            id: 'claude',
+            name: 'Claude',
+            hosts: ['api.anthropic.com'],
+            inject: {
+              envVar: 'CLAUDE_CODE_OAUTH_TOKEN',
+              placeholder: 'sk-ant-oat01-placeholder',
+              secretKey: 'claude-oauth',
+              target: 'bearer',
+            },
+          },
+        ],
+        secrets: { 'claude-oauth': 'REAL_MANAGED_CLAUDE_TOK' },
+        caCertPem: '',
+        caKeyPem: '',
+      },
+      driverConfig,
+    });
+
+    const expectedExtId = cloudflareManagedExternalId('el_mgd1');
+    const created = await driver.create({
+      kind: 'managed',
+      poolId: 'el_mgd1',
+      instanceId: 'ins_m1',
+      persistentDiskId: 'el_mgd1',
+      image: 'cloudflare:managed-cf',
+      workerToken: 'wk-managed-tok-1',
+      limits: { ...baseLimits, idleSleepSec: 900, destroyOnSettle: false },
+      env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-placeholder' },
+      poolProxy: proxyHandle,
+      machineName: 'CF Dev Box',
+      driverConfig,
+    });
+    expect(created.externalId).toBe(expectedExtId);
+    const startPayload = calls.find((c) => c.url.endsWith('/start'))!
+      .body as Record<string, unknown>;
+    expect(startPayload.kind).toBe('managed');
+    expect(startPayload.useSnapshot).toBe(true);
+    expect(startPayload.inactivityTimeoutMs).toBe(30 * 60 * 1000);
+
+    // Pause -> snapshotContainer() (does not prune mid-chain ancestors while children exist)
+    await driver.sleep!(created.externalId, driverConfig);
+    expect(await driver.inspect(created.externalId, driverConfig)).toEqual({
+      state: 'sleeping',
+    });
+    expect(
+      calls.some(
+        (c) => c.method === 'DELETE' && c.url.includes('/containers/snapshots/')
+      )
+    ).toBe(false);
+
+    // Wake -> restores snapshot with fresh DO-memory secrets & workerToken
+    const woken = await driver.wake!(created.externalId, {
+      poolProxy: proxyHandle,
+      driverConfig,
+      poolId: 'el_mgd1',
+      instanceId: 'ins_m1',
+      workerToken: 'wk-managed-tok-1',
+      env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-placeholder' },
+      limits: { ...baseLimits, idleSleepSec: 900, destroyOnSettle: false },
+      machineName: 'CF Dev Box',
+    });
+    expect(woken.externalId).toBe(expectedExtId);
+    expect(woken.workerHeaders).toBeUndefined();
+    expect(woken.wsHeaders).toBeUndefined();
+    const wakePayload = calls.find((c) => c.url.endsWith('/wake'))!
+      .body as Record<string, unknown>;
+    expect(wakePayload.secrets).toEqual({
+      'claude-oauth': 'REAL_MANAGED_CLAUDE_TOK',
+    });
+    expect(wakePayload.workerToken).toBe('wk-managed-tok-1');
+
+    // destroy() on a managed instance preserves its snapshot (?preserveSnapshot=1)
+    await driver.destroy(created.externalId, driverConfig);
+    expect(
+      calls.some(
+        (c) =>
+          c.method === 'DELETE' && c.url.includes('/destroy?preserveSnapshot=1')
+      )
+    ).toBe(true);
+    expect(await driver.inspect(created.externalId, driverConfig)).toEqual({
+      state: 'sleeping',
+    });
+
+    // deleteDisk() purges DO storage & deletes full snapshot chain child-first via CF API
+    await driver.deleteDisk!('el_mgd1', driverConfig);
+    const snapDeletes = calls
+      .filter(
+        (c) => c.method === 'DELETE' && c.url.includes('/containers/snapshots/')
+      )
+      .map((c) => c.url.split('/').pop());
+    expect(snapDeletes).toEqual(['snap_v3', 'snap_v2', 'snap_v1']);
+    expect(await driver.inspect(created.externalId, driverConfig)).toEqual({
+      state: 'exited',
+    });
+  });
+
+  it('uses 6h inactivity timeout for keepAwake/idleSleepSec=0, surfaces actionable 404 upgrade error, and redacts secrets on destroy/deleteDisk failures', async () => {
+    expect(
+      managedCloudflareInactivityMs({ keepAwake: true, idleSleepSec: 900 })
+    ).toBe(MAX_CLOUDFLARE_INACTIVITY_MS);
+    expect(
+      managedCloudflareInactivityMs({ keepAwake: false, idleSleepSec: 0 })
+    ).toBe(MAX_CLOUDFLARE_INACTIVITY_MS);
+    expect(
+      managedCloudflareInactivityMs({
+        keepAwake: false,
+        idleSleepSec: 360 * 60,
+      })
+    ).toBe(MAX_CLOUDFLARE_INACTIVITY_MS);
+    expect(
+      managedCloudflareInactivityMs({ keepAwake: false, idleSleepSec: 900 })
+    ).toBe(30 * 60 * 1000);
+
+    const fetch404 = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('/admin/pools/')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.endsWith('/sleep') || url.endsWith('/wake')) {
+        return new Response('Not found', { status: 404 });
+      }
+      return new Response('boom SECRET_ADMIN_TOK SECRET_API_TOK', {
+        status: 500,
+      });
+    }) as unknown as typeof fetch;
+
+    const driver = createCloudflareDriver({ fetchFn: fetch404 });
+    const cfg = {
+      workerUrl: 'https://old-worker.example.workers.dev',
+      _adminToken: 'SECRET_ADMIN_TOK',
+      _apiToken: 'SECRET_API_TOK',
+    };
+    const proxyHandle = await driver.ensurePoolProxy({
+      poolId: 'el_old',
+      image: 'cloudflare:old',
+      adminToken: 'unused',
+      config: {
+        poolId: 'el_old',
+        proxyUser: 'u',
+        proxyPassword: 'p',
+        egressMode: 'allowlist',
+        rules: [],
+        secrets: {},
+        caCertPem: '',
+        caKeyPem: '',
+      },
+      driverConfig: cfg,
+    });
+
+    await expect(driver.sleep!('cf-managed-el_old', cfg)).rejects.toThrow(
+      /Deploy worker & container/i
+    );
+    await expect(
+      driver.wake!('cf-managed-el_old', {
+        poolProxy: proxyHandle,
+        driverConfig: cfg,
+        poolId: 'el_old',
+        instanceId: 'ins_old',
+        workerToken: 'wk_old',
+        env: {},
+        limits: baseLimits,
+      })
+    ).rejects.toThrow(/Deploy worker & container/i);
+
+    const destroyErr = await driver
+      .destroy('cf-managed-el_old', cfg)
+      .catch((e: Error) => e.message);
+    expect(destroyErr).not.toContain('SECRET_ADMIN_TOK');
+    expect(destroyErr).not.toContain('SECRET_API_TOK');
+    expect(destroyErr).toContain('•••');
+
+    const purgeErr = await driver.deleteDisk!('el_old', cfg).catch(
+      (e: Error) => e.message
+    );
+    expect(purgeErr).not.toContain('SECRET_ADMIN_TOK');
+    expect(purgeErr).not.toContain('SECRET_API_TOK');
+    expect(purgeErr).toContain('•••');
   });
 });
