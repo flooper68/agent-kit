@@ -53,13 +53,16 @@ const DRIVER_LABEL: Record<string, string> = {
 };
 
 const CLOUDFLARE_TIER_OPTIONS = [
-  { key: 'lite', text: 'Lite (256 MB)' },
-  { key: 'basic', text: 'Basic (1 GB)' },
-  { key: 'standard-1', text: 'Standard-1 (4 GB)' },
-  { key: 'standard-2', text: 'Standard-2 (6 GB)' },
-  { key: 'standard-3', text: 'Standard-3 (8 GB)' },
-  { key: 'standard-4', text: 'Standard-4 (12 GB)' },
+  { key: 'lite', text: 'Lite (256 MB · 2 GB disk)', diskGb: 2 },
+  { key: 'basic', text: 'Basic (1 GB · 4 GB disk)', diskGb: 4 },
+  { key: 'standard-1', text: 'Standard-1 (4 GB · 8 GB disk)', diskGb: 8 },
+  { key: 'standard-2', text: 'Standard-2 (6 GB · 12 GB disk)', diskGb: 12 },
+  { key: 'standard-3', text: 'Standard-3 (8 GB · 16 GB disk)', diskGb: 16 },
+  { key: 'standard-4', text: 'Standard-4 (12 GB · 20 GB disk)', diskGb: 20 },
 ];
+
+const cloudflareTierDiskGb = (tier: string): number =>
+  CLOUDFLARE_TIER_OPTIONS.find((t) => t.key === tier)?.diskGb ?? 8;
 
 const PHASE_LABEL: Record<string, string> = {
   queued: 'Queued',
@@ -711,18 +714,11 @@ export function AddElasticMachine({
           <Segments
             label="Runtime driver"
             className={SEGMENTS_AUTO}
-            options={
-              isManaged
-                ? [
-                    { key: 'docker', text: 'Docker' },
-                    { key: 'k8s', text: 'Kubernetes' },
-                  ]
-                : [
-                    { key: 'docker', text: 'Docker' },
-                    { key: 'k8s', text: 'Kubernetes' },
-                    { key: 'cloudflare', text: 'Cloudflare' },
-                  ]
-            }
+            options={[
+              { key: 'docker', text: 'Docker' },
+              { key: 'k8s', text: 'Kubernetes' },
+              { key: 'cloudflare', text: 'Cloudflare' },
+            ]}
             value={driver}
             onChange={setDriver}
           />
@@ -777,10 +773,14 @@ export function AddElasticMachine({
           <div className="flex flex-col">
             <span className="font-medium">Cloudflare Containers</span>
             <span className="text-xs text-muted-foreground">
-              Deploy a thin compute Worker into your Cloudflare account or point
-              at an existing one. Claude & egress secrets stay on your host and
-              are injected in Durable Object memory via{' '}
-              <code className="font-mono">interceptOutboundHttps</code>.
+              {isManaged
+                ? 'Deploy a thin compute Worker or reuse an existing one. Pausing captures a full-disk Cloudflare Container snapshot (30-day TTL refreshed on each wake) and stops compute to $0.'
+                : 'Deploy a thin compute Worker into your Cloudflare account or point at an existing one. Claude & egress secrets stay on your host and are injected in Durable Object memory via '}
+              {!isManaged && (
+                <>
+                  <code className="font-mono">interceptOutboundHttps</code>.
+                </>
+              )}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -927,15 +927,17 @@ export function AddElasticMachine({
                 onChange={(k) => setEgressMode(k as 'allowlist' | 'open')}
               />
             </div>
-            <Field label="Persistent disk (GB)">
-              <Input
-                type="number"
-                min={1}
-                max={10000}
-                value={diskGb}
-                onChange={(e) => setDiskGb(e.target.value)}
-              />
-            </Field>
+            {driver !== 'cloudflare' && (
+              <Field label="Persistent disk (GB)">
+                <Input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={diskGb}
+                  onChange={(e) => setDiskGb(e.target.value)}
+                />
+              </Field>
+            )}
             <Field
               label="Pause after idle (minutes)"
               help="0 disables auto-pause."
@@ -1438,7 +1440,7 @@ export function ElasticMachinePage({
         'POST',
         `elastic/machines/${liveMachine.id}/sleep`,
         {},
-        30_000
+        210_000
       );
     } catch (err) {
       setActionError((err as Error).message);
@@ -1455,7 +1457,7 @@ export function ElasticMachinePage({
         'POST',
         `elastic/machines/${liveMachine.id}/wake`,
         {},
-        90_000
+        180_000
       );
     } catch (err) {
       setActionError((err as Error).message);
@@ -1736,11 +1738,13 @@ export function ElasticMachinePage({
                 </div>
                 <div className="card flex flex-col gap-0.5 px-3.5 py-2.5">
                   <span className="text-xs text-muted-foreground">
-                    Persistent disk
+                    {isCloudflare ? 'Container snapshot' : 'Persistent disk'}
                   </span>
                   <span className="flex items-center gap-1.5 text-sm font-medium">
                     <HardDrive size={14} strokeWidth={1.75} />
-                    {liveMachine.limits.diskGb ?? 10} GB
+                    {isCloudflare
+                      ? `${cloudflareTierDiskGb(serverCfInstanceType)} GB tier`
+                      : `${liveMachine.limits.diskGb ?? 10} GB`}
                   </span>
                 </div>
                 <div className="card flex flex-col gap-0.5 px-3.5 py-2.5">
@@ -2001,7 +2005,9 @@ export function ElasticMachinePage({
               </span>
               <span className="text-xs text-muted-foreground">
                 {isManaged
-                  ? 'Destroys the container and permanently deletes its persistent disk.'
+                  ? isCloudflare
+                    ? 'Destroys the container and permanently deletes its saved snapshots.'
+                    : 'Destroys the container and permanently deletes its persistent disk.'
                   : 'Destroys active containers and removes this pool configuration.'}
               </span>
             </div>
@@ -2409,17 +2415,17 @@ export function ElasticMachinePage({
                         onChange={(e) => setMemoryMb(e.target.value)}
                       />
                     </Field>
+                    <Field label="Persistent disk (GB)">
+                      <Input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={diskGb}
+                        onChange={(e) => setDiskGb(e.target.value)}
+                      />
+                    </Field>
                   </>
                 )}
-                <Field label="Persistent disk (GB)">
-                  <Input
-                    type="number"
-                    min={1}
-                    max={10000}
-                    value={diskGb}
-                    onChange={(e) => setDiskGb(e.target.value)}
-                  />
-                </Field>
                 <Field label="Idle auto-pause (min)">
                   <Input
                     type="number"

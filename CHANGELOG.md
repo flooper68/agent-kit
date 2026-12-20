@@ -6,6 +6,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Added
+
+- **Cloudflare Containers managed machines (persistent pause & resume):** run a
+  persistent pause-and-resume managed machine on Cloudflare Containers alongside
+  Docker and Kubernetes, using native Cloudflare Container snapshots
+  (`snapshotContainer` / `containerSnapshot`, 2-generation rollback safety) so
+  pausing captures the full filesystem (`/workspace`, `/var/lib/agent-kit`,
+  installed tools, and persistent Claude state) and drops compute to `$0`
+  without requiring separate R2 setup.
+- **Full managed-machine parity on Cloudflare:** supports the unified folder
+  picker (waking paused containers on demand), concurrent multi-thread sharing,
+  non-waking thread reads and deletes while paused, fresh Durable Object
+  memory-only credential injection (`interceptOutboundHttps`) and container tier
+  selection on every wake, and clean snapshot purging when a managed machine is
+  deleted.
+
 ## [0.10.0] - 2026-12-20
 
 ### Added
