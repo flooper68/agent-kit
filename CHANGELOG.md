@@ -6,6 +6,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Fixed
+
+- **Centered single-thread layout on wide screens:** restored the centered
+  `752 px` max-width column on the standalone thread view (full tool calls,
+  timeline, and composer) while keeping Slack-like channels, project streams,
+  agent feeds, and side panels full width.
+
 ## [0.11.0] - 2026-12-20
 
 ### Added
