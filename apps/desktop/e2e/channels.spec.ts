@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import type { ChannelMessage, Project } from '@agent-kit/protocol';
+import type { ChannelMessage, Project, Thread } from '@agent-kit/protocol';
 import { Harness } from './harness.ts';
 
 // Slack-like Project Channels: centered Project Home (T-4), linear multi-agent
@@ -338,4 +338,99 @@ test('runs Slack-like channels with @mentions, multi-agent replies, reactions, a
   await expect(page.getByLabel('Work', { exact: true })).toContainText(
     '#parser-rewrite'
   );
+});
+
+test('keeps Slack-like channels full width while centering standalone threads with max-width on wide screens', async () => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const leadDir = join(h.folder, 'wide-lead');
+  const soloDir = join(h.folder, 'wide-solo');
+  mkdirSync(leadDir, { recursive: true });
+  mkdirSync(soloDir, { recursive: true });
+
+  const project: Project = {
+    id: 'p_wide',
+    name: 'Wide Screen',
+    description: 'Layout verification',
+    head: 'm_lead',
+    members: [
+      {
+        id: 'm_lead',
+        name: 'Lead',
+        role: 'Coordinates layout checks.',
+        machine: 'test-mac',
+        folder: leadDir,
+        agent: 'fake',
+        model: 'large',
+        effort: null,
+        permission: 'auto',
+      },
+    ],
+    channels: [
+      {
+        id: 'c_wide_general',
+        name: 'general',
+        description: 'Channel stream width check.',
+        createdAt: 1_000,
+      },
+    ],
+    updated: 1_000,
+  };
+  await h.call('PUT', `projects/${project.id}`, project);
+  await h.call('POST', `channels/c_wide_general/messages`, {
+    projectId: project.id,
+    text: 'Slack-like channel streams should stay edge-to-edge on wide screens.',
+  });
+
+  // Start a standalone thread with tool activity so the single-thread UI renders full timeline + composer.
+  const standalone = await h.call<Thread>('POST', 'threads', {
+    agent: 'fake',
+    model: 'large',
+    folder: soloDir,
+    permission: 'full',
+    message: {
+      text: 'step Inspect layout width and keep single threads centered.',
+    },
+  });
+  await expect
+    .poll(async () => {
+      const t = await h.call<Thread>('GET', `threads/${standalone.id}`);
+      return t.status;
+    })
+    .toBe('idle');
+
+  const side = page.getByRole('navigation', { name: 'Threads' });
+
+  // 1. Slack-like channel page stays full width (> 1000 px on a 1600 px window).
+  await side.getByRole('button', { name: /general/i }).click();
+  const chanMsg = page.locator('.channel-msg').first();
+  await expect(chanMsg).toBeVisible();
+  const chanBox = await chanMsg.boundingBox();
+  expect(chanBox).not.toBeNull();
+  expect(chanBox!.width).toBeGreaterThan(1000);
+  await shot('wide-channel-full');
+
+  // 2. Standalone single-thread UI centers both the conversation column and composer at max-w-[752px].
+  await side
+    .locator('button.row-open', { hasText: /Inspect layout width/i })
+    .click();
+  const log = page.getByRole('log', { name: 'Conversation' });
+  await expect(log).toBeVisible();
+  const logCol = log.locator('.column').first();
+  const composerCol = page.locator('main .column').nth(1);
+  const [logBox, logColBox, compColBox] = await Promise.all([
+    log.boundingBox(),
+    logCol.boundingBox(),
+    composerCol.boundingBox(),
+  ]);
+  expect(logBox!.width).toBeGreaterThan(1000);
+  expect(logColBox!.width).toBeGreaterThanOrEqual(740);
+  expect(logColBox!.width).toBeLessThanOrEqual(753);
+  expect(compColBox!.width).toBeLessThanOrEqual(753);
+  expect(Math.abs(compColBox!.x - logColBox!.x)).toBeLessThanOrEqual(2);
+  const leftMargin = logColBox!.x - logBox!.x;
+  const rightMargin =
+    logBox!.x + logBox!.width - (logColBox!.x + logColBox!.width);
+  expect(leftMargin).toBeGreaterThan(100);
+  expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(20);
+  await shot('wide-thread-centered');
 });

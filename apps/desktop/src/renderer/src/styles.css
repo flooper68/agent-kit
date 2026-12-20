@@ -1867,9 +1867,12 @@ input:focus-visible,
     @apply flex items-center gap-1.5;
   }
 
-  /* --- conversation: full-width Slack-style stream (never centered) */
+  /* --- conversation: centered max-width in standalone single-thread UI; full-width inside Slack side panels */
   .column {
-    @apply w-full px-5;
+    @apply mx-auto w-full max-w-[752px] px-4;
+  }
+  .topic-panel .column {
+    @apply max-w-none px-5;
   }
   .bubble {
     @apply max-w-[560px] self-end whitespace-pre-wrap rounded-2xl bg-muted px-3.5 py-[9px];
@@ -1952,6 +1955,9 @@ input:focus-visible,
     @apply h-px flex-1 bg-info;
   }
   .column .new-line {
+    @apply -mx-4;
+  }
+  .topic-panel .column .new-line {
     @apply -mx-5;
   }
   .topic .new-line {
