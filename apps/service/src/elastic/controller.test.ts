@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { ElasticDriver } from '@agent-kit/elastic';
+import { createCloudflareDriver, type ElasticDriver } from '@agent-kit/elastic';
 import type {
   AgentInfo,
   DriverCapabilities,
@@ -1956,5 +1956,378 @@ describe('ElasticController end-to-end integration', () => {
     );
     expect(handleMcpCalledWithSpoof).toBe(false);
     expect(spoofReplyStatus).toBe(403);
+  });
+
+  it('runs a Cloudflare Containers scalable machine end-to-end with DO-memory secrets, probe, deploy, proxy streaming, audit & secret cleanup', async () => {
+    const http = await import('node:http');
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+
+    let workerServer: Awaited<ReturnType<typeof createElasticWorker>> | null =
+      null;
+    let activeWorkerPort = 0;
+    let expectedAdminToken = '';
+    let receivedStartPayload: Record<string, unknown> | null = null;
+    let sawAuthStrippedOnWorker = false;
+    const poolAudits = new Map<string, unknown[]>();
+
+    const cfServer = http.createServer((req, res) => {
+      void (async () => {
+        const auth = String(req.headers.authorization ?? '');
+        const alt = String(req.headers['x-agent-kit-proxy-admin-token'] ?? '');
+        const okAuth =
+          (expectedAdminToken && auth === `Bearer ${expectedAdminToken}`) ||
+          (expectedAdminToken && alt === expectedAdminToken);
+        if (!okAuth) {
+          res.writeHead(401, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Unauthorized' }));
+          return;
+        }
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        const pathname = url.pathname;
+        const readBody = async () => {
+          const chunks: Buffer[] = [];
+          for await (const c of req) chunks.push(Buffer.from(c));
+          return Buffer.concat(chunks);
+        };
+
+        if (req.method === 'GET' && pathname === '/admin/health') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, driver: 'cloudflare' }));
+          return;
+        }
+
+        const poolMatch =
+          /^\/admin\/pools\/([^/]+)(?:\/(?:admin\/)?(audit|health))?$/.exec(
+            pathname
+          );
+        if (poolMatch) {
+          const poolId = decodeURIComponent(poolMatch[1]!);
+          const sub = poolMatch[2];
+          if (sub === 'audit' && req.method === 'GET') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ entries: poolAudits.get(poolId) ?? [] }));
+            return;
+          }
+          if (!sub && req.method === 'PUT') {
+            poolAudits.set(poolId, [
+              {
+                id: 'aud_cf_1',
+                at: Date.now(),
+                machineId: poolId,
+                host: 'api.anthropic.com',
+                method: 'POST',
+                path: '/v1/messages',
+                action: 'injected',
+                status: 200,
+              },
+            ]);
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+          if (!sub && req.method === 'DELETE') {
+            poolAudits.delete(poolId);
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+        }
+
+        if (req.method === 'GET' && pathname === '/admin/instances') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ instances: [] }));
+          return;
+        }
+
+        const instMatch =
+          /^\/instances\/([^/]+)\/(start|inspect|destroy|logs|proxy(?:\/.*)?)$/.exec(
+            pathname
+          );
+        if (instMatch) {
+          const action = instMatch[2]!;
+          if (action === 'start' && req.method === 'POST') {
+            const payload = JSON.parse(
+              (await readBody()).toString('utf8')
+            ) as Record<string, unknown>;
+            receivedStartPayload = payload;
+            const ws = makeDir();
+            const dataDir = makeDir();
+            workerServer = createElasticWorker({
+              port: 0,
+              host: '127.0.0.1',
+              token: String(payload.workerToken),
+              workspaceRoot: ws,
+              dataDir,
+              adapters: [
+                createFakeAdapter({
+                  stepMs: 15,
+                  kind: 'claude',
+                  name: 'Claude',
+                }),
+              ],
+            });
+            await workerServer.start();
+            activeWorkerPort = workerServer.address().port;
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(
+              JSON.stringify({ externalId: instMatch[1], state: 'running' })
+            );
+            return;
+          }
+          if (action === 'inspect') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(
+              JSON.stringify({ state: workerServer ? 'running' : 'exited' })
+            );
+            return;
+          }
+          if (action === 'destroy') {
+            if (workerServer) {
+              await workerServer.close();
+              workerServer = null;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+          if (action === 'logs') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ logs: 'cf-ready' }));
+            return;
+          }
+          if (action === 'proxy' || action.startsWith('proxy/')) {
+            const subPath =
+              pathname.replace(/^\/instances\/[^/]+\/proxy/, '') || '/';
+            const bodyBuf =
+              req.method === 'GET' || req.method === 'HEAD'
+                ? undefined
+                : await readBody();
+            const fwdHeaders: Record<string, string> = {};
+            for (const [k, v] of Object.entries(req.headers)) {
+              const lower = k.toLowerCase();
+              if (
+                lower === 'authorization' ||
+                lower === 'host' ||
+                lower === 'connection' ||
+                lower === 'content-length' ||
+                lower === 'transfer-encoding'
+              ) {
+                continue;
+              }
+              if (typeof v === 'string') fwdHeaders[k] = v;
+            }
+            sawAuthStrippedOnWorker = !('authorization' in fwdHeaders);
+            try {
+              const upstream = await fetch(
+                `http://127.0.0.1:${activeWorkerPort}${subPath}${url.search}`,
+                {
+                  method: req.method,
+                  headers: fwdHeaders,
+                  body: bodyBuf,
+                }
+              );
+              const outBuf = Buffer.from(await upstream.arrayBuffer());
+              res.writeHead(upstream.status, {
+                'content-type':
+                  upstream.headers.get('content-type') ?? 'application/json',
+              });
+              res.end(outBuf);
+            } catch {
+              res.writeHead(503, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Worker stopped' }));
+            }
+            return;
+          }
+        }
+        res.writeHead(404);
+        res.end('Not found');
+      })();
+    });
+
+    await new Promise<void>((r) => cfServer.listen(0, '127.0.0.1', () => r()));
+    const cfAddr = cfServer.address() as { port: number };
+    const cfUrl = `http://127.0.0.1:${cfAddr.port}`;
+    cleanups.push(async () => {
+      if (workerServer) await workerServer.close().catch(() => {});
+      await new Promise<void>((r) => cfServer.close(() => r()));
+    });
+
+    const bundleDir = makeDir();
+    const fakeBundle = path.join(bundleDir, 'agent-kit.js');
+    const fakeDf = path.join(bundleDir, 'Dockerfile.worker');
+    fs.writeFileSync(fakeBundle, '// bundle\n');
+    fs.writeFileSync(fakeDf, 'FROM node:24-bookworm-slim\n');
+
+    const cfDriver = createCloudflareDriver({
+      defaultDockerfilePath: fakeDf,
+      defaultServiceBundlePath: fakeBundle,
+      runWrangler: async (args, opts) => {
+        if (args[0] === 'deploy') {
+          return {
+            stdout:
+              'Published cf-test\n  https://cf-test.demo.workers.dev\nCurrent Version ID: deadbeef-1111-2222-3333-444455556666\n',
+            stderr: '',
+            exitCode: 0,
+          };
+        }
+        if (args[0] === 'secret' && args[1] === 'put') {
+          expectedAdminToken = (opts.stdin ?? '').trim();
+          return { stdout: 'Success', stderr: '', exitCode: 0 };
+        }
+        return { stdout: '', stderr: '', exitCode: 0 };
+      },
+    });
+
+    const home = makeDir();
+    const service = await startService({
+      home,
+      port: 0,
+      machineName: 'cf-host',
+      adapters: [
+        createFakeAdapter({ stepMs: 20, kind: 'claude', name: 'Claude' }),
+      ],
+      elasticDrivers: [cfDriver],
+    });
+    cleanups.push(() => service.close());
+
+    // Managed kind must be rejected on Cloudflare in T-13.
+    const managedAttempt = await apiCall(service, 'POST', 'elastic/machines', {
+      name: 'CF Managed Not Yet',
+      kind: 'managed',
+      driver: 'cloudflare',
+    });
+    expect(managedAttempt.status).toBe(400);
+
+    // Create Cloudflare scalable machine (auto-generates admin token in elastic-secrets.json).
+    const createdRes = await apiCall<ElasticMachine>(
+      service,
+      'POST',
+      'elastic/machines',
+      {
+        name: 'CF Scalable Pool',
+        kind: 'scalable',
+        driver: 'cloudflare',
+        driverConfig: {
+          workerName: 'cf-test',
+          accountId: 'acc_demo',
+          instanceType: 'standard-1',
+        },
+        providers: [
+          { kind: 'claude', mode: 'setup-token', secretKey: 'cf-claude' },
+        ],
+        network: {
+          ingressMode: 'port-forward',
+          egressMode: 'allowlist',
+          egressRules: [],
+        },
+        secrets: {
+          'cf-claude': 'REAL_CLAUDE_SUB_TOKEN_CF',
+        },
+      }
+    );
+    expect(createdRes.status).toBe(200);
+    const created = createdRes.data;
+    expect(created.driverConfig.hasAdminToken).toBe(true);
+    expect(created.driverConfig.hasApiToken).toBe(false);
+    expect(JSON.stringify(created)).not.toContain('REAL_CLAUDE_SUB_TOKEN_CF');
+    expect(created.driverConfig._adminToken).toBeUndefined();
+
+    // Save API token & run buildImage (deploy) — sets workerUrl and syncs ADMIN_TOKEN.
+    const apiKeyRef = String(created.driverConfig.apiTokenSecretKey);
+    await apiCall(service, 'PATCH', `elastic/machines/${created.id}`, {
+      secrets: { [apiKeyRef]: 'CF_API_TOKEN_DEMO_123' },
+    });
+    const deployedRes = await apiCall<{ imageTag: string; workerUrl?: string }>(
+      service,
+      'POST',
+      `elastic/machines/${created.id}/build`
+    );
+    expect(deployedRes.status).toBe(200);
+    expect(deployedRes.data.imageTag).toBe('cloudflare:cf-test@deadbeef');
+    expect(deployedRes.data.workerUrl).toBe('https://cf-test.demo.workers.dev');
+
+    // Reject invalid non-HTTPS workerUrl immediately with 400.
+    const badUrlRes = await apiCall(
+      service,
+      'PATCH',
+      `elastic/machines/${created.id}`,
+      { driverConfig: { workerUrl: 'http://evil.example.com' } }
+    );
+    expect(badUrlRes.status).toBe(400);
+
+    // Partial PATCH omitting secret keys preserves apiTokenSecretKey & adminTokenSecretKey.
+    const partialRes = await apiCall<ElasticMachine>(
+      service,
+      'PATCH',
+      `elastic/machines/${created.id}`,
+      {
+        driverConfig: {
+          workerName: 'cf-test',
+          workerUrl: cfUrl,
+        },
+      }
+    );
+    expect(partialRes.status).toBe(200);
+    expect(partialRes.data.driverConfig.hasAdminToken).toBe(true);
+    expect(partialRes.data.driverConfig.hasApiToken).toBe(true);
+
+    const probedRes = await apiCall<{ ok: boolean; id: string }>(
+      service,
+      'POST',
+      `elastic/machines/${created.id}/probe`
+    );
+    expect(probedRes.status).toBe(200);
+    expect(probedRes.data.ok).toBe(true);
+    expect(probedRes.data.id).toBe('cloudflare');
+
+    // Start a real thread on the Cloudflare pool and verify full round-trip + audit!
+    const threadRes = await apiCall<Thread>(service, 'POST', 'threads', {
+      agent: 'claude',
+      elasticMachine: created.id,
+      permission: 'full',
+      message: { text: 'Hello Cloudflare!' },
+    });
+    expect(threadRes.status).toBe(200);
+    const threadId = threadRes.data.id;
+    await waitUntil(
+      () => service.threads.get(threadId)?.status === 'idle',
+      'CF thread idle'
+    );
+
+    expect(receivedStartPayload).not.toBeNull();
+    expect(
+      (receivedStartPayload!.secrets as Record<string, string>)['cf-claude']
+    ).toBe('REAL_CLAUDE_SUB_TOKEN_CF');
+    // Container env must only contain the dummy placeholder, NEVER the real token!
+    const guestEnv = receivedStartPayload!.env as Record<string, string>;
+    expect(guestEnv.CLAUDE_CODE_OAUTH_TOKEN).not.toBe(
+      'REAL_CLAUDE_SUB_TOKEN_CF'
+    );
+    expect(sawAuthStrippedOnWorker).toBe(true);
+
+    // Verify Cloudflare's persistent ADMIN_TOKEN was never written into SQLite elastic_instances.
+    const dbBytes = fs.readFileSync(path.join(home, 'agent-kit.db'));
+    expect(dbBytes.includes(Buffer.from(expectedAdminToken, 'utf8'))).toBe(
+      false
+    );
+
+    // Audit endpoint reaches mock Cloudflare Worker's /admin/pools/:id/admin/audit!
+    const auditRes = await apiCall<{
+      entries: { host: string; action: string }[];
+    }>(service, 'GET', `elastic/machines/${created.id}/audit`);
+    expect(auditRes.status).toBe(200);
+    expect(auditRes.data.entries).toHaveLength(1);
+    expect(auditRes.data.entries[0]!.host).toBe('api.anthropic.com');
+    expect(auditRes.data.entries[0]!.action).toBe('injected');
+
+    // Removing the machine cleans up its secrets from elastic-secrets.json.
+    await apiCall(service, 'DELETE', `elastic/machines/${created.id}`);
+    const secretsFile = path.join(home, 'elastic-secrets.json');
+    const storedSecrets = JSON.parse(fs.readFileSync(secretsFile, 'utf8'));
+    expect(storedSecrets.secrets?.[apiKeyRef]).toBeUndefined();
+    expect(
+      storedSecrets.secrets?.[String(created.driverConfig.adminTokenSecretKey)]
+    ).toBeUndefined();
   });
 });

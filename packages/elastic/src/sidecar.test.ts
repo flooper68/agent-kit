@@ -119,7 +119,7 @@ describe('ElasticSidecarClient', () => {
 
     const all = await client.probeAll();
     const ids = all.map((d) => d.id).sort();
-    expect(ids).toEqual(['docker', 'k8s']);
+    expect(ids).toEqual(['cloudflare', 'docker', 'k8s']);
 
     // Unknown driver returns a clean RPC error without crashing the sidecar.
     await expect(client.probe('nonexistent')).rejects.toThrow(
@@ -128,7 +128,7 @@ describe('ElasticSidecarClient', () => {
 
     // Sidecar remains healthy after an error.
     const again = await client.probeAll();
-    expect(again).toHaveLength(2);
+    expect(again).toHaveLength(3);
   });
 
   it('cleanly cancels startup if close() is called before sidecar becomes ready', async () => {

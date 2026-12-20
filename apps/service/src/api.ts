@@ -293,6 +293,14 @@ export function createApi(deps: ApiDeps) {
       method === 'POST' &&
       section === 'machines' &&
       itemId &&
+      sub === 'probe'
+    ) {
+      return elastic.probeMachine(itemId);
+    }
+    if (
+      method === 'POST' &&
+      section === 'machines' &&
+      itemId &&
       sub === 'sleep'
     ) {
       return { instance: await elastic.sleepMachine(itemId, { manual: true }) };

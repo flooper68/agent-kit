@@ -122,7 +122,7 @@ export interface ElasticDriver {
   buildImage?(
     req: DriverBuildRequest,
     onLog: (line: string) => void
-  ): Promise<{ imageTag: string }>;
+  ): Promise<{ imageTag: string; workerUrl?: string }>;
 
   ensurePoolProxy(req: DriverPoolProxyRequest): Promise<DriverPoolProxyHandle>;
 

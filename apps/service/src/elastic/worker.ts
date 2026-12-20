@@ -16,6 +16,7 @@ import {
   rmSync,
   statSync,
   unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import net from 'node:net';
@@ -449,6 +450,33 @@ export function createElasticWorker(
   mkdirSync(workspaceRoot, { recursive: true });
   mkdirSync(attachmentsDir, { recursive: true });
   mkdirSync(claudeConfigDir, { recursive: true });
+
+  // On Cloudflare Containers with selective HTTPS interception (open egress +
+  // credential rules), merge the Cloudflare ephemeral CA with system root CAs
+  // so curl/git/gh/python3 trust BOTH intercepted hosts and direct public hosts.
+  const cfCaPath = process.env.CLOUDFLARE_CA;
+  if (cfCaPath && existsSync(cfCaPath)) {
+    try {
+      const cfCa = readFileSync(cfCaPath, 'utf8');
+      const sysCaPath = '/etc/ssl/certs/ca-certificates.crt';
+      const sysCa = existsSync(sysCaPath)
+        ? readFileSync(sysCaPath, 'utf8')
+        : '';
+      const combinedPath = join(dataDir, 'ca-bundle.crt');
+      writeFileSync(
+        combinedPath,
+        sysCa ? `${sysCa.trimEnd()}\n${cfCa.trimStart()}` : cfCa,
+        { mode: 0o644 }
+      );
+      process.env.SSL_CERT_FILE = combinedPath;
+      process.env.GIT_SSL_CAINFO = combinedPath;
+      process.env.CURL_CA_BUNDLE = combinedPath;
+    } catch (err) {
+      log(
+        `worker: failed to build combined CA bundle: ${(err as Error).message}`
+      );
+    }
+  }
 
   const fakeEnv = process.env.AGENT_KIT_FAKE;
   const adaptersList: AgentAdapter[] =

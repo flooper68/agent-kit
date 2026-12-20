@@ -1,7 +1,16 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { runSidecarIpc } from '@agent-kit/elastic';
+import {
+  createCloudflareDriver,
+  DEFAULT_CLOUDFLARE_INSTANCE_TYPE,
+  DEFAULT_CLOUDFLARE_WORKER_NAME,
+  runSidecarIpc,
+} from '@agent-kit/elastic';
 import type { Device, Machine, PairingCode } from '@agent-kit/protocol';
 import packageJson from '../package.json' with { type: 'json' };
 import { control } from './control.ts';
@@ -127,7 +136,9 @@ const USAGE = `Agent Kit
                                     a thread it starts when the turn has ended
   agent-kit run                     Run the service in this terminal
   agent-kit worker [options]        Run stateless elastic worker mode (:4780)
-  agent-kit egress-proxy [options]  Run hardened DAM egress proxy (:3128/:4781)`;
+  agent-kit egress-proxy [options]  Run hardened DAM egress proxy (:3128/:4781)
+  agent-kit elastic cloudflare deploy [--name <worker>] [--account <id>] [--tier <tier>]
+                                    Deploy the thin Cloudflare Containers Worker`;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const checkName = (name?: string) => {
@@ -479,6 +490,64 @@ const main = async () => {
   }
   if (process.argv[2] === 'elastic-sidecar') {
     runSidecarIpc();
+    return;
+  }
+  if (
+    process.argv[2] === 'elastic' &&
+    process.argv[3] === 'cloudflare' &&
+    process.argv[4] === 'deploy'
+  ) {
+    const { values: cfVals } = parseArgs({
+      args: process.argv.slice(5),
+      options: {
+        name: { type: 'string' },
+        account: { type: 'string' },
+        tier: { type: 'string' },
+        'max-instances': { type: 'string' },
+        dockerfile: { type: 'string' },
+      },
+    });
+    const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim() || undefined;
+    const suppliedAdmin = process.env.CLOUDFLARE_ADMIN_TOKEN?.trim();
+    const adminToken = suppliedAdmin || randomBytes(32).toString('hex');
+    const dockerfile = cfVals.dockerfile
+      ? readFileSync(resolve(cfVals.dockerfile), 'utf8')
+      : undefined;
+    const maxInst = cfVals['max-instances']
+      ? Number(cfVals['max-instances'])
+      : undefined;
+    const bundlePath =
+      process.argv[1] && process.argv[1].endsWith('agent-kit.js')
+        ? resolve(process.argv[1])
+        : fileURLToPath(new URL('../dist/agent-kit.js', import.meta.url));
+    const driver = createCloudflareDriver({
+      defaultServiceBundlePath: bundlePath,
+    });
+    const res = await driver.buildImage!(
+      {
+        dockerfile,
+        serviceBundlePath: bundlePath,
+        driverConfig: {
+          workerName: cfVals.name ?? DEFAULT_CLOUDFLARE_WORKER_NAME,
+          accountId: cfVals.account ?? process.env.CLOUDFLARE_ACCOUNT_ID,
+          instanceType: cfVals.tier ?? DEFAULT_CLOUDFLARE_INSTANCE_TYPE,
+          ...(maxInst && Number.isInteger(maxInst) && maxInst > 0
+            ? { maxInstances: maxInst }
+            : {}),
+          ...(apiToken ? { _apiToken: apiToken } : {}),
+          _adminToken: adminToken,
+        },
+      },
+      (line) => console.log(line)
+    );
+    console.log('');
+    console.log(`Image:      ${res.imageTag}`);
+    if (res.workerUrl) console.log(`Worker URL: ${res.workerUrl}`);
+    if (!suppliedAdmin) {
+      console.log(
+        `Admin Token (save in Settings → Machines → Cloudflare): ${adminToken}`
+      );
+    }
     return;
   }
   const { values, positionals } = parseArgs({
