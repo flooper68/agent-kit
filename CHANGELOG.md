@@ -6,6 +6,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Added
+
+- **Cloudflare Containers scalable machines:** run on-demand Claude Code
+  containers on Cloudflare Containers alongside Docker and Kubernetes using the
+  same scalable-machine workflow, container tier selection (`lite` through
+  `standard-4`), guest file previews, live PTY terminals, port forwarding, and
+  automatic session restore across scale-to-zero containers.
+- **Durable Object memory-only credential injection & one-click deploy:**
+  Claude and custom HTTPS egress secrets remain on your host (never stored in
+  SQLite, Durable Object storage, or the container) and are injected in Durable
+  Object memory via `interceptOutboundHttps`, with durable non-secret egress
+  audit logs, combined CA bundle trust, **Test connection** probing, and
+  one-click Worker & container deployment from **Settings → Machines** or
+  `agent-kit elastic cloudflare deploy`.
+
 ## [0.9.0] - 2026-12-19
 
 ### Added

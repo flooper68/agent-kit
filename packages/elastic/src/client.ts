@@ -48,7 +48,7 @@ export interface ElasticSidecarClient {
     driver: string,
     req: DriverBuildRequest,
     onLog: (line: string) => void
-  ): Promise<{ imageTag: string }>;
+  ): Promise<{ imageTag: string; workerUrl?: string }>;
   ensurePoolProxy(
     driver: string,
     req: DriverPoolProxyRequest
