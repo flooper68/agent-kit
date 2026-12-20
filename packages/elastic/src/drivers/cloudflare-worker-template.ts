@@ -17,6 +17,21 @@ export const DEFAULT_CLOUDFLARE_INSTANCE_TYPE = 'standard-1';
 /** Minimum inactivity timeout (30 min) so laptop sleep or slow MCP calls never kill a turn. */
 export const MIN_CLOUDFLARE_INACTIVITY_MS = 30 * 60 * 1000;
 
+/** Cloudflare Containers enforces a hard 6-hour maximum inactivity timeout. */
+export const MAX_CLOUDFLARE_INACTIVITY_MS = 6 * 60 * 60 * 1000;
+
+/** Clamp inactivity timeout to Cloudflare's supported [30 min, 6 h] window. */
+export function clampCloudflareInactivityMs(rawMs?: number): number {
+  const value =
+    typeof rawMs === 'number' && Number.isFinite(rawMs)
+      ? rawMs
+      : MIN_CLOUDFLARE_INACTIVITY_MS;
+  return Math.min(
+    MAX_CLOUDFLARE_INACTIVITY_MS,
+    Math.max(MIN_CLOUDFLARE_INACTIVITY_MS, Math.round(value))
+  );
+}
+
 /** Supported Cloudflare Containers instance tiers (2026 platform specs). */
 export const CLOUDFLARE_TIERS: TierInfo[] = [
   {
@@ -444,6 +459,7 @@ const WORKER_TOKEN_HEADER = 'x-agent-kit-worker-token';
 const PROXY_ADMIN_TOKEN_HEADER = 'x-agent-kit-proxy-admin-token';
 const CLOUDFLARE_CA_PATH = '${CLOUDFLARE_CA_PATH}';
 const DEFAULT_INACTIVITY_MS = ${MIN_CLOUDFLARE_INACTIVITY_MS};
+const MAX_INACTIVITY_MS = ${MAX_CLOUDFLARE_INACTIVITY_MS};
 const MAX_AUDIT_ENTRIES = 200;
 const MAX_LOG_LINES = 400;
 
@@ -692,28 +708,39 @@ export class EgressGateway extends WorkerEntrypoint<Env, EgressGatewayProps> {
  * transient in-memory pool egress config, and per-pool egress audit logs.
  */
 export class ElasticRegistry extends DurableObject<Env> {
-  // Pool secrets live strictly in RAM (never persisted to DO SQLite storage).
-  private pools = new Map<string, PoolConfig>();
   // Non-secret audit metadata (host, method, path, action, status) is cached in
   // RAM and persisted to DO SQLite so the Activity & Audit tab survives DO eviction.
+  // Secrets are NEVER sent to or stored in this singleton Durable Object.
   private audits = new Map<string, EgressAuditEntry[]>();
+  private auditLoads = new Map<string, Promise<EgressAuditEntry[]>>();
 
-  private async loadAudit(poolId: string): Promise<EgressAuditEntry[]> {
+  private loadAudit(poolId: string): Promise<EgressAuditEntry[]> {
     const cached = this.audits.get(poolId);
-    if (cached) return cached;
-    const stored =
-      (await this.ctx.storage.get<EgressAuditEntry[]>('audit:' + poolId)) ?? [];
-    this.audits.set(poolId, stored);
-    return stored;
+    if (cached) return Promise.resolve(cached);
+    const inflight = this.auditLoads.get(poolId);
+    if (inflight) return inflight;
+    const p = this.ctx.storage
+      .get<EgressAuditEntry[]>('audit:' + poolId)
+      .then((stored) => {
+        const list = Array.isArray(stored) ? stored : [];
+        this.audits.set(poolId, list);
+        return list;
+      })
+      .finally(() => {
+        this.auditLoads.delete(poolId);
+      });
+    this.auditLoads.set(poolId, p);
+    return p;
   }
 
-  async setPool(config: PoolConfig): Promise<void> {
-    this.pools.set(config.poolId, config);
+  async setPool(_config: { poolId: string }): Promise<void> {
+    // Pool egress secrets are delivered directly to per-instance ElasticGuest
+    // DO RAM at container start — nothing sensitive is stored in ElasticRegistry.
   }
 
   async removePool(poolId: string): Promise<void> {
-    this.pools.delete(poolId);
     this.audits.delete(poolId);
+    this.auditLoads.delete(poolId);
     await this.ctx.storage.delete('audit:' + poolId);
   }
 
@@ -781,7 +808,11 @@ export class ElasticGuest extends DurableObject<Env> {
     if (c?.running) {
       void ctx.blockConcurrencyWhile(async () => {
         const saved = await ctx.storage.get<number>('inactivityTimeoutMs');
-        await c.setInactivityTimeout(saved ?? DEFAULT_INACTIVITY_MS);
+        const clamped = Math.min(
+          MAX_INACTIVITY_MS,
+          Math.max(DEFAULT_INACTIVITY_MS, Math.round(saved ?? DEFAULT_INACTIVITY_MS))
+        );
+        await c.setInactivityTimeout(clamped).catch(() => {});
       });
     }
   }
@@ -884,56 +915,65 @@ export class ElasticGuest extends DurableObject<Env> {
       }
     }
 
-    const inactivityMs = Math.max(
-      DEFAULT_INACTIVITY_MS,
-      payload.inactivityTimeoutMs ?? DEFAULT_INACTIVITY_MS
+    const inactivityMs = Math.min(
+      MAX_INACTIVITY_MS,
+      Math.max(
+        DEFAULT_INACTIVITY_MS,
+        Math.round(payload.inactivityTimeoutMs ?? DEFAULT_INACTIVITY_MS)
+      )
     );
-    await this.ctx.storage.put('inactivityTimeoutMs', inactivityMs);
-    await c.setInactivityTimeout(inactivityMs);
+    try {
+      await this.ctx.storage.put('inactivityTimeoutMs', inactivityMs);
+      await c.setInactivityTimeout(inactivityMs);
 
-    // Wait for \`agent-kit worker\` on :4780 to pass /health.
-    const port = c.getTcpPort(WORKER_PORT);
-    let ready = false;
-    let lastErr = 'container port not reachable';
-    for (let attempt = 0; attempt < 120; attempt++) {
-      try {
-        const healthRes = await port.fetch('http://container/health', {
-          headers: { [WORKER_TOKEN_HEADER]: payload.workerToken },
-        });
-        const ok = healthRes.ok;
-        const status = healthRes.status;
-        await healthRes.body?.cancel().catch(() => {});
-        if (ok) {
-          ready = true;
-          break;
+      // Wait for \`agent-kit worker\` on :4780 to pass /health.
+      const port = c.getTcpPort(WORKER_PORT);
+      let ready = false;
+      let lastErr = 'container port not reachable';
+      for (let attempt = 0; attempt < 120; attempt++) {
+        try {
+          const healthRes = await port.fetch('http://container/health', {
+            headers: { [WORKER_TOKEN_HEADER]: payload.workerToken },
+          });
+          const ok = healthRes.ok;
+          const status = healthRes.status;
+          await healthRes.body?.cancel().catch(() => {});
+          if (ok) {
+            ready = true;
+            break;
+          }
+          lastErr = 'HTTP ' + status;
+        } catch (err) {
+          lastErr = err instanceof Error ? err.message : String(err);
         }
-        lastErr = 'HTTP ' + status;
-      } catch (err) {
-        lastErr = err instanceof Error ? err.message : String(err);
+        await new Promise((r) => setTimeout(r, 500));
       }
-      await new Promise((r) => setTimeout(r, 500));
-    }
 
-    if (!ready) {
-      this.appendLog('Container health check timed out: ' + lastErr);
+      if (!ready) {
+        this.appendLog('Container health check timed out: ' + lastErr);
+        throw new Error(
+          'Cloudflare container failed to become healthy: ' + lastErr
+        );
+      }
+
+      this.appendLog('Container ' + externalId + ' ready on :' + WORKER_PORT);
+      const registry = this.env.REGISTRY.get(
+        this.env.REGISTRY.idFromName('singleton')
+      );
+      await registry.registerInstance({
+        externalId,
+        poolId: payload.poolId,
+        instanceId: payload.instanceId,
+        role: 'worker',
+        running: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      return { externalId, state: 'running' };
+    } catch (err) {
       await c.destroy().catch(() => {});
-      throw new Error('Cloudflare container failed to become healthy: ' + lastErr);
+      throw err;
     }
-
-    this.appendLog('Container ' + externalId + ' ready on :' + WORKER_PORT);
-    const registry = this.env.REGISTRY.get(
-      this.env.REGISTRY.idFromName('singleton')
-    );
-    await registry.registerInstance({
-      externalId,
-      poolId: payload.poolId,
-      instanceId: payload.instanceId,
-      role: 'worker',
-      running: true,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-    return { externalId, state: 'running' };
   }
 
   async inspectContainer(): Promise<{ state: 'running' | 'sleeping' | 'exited' }> {
@@ -1025,14 +1065,7 @@ export default {
         return Response.json({ entries });
       }
       if (!sub && request.method === 'PUT') {
-        const body = (await request.json()) as Partial<PoolConfig>;
-        await registry.setPool({
-          poolId,
-          egressMode: body.egressMode === 'allowlist' ? 'allowlist' : 'open',
-          rules: Array.isArray(body.rules) ? body.rules : [],
-          secrets:
-            body.secrets && typeof body.secrets === 'object' ? body.secrets : {},
-        });
+        await registry.setPool({ poolId });
         return Response.json({ ok: true, poolId });
       }
       if (!sub && request.method === 'DELETE') {

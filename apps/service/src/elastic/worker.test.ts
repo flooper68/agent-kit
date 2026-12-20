@@ -829,4 +829,54 @@ describe('createElasticWorker', () => {
     });
     expect(delTerm.status).toBe(200);
   });
+
+  it('merges CLOUDFLARE_CA with system CAs into ca-bundle.crt and exports SSL_CERT_FILE/GIT_SSL_CAINFO/CURL_CA_BUNDLE', async () => {
+    const cfCaDir = mkdtempSync(join(tmpdir(), 'ak-cf-ca-test-'));
+    const cfCaPath = join(cfCaDir, 'cloudflare-ca.crt');
+    const fakeCfPem =
+      '-----BEGIN CERTIFICATE-----\nMIIFAKECLOUDFLARECACERT\n-----END CERTIFICATE-----\n';
+    writeFileSync(cfCaPath, fakeCfPem);
+    const prevCfCa = process.env.CLOUDFLARE_CA;
+    process.env.CLOUDFLARE_CA = cfCaPath;
+    let capturedEnv: Record<string, string> = {};
+    try {
+      const adapter = createMockAdapter({
+        onOpen: (_tools, env) => {
+          capturedEnv = env;
+        },
+      });
+      const { base, token, workspace } = await boot({ adapter });
+      const res = await fetch(`${base}/cmd`, {
+        method: 'POST',
+        headers: {
+          [WORKER_TOKEN_HEADER]: token,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          idempotencyKey: 'cf-ca-k1',
+          threadId: 't_cf_ca',
+          type: 'turn_start',
+          agent: 'claude',
+          folder: workspace,
+          model: 'sonnet',
+          effort: 'high',
+          fast: false,
+          permission: 'full',
+          instructions: null,
+          sessionId: null,
+          input: { text: 'check ca', images: [] },
+        } satisfies WorkerCommand),
+      });
+      expect(res.status).toBe(200);
+      expect(capturedEnv.SSL_CERT_FILE).toBeTruthy();
+      expect(capturedEnv.GIT_SSL_CAINFO).toBe(capturedEnv.SSL_CERT_FILE);
+      expect(capturedEnv.CURL_CA_BUNDLE).toBe(capturedEnv.SSL_CERT_FILE);
+      const bundle = readFileSync(capturedEnv.SSL_CERT_FILE!, 'utf8');
+      expect(bundle).toContain('MIIFAKECLOUDFLARECACERT');
+    } finally {
+      if (prevCfCa === undefined) delete process.env.CLOUDFLARE_CA;
+      else process.env.CLOUDFLARE_CA = prevCfCa;
+      rmSync(cfCaDir, { recursive: true, force: true });
+    }
+  });
 });

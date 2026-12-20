@@ -1,12 +1,25 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { EgressRule, ElasticLimits } from '@agent-kit/protocol';
-import { createCloudflareDriver, parseCloudflareConfig } from './cloudflare.ts';
 import {
+  createCloudflareDriver,
+  parseCloudflareConfig,
+  prepareIsolatedDockerConfig,
+} from './cloudflare.ts';
+import {
+  clampCloudflareInactivityMs,
   CLOUDFLARE_CA_PATH,
   evaluateCloudflareEgress,
+  MAX_CLOUDFLARE_INACTIVITY_MS,
   MIN_CLOUDFLARE_INACTIVITY_MS,
   renderCloudflareWorkerSource,
   renderCloudflareWranglerConfig,
@@ -337,6 +350,11 @@ describe('createCloudflareDriver', () => {
     expect(proxyHandle.adminHeaders).toEqual({
       Authorization: 'Bearer cf-adm-secret-token',
     });
+    // ensurePoolProxy must NOT send secrets into the shared singleton ElasticRegistry DO.
+    const poolPutCall = calls.find(
+      (c) => c.method === 'PUT' && c.url.endsWith('/admin/pools/pool_1')
+    )!;
+    expect(JSON.stringify(poolPutCall.body)).not.toContain('REAL_CLAUDE_KEY');
 
     const handle = await driver.create({
       poolId: 'pool_1',
@@ -453,5 +471,71 @@ describe('createCloudflareDriver', () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('clamps inactivityTimeoutMs to [30m, 6h], fails closed on missing pool config, and isolates DOCKER_CONFIG outside build context', async () => {
+    expect(clampCloudflareInactivityMs(60_000)).toBe(
+      MIN_CLOUDFLARE_INACTIVITY_MS
+    );
+    expect(clampCloudflareInactivityMs(2_592_000_000)).toBe(
+      MAX_CLOUDFLARE_INACTIVITY_MS
+    );
+
+    const srcDocker = mkdtempSync(join(tmpdir(), 'ak-cf-src-docker-'));
+    let isolatedDir = '';
+    try {
+      mkdirSync(join(srcDocker, 'cli-plugins'), { recursive: true });
+      writeFileSync(
+        join(srcDocker, 'config.json'),
+        JSON.stringify({
+          currentContext: 'desktop-linux',
+          credsStore: 'desktop',
+          auths: { 'registry.cloudflare.com': { auth: 'SHOULD_NOT_COPY' } },
+        })
+      );
+      isolatedDir = prepareIsolatedDockerConfig(srcDocker);
+      expect(isolatedDir).not.toContain(srcDocker);
+      const cfg = JSON.parse(
+        readFileSync(join(isolatedDir, 'config.json'), 'utf8')
+      );
+      expect(cfg.currentContext).toBe('desktop-linux');
+      expect(cfg.credsStore).toBeUndefined();
+      expect(cfg.auths).toBeUndefined();
+      expect(cfg.credHelpers).toEqual({ 'registry.cloudflare.com': '' });
+      expect(existsSync(join(isolatedDir, 'cli-plugins'))).toBe(true);
+    } finally {
+      rmSync(srcDocker, { recursive: true, force: true });
+      if (isolatedDir) rmSync(isolatedDir, { recursive: true, force: true });
+    }
+
+    // Fail closed if poolProxy was expected but sidecar poolConfigs cache is cold.
+    const driver = createCloudflareDriver({
+      fetchFn: vi.fn(
+        async () => new Response('{}', { status: 200 })
+      ) as unknown as typeof fetch,
+    });
+    await expect(
+      driver.create({
+        poolId: 'pool_missing',
+        instanceId: 'ins_99',
+        image: 'cloudflare:worker',
+        workerToken: 'wk-tok',
+        limits: { ...baseLimits, maxLifetimeSec: 86_400 },
+        env: {},
+        poolProxy: {
+          poolId: 'pool_missing',
+          proxyExternalId: 'cf-pool-missing',
+          adminUrl:
+            'https://worker.example.workers.dev/admin/pools/pool_missing',
+          adminToken: 'adm',
+          workerProxyUrl: '',
+          caCertPem: '',
+        },
+        driverConfig: {
+          workerUrl: 'https://worker.example.workers.dev',
+          _adminToken: 'adm',
+        },
+      })
+    ).rejects.toThrow(/missing for pool/i);
   });
 });

@@ -31,10 +31,10 @@ import {
 } from '../driver.ts';
 import {
   assertSafeWorkerName,
+  clampCloudflareInactivityMs,
   CLOUDFLARE_TIERS,
   DEFAULT_CLOUDFLARE_INSTANCE_TYPE,
   DEFAULT_CLOUDFLARE_WORKER_NAME,
-  MIN_CLOUDFLARE_INACTIVITY_MS,
   normalizeCloudflareInstanceType,
   renderCloudflareWorkerSource,
   renderCloudflareWranglerConfig,
@@ -307,14 +307,17 @@ function buildCloudflareContainerEnv(
   return env;
 }
 
-function prepareIsolatedDockerConfig(stageDir: string): string {
-  // Isolated DOCKER_CONFIG avoids macOS Keychain / WSL credential-helper
-  // failures when Wrangler runs `docker login` to Cloudflare's registry,
-  // while preserving Docker CLI plugins (buildx), contexts, and sockets.
-  const dockerConfigDir = join(stageDir, '.docker');
-  mkdirSync(dockerConfigDir, { recursive: true, mode: 0o700 });
+/**
+ * Creates an isolated DOCKER_CONFIG directory outside the Docker build context
+ * so `wrangler deploy`'s `docker login registry.cloudflare.com` avoids macOS
+ * Keychain / WSL credential-helper locks without leaking credentials into any
+ * Docker build context tar, while preserving CLI plugins (`buildx`) & contexts.
+ */
+export function prepareIsolatedDockerConfig(sourceDockerDir?: string): string {
+  const dockerConfigDir = mkdtempSync(join(tmpdir(), 'ak-cf-docker-'));
   const sourceDir =
-    process.env.DOCKER_CONFIG?.trim() || join(homedir(), '.docker');
+    sourceDockerDir ??
+    (process.env.DOCKER_CONFIG?.trim() || join(homedir(), '.docker'));
   const sanitized: Record<string, unknown> = {
     credHelpers: {
       'registry.cloudflare.com': '',
@@ -348,7 +351,7 @@ function prepareIsolatedDockerConfig(stageDir: string): string {
           }
         }
       } catch {
-        // fall back to empty config
+        // fall back to minimal config
       }
     }
   }
@@ -541,17 +544,21 @@ export function createCloudflareDriver(
       }
 
       const stageDir = mkdtempSync(join(tmpdir(), 'ak-cf-deploy-'));
+      const dockerConfigDir = prepareIsolatedDockerConfig();
       try {
         mkdirSync(join(stageDir, 'src'), { recursive: true });
         mkdirSync(join(stageDir, 'apps', 'service', 'dist'), {
           recursive: true,
         });
-        const dockerConfigDir = prepareIsolatedDockerConfig(stageDir);
         copyFileSync(
           bundleFile,
           join(stageDir, 'apps', 'service', 'dist', 'agent-kit.js')
         );
         writeFileSync(join(stageDir, 'Dockerfile'), `${dockerfileText}\n`);
+        writeFileSync(
+          join(stageDir, '.dockerignore'),
+          ['src', 'wrangler.jsonc', '.docker', '.wrangler', ''].join('\n')
+        );
         writeFileSync(
           join(stageDir, 'wrangler.jsonc'),
           renderCloudflareWranglerConfig({
@@ -626,6 +633,7 @@ export function createCloudflareDriver(
         };
       } finally {
         rmSync(stageDir, { recursive: true, force: true });
+        rmSync(dockerConfigDir, { recursive: true, force: true });
       }
     },
 
@@ -635,6 +643,8 @@ export function createCloudflareDriver(
       const cfg = requireEndpoint(req.driverConfig);
       poolConfigs.set(req.poolId, req.config);
 
+      // Register pool existence on ElasticRegistry without transmitting secrets;
+      // secrets are delivered directly to per-instance ElasticGuest DO RAM at create().
       const res = await workerFetch(
         cfg,
         `/admin/pools/${encodeURIComponent(req.poolId)}`,
@@ -642,9 +652,6 @@ export function createCloudflareDriver(
           method: 'PUT',
           body: JSON.stringify({
             poolId: req.poolId,
-            egressMode: req.config.egressMode,
-            rules: req.config.rules,
-            secrets: req.config.secrets,
           }),
         }
       );
@@ -686,8 +693,12 @@ export function createCloudflareDriver(
       const externalId = `cf-${sanitizeName(req.instanceId, 40)}`;
       const env = buildCloudflareContainerEnv(req);
       const poolCfg = poolConfigs.get(req.poolId);
-      const inactivityTimeoutMs = Math.max(
-        MIN_CLOUDFLARE_INACTIVITY_MS,
+      if (req.poolProxy && !poolCfg) {
+        throw new Error(
+          `Cloudflare egress configuration missing for pool "${req.poolId}" (refusing to start container without policy).`
+        );
+      }
+      const inactivityTimeoutMs = clampCloudflareInactivityMs(
         (req.limits.maxLifetimeSec ?? 1800) * 1000
       );
 

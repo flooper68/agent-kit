@@ -137,7 +137,7 @@ const USAGE = `Agent Kit
   agent-kit run                     Run the service in this terminal
   agent-kit worker [options]        Run stateless elastic worker mode (:4780)
   agent-kit egress-proxy [options]  Run hardened DAM egress proxy (:3128/:4781)
-  agent-kit elastic cloudflare deploy [--name <worker>] [--account <id>] [--tier <tier>]
+  agent-kit elastic cloudflare deploy [--name <worker>] [--account <id>] [--dockerfile <path>]
                                     Deploy the thin Cloudflare Containers Worker`;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -502,8 +502,6 @@ const main = async () => {
       options: {
         name: { type: 'string' },
         account: { type: 'string' },
-        tier: { type: 'string' },
-        'max-instances': { type: 'string' },
         dockerfile: { type: 'string' },
       },
     });
@@ -512,9 +510,6 @@ const main = async () => {
     const adminToken = suppliedAdmin || randomBytes(32).toString('hex');
     const dockerfile = cfVals.dockerfile
       ? readFileSync(resolve(cfVals.dockerfile), 'utf8')
-      : undefined;
-    const maxInst = cfVals['max-instances']
-      ? Number(cfVals['max-instances'])
       : undefined;
     const bundlePath =
       process.argv[1] && process.argv[1].endsWith('agent-kit.js')
@@ -530,10 +525,7 @@ const main = async () => {
         driverConfig: {
           workerName: cfVals.name ?? DEFAULT_CLOUDFLARE_WORKER_NAME,
           accountId: cfVals.account ?? process.env.CLOUDFLARE_ACCOUNT_ID,
-          instanceType: cfVals.tier ?? DEFAULT_CLOUDFLARE_INSTANCE_TYPE,
-          ...(maxInst && Number.isInteger(maxInst) && maxInst > 0
-            ? { maxInstances: maxInst }
-            : {}),
+          instanceType: DEFAULT_CLOUDFLARE_INSTANCE_TYPE,
           ...(apiToken ? { _apiToken: apiToken } : {}),
           _adminToken: adminToken,
         },

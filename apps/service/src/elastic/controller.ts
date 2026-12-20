@@ -3002,11 +3002,12 @@ export function createElasticController(deps: ElasticControllerDeps) {
             .removePoolProxy(next.driver, id, resolveDriverConfig(next))
             .catch(() => {});
         } else {
-          await ensureProxy(next, true).catch((err) =>
+          await ensureProxy(next, true).catch((err) => {
+            poolProxies.delete(id);
             log(
               `elastic: failed to refresh pool proxy for ${id}: ${(err as Error).message}`
-            )
-          );
+            );
+          });
         }
       }
 
@@ -3136,6 +3137,10 @@ export function createElasticController(deps: ElasticControllerDeps) {
           updatedAt: Date.now(),
         };
         deps.db.saveElasticMachine(updated);
+        if (current.driver === 'cloudflare') {
+          // Drop any cached Worker endpoint/token so audit & next create use the fresh deploy.
+          poolProxies.delete(id);
+        }
         deps.publish({
           type: 'elastic_build_log',
           machineId: id,

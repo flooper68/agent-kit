@@ -512,6 +512,7 @@ export function AddElasticMachine({
   const [cfWorkerUrl, setCfWorkerUrl] = useState('');
   const [cfAccountId, setCfAccountId] = useState('');
   const [cfInstanceType, setCfInstanceType] = useState('standard-1');
+  const [cfAdminToken, setCfAdminToken] = useState('');
   const [cfApiToken, setCfApiToken] = useState('');
   const [authMode, setAuthMode] = useState<
     'setup-token' | 'api-key' | 'persistent' | 'none'
@@ -531,9 +532,9 @@ export function AddElasticMachine({
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
-    onTyped(Boolean(token.trim() || cfApiToken.trim()));
+    onTyped(Boolean(token.trim() || cfAdminToken.trim() || cfApiToken.trim()));
     return () => onTyped(false);
-  }, [onTyped, token, cfApiToken]);
+  }, [onTyped, token, cfAdminToken, cfApiToken]);
 
   useEffect(() => {
     setDrivers([]);
@@ -576,12 +577,19 @@ export function AddElasticMachine({
                 },
               ]
             : [];
+      const cfAdminKey =
+        driver === 'cloudflare' && cfAdminToken.trim()
+          ? newSecretKey('cf-admin')
+          : undefined;
       const cfApiKey =
         driver === 'cloudflare' && cfApiToken.trim()
           ? newSecretKey('cf-api')
           : undefined;
       const secretsMap: Record<string, string> = {};
       if (secretKey && token.trim()) secretsMap[secretKey] = token.trim();
+      if (cfAdminKey && cfAdminToken.trim()) {
+        secretsMap[cfAdminKey] = cfAdminToken.trim();
+      }
       if (cfApiKey && cfApiToken.trim()) {
         secretsMap[cfApiKey] = cfApiToken.trim();
       }
@@ -602,6 +610,7 @@ export function AddElasticMachine({
                 ...(cfWorkerUrl.trim() && { workerUrl: cfWorkerUrl.trim() }),
                 ...(cfAccountId.trim() && { accountId: cfAccountId.trim() }),
                 instanceType: cfInstanceType,
+                ...(cfAdminKey && { adminTokenSecretKey: cfAdminKey }),
                 ...(cfApiKey && { apiTokenSecretKey: cfApiKey }),
               }
             : {};
@@ -819,17 +828,30 @@ export function AddElasticMachine({
               />
             </Field>
           </div>
-          <Field
-            label="Cloudflare API token (optional, for Deploy)"
-            help="Stored on your host only (never in SQLite). Needs Workers Scripts: Edit and Containers: Edit."
-          >
-            <Input
-              type="password"
-              value={cfApiToken}
-              placeholder="Paste Cloudflare API token"
-              onChange={(e) => setCfApiToken(e.target.value)}
-            />
-          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field
+              label="Worker admin token (optional)"
+              help="Leave blank to auto-generate, or paste an existing Worker's ADMIN_TOKEN."
+            >
+              <Input
+                type="password"
+                value={cfAdminToken}
+                placeholder="Auto-generated if left blank"
+                onChange={(e) => setCfAdminToken(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Cloudflare API token (optional, for Deploy)"
+              help="Stored on your host only (never in SQLite). Optional when logged in with Wrangler."
+            >
+              <Input
+                type="password"
+                value={cfApiToken}
+                placeholder="Paste Cloudflare API token"
+                onChange={(e) => setCfApiToken(e.target.value)}
+              />
+            </Field>
+          </div>
         </div>
       )}
 
