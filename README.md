@@ -21,7 +21,7 @@ All walkthroughs and short previews include English narration, captions and tran
 
 In _Night Routes_, a guide to overnight trains, the researcher works on the computer with the interview notes. The editor works on the laptop with the draft. Both appear in the same window.
 
-Connect machines over Tailscale or built-in SSH (`~/.ssh/config`), run persistent pause-and-resume **Managed machines** (with Docker volumes or Kubernetes PVCs and folder browsing), or spin up isolated **Scalable machines** on Docker, Kubernetes, or Cloudflare Containers with host-side proxy credentials and automatic session restore. Decide separately whether agents can send work between hosts, open an integrated terminal (`⌘J` / `Ctrl+J`), or forward a remote or container dev server port on demand (`port_forward`) right from the app. Work continues when you close the window, as long as the machine stays awake.
+Connect machines over Tailscale or built-in SSH (`~/.ssh/config`), run persistent pause-and-resume **Managed machines** (with Docker volumes, Kubernetes PVCs, or native Cloudflare Container snapshots and folder browsing), or spin up isolated **Scalable machines** on Docker, Kubernetes, or Cloudflare Containers with host-side proxy credentials and automatic session restore. Decide separately whether agents can send work between hosts, open an integrated terminal (`⌘J` / `Ctrl+J`), or forward a remote or container dev server port on demand (`port_forward`) right from the app. Work continues when you close the window, as long as the machine stays awake.
 
 [Connect machines](https://agent-kit.flooper.me/docs/machines/) · [Managed & scalable machines](https://agent-kit.flooper.me/docs/machines/elastic/) · [Watch a cross-machine handoff](apps/site/public/media/handoff.mp4)
 
