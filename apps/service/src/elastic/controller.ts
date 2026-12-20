@@ -6,6 +6,7 @@ import { basename, join } from 'node:path';
 import { WebSocket } from 'ws';
 import {
   createSidecarClient,
+  parseCloudflareConfig,
   type DriverInstanceHandle,
   type DriverPoolProxyHandle,
   type DriverTlsOptions,
@@ -817,6 +818,75 @@ export function createElasticController(deps: ElasticControllerDeps) {
       : null;
   };
 
+  const sanitizeDriverConfig = (
+    raw?: Record<string, unknown>
+  ): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const [k, v] of Object.entries(raw)) {
+      if (
+        k.startsWith('_') ||
+        k === 'hasAdminToken' ||
+        k === 'hasApiToken' ||
+        k === 'adminToken' ||
+        k === 'apiToken'
+      ) {
+        continue;
+      }
+      out[k] = v;
+    }
+    return out;
+  };
+
+  const resolveDriverConfig = (m: ElasticMachine): Record<string, unknown> => {
+    const cfg = sanitizeDriverConfig(m.driverConfig);
+    if (m.driver === 'cloudflare') {
+      const adminKey =
+        typeof cfg.adminTokenSecretKey === 'string' &&
+        cfg.adminTokenSecretKey.trim()
+          ? cfg.adminTokenSecretKey.trim()
+          : `cf-admin-${m.id}`;
+      const apiKey =
+        typeof cfg.apiTokenSecretKey === 'string' &&
+        cfg.apiTokenSecretKey.trim()
+          ? cfg.apiTokenSecretKey.trim()
+          : `cf-api-${m.id}`;
+      const adminToken = secrets.get(adminKey);
+      const apiToken = secrets.get(apiKey);
+      if (adminToken) {
+        deps.registerHidden(adminToken);
+        cfg._adminToken = adminToken;
+      }
+      if (apiToken) {
+        deps.registerHidden(apiToken);
+        cfg._apiToken = apiToken;
+      }
+      cfg.maxInstances = m.limits.maxInstances;
+    }
+    return cfg;
+  };
+
+  const hydrateDriverConfig = (m: ElasticMachine): Record<string, unknown> => {
+    const cfg = sanitizeDriverConfig(m.driverConfig);
+    if (m.driver === 'cloudflare') {
+      const adminKey =
+        typeof cfg.adminTokenSecretKey === 'string' &&
+        cfg.adminTokenSecretKey.trim()
+          ? cfg.adminTokenSecretKey.trim()
+          : `cf-admin-${m.id}`;
+      const apiKey =
+        typeof cfg.apiTokenSecretKey === 'string' &&
+        cfg.apiTokenSecretKey.trim()
+          ? cfg.apiTokenSecretKey.trim()
+          : `cf-api-${m.id}`;
+      cfg.adminTokenSecretKey = adminKey;
+      cfg.apiTokenSecretKey = apiKey;
+      cfg.hasAdminToken = secrets.has(adminKey);
+      cfg.hasApiToken = secrets.has(apiKey);
+    }
+    return cfg;
+  };
+
   const hydrateMachine = (m: ElasticMachine): ElasticMachine => {
     const insts = deps.db.elasticInstances(m.id);
     const activeInstances = insts.filter(
@@ -831,6 +901,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
     const drv = cachedDrivers?.find((d) => d.id === m.driver);
     return {
       ...m,
+      driverConfig: hydrateDriverConfig(m),
       activeInstances,
       sleepingInstances: sleepingInstancesCount,
       ready: drv ? drv.ok : true,
@@ -1026,15 +1097,27 @@ export function createElasticController(deps: ElasticControllerDeps) {
       image,
       adminToken: pool.adminToken,
       config: proxyConfig,
-      driverConfig: machine.driverConfig,
+      driverConfig: resolveDriverConfig(machine),
     });
     poolProxies.set(machine.id, handle);
     return handle;
   };
 
+  const cloudflareAuthHeaderFor = (
+    machineId: string
+  ): Record<string, string> => {
+    const machine = deps.db.elasticMachine(machineId);
+    if (!machine || machine.driver !== 'cloudflare') return {};
+    const cfg = resolveDriverConfig(machine);
+    const adminToken =
+      typeof cfg._adminToken === 'string' ? cfg._adminToken : '';
+    return adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+  };
+
   const workerHeadersFor = (
     inst: StoredElasticInstance
   ): Record<string, string> => ({
+    ...cloudflareAuthHeaderFor(inst.machineId),
     ...(inst.workerHeaders ?? {}),
     ...(inst.workerToken ? { [WORKER_TOKEN_HEADER]: inst.workerToken } : {}),
   });
@@ -1210,7 +1293,11 @@ export function createElasticController(deps: ElasticControllerDeps) {
         const machine = deps.db.elasticMachine(inst.machineId);
         if (inst.externalId && machine) {
           await sidecar
-            .destroy(machine.driver, inst.externalId, machine.driverConfig)
+            .destroy(
+              machine.driver,
+              inst.externalId,
+              resolveDriverConfig(machine)
+            )
             .catch(() => {});
         }
         inst.state = reason ? 'failed' : 'destroyed';
@@ -1314,11 +1401,15 @@ export function createElasticController(deps: ElasticControllerDeps) {
             await sidecar.sleep(
               machine.driver,
               inst.externalId,
-              machine.driverConfig
+              resolveDriverConfig(machine)
             );
           } catch (err) {
             const inspected = await sidecar
-              .inspect(machine.driver, inst.externalId, machine.driverConfig)
+              .inspect(
+                machine.driver,
+                inst.externalId,
+                resolveDriverConfig(machine)
+              )
               .catch(() => ({ state: 'missing' as const }));
             if (inspected.state !== 'sleeping') {
               if (inspected.state === 'missing') {
@@ -1402,7 +1493,11 @@ export function createElasticController(deps: ElasticControllerDeps) {
       // Inspect actual container/pod state before deciding whether to wake or recreate.
       const inspected = existing.externalId
         ? await sidecar
-            .inspect(machine.driver, existing.externalId, machine.driverConfig)
+            .inspect(
+              machine.driver,
+              existing.externalId,
+              resolveDriverConfig(machine)
+            )
             .catch(() => ({ state: 'missing' as const }))
         : { state: 'missing' as const };
       if (inspected.state === 'sleeping') {
@@ -1426,7 +1521,11 @@ export function createElasticController(deps: ElasticControllerDeps) {
       // so we never create a duplicate singleton row.
       const inspected = existing.externalId
         ? await sidecar
-            .inspect(machine.driver, existing.externalId, machine.driverConfig)
+            .inspect(
+              machine.driver,
+              existing.externalId,
+              resolveDriverConfig(machine)
+            )
             .catch(() => ({ state: 'missing' as const }))
         : { state: 'missing' as const };
       if (inspected.state === 'sleeping' && existing.externalId) {
@@ -1464,7 +1563,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
         checkAborted();
         const handle = await sidecar.wake(machine.driver, existing.externalId, {
           poolProxy: proxyHandle,
-          driverConfig: machine.driverConfig,
+          driverConfig: resolveDriverConfig(machine),
         });
         existing.externalId = handle.externalId;
         existing.workerUrl = handle.workerUrl;
@@ -1496,7 +1595,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
               .inspect(
                 machine.driver,
                 existing.externalId,
-                machine.driverConfig
+                resolveDriverConfig(machine)
               )
               .catch(() => ({ state: 'missing' as const }))
           : { state: 'missing' as const };
@@ -1512,7 +1611,11 @@ export function createElasticController(deps: ElasticControllerDeps) {
           // User stopped a wake after container started — put it back to sleep
           // rather than destroying the managed container and scrubbing its token.
           await sidecar
-            .sleep(machine.driver, existing.externalId, machine.driverConfig)
+            .sleep(
+              machine.driver,
+              existing.externalId,
+              resolveDriverConfig(machine)
+            )
             .catch(() => {});
           existing.state = 'sleeping';
           existing.workerUrl = null;
@@ -1600,7 +1703,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
           persistentDiskId: machine.id,
           poolProxy: proxyHandle,
           machineName: machine.name,
-          driverConfig: machine.driverConfig,
+          driverConfig: resolveDriverConfig(machine),
         }
       );
 
@@ -1848,7 +1951,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
             env: containerEnv,
             poolProxy: proxyHandle,
             machineName: machine.name,
-            driverConfig: machine.driverConfig,
+            driverConfig: resolveDriverConfig(machine),
           }
         );
 
@@ -2171,7 +2274,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
                   .inspect(
                     machine.driver,
                     currentInst.externalId,
-                    machine.driverConfig
+                    resolveDriverConfig(machine)
                   )
                   .catch(() => null);
                 if (inspected?.state === 'oom') {
@@ -2531,6 +2634,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
     const pathUrl = base.toString();
     const legacyUrl = `${inst.wsUrl}${inst.wsUrl.includes('?') ? '&' : '?'}${legacyQuery}`;
     const headers: Record<string, string> = {
+      ...cloudflareAuthHeaderFor(inst.machineId),
       ...(inst.wsHeaders ?? {}),
       ...(inst.workerToken ? { [WORKER_TOKEN_HEADER]: inst.workerToken } : {}),
     };
@@ -2743,18 +2847,44 @@ export function createElasticController(deps: ElasticControllerDeps) {
           400
         );
       }
+      if (!cachedDriver && driver === 'cloudflare' && kind === 'managed') {
+        throw new UserError(
+          'Driver "cloudflare" does not support managed machines.',
+          400
+        );
+      }
       const id = newId('el');
       const now = Date.now();
       const baseNetwork =
         kind === 'managed' ? DEFAULT_MANAGED_NETWORK : DEFAULT_NETWORK;
       const baseLimits =
         kind === 'managed' ? DEFAULT_MANAGED_LIMITS : DEFAULT_LIMITS;
+      const cleanDriverConfig = sanitizeDriverConfig(input.driverConfig);
+      if (driver === 'cloudflare') {
+        try {
+          parseCloudflareConfig(cleanDriverConfig);
+        } catch (err) {
+          throw new UserError((err as Error).message, 400);
+        }
+        if (
+          typeof cleanDriverConfig.adminTokenSecretKey !== 'string' ||
+          !cleanDriverConfig.adminTokenSecretKey.trim()
+        ) {
+          cleanDriverConfig.adminTokenSecretKey = `cf-admin-${id}`;
+        }
+        if (
+          typeof cleanDriverConfig.apiTokenSecretKey !== 'string' ||
+          !cleanDriverConfig.apiTokenSecretKey.trim()
+        ) {
+          cleanDriverConfig.apiTokenSecretKey = `cf-api-${id}`;
+        }
+      }
       const machine: ElasticMachine = {
         id,
         name,
         kind,
         driver,
-        driverConfig: input.driverConfig ?? {},
+        driverConfig: cleanDriverConfig,
         ...(input.dockerfile !== undefined && { dockerfile: input.dockerfile }),
         ...(input.image !== undefined && { image: input.image }),
         ...(input.setupScript !== undefined && {
@@ -2777,6 +2907,14 @@ export function createElasticController(deps: ElasticControllerDeps) {
       if (input.secrets !== undefined) {
         secrets.setMany(validateSecretsMap(input.secrets));
       }
+      if (driver === 'cloudflare') {
+        const adminKey = String(cleanDriverConfig.adminTokenSecretKey);
+        if (!secrets.has(adminKey)) {
+          const generated = randomBytes(32).toString('hex');
+          secrets.setMany({ [adminKey]: generated });
+          deps.registerHidden(generated);
+        }
+      }
       deps.db.saveElasticMachine(machine);
       const hydrated = hydrateMachine(machine);
       deps.publish({ type: 'elastic_machine', machine: hydrated });
@@ -2793,11 +2931,37 @@ export function createElasticController(deps: ElasticControllerDeps) {
       if (patch.name !== undefined && typeof patch.name !== 'string') {
         throw new UserError('Machine name must be a string.');
       }
+      let mergedDriverConfig = existing.driverConfig;
+      if (patch.driverConfig !== undefined) {
+        const cleaned = sanitizeDriverConfig(patch.driverConfig);
+        if (existing.driver === 'cloudflare') {
+          try {
+            parseCloudflareConfig(cleaned);
+          } catch (err) {
+            throw new UserError((err as Error).message, 400);
+          }
+          // Preserve secret key references if omitted in partial driverConfig patches.
+          if (
+            !cleaned.adminTokenSecretKey &&
+            existing.driverConfig.adminTokenSecretKey
+          ) {
+            cleaned.adminTokenSecretKey =
+              existing.driverConfig.adminTokenSecretKey;
+          }
+          if (
+            !cleaned.apiTokenSecretKey &&
+            existing.driverConfig.apiTokenSecretKey
+          ) {
+            cleaned.apiTokenSecretKey = existing.driverConfig.apiTokenSecretKey;
+          }
+        }
+        mergedDriverConfig = cleaned;
+      }
       const next: ElasticMachine = {
         ...existing,
         ...(patch.name !== undefined && { name: patch.name.trim() }),
         ...(patch.driverConfig !== undefined && {
-          driverConfig: patch.driverConfig,
+          driverConfig: mergedDriverConfig,
         }),
         ...(patch.dockerfile !== undefined && { dockerfile: patch.dockerfile }),
         ...(patch.image !== undefined && { image: patch.image }),
@@ -2835,14 +2999,15 @@ export function createElasticController(deps: ElasticControllerDeps) {
         if (!needsProxy && nonTerminalInstancesForMachine(id).length === 0) {
           poolProxies.delete(id);
           await sidecar
-            .removePoolProxy(next.driver, id, next.driverConfig)
+            .removePoolProxy(next.driver, id, resolveDriverConfig(next))
             .catch(() => {});
         } else {
-          await ensureProxy(next, true).catch((err) =>
+          await ensureProxy(next, true).catch((err) => {
+            poolProxies.delete(id);
             log(
               `elastic: failed to refresh pool proxy for ${id}: ${(err as Error).message}`
-            )
-          );
+            );
+          });
         }
       }
 
@@ -2890,16 +3055,33 @@ export function createElasticController(deps: ElasticControllerDeps) {
         }
         poolProxies.delete(id);
         await sidecar
-          .removePoolProxy(existing.driver, id, existing.driverConfig)
+          .removePoolProxy(existing.driver, id, resolveDriverConfig(existing))
           .catch(() => {});
         if (existing.kind === 'managed') {
           await sidecar
-            .deleteDisk(existing.driver, existing.id, existing.driverConfig)
+            .deleteDisk(
+              existing.driver,
+              existing.id,
+              resolveDriverConfig(existing)
+            )
             .catch((err) =>
               log(
                 `elastic: failed to delete persistent disk for ${id}: ${(err as Error).message}`
               )
             );
+        }
+        if (existing.driver === 'cloudflare') {
+          const adminKey =
+            typeof existing.driverConfig.adminTokenSecretKey === 'string' &&
+            existing.driverConfig.adminTokenSecretKey.trim()
+              ? existing.driverConfig.adminTokenSecretKey.trim()
+              : `cf-admin-${id}`;
+          const apiKey =
+            typeof existing.driverConfig.apiTokenSecretKey === 'string' &&
+            existing.driverConfig.apiTokenSecretKey.trim()
+              ? existing.driverConfig.apiTokenSecretKey.trim()
+              : `cf-api-${id}`;
+          secrets.setMany({ [adminKey]: null, [apiKey]: null });
         }
         secrets.removePool(id);
         deps.db.deleteElasticMachine(id);
@@ -2914,7 +3096,14 @@ export function createElasticController(deps: ElasticControllerDeps) {
       }
     },
 
-    async buildImage(id: string): Promise<{ imageTag: string }> {
+    async probeMachine(id: string): Promise<ElasticDriverInfo> {
+      const machine = requireMachine(id);
+      return sidecar.probe(machine.driver, resolveDriverConfig(machine));
+    },
+
+    async buildImage(
+      id: string
+    ): Promise<{ imageTag: string; workerUrl?: string }> {
       const machine = requireMachine(id);
       try {
         const res = await sidecar.buildImage(
@@ -2922,7 +3111,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
           {
             dockerfile: machine.dockerfile,
             serviceBundlePath: deps.defaultServiceBundlePath,
-            driverConfig: machine.driverConfig,
+            driverConfig: resolveDriverConfig(machine),
           },
           (line) => {
             deps.publish({
@@ -2934,16 +3123,31 @@ export function createElasticController(deps: ElasticControllerDeps) {
         );
         const current = deps.db.elasticMachine(id);
         if (!current) return res;
+        const nextDriverConfig =
+          res.workerUrl && current.driver === 'cloudflare'
+            ? {
+                ...sanitizeDriverConfig(current.driverConfig),
+                workerUrl: res.workerUrl,
+              }
+            : current.driverConfig;
         const updated: ElasticMachine = {
           ...current,
           image: res.imageTag,
+          driverConfig: nextDriverConfig,
           updatedAt: Date.now(),
         };
         deps.db.saveElasticMachine(updated);
+        if (current.driver === 'cloudflare') {
+          // Drop any cached Worker endpoint/token so audit & next create use the fresh deploy.
+          poolProxies.delete(id);
+        }
         deps.publish({
           type: 'elastic_build_log',
           machineId: id,
-          line: `Built image ${res.imageTag}`,
+          line:
+            current.driver === 'cloudflare'
+              ? `Deployed ${res.imageTag}${res.workerUrl ? ` (${res.workerUrl})` : ''}`
+              : `Built image ${res.imageTag}`,
           done: true,
         });
         deps.publish({
@@ -3050,18 +3254,38 @@ export function createElasticController(deps: ElasticControllerDeps) {
       since = 0,
       limit = 200
     ): Promise<EgressAuditEntry[]> {
-      requireMachine(machineId);
+      const machine = requireMachine(machineId);
       const proxy = poolProxies.get(machineId);
-      if (!proxy) return [];
-      const res = await rawHttpRequest(
-        `${proxy.adminUrl}/admin/audit?since=${since}&limit=${limit}`,
-        {
-          method: 'GET',
-          headers: {
+      let adminUrl = proxy?.adminUrl;
+      let headers: Record<string, string> = proxy
+        ? {
             ...(proxy.adminHeaders ?? {}),
             [PROXY_ADMIN_TOKEN_HEADER]: proxy.adminToken,
-          },
-          tls: proxy.tls,
+          }
+        : {};
+      if (!adminUrl && machine.driver === 'cloudflare') {
+        const cfg = resolveDriverConfig(machine);
+        const workerUrl =
+          typeof cfg.workerUrl === 'string'
+            ? cfg.workerUrl.replace(/\/+$/, '')
+            : '';
+        const adminToken =
+          typeof cfg._adminToken === 'string' ? cfg._adminToken : '';
+        if (workerUrl && adminToken) {
+          adminUrl = `${workerUrl}/admin/pools/${encodeURIComponent(machineId)}`;
+          headers = {
+            Authorization: `Bearer ${adminToken}`,
+            [PROXY_ADMIN_TOKEN_HEADER]: adminToken,
+          };
+        }
+      }
+      if (!adminUrl) return [];
+      const res = await rawHttpRequest(
+        `${adminUrl}/admin/audit?since=${since}&limit=${limit}`,
+        {
+          method: 'GET',
+          headers,
+          tls: proxy?.tls,
           timeoutMs: 10_000,
         }
       );
@@ -3100,7 +3324,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
         machine.driver,
         inst.externalId,
         tail,
-        machine.driverConfig
+        resolveDriverConfig(machine)
       );
     },
 
@@ -3292,10 +3516,11 @@ export function createElasticController(deps: ElasticControllerDeps) {
         { driverId: string; driverConfig: Record<string, unknown> }
       >();
       for (const machine of machines) {
+        const resolvedCfg = resolveDriverConfig(machine);
         const cfgKey = `${machine.driver}:${JSON.stringify(machine.driverConfig ?? {})}`;
         driversUsed.set(cfgKey, {
           driverId: machine.driver,
-          driverConfig: machine.driverConfig,
+          driverConfig: resolvedCfg,
         });
         const stored = nonTerminalInstancesForMachine(machine.id);
         let surviving = 0;
@@ -3309,7 +3534,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
             continue;
           }
           const status = await sidecar
-            .inspect(machine.driver, inst.externalId, machine.driverConfig)
+            .inspect(machine.driver, inst.externalId, resolvedCfg)
             .catch(() => ({ state: 'missing' as const }));
           if (status.state === 'sleeping' && machine.kind === 'managed') {
             const wasRunning = inst.state === 'running';

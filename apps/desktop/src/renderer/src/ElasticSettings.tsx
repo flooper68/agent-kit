@@ -49,7 +49,17 @@ const DRIVER_LABEL: Record<string, string> = {
   docker: 'Docker',
   k8s: 'Kubernetes',
   kubernetes: 'Kubernetes',
+  cloudflare: 'Cloudflare Containers',
 };
+
+const CLOUDFLARE_TIER_OPTIONS = [
+  { key: 'lite', text: 'Lite (256 MB)' },
+  { key: 'basic', text: 'Basic (1 GB)' },
+  { key: 'standard-1', text: 'Standard-1 (4 GB)' },
+  { key: 'standard-2', text: 'Standard-2 (6 GB)' },
+  { key: 'standard-3', text: 'Standard-3 (8 GB)' },
+  { key: 'standard-4', text: 'Standard-4 (12 GB)' },
+];
 
 const PHASE_LABEL: Record<string, string> = {
   queued: 'Queued',
@@ -378,8 +388,8 @@ export function ScalableMachinesSection({
             <div className="flex flex-col">
               <span className="font-medium">No scalable machines yet</span>
               <span className="text-xs text-muted-foreground">
-                Spin up isolated Docker or Kubernetes agent containers on demand
-                with secretless egress proxy credentials.
+                Spin up isolated Docker, Kubernetes, or Cloudflare agent
+                containers on demand with secretless egress proxy credentials.
               </span>
             </div>
           </div>
@@ -498,6 +508,12 @@ export function AddElasticMachine({
   const [driver, setDriver] = useState('docker');
   const [k8sNamespace, setK8sNamespace] = useState('agent-kit');
   const [k8sStorageClass, setK8sStorageClass] = useState('');
+  const [cfWorkerName, setCfWorkerName] = useState('agent-kit-cf-worker');
+  const [cfWorkerUrl, setCfWorkerUrl] = useState('');
+  const [cfAccountId, setCfAccountId] = useState('');
+  const [cfInstanceType, setCfInstanceType] = useState('standard-1');
+  const [cfAdminToken, setCfAdminToken] = useState('');
+  const [cfApiToken, setCfApiToken] = useState('');
   const [authMode, setAuthMode] = useState<
     'setup-token' | 'api-key' | 'persistent' | 'none'
   >('setup-token');
@@ -516,9 +532,9 @@ export function AddElasticMachine({
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
-    onTyped(Boolean(token.trim()));
+    onTyped(Boolean(token.trim() || cfAdminToken.trim() || cfApiToken.trim()));
     return () => onTyped(false);
-  }, [onTyped, token]);
+  }, [onTyped, token, cfAdminToken, cfApiToken]);
 
   useEffect(() => {
     setDrivers([]);
@@ -561,8 +577,24 @@ export function AddElasticMachine({
                 },
               ]
             : [];
+      const cfAdminKey =
+        driver === 'cloudflare' && cfAdminToken.trim()
+          ? newSecretKey('cf-admin')
+          : undefined;
+      const cfApiKey =
+        driver === 'cloudflare' && cfApiToken.trim()
+          ? newSecretKey('cf-api')
+          : undefined;
+      const secretsMap: Record<string, string> = {};
+      if (secretKey && token.trim()) secretsMap[secretKey] = token.trim();
+      if (cfAdminKey && cfAdminToken.trim()) {
+        secretsMap[cfAdminKey] = cfAdminToken.trim();
+      }
+      if (cfApiKey && cfApiToken.trim()) {
+        secretsMap[cfApiKey] = cfApiToken.trim();
+      }
       const secrets =
-        secretKey && token.trim() ? { [secretKey]: token.trim() } : undefined;
+        Object.keys(secretsMap).length > 0 ? secretsMap : undefined;
       const driverConfig =
         driver === 'k8s'
           ? {
@@ -572,7 +604,16 @@ export function AddElasticMachine({
                   storageClass: k8sStorageClass.trim(),
                 }),
             }
-          : {};
+          : driver === 'cloudflare'
+            ? {
+                workerName: cfWorkerName.trim() || 'agent-kit-cf-worker',
+                ...(cfWorkerUrl.trim() && { workerUrl: cfWorkerUrl.trim() }),
+                ...(cfAccountId.trim() && { accountId: cfAccountId.trim() }),
+                instanceType: cfInstanceType,
+                ...(cfAdminKey && { adminTokenSecretKey: cfAdminKey }),
+                ...(cfApiKey && { apiTokenSecretKey: cfApiKey }),
+              }
+            : {};
       const created = await host.call<ElasticMachine>(
         'POST',
         'elastic/machines',
@@ -670,10 +711,18 @@ export function AddElasticMachine({
           <Segments
             label="Runtime driver"
             className={SEGMENTS_AUTO}
-            options={[
-              { key: 'docker', text: 'Docker' },
-              { key: 'k8s', text: 'Kubernetes' },
-            ]}
+            options={
+              isManaged
+                ? [
+                    { key: 'docker', text: 'Docker' },
+                    { key: 'k8s', text: 'Kubernetes' },
+                  ]
+                : [
+                    { key: 'docker', text: 'Docker' },
+                    { key: 'k8s', text: 'Kubernetes' },
+                    { key: 'cloudflare', text: 'Cloudflare' },
+                  ]
+            }
             value={driver}
             onChange={setDriver}
           />
@@ -720,6 +769,89 @@ export function AddElasticMachine({
               />
             </Field>
           )}
+        </div>
+      )}
+
+      {driver === 'cloudflare' && (
+        <div className="card flex flex-col gap-3 p-3.5">
+          <div className="flex flex-col">
+            <span className="font-medium">Cloudflare Containers</span>
+            <span className="text-xs text-muted-foreground">
+              Deploy a thin compute Worker into your Cloudflare account or point
+              at an existing one. Claude & egress secrets stay on your host and
+              are injected in Durable Object memory via{' '}
+              <code className="font-mono">interceptOutboundHttps</code>.
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Worker name">
+              <Input
+                value={cfWorkerName}
+                placeholder="agent-kit-cf-worker"
+                onChange={(e) => setCfWorkerName(e.target.value)}
+              />
+            </Field>
+            <Field label="Container tier">
+              <select
+                aria-label="Container tier"
+                className="field"
+                value={cfInstanceType}
+                onChange={(e) => setCfInstanceType(e.target.value)}
+              >
+                {CLOUDFLARE_TIER_OPTIONS.map((t) => (
+                  <option key={t.key} value={t.key}>
+                    {t.text}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field
+              label="Worker URL (optional)"
+              help="Filled automatically after deploying the Worker."
+            >
+              <Input
+                value={cfWorkerUrl}
+                placeholder="https://agent-kit-cf-worker.your-subdomain.workers.dev"
+                onChange={(e) => setCfWorkerUrl(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Cloudflare Account ID (optional)"
+              help="Used by one-click Deploy Worker."
+            >
+              <Input
+                value={cfAccountId}
+                placeholder="32-char account ID"
+                onChange={(e) => setCfAccountId(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field
+              label="Worker admin token (optional)"
+              help="Leave blank to auto-generate, or paste an existing Worker's ADMIN_TOKEN."
+            >
+              <Input
+                type="password"
+                value={cfAdminToken}
+                placeholder="Auto-generated if left blank"
+                onChange={(e) => setCfAdminToken(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Cloudflare API token (optional, for Deploy)"
+              help="Stored on your host only (never in SQLite). Optional when logged in with Wrangler."
+            >
+              <Input
+                type="password"
+                value={cfApiToken}
+                placeholder="Paste Cloudflare API token"
+                onChange={(e) => setCfApiToken(e.target.value)}
+              />
+            </Field>
+          </div>
         </div>
       )}
 
@@ -1001,6 +1133,30 @@ export function ElasticMachinePage({
   const [busyAction, setBusyAction] = useState(false);
   const [busyPower, setBusyPower] = useState(false);
   const [busyKeepAwake, setBusyKeepAwake] = useState(false);
+  const [probingDriver, setProbingDriver] = useState(false);
+  const [probeResult, setProbeResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const isCloudflare = liveMachine.driver === 'cloudflare';
+  const serverCfWorkerUrl = String(liveMachine.driverConfig.workerUrl ?? '');
+  const serverCfWorkerName = String(
+    liveMachine.driverConfig.workerName ?? 'agent-kit-cf-worker'
+  );
+  const serverCfAccountId = String(liveMachine.driverConfig.accountId ?? '');
+  const serverCfInstanceType = String(
+    liveMachine.driverConfig.instanceType ?? 'standard-1'
+  );
+  const cfHasAdminToken = Boolean(liveMachine.driverConfig.hasAdminToken);
+  const cfHasApiToken = Boolean(liveMachine.driverConfig.hasApiToken);
+
+  const [cfWorkerUrl, setCfWorkerUrl] = useState(serverCfWorkerUrl);
+  const [cfWorkerName, setCfWorkerName] = useState(serverCfWorkerName);
+  const [cfAccountId, setCfAccountId] = useState(serverCfAccountId);
+  const [cfInstanceType, setCfInstanceType] = useState(serverCfInstanceType);
+  const [cfNewAdminToken, setCfNewAdminToken] = useState('');
+  const [cfNewApiToken, setCfNewApiToken] = useState('');
 
   // Editable form state for Environment & Egress tab.
   const [name, setName] = useState(liveMachine.name);
@@ -1106,6 +1262,10 @@ export function ElasticMachinePage({
     setMaxLifetimeSec(String(m.limits.maxLifetimeSec));
     setMaxPermission(m.limits.maxPermission);
     setDestroyOnSettle(m.limits.destroyOnSettle);
+    setCfWorkerUrl(String(m.driverConfig.workerUrl ?? ''));
+    setCfWorkerName(String(m.driverConfig.workerName ?? 'agent-kit-cf-worker'));
+    setCfAccountId(String(m.driverConfig.accountId ?? ''));
+    setCfInstanceType(String(m.driverConfig.instanceType ?? 'standard-1'));
   }, []);
 
   const rulesChanged =
@@ -1124,6 +1284,8 @@ export function ElasticMachinePage({
 
   const isDirty =
     Boolean(newClaudeToken.trim()) ||
+    Boolean(cfNewAdminToken.trim()) ||
+    Boolean(cfNewApiToken.trim()) ||
     Object.values(ruleSecrets).some((v) => v.trim()) ||
     name !== liveMachine.name ||
     image !== (liveMachine.image ?? '') ||
@@ -1137,6 +1299,11 @@ export function ElasticMachinePage({
     memoryMb !== String(liveMachine.limits.memoryMb ?? 2048) ||
     maxPermission !== liveMachine.limits.maxPermission ||
     rulesChanged ||
+    (isCloudflare &&
+      (cfWorkerUrl !== serverCfWorkerUrl ||
+        cfWorkerName !== serverCfWorkerName ||
+        cfAccountId !== serverCfAccountId ||
+        cfInstanceType !== serverCfInstanceType)) ||
     (isManaged
       ? diskGb !== String(liveMachine.limits.diskGb ?? 10) ||
         idleSleepMin !==
@@ -1206,22 +1373,48 @@ export function ElasticMachinePage({
 
   const buildImage = async () => {
     setActionError(null);
+    setProbeResult(null);
     client.elasticBuildLogs.set(liveMachine.id, []);
     client.elasticBuilding.set(liveMachine.id, true);
     client.elasticChanged.bump();
     try {
-      const res = await client.call<{ imageTag: string }>(
+      const res = await client.call<{ imageTag: string; workerUrl?: string }>(
         'POST',
         `elastic/machines/${liveMachine.id}/build`,
         {},
-        300_000
+        600_000
       );
       setImage(res.imageTag);
+      if (res.workerUrl) setCfWorkerUrl(res.workerUrl);
     } catch (err) {
       setActionError((err as Error).message);
     } finally {
       client.elasticBuilding.set(liveMachine.id, false);
       client.elasticChanged.bump();
+    }
+  };
+
+  const testConnection = async () => {
+    setActionError(null);
+    setProbeResult(null);
+    setProbingDriver(true);
+    try {
+      const res = await client.call<ElasticDriverInfo>(
+        'POST',
+        `elastic/machines/${liveMachine.id}/probe`,
+        {},
+        15_000
+      );
+      setProbeResult({
+        ok: res.ok,
+        message: res.ok
+          ? `${res.name} reachable`
+          : (res.error ?? 'Connection check failed'),
+      });
+    } catch (err) {
+      setProbeResult({ ok: false, message: (err as Error).message });
+    } finally {
+      setProbingDriver(false);
     }
   };
 
@@ -1321,6 +1514,30 @@ export function ElasticMachinePage({
       for (const [key, val] of Object.entries(ruleSecrets)) {
         if (val.trim()) secrets[key] = val.trim();
       }
+      let nextDriverConfig: Record<string, unknown> | undefined;
+      if (isCloudflare) {
+        const adminKey =
+          typeof liveMachine.driverConfig.adminTokenSecretKey === 'string' &&
+          liveMachine.driverConfig.adminTokenSecretKey.trim()
+            ? liveMachine.driverConfig.adminTokenSecretKey.trim()
+            : `cf-admin-${liveMachine.id}`;
+        const apiKey =
+          typeof liveMachine.driverConfig.apiTokenSecretKey === 'string' &&
+          liveMachine.driverConfig.apiTokenSecretKey.trim()
+            ? liveMachine.driverConfig.apiTokenSecretKey.trim()
+            : `cf-api-${liveMachine.id}`;
+        if (cfNewAdminToken.trim()) secrets[adminKey] = cfNewAdminToken.trim();
+        if (cfNewApiToken.trim()) secrets[apiKey] = cfNewApiToken.trim();
+        nextDriverConfig = {
+          ...liveMachine.driverConfig,
+          workerName: cfWorkerName.trim() || 'agent-kit-cf-worker',
+          workerUrl: cfWorkerUrl.trim() || undefined,
+          accountId: cfAccountId.trim() || undefined,
+          instanceType: cfInstanceType,
+          adminTokenSecretKey: adminKey,
+          apiTokenSecretKey: apiKey,
+        };
+      }
       const nextProviders = [
         ...liveMachine.providers.filter((p) => p.kind !== 'claude'),
         ...(claudeMode === 'persistent'
@@ -1353,6 +1570,7 @@ export function ElasticMachinePage({
         `elastic/machines/${liveMachine.id}`,
         {
           name: name.trim(),
+          ...(nextDriverConfig && { driverConfig: nextDriverConfig }),
           image: image.trim(),
           dockerfile: dockerfile.trim(),
           setupScript: setupScript.trim(),
@@ -1401,6 +1619,8 @@ export function ElasticMachinePage({
       syncFormFromMachine(updated);
       lastSyncedAt.at = updated.updatedAt;
       setNewClaudeToken('');
+      setCfNewAdminToken('');
+      setCfNewApiToken('');
       setRuleSecrets({});
       setSavedNotice(
         isManaged
@@ -1635,21 +1855,54 @@ export function ElasticMachinePage({
           <div className="card flex flex-col gap-3 p-3.5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 flex-col">
-                <span className="font-medium">Worker image</span>
+                <span className="font-medium">
+                  {isCloudflare
+                    ? 'Cloudflare Worker & container'
+                    : 'Worker image'}
+                </span>
                 <span className="truncate text-xs text-muted-foreground">
-                  {liveMachine.image || 'agent-kit-worker:latest (default)'}
+                  {isCloudflare
+                    ? serverCfWorkerUrl ||
+                      `${serverCfWorkerName} (${serverCfInstanceType}) — not deployed yet`
+                    : liveMachine.image || 'agent-kit-worker:latest (default)'}
                 </span>
               </div>
-              <Button
-                small
-                kind="second"
-                disabled={building}
-                onClick={() => void buildImage()}
-              >
-                {building ? <Spin size={13} /> : <Hammer size={13} />}
-                {building ? 'Building…' : 'Build worker image'}
-              </Button>
+              <div className="flex shrink-0 items-center gap-2">
+                {isCloudflare && (
+                  <Button
+                    small
+                    kind="second"
+                    disabled={probingDriver || !serverCfWorkerUrl}
+                    onClick={() => void testConnection()}
+                  >
+                    {probingDriver ? <Spin size={13} /> : null}
+                    Test connection
+                  </Button>
+                )}
+                <Button
+                  small
+                  kind="second"
+                  disabled={building}
+                  onClick={() => void buildImage()}
+                >
+                  {building ? <Spin size={13} /> : <Hammer size={13} />}
+                  {building
+                    ? isCloudflare
+                      ? 'Deploying…'
+                      : 'Building…'
+                    : isCloudflare
+                      ? 'Deploy worker & container'
+                      : 'Build worker image'}
+                </Button>
+              </div>
             </div>
+            {probeResult && (
+              <p
+                className={`text-xs ${probeResult.ok ? 'text-success' : 'text-warning-text'}`}
+              >
+                {probeResult.message}
+              </p>
+            )}
             {buildLogs.length > 0 && (
               <pre className="max-h-36 overflow-auto rounded-md border bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground">
                 {buildLogs.join('\n')}
@@ -1804,6 +2057,95 @@ export function ElasticMachinePage({
               />
             </Field>
           </div>
+
+          {isCloudflare && (
+            <div className="card flex flex-col gap-3 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col">
+                  <span className="font-medium">Cloudflare Containers</span>
+                  <span className="text-xs text-muted-foreground">
+                    Worker endpoint, container tier, and host-only tokens for
+                    deploy and admin authentication.
+                  </span>
+                </div>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {cfHasAdminToken ? 'Admin token saved' : 'No admin token'} ·{' '}
+                  {cfHasApiToken ? 'API token saved' : 'No API token'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Worker name">
+                  <Input
+                    value={cfWorkerName}
+                    placeholder="agent-kit-cf-worker"
+                    onChange={(e) => setCfWorkerName(e.target.value)}
+                  />
+                </Field>
+                <Field label="Container tier">
+                  <select
+                    aria-label="Container tier"
+                    className="field"
+                    value={cfInstanceType}
+                    onChange={(e) => setCfInstanceType(e.target.value)}
+                  >
+                    {CLOUDFLARE_TIER_OPTIONS.map((t) => (
+                      <option key={t.key} value={t.key}>
+                        {t.text}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Worker URL">
+                  <Input
+                    value={cfWorkerUrl}
+                    placeholder="https://agent-kit-cf-worker.your-subdomain.workers.dev"
+                    onChange={(e) => setCfWorkerUrl(e.target.value)}
+                  />
+                </Field>
+                <Field label="Cloudflare Account ID">
+                  <Input
+                    value={cfAccountId}
+                    placeholder="32-char account ID"
+                    onChange={(e) => setCfAccountId(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field
+                  label="Worker admin token"
+                  help="Auto-generated on create; leave blank to keep current secret."
+                >
+                  <Input
+                    type="password"
+                    value={cfNewAdminToken}
+                    placeholder={
+                      cfHasAdminToken
+                        ? 'Saved (enter new value to rotate)'
+                        : 'Paste Worker ADMIN_TOKEN'
+                    }
+                    onChange={(e) => setCfNewAdminToken(e.target.value)}
+                  />
+                </Field>
+                <Field
+                  label="Cloudflare API token"
+                  help="Used by Deploy worker & container (never leaves your host)."
+                >
+                  <Input
+                    type="password"
+                    value={cfNewApiToken}
+                    placeholder={
+                      cfHasApiToken
+                        ? 'Saved (enter new value to replace)'
+                        : 'Paste Cloudflare API token'
+                    }
+                    onChange={(e) => setCfNewApiToken(e.target.value)}
+                  />
+                </Field>
+              </div>
+            </div>
+          )}
 
           <div className="card flex flex-col gap-3 p-3.5">
             <div className="flex items-center justify-between">
@@ -2047,24 +2389,28 @@ export function ElasticMachinePage({
           {isManaged ? (
             <>
               <div className="grid grid-cols-3 gap-3">
-                <Field label="CPU cores">
-                  <Input
-                    type="number"
-                    min={0.5}
-                    step={0.5}
-                    value={cpu}
-                    onChange={(e) => setCpu(e.target.value)}
-                  />
-                </Field>
-                <Field label="Memory (MB)">
-                  <Input
-                    type="number"
-                    min={128}
-                    step={128}
-                    value={memoryMb}
-                    onChange={(e) => setMemoryMb(e.target.value)}
-                  />
-                </Field>
+                {!isCloudflare && (
+                  <>
+                    <Field label="CPU cores">
+                      <Input
+                        type="number"
+                        min={0.5}
+                        step={0.5}
+                        value={cpu}
+                        onChange={(e) => setCpu(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Memory (MB)">
+                      <Input
+                        type="number"
+                        min={128}
+                        step={128}
+                        value={memoryMb}
+                        onChange={(e) => setMemoryMb(e.target.value)}
+                      />
+                    </Field>
+                  </>
+                )}
                 <Field label="Persistent disk (GB)">
                   <Input
                     type="number"
@@ -2127,24 +2473,28 @@ export function ElasticMachinePage({
                     onChange={(e) => setMaxInstances(e.target.value)}
                   />
                 </Field>
-                <Field label="CPU cores">
-                  <Input
-                    type="number"
-                    min={0.5}
-                    step={0.5}
-                    value={cpu}
-                    onChange={(e) => setCpu(e.target.value)}
-                  />
-                </Field>
-                <Field label="Memory (MB)">
-                  <Input
-                    type="number"
-                    min={128}
-                    step={128}
-                    value={memoryMb}
-                    onChange={(e) => setMemoryMb(e.target.value)}
-                  />
-                </Field>
+                {!isCloudflare && (
+                  <>
+                    <Field label="CPU cores">
+                      <Input
+                        type="number"
+                        min={0.5}
+                        step={0.5}
+                        value={cpu}
+                        onChange={(e) => setCpu(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Memory (MB)">
+                      <Input
+                        type="number"
+                        min={128}
+                        step={128}
+                        value={memoryMb}
+                        onChange={(e) => setMemoryMb(e.target.value)}
+                      />
+                    </Field>
+                  </>
+                )}
                 <Field label="Idle destroy (sec)">
                   <Input
                     type="number"

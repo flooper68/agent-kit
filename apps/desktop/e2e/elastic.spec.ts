@@ -354,3 +354,96 @@ test('configures a managed machine, toggles keep awake, uses unified Folder pick
   await expect(panel().getByText('No managed machines yet')).toBeVisible();
   void app;
 });
+
+test('configures a Cloudflare Containers scalable machine, keeps Managed Cloudflare hidden, and saves host-only tokens', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(panel()).toBeVisible();
+
+  // Cloudflare is Scalable-only in T-13: must NOT appear in Add managed machine.
+  await panel()
+    .getByRole('button', { name: 'Add managed machine', exact: true })
+    .click();
+  await expect(
+    panel().getByRole('radio', { name: 'Cloudflare', exact: true })
+  ).toHaveCount(0);
+  await panel()
+    .getByRole('button', { name: 'Machines', exact: true })
+    .first()
+    .click();
+
+  // Create a Cloudflare Containers scalable pool.
+  await panel()
+    .getByRole('button', { name: 'Add scalable machine', exact: true })
+    .click();
+  await panel().getByLabel('Name').fill('Cloudflare Sandboxes');
+  await panel().getByRole('radio', { name: 'Cloudflare', exact: true }).click();
+  await expect(
+    panel().getByText('Cloudflare Containers', { exact: true })
+  ).toBeVisible();
+  await panel().getByLabel('Worker name').fill('ak-cf-demo');
+  await panel().getByLabel('Container tier').selectOption('standard-2');
+  await panel()
+    .getByLabel('Cloudflare Account ID (optional)')
+    .fill('acc1234567890');
+  await shoot('cloudflare-add');
+  await panel()
+    .getByRole('button', { name: 'Create scalable machine', exact: true })
+    .click();
+
+  // Lands on Overview tab with Cloudflare Worker & container deploy/probe actions.
+  await expect(
+    panel().getByText('Cloudflare Worker & container', { exact: true })
+  ).toBeVisible();
+  await expect(
+    panel().getByRole('button', {
+      name: 'Deploy worker & container',
+      exact: true,
+    })
+  ).toBeVisible();
+  await expect(
+    panel().getByRole('button', { name: 'Test connection', exact: true })
+  ).toBeDisabled();
+
+  // Switch to Environment & Egress tab: auto-generated Admin token saved, update Worker URL & API token.
+  await panel()
+    .getByRole('radio', { name: 'Environment & Egress', exact: true })
+    .click();
+  await expect(panel().getByText(/Admin token saved/)).toBeVisible();
+  await panel()
+    .getByLabel('Worker URL')
+    .fill('https://ak-cf-demo.example.workers.dev');
+  await panel()
+    .getByLabel('Cloudflare API token')
+    .fill('cf-demo-api-token-value');
+  await panel()
+    .getByRole('button', { name: 'Save changes', exact: true })
+    .click();
+  await expect(panel().getByText('Saved and applied to pool.')).toBeVisible();
+  await expect(panel().getByText(/API token saved/)).toBeVisible();
+  await panel()
+    .locator('.panel-body')
+    .evaluate((el) => {
+      el.scrollTop = 0;
+    });
+  await shoot('cloudflare-egress');
+
+  // Verify secrets never leak through GET /api/v1/elastic/machines.
+  const listed = await h.call<{ machines: unknown[] }>(
+    'GET',
+    'elastic/machines'
+  );
+  expect(JSON.stringify(listed)).not.toContain('cf-demo-api-token-value');
+
+  // Back to Overview: Test connection is now enabled, then delete cleanly.
+  await panel().getByRole('radio', { name: 'Overview', exact: true }).click();
+  await expect(
+    panel().getByRole('button', { name: 'Test connection', exact: true })
+  ).toBeEnabled();
+  await shoot('cloudflare-overview');
+  await panel().getByRole('button', { name: 'Delete', exact: true }).click();
+  await panel()
+    .getByRole('button', { name: 'Confirm delete', exact: true })
+    .click();
+  await expect(panel().getByText('No scalable machines yet')).toBeVisible();
+  void app;
+});

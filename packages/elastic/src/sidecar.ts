@@ -6,6 +6,7 @@ import type {
   DriverWakeOptions,
   ElasticDriver,
 } from './driver.ts';
+import { createCloudflareDriver } from './drivers/cloudflare.ts';
 import { createDockerDriver } from './drivers/docker.ts';
 import { createK8sDriver } from './drivers/k8s.ts';
 
@@ -59,6 +60,10 @@ export function createDriverRegistry(
       defaultServiceBundlePath: options.defaultServiceBundlePath,
     }),
     createK8sDriver({
+      defaultDockerfilePath: options.defaultDockerfilePath,
+      defaultServiceBundlePath: options.defaultServiceBundlePath,
+    }),
+    createCloudflareDriver({
       defaultDockerfilePath: options.defaultDockerfilePath,
       defaultServiceBundlePath: options.defaultServiceBundlePath,
     }),
