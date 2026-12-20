@@ -1440,7 +1440,7 @@ export function ElasticMachinePage({
         'POST',
         `elastic/machines/${liveMachine.id}/sleep`,
         {},
-        30_000
+        210_000
       );
     } catch (err) {
       setActionError((err as Error).message);
@@ -1457,7 +1457,7 @@ export function ElasticMachinePage({
         'POST',
         `elastic/machines/${liveMachine.id}/wake`,
         {},
-        90_000
+        180_000
       );
     } catch (err) {
       setActionError((err as Error).message);
@@ -2005,7 +2005,9 @@ export function ElasticMachinePage({
               </span>
               <span className="text-xs text-muted-foreground">
                 {isManaged
-                  ? 'Destroys the container and permanently deletes its persistent disk.'
+                  ? isCloudflare
+                    ? 'Destroys the container and permanently deletes its saved snapshots.'
+                    : 'Destroys the container and permanently deletes its persistent disk.'
                   : 'Destroys active containers and removes this pool configuration.'}
               </span>
             </div>

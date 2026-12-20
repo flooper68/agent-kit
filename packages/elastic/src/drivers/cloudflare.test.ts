@@ -13,6 +13,7 @@ import type { EgressRule, ElasticLimits } from '@agent-kit/protocol';
 import {
   cloudflareManagedExternalId,
   createCloudflareDriver,
+  managedCloudflareInactivityMs,
   parseCloudflareConfig,
   prepareIsolatedDockerConfig,
 } from './cloudflare.ts';
@@ -68,6 +69,9 @@ describe('cloudflare worker template & egress rules', () => {
     expect(src).toContain('wakeContainer');
     expect(src).toContain('purgeDisk');
     expect(src).toContain('previousSnapshot');
+    expect(src).toContain('snapshotChain');
+    expect(src).toContain('SNAPSHOT_UNRESTORABLE');
+    expect(src).toContain("version: '2'");
     expect(src).toContain("redirect: 'manual'");
     expect(src).toContain("forwarded.headers.delete('authorization')");
     expect(src).toContain('forwarded.headers.delete(PROXY_ADMIN_TOKEN_HEADER)');
@@ -579,8 +583,7 @@ describe('createCloudflareDriver', () => {
           return new Response(
             JSON.stringify({
               state: 'sleeping',
-              snapshot: { id: 'snap_v2', size: 102400, savedAt: Date.now() },
-              prunedSnapshotId: 'snap_v0',
+              snapshot: { id: 'snap_v3', size: 102400, savedAt: Date.now() },
             }),
             { status: 200 }
           );
@@ -590,7 +593,7 @@ describe('createCloudflareDriver', () => {
           return new Response(
             JSON.stringify({
               state: 'running',
-              snapshot: { id: 'snap_v2', size: 102400, savedAt: Date.now() },
+              snapshot: { id: 'snap_v3', size: 102400, savedAt: Date.now() },
             }),
             { status: 200 }
           );
@@ -617,7 +620,7 @@ describe('createCloudflareDriver', () => {
           return new Response(
             JSON.stringify({
               ok: true,
-              deletedSnapshotIds: ['snap_v2', 'snap_v1'],
+              deletedSnapshotIds: ['snap_v3', 'snap_v2', 'snap_v1'],
             }),
             { status: 200 }
           );
@@ -691,18 +694,16 @@ describe('createCloudflareDriver', () => {
     expect(startPayload.useSnapshot).toBe(true);
     expect(startPayload.inactivityTimeoutMs).toBe(30 * 60 * 1000);
 
-    // Pause -> snapshotContainer() + best-effort prune of snap_v0 via CF API
+    // Pause -> snapshotContainer() (does not prune mid-chain ancestors while children exist)
     await driver.sleep!(created.externalId, driverConfig);
     expect(await driver.inspect(created.externalId, driverConfig)).toEqual({
       state: 'sleeping',
     });
     expect(
       calls.some(
-        (c) =>
-          c.method === 'DELETE' &&
-          c.url.endsWith('/accounts/acc_managed/containers/snapshots/snap_v0')
+        (c) => c.method === 'DELETE' && c.url.includes('/containers/snapshots/')
       )
-    ).toBe(true);
+    ).toBe(false);
 
     // Wake -> restores snapshot with fresh DO-memory secrets & workerToken
     const woken = await driver.wake!(created.externalId, {
@@ -737,16 +738,99 @@ describe('createCloudflareDriver', () => {
       state: 'sleeping',
     });
 
-    // deleteDisk() purges DO storage & deletes child-first snapshots via CF API
+    // deleteDisk() purges DO storage & deletes full snapshot chain child-first via CF API
     await driver.deleteDisk!('el_mgd1', driverConfig);
     const snapDeletes = calls
       .filter(
         (c) => c.method === 'DELETE' && c.url.includes('/containers/snapshots/')
       )
       .map((c) => c.url.split('/').pop());
-    expect(snapDeletes).toEqual(['snap_v0', 'snap_v2', 'snap_v1']);
+    expect(snapDeletes).toEqual(['snap_v3', 'snap_v2', 'snap_v1']);
     expect(await driver.inspect(created.externalId, driverConfig)).toEqual({
       state: 'exited',
     });
+  });
+
+  it('uses 6h inactivity timeout for keepAwake/idleSleepSec=0, surfaces actionable 404 upgrade error, and redacts secrets on destroy/deleteDisk failures', async () => {
+    expect(
+      managedCloudflareInactivityMs({ keepAwake: true, idleSleepSec: 900 })
+    ).toBe(MAX_CLOUDFLARE_INACTIVITY_MS);
+    expect(
+      managedCloudflareInactivityMs({ keepAwake: false, idleSleepSec: 0 })
+    ).toBe(MAX_CLOUDFLARE_INACTIVITY_MS);
+    expect(
+      managedCloudflareInactivityMs({
+        keepAwake: false,
+        idleSleepSec: 360 * 60,
+      })
+    ).toBe(MAX_CLOUDFLARE_INACTIVITY_MS);
+    expect(
+      managedCloudflareInactivityMs({ keepAwake: false, idleSleepSec: 900 })
+    ).toBe(30 * 60 * 1000);
+
+    const fetch404 = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('/admin/pools/')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.endsWith('/sleep') || url.endsWith('/wake')) {
+        return new Response('Not found', { status: 404 });
+      }
+      return new Response('boom SECRET_ADMIN_TOK SECRET_API_TOK', {
+        status: 500,
+      });
+    }) as unknown as typeof fetch;
+
+    const driver = createCloudflareDriver({ fetchFn: fetch404 });
+    const cfg = {
+      workerUrl: 'https://old-worker.example.workers.dev',
+      _adminToken: 'SECRET_ADMIN_TOK',
+      _apiToken: 'SECRET_API_TOK',
+    };
+    const proxyHandle = await driver.ensurePoolProxy({
+      poolId: 'el_old',
+      image: 'cloudflare:old',
+      adminToken: 'unused',
+      config: {
+        poolId: 'el_old',
+        proxyUser: 'u',
+        proxyPassword: 'p',
+        egressMode: 'allowlist',
+        rules: [],
+        secrets: {},
+        caCertPem: '',
+        caKeyPem: '',
+      },
+      driverConfig: cfg,
+    });
+
+    await expect(driver.sleep!('cf-managed-el_old', cfg)).rejects.toThrow(
+      /Deploy worker & container/i
+    );
+    await expect(
+      driver.wake!('cf-managed-el_old', {
+        poolProxy: proxyHandle,
+        driverConfig: cfg,
+        poolId: 'el_old',
+        instanceId: 'ins_old',
+        workerToken: 'wk_old',
+        env: {},
+        limits: baseLimits,
+      })
+    ).rejects.toThrow(/Deploy worker & container/i);
+
+    const destroyErr = await driver
+      .destroy('cf-managed-el_old', cfg)
+      .catch((e: Error) => e.message);
+    expect(destroyErr).not.toContain('SECRET_ADMIN_TOK');
+    expect(destroyErr).not.toContain('SECRET_API_TOK');
+    expect(destroyErr).toContain('•••');
+
+    const purgeErr = await driver.deleteDisk!('el_old', cfg).catch(
+      (e: Error) => e.message
+    );
+    expect(purgeErr).not.toContain('SECRET_ADMIN_TOK');
+    expect(purgeErr).not.toContain('SECRET_API_TOK');
+    expect(purgeErr).toContain('•••');
   });
 });

@@ -36,6 +36,7 @@ import {
   CLOUDFLARE_TIERS,
   DEFAULT_CLOUDFLARE_INSTANCE_TYPE,
   DEFAULT_CLOUDFLARE_WORKER_NAME,
+  MAX_CLOUDFLARE_INACTIVITY_MS,
   normalizeCloudflareInstanceType,
   renderCloudflareWorkerSource,
   renderCloudflareWranglerConfig,
@@ -94,6 +95,23 @@ const CLOUDFLARE_CAPABILITIES: DriverCapabilities = {
   websocket: true,
   wakeTimeoutSec: 120,
 };
+
+/**
+ * Computes Cloudflare's container inactivity timeout for a Managed Machine:
+ * uses the full 6-hour platform max whenever Keep awake is enabled, auto-pause
+ * is disabled (`idleSleepSec <= 0`), or idleSleepSec approaches the 6h cap
+ * (controller keepalive pings keep it alive until explicit snapshot sleep).
+ */
+export function managedCloudflareInactivityMs(limits?: {
+  keepAwake?: boolean;
+  idleSleepSec?: number;
+}): number {
+  const idleSec = limits?.idleSleepSec ?? 900;
+  if (limits?.keepAwake || idleSec <= 0 || idleSec >= 345 * 60) {
+    return MAX_CLOUDFLARE_INACTIVITY_MS;
+  }
+  return clampCloudflareInactivityMs(idleSec * 1000 + 15 * 60 * 1000);
+}
 
 /** Deterministic pinned Durable Object externalId for a Cloudflare Managed Machine. */
 export function cloudflareManagedExternalId(diskId: string): string {
@@ -707,13 +725,8 @@ export function createCloudflareDriver(
           `Cloudflare egress configuration missing for pool "${req.poolId}" (refusing to start container without policy).`
         );
       }
-      // For Managed Machines, set Cloudflare's inactivity timeout generously above
-      // idleSleepSec (+15 min safety margin) so the controller triggers explicit
-      // snapshot-backed sleep() before Cloudflare's timer expires.
       const inactivityTimeoutMs = isManaged
-        ? clampCloudflareInactivityMs(
-            (req.limits.idleSleepSec ?? 900) * 1000 + 15 * 60 * 1000
-          )
+        ? managedCloudflareInactivityMs(req.limits)
         : clampCloudflareInactivityMs(
             (req.limits.maxLifetimeSec ?? 1800) * 1000
           );
@@ -737,7 +750,7 @@ export function createCloudflareDriver(
             secrets: poolCfg?.secrets ?? {},
           }),
         },
-        120_000
+        isManaged ? 150_000 : 120_000
       );
       if (!res.ok) {
         const txt = await res.text().catch(() => '');
@@ -771,6 +784,11 @@ export function createCloudflareDriver(
         { method: 'POST' },
         180_000
       );
+      if (res.status === 404) {
+        throw new Error(
+          'Your deployed Cloudflare Worker does not support Managed Machines yet. Click "Deploy worker & container" (or run `agent-kit elastic cloudflare deploy`) to upgrade the Worker.'
+        );
+      }
       if (!res.ok) {
         const txt = await res.text().catch(() => '');
         throw new Error(
@@ -779,19 +797,6 @@ export function createCloudflareDriver(
             [cfg.adminToken, cfg.apiToken]
           )
         );
-      }
-      const body = (await res.json().catch(() => ({}))) as {
-        prunedSnapshotId?: string;
-      };
-      // Best-effort cleanup of rolled-off >2nd-generation snapshots when API token is configured.
-      if (body.prunedSnapshotId && cfg.accountId && cfg.apiToken) {
-        await fetchFn(
-          `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfg.accountId)}/containers/snapshots/${encodeURIComponent(body.prunedSnapshotId)}`,
-          {
-            method: 'DELETE',
-            headers: { Authorization: `Bearer ${cfg.apiToken}` },
-          }
-        ).catch(() => {});
       }
     },
 
@@ -832,9 +837,7 @@ export function createCloudflareDriver(
         machineName: opts?.machineName,
         kind: 'managed',
       });
-      const inactivityTimeoutMs = clampCloudflareInactivityMs(
-        (opts?.limits?.idleSleepSec ?? 900) * 1000 + 15 * 60 * 1000
-      );
+      const inactivityTimeoutMs = managedCloudflareInactivityMs(opts?.limits);
 
       const res = await workerFetch(
         cfg,
@@ -857,6 +860,11 @@ export function createCloudflareDriver(
         },
         150_000
       );
+      if (res.status === 404) {
+        throw new Error(
+          'Your deployed Cloudflare Worker does not support Managed Machines yet. Click "Deploy worker & container" (or run `agent-kit elastic cloudflare deploy`) to upgrade the Worker.'
+        );
+      }
       if (!res.ok) {
         const txt = await res.text().catch(() => '');
         throw new Error(
@@ -890,7 +898,10 @@ export function createCloudflareDriver(
       if (!res.ok && res.status !== 404) {
         const txt = await res.text().catch(() => '');
         throw new Error(
-          `Cloudflare managed disk purge failed (HTTP ${res.status}): ${txt.slice(0, 200)}`
+          redactSecrets(
+            `Cloudflare managed disk purge failed (HTTP ${res.status}): ${txt.slice(0, 200)}`,
+            [cfg.adminToken, cfg.apiToken]
+          )
         );
       }
       if (res.ok && cfg.accountId && cfg.apiToken) {
@@ -927,7 +938,10 @@ export function createCloudflareDriver(
       if (!res.ok && res.status !== 404) {
         const txt = await res.text().catch(() => '');
         throw new Error(
-          `Cloudflare container destroy failed (HTTP ${res.status}): ${txt.slice(0, 200)}`
+          redactSecrets(
+            `Cloudflare container destroy failed (HTTP ${res.status}): ${txt.slice(0, 200)}`,
+            [cfg.adminToken, cfg.apiToken]
+          )
         );
       }
     },

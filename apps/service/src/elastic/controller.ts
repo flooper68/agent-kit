@@ -2768,6 +2768,8 @@ export function createElasticController(deps: ElasticControllerDeps) {
     return true;
   };
 
+  const cfKeepaliveAt = new Map<string, number>();
+
   // Periodic idle & maxLifetime sweeper.
   const sweep = async () => {
     if (closed) return;
@@ -2793,6 +2795,7 @@ export function createElasticController(deps: ElasticControllerDeps) {
             !termActive &&
             !fwdActive;
           if (hitAutoSleep) {
+            cfKeepaliveAt.delete(inst.id);
             log(
               `elastic: auto-sleeping managed machine ${machine.id} (${inst.id})`
             );
@@ -2801,6 +2804,26 @@ export function createElasticController(deps: ElasticControllerDeps) {
                 `elastic: auto-sleep failed for ${machine.id}: ${(err as Error).message}`
               )
             );
+          } else if (
+            machine.driver === 'cloudflare' &&
+            inst.workerUrl &&
+            (machine.limits.keepAwake ||
+              machine.limits.idleSleepSec <= 0 ||
+              machine.limits.idleSleepSec > 330 * 60)
+          ) {
+            // Keep Cloudflare's inactivity timer alive every ~5 minutes so
+            // Keep awake / idleSleepSec=0 / >5.5h managed containers are never
+            // killed unsnapshotted by Cloudflare's 6h inactivity cap.
+            const lastPing = cfKeepaliveAt.get(inst.id) ?? 0;
+            if (now - lastPing >= 5 * 60 * 1000) {
+              cfKeepaliveAt.set(inst.id, now);
+              await rawHttpRequest(`${inst.workerUrl}/health`, {
+                method: 'GET',
+                headers: workerHeadersFor(inst),
+                tls: inst.tls,
+                timeoutMs: 5_000,
+              }).catch(() => {});
+            }
           }
           continue;
         }
@@ -2856,12 +2879,6 @@ export function createElasticController(deps: ElasticControllerDeps) {
       if (cachedDriver && !cachedDriver.capabilities.kinds.includes(kind)) {
         throw new UserError(
           `Driver "${driver}" does not support ${kind} machines.`,
-          400
-        );
-      }
-      if (!cachedDriver && driver === 'cloudflare' && kind === 'managed') {
-        throw new UserError(
-          'Driver "cloudflare" does not support managed machines.',
           400
         );
       }

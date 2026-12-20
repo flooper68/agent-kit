@@ -2252,7 +2252,32 @@ describe('ElasticController end-to-end integration', () => {
     });
     cleanups.push(() => service.close());
 
-    // Managed kind is supported on Cloudflare in T-15 (tested end-to-end below).
+    // Cold-cache regression check: creating a Cloudflare Managed Machine must
+    // succeed immediately after startup before probeDrivers() populates cachedDrivers.
+    const coldMgdRes = await apiCall<ElasticMachine>(
+      service,
+      'POST',
+      'elastic/machines',
+      {
+        name: 'CF Cold Cache Managed',
+        kind: 'managed',
+        driver: 'cloudflare',
+        driverConfig: {
+          workerName: 'cf-test',
+          workerUrl: cfUrl,
+          instanceType: 'standard-1',
+        },
+        providers: [],
+        network: {
+          ingressMode: 'port-forward',
+          egressMode: 'allowlist',
+          egressRules: [],
+        },
+      }
+    );
+    expect(coldMgdRes.status).toBe(200);
+    expect(coldMgdRes.data.kind).toBe('managed');
+    await apiCall(service, 'DELETE', `elastic/machines/${coldMgdRes.data.id}`);
 
     // Create Cloudflare scalable machine (auto-generates admin token in elastic-secrets.json).
     const createdRes = await apiCall<ElasticMachine>(

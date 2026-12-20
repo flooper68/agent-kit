@@ -401,7 +401,8 @@ export function createSidecarClient(
     removePoolProxy: async (driver, poolId, driverConfig) => {
       await rpc('removePoolProxy', driver, { poolId, driverConfig });
     },
-    create: (driver, req) => rpc('create', driver, { req }),
+    create: (driver, req) =>
+      rpc('create', driver, { req }, { timeoutMs: 180_000 }),
     destroy: async (driver, externalId, driverConfig) => {
       await rpc('destroy', driver, { externalId, driverConfig });
     },
@@ -412,10 +413,15 @@ export function createSidecarClient(
     logs: (driver, externalId, tail, driverConfig) =>
       rpc('logs', driver, { externalId, tail, driverConfig }),
     sleep: async (driver, externalId, driverConfig) => {
-      await rpc('sleep', driver, { externalId, driverConfig });
+      await rpc(
+        'sleep',
+        driver,
+        { externalId, driverConfig },
+        { timeoutMs: 210_000 }
+      );
     },
     wake: (driver, externalId, opts) =>
-      rpc('wake', driver, { externalId, opts }),
+      rpc('wake', driver, { externalId, opts }, { timeoutMs: 180_000 }),
     deleteDisk: async (driver, diskId, driverConfig) => {
       await rpc('deleteDisk', driver, { diskId, driverConfig });
     },
