@@ -1,6 +1,6 @@
 ---
 title: 'Managed & scalable machines'
-description: 'Run persistent pause-and-resume machines on Docker or Kubernetes, or on-demand isolated containers on Docker, Kubernetes, or Cloudflare Containers.'
+description: 'Run persistent pause-and-resume machines or on-demand isolated containers on Docker, Kubernetes, or Cloudflare Containers.'
 group: Machines
 order: 1
 parent: machines
@@ -8,7 +8,7 @@ parent: machines
 
 Agent Kit supports two container-backed machine models:
 
-- **Managed machines** (Docker or Kubernetes) — a single persistent machine with its own disk (`/workspace` and `/var/lib/agent-kit`) that shares multiple threads, pauses automatically when idle (stopping the container or scaling the Kubernetes `StatefulSet` to `0` while keeping its volume/PVC), and wakes automatically on the next message, scheduled turn, `@mention`, terminal, or folder browse.
+- **Managed machines** (Docker, Kubernetes, or Cloudflare Containers) — a single persistent machine with its own disk (`/workspace` and `/var/lib/agent-kit`) that shares multiple threads, pauses automatically when idle (stopping the Docker container, scaling the Kubernetes `StatefulSet` to `0`, or saving a native Cloudflare Container snapshot at `$0` compute while keeping files and session state), and wakes automatically on the next message, scheduled turn, `@mention`, terminal, or folder browse.
 - **Scalable machines** (Docker, Kubernetes, or Cloudflare Containers) — an on-demand pool of fresh isolated containers (one per thread) that restores native Claude session history across container restarts and destroys containers when idle or settled.
 
 ## Full parity, zero extra workflow
@@ -25,14 +25,15 @@ Once configured, both managed and scalable machines behave like physical machine
 <Steps>
 
 1. Open **Settings → Machines** (List view or the footer strip in Map view) and choose **Add managed machine**.
-2. Name the machine (for example, `Local Dev Box`) and choose **Docker** (named persistent volumes) or **Kubernetes** (`StatefulSet` + `PersistentVolumeClaim`, with optional `StorageClass`).
-3. Choose **Claude credentials**: **Setup token** (`claude setup-token`) or **API key** (both injected by the host outbound egress proxy), or **Persistent login** (signed in once and stored on the persistent disk).
-4. Set **Persistent disk (GB)** (used for Kubernetes PVC size), **Egress policy** (**Open** or **Allowlist**), **Pause after idle (minutes)**, **Keep awake**, and **Max permission**, then choose **Create managed machine**.
-5. On **Overview**, build the worker image if needed, or use **Start** / **Wake**, **Pause**, and **Keep awake** controls directly.
+2. Name the machine (for example, `Cloudflare Dev Box` or `Local Dev Box`) and choose **Docker** (named persistent volumes), **Kubernetes** (`StatefulSet` + `PersistentVolumeClaim`, with optional `StorageClass`), or **Cloudflare** (native Cloudflare Container snapshots with zero R2 setup, using the same thin Worker as scalable machines).
+3. For **Cloudflare**, pick a **Container tier** (`lite` 2 GB disk through `standard-4` 20 GB disk) and enter a **Worker name** (plus optional **Cloudflare Account ID**, **Cloudflare API token** if not already logged into Wrangler, or an existing **Worker URL** and **Worker admin token**).
+4. Choose **Claude credentials**: **Setup token** (`claude setup-token`) or **API key** (both injected by the outbound egress proxy), or **Persistent login** (signed in once and stored on the persistent disk / snapshot).
+5. Set **Persistent disk (GB)** (for Kubernetes PVCs), **Egress policy** (**Open** or **Allowlist**), **Pause after idle (minutes)**, **Keep awake**, and **Max permission**, then choose **Create managed machine**.
+6. On **Overview**, choose **Build worker image** (Docker/Kubernetes) or **Deploy worker & container** (Cloudflare — also upgrades existing Workers in place), then use **Start** / **Wake**, **Pause**, and **Keep awake** controls directly.
 
 </Steps>
 
-Reading threads, listing terminals, or deleting threads never wakes a paused managed machine. Sending a follow-up message, firing a scheduled turn, `@mention`ing a project agent, opening a terminal, or browsing folders wakes it automatically while keeping every file in `/workspace` and session state intact. Deleting a managed machine permanently deletes its persistent volumes or PVC.
+Reading threads, listing terminals, or deleting threads never wakes a paused managed machine. Sending a follow-up message, firing a scheduled turn, `@mention`ing a project agent, opening a terminal, or browsing folders wakes it automatically while keeping every file in `/workspace` and session state intact. Deleting a managed machine permanently deletes its persistent volumes, PVC, or saved Cloudflare Container snapshots.
 
 ## Set up a scalable machine
 
@@ -49,7 +50,7 @@ Reading threads, listing terminals, or deleting threads never wakes a paused man
 
 <Callout>
 
-For **Cloudflare Containers**, Claude and custom HTTPS egress secrets remain on your host (never in SQLite, Durable Object storage, or the Linux container) and are delivered per instance into Durable Object memory via `interceptOutboundHttps`. Container HTTPS requests automatically trust both the Cloudflare Containers interception CA and system root CAs, and non-secret egress audit entries persist across Durable Object eviction.
+For **Cloudflare Containers**, both scalable and managed machines share the same thin Worker (`ElasticGuest` + `ElasticRegistry` Durable Objects; re-deploying upgrades an existing Worker in place). Claude and custom HTTPS egress secrets remain on your host (never in SQLite, Durable Object storage, or the Linux container) and are delivered per instance or wake into Durable Object memory via `interceptOutboundHttps`. For Cloudflare managed machines, pausing captures a native full-disk container snapshot (30-day TTL refreshed on every restore, with automatic rollback fallback to the previous snapshot), while **Keep awake** and long idle windows stay alive via controller keepalive pings. Container HTTPS requests automatically trust both the Cloudflare Containers interception CA and system root CAs, and non-secret egress audit entries persist across Durable Object eviction.
 
 </Callout>
 
@@ -68,5 +69,5 @@ For local Kubernetes testing, clusters such as `k3d` (which auto-imports built w
 
 ## Workspaces, storage, and limits
 
-- **Managed machines** mount persistent storage at `/workspace` and `/var/lib/agent-kit`, support multiple concurrent threads on one instance, and auto-pause only when no turns, background tasks, terminals, or port forwards are active (and **Keep awake** is off).
+- **Managed machines** keep persistent state across `/workspace` and `/var/lib/agent-kit` (via Docker volumes, Kubernetes PVCs, or native Cloudflare Container snapshots), support multiple concurrent threads on one instance, and auto-pause only when no turns, background tasks, terminals, or port forwards are active (and **Keep awake** is off).
 - **Scalable machines** start each thread in a **Blank workspace** or shallow-cloned **Git repository** (plus optional **Setup script**), sync compressed Claude session bundles back to the host after each turn, and enforce `Idle destroy (sec)`, `Max lifetime (sec)`, and **Destroy on settle**. When using **Allowlist** egress mode with git clone, add an outbound rule under **Environment & Egress → Outbound proxy & rules** allowing your git host (for example, `github.com`).
