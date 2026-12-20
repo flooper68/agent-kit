@@ -424,8 +424,16 @@ interface InstanceRecord {
   instanceId: string;
   role: 'worker';
   running: boolean;
+  sleeping?: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+interface StoredSnapshot {
+  id: string;
+  size: number;
+  name?: string;
+  savedAt: number;
 }
 
 interface EgressGatewayProps {
@@ -441,6 +449,8 @@ interface StartGuestPayload {
   instanceId: string;
   workerToken: string;
   env: Record<string, string>;
+  kind?: 'scalable' | 'managed';
+  useSnapshot?: boolean;
   instanceType?: string;
   inactivityTimeoutMs?: number;
   egressMode?: 'open' | 'allowlist';
@@ -780,6 +790,19 @@ export class ElasticRegistry extends DurableObject<Env> {
     });
   }
 
+  async markSleeping(externalId: string): Promise<void> {
+    const existing = await this.ctx.storage.get<InstanceRecord>(
+      'inst:' + externalId
+    );
+    if (!existing) return;
+    await this.ctx.storage.put('inst:' + externalId, {
+      ...existing,
+      running: false,
+      sleeping: true,
+      updatedAt: Date.now(),
+    });
+  }
+
   async unregisterInstance(externalId: string): Promise<void> {
     await this.ctx.storage.delete('inst:' + externalId);
   }
@@ -824,10 +847,21 @@ export class ElasticGuest extends DurableObject<Env> {
     }
   }
 
-  async startContainer(
+  private async loadCurrentSnapshot(): Promise<StoredSnapshot | null> {
+    const snap = await this.ctx.storage.get<StoredSnapshot>('currentSnapshot');
+    return snap && typeof snap.id === 'string' && snap.id ? snap : null;
+  }
+
+  private async loadPreviousSnapshot(): Promise<StoredSnapshot | null> {
+    const snap = await this.ctx.storage.get<StoredSnapshot>('previousSnapshot');
+    return snap && typeof snap.id === 'string' && snap.id ? snap : null;
+  }
+
+  private async bootContainer(
     externalId: string,
-    payload: StartGuestPayload
-  ): Promise<{ externalId: string; state: 'running' }> {
+    payload: StartGuestPayload,
+    snapshot: StoredSnapshot | null
+  ): Promise<{ externalId: string; state: 'running'; snapshot?: StoredSnapshot }> {
     const c = this.ctx.container;
     if (!c) {
       throw new Error('Container binding is not configured on ElasticGuest.');
@@ -850,7 +884,6 @@ export class ElasticGuest extends DurableObject<Env> {
       };
 
       if (egressMode === 'allowlist') {
-        // Single catch-all HTTPS interceptor enforces allowlist rules & logs blocked hosts.
         await c.interceptOutboundHttps(
           '*',
           this.ctx.exports.EgressGateway({ props: gatewayProps })
@@ -887,20 +920,30 @@ export class ElasticGuest extends DurableObject<Env> {
       };
 
       this.appendLog(
-        'Starting Cloudflare container ' +
-          externalId +
+        (snapshot
+          ? 'Restoring Cloudflare container ' + externalId + ' from snapshot ' + snapshot.id
+          : 'Starting Cloudflare container ' + externalId) +
           ' (egress=' +
           egressMode +
           ', rules=' +
           rules.length +
           ')'
       );
-      c.start({
-        image: c.images.worker,
-        enableInternet,
-        ...(payload.instanceType ? { instance: payload.instanceType } : {}),
-        env,
-      });
+      if (snapshot) {
+        c.start({
+          containerSnapshot: { id: snapshot.id },
+          enableInternet,
+          ...(payload.instanceType ? { instance: payload.instanceType } : {}),
+          env,
+        });
+      } else {
+        c.start({
+          image: c.images.worker,
+          enableInternet,
+          ...(payload.instanceType ? { instance: payload.instanceType } : {}),
+          env,
+        });
+      }
 
       const registry = this.env.REGISTRY.get(
         this.env.REGISTRY.idFromName('singleton')
@@ -966,36 +1009,212 @@ export class ElasticGuest extends DurableObject<Env> {
         instanceId: payload.instanceId,
         role: 'worker',
         running: true,
+        sleeping: false,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       });
-      return { externalId, state: 'running' };
+      return {
+        externalId,
+        state: 'running',
+        ...(snapshot ? { snapshot } : {}),
+      };
     } catch (err) {
       await c.destroy().catch(() => {});
       throw err;
     }
   }
 
-  async inspectContainer(): Promise<{ state: 'running' | 'sleeping' | 'exited' }> {
+  async startContainer(
+    externalId: string,
+    payload: StartGuestPayload
+  ): Promise<{ externalId: string; state: 'running'; snapshot?: StoredSnapshot }> {
+    if (payload.useSnapshot) {
+      return this.wakeContainer(externalId, payload);
+    }
+    return this.bootContainer(externalId, payload, null);
+  }
+
+  async wakeContainer(
+    externalId: string,
+    payload: StartGuestPayload
+  ): Promise<{ externalId: string; state: 'running'; snapshot?: StoredSnapshot }> {
+    const current = await this.loadCurrentSnapshot();
+    const previous = await this.loadPreviousSnapshot();
+    if (!current) {
+      return this.bootContainer(externalId, payload, null);
+    }
+    try {
+      return await this.bootContainer(externalId, payload, current);
+    } catch (err) {
+      if (previous && previous.id !== current.id) {
+        this.appendLog(
+          'Primary snapshot ' +
+            current.id +
+            ' failed to restore (' +
+            (err instanceof Error ? err.message : String(err)) +
+            '); falling back to previous snapshot ' +
+            previous.id
+        );
+        const res = await this.bootContainer(externalId, payload, previous);
+        await this.ctx.storage.put('currentSnapshot', previous);
+        return res;
+      }
+      throw new Error(
+        'Failed to restore Cloudflare Managed Machine snapshot ' +
+          current.id +
+          ': ' +
+          (err instanceof Error ? err.message : String(err))
+      );
+    }
+  }
+
+  async sleepContainer(externalId: string): Promise<{
+    externalId: string;
+    state: 'sleeping';
+    snapshot: StoredSnapshot;
+    prunedSnapshotId?: string;
+  }> {
     const c = this.ctx.container;
-    if (c?.running) return { state: 'running' };
-    const snap = await this.ctx.storage.get('snapshot');
-    if (snap) return { state: 'sleeping' };
+    if (!c) {
+      throw new Error('Container binding is not configured on ElasticGuest.');
+    }
+    const existingCurrent = await this.loadCurrentSnapshot();
+    const existingPrevious = await this.loadPreviousSnapshot();
+
+    if (!c.running) {
+      if (existingCurrent) {
+        const registry = this.env.REGISTRY.get(
+          this.env.REGISTRY.idFromName('singleton')
+        );
+        await registry.markSleeping(externalId);
+        return {
+          externalId,
+          state: 'sleeping',
+          snapshot: existingCurrent,
+        };
+      }
+      throw new Error(
+        'Cloudflare container is not running and has no saved snapshot.'
+      );
+    }
+
+    this.appendLog('Snapshotting container ' + externalId + ' before pause…');
+    const snapName = ('ak-' + externalId.slice(0, 24) + '-' + Date.now()).slice(
+      0,
+      60
+    );
+    const snap = await c.snapshotContainer({ name: snapName });
+    const nextSnap: StoredSnapshot = {
+      id: snap.id,
+      size: typeof snap.size === 'number' ? snap.size : 0,
+      ...(snap.name ? { name: snap.name } : {}),
+      savedAt: Date.now(),
+    };
+
+    // Rotate 2 snapshot generations (current -> previous) BEFORE destroying the
+    // container so a failed snapshot never corrupts the last good state.
+    if (existingCurrent && existingCurrent.id !== nextSnap.id) {
+      await this.ctx.storage.put('previousSnapshot', existingCurrent);
+    }
+    await this.ctx.storage.put('currentSnapshot', nextSnap);
+    const prunedSnapshotId =
+      existingPrevious &&
+      existingPrevious.id !== existingCurrent?.id &&
+      existingPrevious.id !== nextSnap.id
+        ? existingPrevious.id
+        : undefined;
+
+    this.appendLog(
+      'Snapshot ' +
+        nextSnap.id +
+        ' saved (' +
+        nextSnap.size +
+        ' bytes); stopping container to $0 compute.'
+    );
+    await c.destroy().catch(() => {});
+
+    const registry = this.env.REGISTRY.get(
+      this.env.REGISTRY.idFromName('singleton')
+    );
+    await registry.markSleeping(externalId);
+    return {
+      externalId,
+      state: 'sleeping',
+      snapshot: nextSnap,
+      ...(prunedSnapshotId ? { prunedSnapshotId } : {}),
+    };
+  }
+
+  async inspectContainer(): Promise<{
+    state: 'running' | 'sleeping' | 'exited';
+    snapshot?: StoredSnapshot;
+  }> {
+    const c = this.ctx.container;
+    const snap = await this.loadCurrentSnapshot();
+    if (c?.running) {
+      return { state: 'running', ...(snap ? { snapshot: snap } : {}) };
+    }
+    if (snap) {
+      return { state: 'sleeping', snapshot: snap };
+    }
     return { state: 'exited' };
   }
 
-  async destroyContainer(externalId: string): Promise<void> {
-    this.appendLog('Destroying container ' + externalId);
+  async destroyContainer(
+    externalId: string,
+    preserveSnapshot = false
+  ): Promise<void> {
+    this.appendLog(
+      'Destroying container ' +
+        externalId +
+        (preserveSnapshot ? ' (preserving managed snapshot)' : '')
+    );
     const c = this.ctx.container;
     if (c?.running) {
       await c.destroy().catch(() => {});
     }
-    await this.ctx.storage.delete('snapshot');
+    const registry = this.env.REGISTRY.get(
+      this.env.REGISTRY.idFromName('singleton')
+    );
+    if (preserveSnapshot) {
+      const snap = await this.loadCurrentSnapshot();
+      if (snap) {
+        await registry.markSleeping(externalId);
+      } else {
+        await registry.markStopped(externalId);
+      }
+      return;
+    }
+    await this.ctx.storage.delete('currentSnapshot');
+    await this.ctx.storage.delete('previousSnapshot');
+    await this.ctx.storage.delete('inactivityTimeoutMs');
+    await registry.unregisterInstance(externalId);
+  }
+
+  async purgeDisk(
+    externalId: string
+  ): Promise<{ ok: true; deletedSnapshotIds: string[] }> {
+    this.appendLog('Purging managed disk & snapshots for ' + externalId);
+    const c = this.ctx.container;
+    if (c?.running) {
+      await c.destroy().catch(() => {});
+    }
+    const current = await this.loadCurrentSnapshot();
+    const previous = await this.loadPreviousSnapshot();
+    // Order newest (child) first so Cloudflare snapshot parent/child deletion succeeds.
+    const deletedSnapshotIds: string[] = [];
+    if (current?.id) deletedSnapshotIds.push(current.id);
+    if (previous?.id && previous.id !== current?.id) {
+      deletedSnapshotIds.push(previous.id);
+    }
+    await this.ctx.storage.delete('currentSnapshot');
+    await this.ctx.storage.delete('previousSnapshot');
     await this.ctx.storage.delete('inactivityTimeoutMs');
     const registry = this.env.REGISTRY.get(
       this.env.REGISTRY.idFromName('singleton')
     );
     await registry.unregisterInstance(externalId);
+    return { ok: true, deletedSnapshotIds };
   }
 
   async getLogs(tail = 200): Promise<string> {
@@ -1081,7 +1300,7 @@ export default {
     }
 
     // Per-instance lifecycle + streaming HTTP/WS proxy
-    const instMatch = /^\\/instances\\/([^/]+)\\/(start|inspect|destroy|logs|proxy(?:\\/.*)?)$/.exec(
+    const instMatch = /^\\/instances\\/([^/]+)\\/(start|sleep|wake|disk|inspect|destroy|logs|proxy(?:\\/.*)?)$/.exec(
       path
     );
     if (instMatch) {
@@ -1095,12 +1314,26 @@ export default {
           const res = await guest.startContainer(externalId, payload);
           return Response.json(res);
         }
+        if (action === 'sleep' && request.method === 'POST') {
+          const res = await guest.sleepContainer(externalId);
+          return Response.json(res);
+        }
+        if (action === 'wake' && request.method === 'POST') {
+          const payload = (await request.json()) as StartGuestPayload;
+          const res = await guest.wakeContainer(externalId, payload);
+          return Response.json(res);
+        }
+        if (action === 'disk' && request.method === 'DELETE') {
+          const res = await guest.purgeDisk(externalId);
+          return Response.json(res);
+        }
         if (action === 'inspect' && request.method === 'GET') {
           const res = await guest.inspectContainer();
           return Response.json(res);
         }
         if (action === 'destroy' && request.method === 'DELETE') {
-          await guest.destroyContainer(externalId);
+          const preserve = url.searchParams.get('preserveSnapshot') === '1';
+          await guest.destroyContainer(externalId, preserve);
           return Response.json({ ok: true });
         }
         if (action === 'logs' && request.method === 'GET') {

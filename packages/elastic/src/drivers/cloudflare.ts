@@ -27,6 +27,7 @@ import {
   type DriverListedInstance,
   type DriverPoolProxyHandle,
   type DriverPoolProxyRequest,
+  type DriverWakeOptions,
   type ElasticDriver,
 } from '../driver.ts';
 import {
@@ -79,20 +80,25 @@ export interface ParsedCloudflareConfig {
 }
 
 const CLOUDFLARE_CAPABILITIES: DriverCapabilities = {
-  kinds: ['scalable'],
+  kinds: ['scalable', 'managed'],
   environmentKind: 'dockerfile',
   buildLocalImage: true,
-  sleep: false,
+  sleep: true,
   hibernate: false,
-  persistentDisk: false,
-  browseFolders: false,
+  persistentDisk: true,
+  browseFolders: true,
   adoptExisting: false,
   networkPolicy: true,
   proxyInjection: true,
   gpu: false,
   websocket: true,
-  wakeTimeoutSec: 90,
+  wakeTimeoutSec: 120,
 };
+
+/** Deterministic pinned Durable Object externalId for a Cloudflare Managed Machine. */
+export function cloudflareManagedExternalId(diskId: string): string {
+  return `cf-managed-${sanitizeName(diskId, 32)}`;
+}
 
 function normalizeWorkerUrl(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -690,7 +696,10 @@ export function createCloudflareDriver(
 
     async create(req: DriverCreateRequest): Promise<DriverInstanceHandle> {
       const cfg = requireEndpoint(req.driverConfig);
-      const externalId = `cf-${sanitizeName(req.instanceId, 40)}`;
+      const isManaged = req.kind === 'managed';
+      const externalId = isManaged
+        ? cloudflareManagedExternalId(req.persistentDiskId || req.poolId)
+        : `cf-${sanitizeName(req.instanceId, 40)}`;
       const env = buildCloudflareContainerEnv(req);
       const poolCfg = poolConfigs.get(req.poolId);
       if (req.poolProxy && !poolCfg) {
@@ -698,9 +707,16 @@ export function createCloudflareDriver(
           `Cloudflare egress configuration missing for pool "${req.poolId}" (refusing to start container without policy).`
         );
       }
-      const inactivityTimeoutMs = clampCloudflareInactivityMs(
-        (req.limits.maxLifetimeSec ?? 1800) * 1000
-      );
+      // For Managed Machines, set Cloudflare's inactivity timeout generously above
+      // idleSleepSec (+15 min safety margin) so the controller triggers explicit
+      // snapshot-backed sleep() before Cloudflare's timer expires.
+      const inactivityTimeoutMs = isManaged
+        ? clampCloudflareInactivityMs(
+            (req.limits.idleSleepSec ?? 900) * 1000 + 15 * 60 * 1000
+          )
+        : clampCloudflareInactivityMs(
+            (req.limits.maxLifetimeSec ?? 1800) * 1000
+          );
 
       const res = await workerFetch(
         cfg,
@@ -712,6 +728,8 @@ export function createCloudflareDriver(
             instanceId: req.instanceId,
             workerToken: req.workerToken,
             env,
+            kind: isManaged ? 'managed' : 'scalable',
+            useSnapshot: isManaged,
             instanceType: cfg.instanceType,
             inactivityTimeoutMs,
             egressMode: poolCfg?.egressMode ?? 'open',
@@ -742,15 +760,168 @@ export function createCloudflareDriver(
       };
     },
 
+    async sleep(
+      externalId: string,
+      driverConfig?: Record<string, unknown>
+    ): Promise<void> {
+      const cfg = requireEndpoint(driverConfig);
+      const res = await workerFetch(
+        cfg,
+        `/instances/${encodeURIComponent(externalId)}/sleep`,
+        { method: 'POST' },
+        180_000
+      );
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(
+          redactSecrets(
+            `Cloudflare managed container sleep/snapshot failed (HTTP ${res.status}): ${txt.slice(0, 300)}`,
+            [cfg.adminToken, cfg.apiToken]
+          )
+        );
+      }
+      const body = (await res.json().catch(() => ({}))) as {
+        prunedSnapshotId?: string;
+      };
+      // Best-effort cleanup of rolled-off >2nd-generation snapshots when API token is configured.
+      if (body.prunedSnapshotId && cfg.accountId && cfg.apiToken) {
+        await fetchFn(
+          `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfg.accountId)}/containers/snapshots/${encodeURIComponent(body.prunedSnapshotId)}`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${cfg.apiToken}` },
+          }
+        ).catch(() => {});
+      }
+    },
+
+    async wake(
+      externalId: string,
+      opts?: DriverWakeOptions
+    ): Promise<DriverInstanceHandle> {
+      const cfg = requireEndpoint(opts?.driverConfig);
+      const poolId = opts?.poolId ?? opts?.poolProxy?.poolId ?? '';
+      const poolCfg = poolId ? poolConfigs.get(poolId) : undefined;
+      if (opts?.poolProxy && !poolCfg) {
+        throw new Error(
+          `Cloudflare egress configuration missing for pool "${poolId}" (refusing to wake container without policy).`
+        );
+      }
+      const workerToken = opts?.workerToken ?? '';
+      if (!workerToken) {
+        throw new Error(
+          'Cloudflare managed wake requires workerToken to re-bind the restored container.'
+        );
+      }
+      const env = buildCloudflareContainerEnv({
+        poolId,
+        instanceId: opts?.instanceId ?? externalId,
+        image: '',
+        workerToken,
+        limits: opts?.limits ?? {
+          maxInstances: 1,
+          maxThreadsPerInstance: 16,
+          whenFull: 'queue',
+          idleSleepSec: 900,
+          idleDestroySec: 0,
+          destroyOnSettle: false,
+          maxLifetimeSec: 0,
+          maxPermission: 'full',
+        },
+        env: opts?.env ?? {},
+        machineName: opts?.machineName,
+        kind: 'managed',
+      });
+      const inactivityTimeoutMs = clampCloudflareInactivityMs(
+        (opts?.limits?.idleSleepSec ?? 900) * 1000 + 15 * 60 * 1000
+      );
+
+      const res = await workerFetch(
+        cfg,
+        `/instances/${encodeURIComponent(externalId)}/wake`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            poolId,
+            instanceId: opts?.instanceId ?? externalId,
+            workerToken,
+            env,
+            kind: 'managed',
+            useSnapshot: true,
+            instanceType: cfg.instanceType,
+            inactivityTimeoutMs,
+            egressMode: poolCfg?.egressMode ?? 'open',
+            rules: poolCfg?.rules ?? [],
+            secrets: poolCfg?.secrets ?? {},
+          }),
+        },
+        150_000
+      );
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(
+          redactSecrets(
+            `Cloudflare managed container wake failed (HTTP ${res.status}): ${txt.slice(0, 300)}`,
+            [cfg.adminToken, workerToken]
+          )
+        );
+      }
+
+      const proxyPath = `/instances/${encodeURIComponent(externalId)}/proxy`;
+      return {
+        externalId,
+        workerUrl: `${cfg.workerUrl}${proxyPath}`,
+        wsUrl: `${toWsBase(cfg.workerUrl)}${proxyPath}/ws`,
+      };
+    },
+
+    async deleteDisk(
+      diskId: string,
+      driverConfig?: Record<string, unknown>
+    ): Promise<void> {
+      const cfg = parseCloudflareConfig(driverConfig);
+      if (!cfg.workerUrl || !cfg.adminToken) return;
+      const externalId = cloudflareManagedExternalId(diskId);
+      const res = await workerFetch(
+        { workerUrl: cfg.workerUrl, adminToken: cfg.adminToken },
+        `/instances/${encodeURIComponent(externalId)}/disk`,
+        { method: 'DELETE' }
+      );
+      if (!res.ok && res.status !== 404) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(
+          `Cloudflare managed disk purge failed (HTTP ${res.status}): ${txt.slice(0, 200)}`
+        );
+      }
+      if (res.ok && cfg.accountId && cfg.apiToken) {
+        const body = (await res.json().catch(() => ({}))) as {
+          deletedSnapshotIds?: string[];
+        };
+        // Delete child snapshots first (newest -> oldest) via Cloudflare REST API.
+        for (const snapId of body.deletedSnapshotIds ?? []) {
+          await fetchFn(
+            `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfg.accountId)}/containers/snapshots/${encodeURIComponent(snapId)}`,
+            {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${cfg.apiToken}` },
+            }
+          ).catch(() => {});
+        }
+      }
+    },
+
     async destroy(
       externalId: string,
       driverConfig?: Record<string, unknown>
     ): Promise<void> {
       const cfg = parseCloudflareConfig(driverConfig);
       if (!cfg.workerUrl || !cfg.adminToken) return;
+      const preserve = externalId.startsWith('cf-managed-')
+        ? '?preserveSnapshot=1'
+        : '';
       const res = await workerFetch(
         { workerUrl: cfg.workerUrl, adminToken: cfg.adminToken },
-        `/instances/${encodeURIComponent(externalId)}/destroy`,
+        `/instances/${encodeURIComponent(externalId)}/destroy${preserve}`,
         { method: 'DELETE' }
       );
       if (!res.ok && res.status !== 404) {

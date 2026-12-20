@@ -1970,6 +1970,10 @@ describe('ElasticController end-to-end integration', () => {
     let receivedStartPayload: Record<string, unknown> | null = null;
     let sawAuthStrippedOnWorker = false;
     const poolAudits = new Map<string, unknown[]>();
+    const managedWorkspaces = new Map<string, string>();
+    const cfSnapshots = new Map<string, string>();
+    const cfWakePayloads: Record<string, unknown>[] = [];
+    const cfDiskPurges: string[] = [];
 
     const cfServer = http.createServer((req, res) => {
       void (async () => {
@@ -2041,18 +2045,30 @@ describe('ElasticController end-to-end integration', () => {
         }
 
         const instMatch =
-          /^\/instances\/([^/]+)\/(start|inspect|destroy|logs|proxy(?:\/.*)?)$/.exec(
+          /^\/instances\/([^/]+)\/(start|sleep|wake|disk|inspect|destroy|logs|proxy(?:\/.*)?)$/.exec(
             pathname
           );
         if (instMatch) {
+          const extId = decodeURIComponent(instMatch[1]!);
           const action = instMatch[2]!;
-          if (action === 'start' && req.method === 'POST') {
+          if (
+            (action === 'start' || action === 'wake') &&
+            req.method === 'POST'
+          ) {
             const payload = JSON.parse(
               (await readBody()).toString('utf8')
             ) as Record<string, unknown>;
             receivedStartPayload = payload;
-            const ws = makeDir();
+            if (action === 'wake') cfWakePayloads.push(payload);
+            const ws = managedWorkspaces.get(extId) ?? makeDir();
+            if (extId.startsWith('cf-managed-')) {
+              managedWorkspaces.set(extId, ws);
+            }
             const dataDir = makeDir();
+            if (workerServer) {
+              await workerServer.close().catch(() => {});
+              workerServer = null;
+            }
             workerServer = createElasticWorker({
               port: 0,
               host: '127.0.0.1',
@@ -2070,15 +2086,57 @@ describe('ElasticController end-to-end integration', () => {
             await workerServer.start();
             activeWorkerPort = workerServer.address().port;
             res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ externalId: extId, state: 'running' }));
+            return;
+          }
+          if (action === 'sleep' && req.method === 'POST') {
+            if (workerServer) {
+              await workerServer.close();
+              workerServer = null;
+            }
+            cfSnapshots.set(extId, `snap_${extId}_${Date.now()}`);
+            res.writeHead(200, { 'content-type': 'application/json' });
             res.end(
-              JSON.stringify({ externalId: instMatch[1], state: 'running' })
+              JSON.stringify({
+                externalId: extId,
+                state: 'sleeping',
+                snapshot: {
+                  id: cfSnapshots.get(extId),
+                  size: 4096,
+                  savedAt: Date.now(),
+                },
+              })
+            );
+            return;
+          }
+          if (action === 'disk' && req.method === 'DELETE') {
+            if (workerServer) {
+              await workerServer.close();
+              workerServer = null;
+            }
+            const deletedId = cfSnapshots.get(extId);
+            cfSnapshots.delete(extId);
+            managedWorkspaces.delete(extId);
+            cfDiskPurges.push(extId);
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                deletedSnapshotIds: deletedId ? [deletedId] : [],
+              })
             );
             return;
           }
           if (action === 'inspect') {
             res.writeHead(200, { 'content-type': 'application/json' });
             res.end(
-              JSON.stringify({ state: workerServer ? 'running' : 'exited' })
+              JSON.stringify({
+                state: workerServer
+                  ? 'running'
+                  : cfSnapshots.has(extId)
+                    ? 'sleeping'
+                    : 'exited',
+              })
             );
             return;
           }
@@ -2086,6 +2144,9 @@ describe('ElasticController end-to-end integration', () => {
             if (workerServer) {
               await workerServer.close();
               workerServer = null;
+            }
+            if (url.searchParams.get('preserveSnapshot') !== '1') {
+              cfSnapshots.delete(extId);
             }
             res.writeHead(200, { 'content-type': 'application/json' });
             res.end(JSON.stringify({ ok: true }));
@@ -2191,13 +2252,7 @@ describe('ElasticController end-to-end integration', () => {
     });
     cleanups.push(() => service.close());
 
-    // Managed kind must be rejected on Cloudflare in T-13.
-    const managedAttempt = await apiCall(service, 'POST', 'elastic/machines', {
-      name: 'CF Managed Not Yet',
-      kind: 'managed',
-      driver: 'cloudflare',
-    });
-    expect(managedAttempt.status).toBe(400);
+    // Managed kind is supported on Cloudflare in T-15 (tested end-to-end below).
 
     // Create Cloudflare scalable machine (auto-generates admin token in elastic-secrets.json).
     const createdRes = await apiCall<ElasticMachine>(
@@ -2329,5 +2384,86 @@ describe('ElasticController end-to-end integration', () => {
     expect(
       storedSecrets.secrets?.[String(created.driverConfig.adminTokenSecretKey)]
     ).toBeUndefined();
+
+    // T-15: Cloudflare Managed Machine full pause/snapshot/wake/folder/deleteDisk lifecycle!
+    const mgdRes = await apiCall<ElasticMachine>(
+      service,
+      'POST',
+      'elastic/machines',
+      {
+        name: 'CF Managed Box',
+        kind: 'managed',
+        driver: 'cloudflare',
+        driverConfig: {
+          workerName: 'cf-test',
+          workerUrl: cfUrl,
+          instanceType: 'standard-2',
+          adminTokenSecretKey: 'cf-mgd-adm',
+        },
+        providers: [
+          { kind: 'claude', mode: 'setup-token', secretKey: 'cf-mgd-claude' },
+        ],
+        network: {
+          ingressMode: 'port-forward',
+          egressMode: 'allowlist',
+          egressRules: [],
+        },
+        secrets: {
+          'cf-mgd-adm': expectedAdminToken,
+          'cf-mgd-claude': 'REAL_MANAGED_CF_CLAUDE_TOK',
+        },
+      }
+    );
+    expect(mgdRes.status).toBe(200);
+    const mgd = mgdRes.data;
+    expect(mgd.kind).toBe('managed');
+
+    // Browse & create persistent folder -> auto-wakes Cloudflare Managed Machine.
+    const mkFolder = await apiCall<Folders>(
+      service,
+      'POST',
+      `elastic/machines/${mgd.id}/folders`,
+      { parent: '/workspace', name: 'cf-proj' }
+    );
+    expect(mkFolder.status).toBe(200);
+    expect(mkFolder.data.path).toMatch(/\/cf-proj$/);
+    const listedBeforeSleep = await apiCall<Folders>(
+      service,
+      'GET',
+      `elastic/machines/${mgd.id}/folders`
+    );
+    expect(listedBeforeSleep.status).toBe(200);
+    expect(listedBeforeSleep.data.folders).toContain('cf-proj');
+
+    // Pause -> snapshots container and stops compute.
+    const slept = await apiCall<{ instance: ElasticInstance | null }>(
+      service,
+      'POST',
+      `elastic/machines/${mgd.id}/sleep`
+    );
+    expect(slept.status).toBe(200);
+    expect(slept.data.instance?.state).toBe('sleeping');
+
+    // Wake -> restores snapshot with fresh DO-memory secrets & preserved folder!
+    const wokenFolders = await apiCall<Folders>(
+      service,
+      'GET',
+      `elastic/machines/${mgd.id}/folders`
+    );
+    expect(wokenFolders.status).toBe(200);
+    expect(wokenFolders.data.folders).toContain('cf-proj');
+    expect(cfWakePayloads).toHaveLength(1);
+    expect(
+      (cfWakePayloads[0]!.secrets as Record<string, string>)['cf-mgd-claude']
+    ).toBe('REAL_MANAGED_CF_CLAUDE_TOK');
+
+    // Delete managed machine -> purges Cloudflare disk snapshots cleanly.
+    const delMgd = await apiCall(
+      service,
+      'DELETE',
+      `elastic/machines/${mgd.id}`
+    );
+    expect(delMgd.status).toBe(200);
+    expect(cfDiskPurges.some((id) => id.startsWith('cf-managed-'))).toBe(true);
   });
 });

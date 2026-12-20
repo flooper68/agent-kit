@@ -355,27 +355,70 @@ test('configures a managed machine, toggles keep awake, uses unified Folder pick
   void app;
 });
 
-test('configures a Cloudflare Containers scalable machine, keeps Managed Cloudflare hidden, and saves host-only tokens', async () => {
+test('configures Cloudflare Containers scalable and managed machines and saves host-only tokens', async () => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(panel()).toBeVisible();
 
-  // Cloudflare is Scalable-only in T-13: must NOT appear in Add managed machine.
+  // T-15: Cloudflare is supported under Add managed machine with snapshot persistence.
   await panel()
     .getByRole('button', { name: 'Add managed machine', exact: true })
     .click();
+  await panel().getByLabel('Name', { exact: true }).fill('Cloudflare Dev Box');
+  await panel().getByRole('radio', { name: 'Cloudflare', exact: true }).click();
   await expect(
-    panel().getByRole('radio', { name: 'Cloudflare', exact: true })
-  ).toHaveCount(0);
+    panel().getByText('Cloudflare Containers', { exact: true })
+  ).toBeVisible();
+  // Persistent disk (GB) input is hidden for Cloudflare (tier controls disk size).
+  await expect(panel().getByLabel('Persistent disk (GB)')).toHaveCount(0);
+  await panel().getByLabel('Worker name').fill('ak-cf-managed-demo');
+  await panel().getByLabel('Container tier').selectOption('standard-2');
   await panel()
-    .getByRole('button', { name: 'Machines', exact: true })
-    .first()
+    .getByLabel('Worker URL (optional)')
+    .fill('https://ak-cf-managed-demo.example.workers.dev');
+  await shoot('cf-managed-add');
+  await panel()
+    .getByRole('button', { name: 'Create managed machine', exact: true })
     .click();
 
-  // Create a Cloudflare Containers scalable pool.
+  // Lands on Managed Overview tab with Start/Keep awake + Cloudflare Deploy/Test connection.
+  await expect(panel().getByText('Container snapshot')).toBeVisible();
+  await expect(panel().getByText('12 GB tier')).toBeVisible();
+  await expect(
+    panel().getByRole('button', { name: 'Start', exact: true })
+  ).toBeVisible();
+  await expect(
+    panel().getByRole('button', { name: 'Test connection', exact: true })
+  ).toBeEnabled();
+  await shoot('cf-managed-overview');
+
+  // Environment & Egress tab hides CPU/Memory/Disk GB inputs for Cloudflare Managed Machines.
+  await panel()
+    .getByRole('radio', { name: 'Environment & Egress', exact: true })
+    .click();
+  await expect(panel().getByLabel('Persistent disk (GB)')).toHaveCount(0);
+  await expect(panel().getByText(/Admin token saved/)).toBeVisible();
+  await panel()
+    .locator('.panel-body')
+    .evaluate((el) => {
+      el.scrollTop = 0;
+    });
+  await shoot('cf-managed-egress');
+
+  // Delete managed Cloudflare machine cleanly and return to Machines list.
+  await panel().getByRole('radio', { name: 'Overview', exact: true }).click();
+  await panel().getByRole('button', { name: 'Delete', exact: true }).click();
+  await panel()
+    .getByRole('button', { name: 'Confirm delete', exact: true })
+    .click();
+  await expect(panel().getByText('No managed machines yet')).toBeVisible();
+
+  // Also verify Cloudflare Containers scalable pool creation & token hygiene.
   await panel()
     .getByRole('button', { name: 'Add scalable machine', exact: true })
     .click();
-  await panel().getByLabel('Name').fill('Cloudflare Sandboxes');
+  await panel()
+    .getByLabel('Name', { exact: true })
+    .fill('Cloudflare Sandboxes');
   await panel().getByRole('radio', { name: 'Cloudflare', exact: true }).click();
   await expect(
     panel().getByText('Cloudflare Containers', { exact: true })
@@ -385,7 +428,6 @@ test('configures a Cloudflare Containers scalable machine, keeps Managed Cloudfl
   await panel()
     .getByLabel('Cloudflare Account ID (optional)')
     .fill('acc1234567890');
-  await shoot('cloudflare-add');
   await panel()
     .getByRole('button', { name: 'Create scalable machine', exact: true })
     .click();
@@ -420,12 +462,6 @@ test('configures a Cloudflare Containers scalable machine, keeps Managed Cloudfl
     .click();
   await expect(panel().getByText('Saved and applied to pool.')).toBeVisible();
   await expect(panel().getByText(/API token saved/)).toBeVisible();
-  await panel()
-    .locator('.panel-body')
-    .evaluate((el) => {
-      el.scrollTop = 0;
-    });
-  await shoot('cloudflare-egress');
 
   // Verify secrets never leak through GET /api/v1/elastic/machines.
   const listed = await h.call<{ machines: unknown[] }>(
@@ -439,7 +475,6 @@ test('configures a Cloudflare Containers scalable machine, keeps Managed Cloudfl
   await expect(
     panel().getByRole('button', { name: 'Test connection', exact: true })
   ).toBeEnabled();
-  await shoot('cloudflare-overview');
   await panel().getByRole('button', { name: 'Delete', exact: true }).click();
   await panel()
     .getByRole('button', { name: 'Confirm delete', exact: true })

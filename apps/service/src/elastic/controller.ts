@@ -1561,9 +1561,21 @@ export function createElasticController(deps: ElasticControllerDeps) {
           poolProxies.has(machine.id)
         );
         checkAborted();
+        const { containerEnv } = resolveEffectiveRulesAndEnv(machine, (k) =>
+          secrets.has(k)
+        );
+        if (!existing.workerToken) {
+          existing.workerToken = randomBytes(32).toString('hex');
+        }
         const handle = await sidecar.wake(machine.driver, existing.externalId, {
           poolProxy: proxyHandle,
           driverConfig: resolveDriverConfig(machine),
+          poolId: machine.id,
+          instanceId: existing.id,
+          workerToken: existing.workerToken,
+          env: containerEnv,
+          limits: machine.limits,
+          machineName: machine.name,
         });
         existing.externalId = handle.externalId;
         existing.workerUrl = handle.workerUrl;
