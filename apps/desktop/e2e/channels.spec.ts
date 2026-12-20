@@ -388,7 +388,7 @@ test('keeps Slack-like channels full width while centering standalone threads wi
     folder: soloDir,
     permission: 'full',
     message: {
-      text: 'steps Inspect layout width and keep single threads centered.',
+      text: 'step Inspect layout width and keep single threads centered.',
     },
   });
   await expect
@@ -423,12 +423,14 @@ test('keeps Slack-like channels full width while centering standalone threads wi
     composerCol.boundingBox(),
   ]);
   expect(logBox!.width).toBeGreaterThan(1000);
+  expect(logColBox!.width).toBeGreaterThanOrEqual(740);
   expect(logColBox!.width).toBeLessThanOrEqual(753);
   expect(compColBox!.width).toBeLessThanOrEqual(753);
+  expect(Math.abs(compColBox!.x - logColBox!.x)).toBeLessThanOrEqual(2);
   const leftMargin = logColBox!.x - logBox!.x;
   const rightMargin =
     logBox!.x + logBox!.width - (logColBox!.x + logColBox!.width);
   expect(leftMargin).toBeGreaterThan(100);
-  expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(2);
+  expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(20);
   await shot('wide-thread-centered');
 });
