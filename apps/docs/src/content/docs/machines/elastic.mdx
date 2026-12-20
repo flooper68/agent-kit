@@ -28,12 +28,12 @@ Once configured, both managed and scalable machines behave like physical machine
 2. Name the machine (for example, `Cloudflare Dev Box` or `Local Dev Box`) and choose **Docker** (named persistent volumes), **Kubernetes** (`StatefulSet` + `PersistentVolumeClaim`, with optional `StorageClass`), or **Cloudflare** (native Cloudflare Container snapshots with zero R2 setup, using the same thin Worker as scalable machines).
 3. For **Cloudflare**, pick a **Container tier** (`lite` 2 GB disk through `standard-4` 20 GB disk) and enter a **Worker name** (plus optional **Cloudflare Account ID**, **Cloudflare API token** if not already logged into Wrangler, or an existing **Worker URL** and **Worker admin token**).
 4. Choose **Claude credentials**: **Setup token** (`claude setup-token`) or **API key** (both injected by the outbound egress proxy), or **Persistent login** (signed in once and stored on the persistent disk / snapshot).
-5. Set **Persistent disk (GB)** (for Kubernetes PVCs), **Egress policy** (**Open** or **Allowlist**), **Pause after idle (minutes)**, **Keep awake**, and **Max permission**, then choose **Create managed machine**.
+5. Set **Persistent disk (GB)** (for Kubernetes PVCs; Cloudflare uses the tier disk size), **Egress policy** (**Open** or **Allowlist**), **Pause after idle (minutes)**, **Keep awake**, and **Max permission**, then choose **Create managed machine**.
 6. On **Overview**, choose **Build worker image** (Docker/Kubernetes) or **Deploy worker & container** (Cloudflare — also upgrades existing Workers in place), then use **Start** / **Wake**, **Pause**, and **Keep awake** controls directly.
 
 </Steps>
 
-Reading threads, listing terminals, or deleting threads never wakes a paused managed machine. Sending a follow-up message, firing a scheduled turn, `@mention`ing a project agent, opening a terminal, or browsing folders wakes it automatically while keeping every file in `/workspace` and session state intact. Deleting a managed machine permanently deletes its persistent volumes, PVC, or saved Cloudflare Container snapshots.
+Reading threads, listing terminals, or deleting threads never wakes a paused managed machine. Sending a follow-up message, firing a scheduled turn, `@mention`ing a project agent, opening a terminal, or browsing folders wakes it automatically while keeping every file in `/workspace` and session state intact. Deleting a managed machine permanently deletes its persistent volumes or PVC; on Cloudflare, it destroys any running container, unlinks all snapshot references from the Durable Object, and deletes the remote snapshot chain immediately when **Cloudflare Account ID** and **Cloudflare API token** are saved (otherwise unlinked snapshots expire automatically after 30 days).
 
 ## Set up a scalable machine
 
