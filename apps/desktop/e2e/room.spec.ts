@@ -3,8 +3,9 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Harness } from './harness.ts';
 
-// A sent message goes up, with room below it for the answer, and the end of
-// the conversation never sits tight on the composer.
+// A sent message stays near the end of the conversation with a small, fixed
+// breathing space above the composer (never pushed to the top with a large
+// empty void below it).
 
 let h: Harness;
 let page: Page;
@@ -62,7 +63,7 @@ const turnsEnded = (count: number) =>
     timeout: 45_000,
   });
 
-test('moves a sent message up, with room below for the answer', async () => {
+test('keeps a sent message near the end with small breathing room below it', async () => {
   // Three turns that may each take long on a busy machine.
   test.setTimeout(150_000);
   const folder = join(h.folder, 'parser');
@@ -83,17 +84,19 @@ test('moves a sent message up, with room below for the answer', async () => {
     log().getByText('Earlier line 30 of the answer.').nth(1)
   ).toBeVisible();
 
-  // A short answer: the message stands near the top, room below it.
+  // A short answer: stays near the bottom with only small breathing room below
+  // it (not pushed up to the top of the viewport).
   await say('Short answer');
   await turnsEnded(2);
   await expect(log().getByText('Short answer').nth(1)).toBeVisible();
-  await expect.poll(async () => (await where()).sentTop).toBeLessThan(40);
   await expect.poll(async () => (await where()).atEnd).toBe(true);
   const short = await where();
-  expect(short.below).toBeGreaterThan(short.height / 3);
+  expect(short.sentTop).toBeGreaterThan(short.height / 2);
+  expect(short.below).toBeGreaterThanOrEqual(24);
+  expect(short.below).toBeLessThanOrEqual(64);
   await shot('room-short');
 
-  // A long answer: the end follows, and a little room stays below it.
+  // A long answer: the end follows, and the same small room stays below it.
   await say(lines('Long', 40));
   await turnsEnded(3);
   await expect(
@@ -102,7 +105,8 @@ test('moves a sent message up, with room below for the answer', async () => {
   await expect.poll(async () => (await where()).atEnd).toBe(true);
   const long = await where();
   expect(long.sentTop).toBeLessThan(0);
-  expect(long.below).toBeGreaterThanOrEqual(40);
+  expect(long.below).toBeGreaterThanOrEqual(24);
+  expect(long.below).toBeLessThanOrEqual(64);
   await shot('room-long');
 
   // Reading back, and "Latest" brings the end again.

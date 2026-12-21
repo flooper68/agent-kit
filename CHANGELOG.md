@@ -6,6 +6,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Fixed
+
+- **Compact bottom spacing after sending a message:** removed the
+  viewport-sized spacer in thread conversations that pushed newly sent messages
+  to the top of the window with a large blank gap below them, keeping a small
+  fixed breathing space (`32 px`) above the composer instead.
+
 ## [0.11.1] - 2026-12-20
 
 ### Fixed
