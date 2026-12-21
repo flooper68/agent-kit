@@ -15,9 +15,7 @@ import { UnreadJumpPill } from './slack.tsx';
 /** How near to the top or bottom of what is drawn more is drawn, in px. */
 const NEAR = 1000;
 /** Room below the last row that stays, in px. */
-const LASTING = 48;
-/** Room above the person's last message when it is up at the top, in px. */
-const ABOVE = 16;
+const LASTING = 32;
 /** Asks the conversation to go to its beginning. */
 export const TO_START = 'agent-kit:to-start';
 
@@ -82,23 +80,6 @@ export function Log({
     return () => window.removeEventListener(TO_START, toStart);
   }, [onStart]);
 
-  // Below the end there is room: the person's last message can go up to the
-  // top, and the answer grows into the room below it, as in other chat apps.
-  // The room sits after the content, so its size never changes the content.
-  const below = useRef<HTMLDivElement>(null);
-  const room = () => {
-    const b = box.current;
-    const space = below.current;
-    if (!b?.clientHeight || !space || !content.current) return;
-    const sent = [...content.current.querySelectorAll('[data-sent]')].at(-1);
-    const tail = sent
-      ? content.current.getBoundingClientRect().bottom -
-        sent.getBoundingClientRect().top
-      : Infinity;
-    const height = `${Math.max(LASTING, b.clientHeight - ABOVE - tail)}px`;
-    if (space.style.height !== height) space.style.height = height;
-  };
-
   const toEnd = () => {
     following.current = true;
     setAway(false);
@@ -106,10 +87,8 @@ export function Log({
   };
 
   useEffect(() => {
-    room();
     toEnd();
     const observer = new ResizeObserver(() => {
-      room();
       const b = box.current;
       const c = content.current;
       if (b?.clientHeight && c && c.scrollHeight <= b.clientHeight + 8) {
@@ -166,7 +145,6 @@ export function Log({
     held.current = row ? { row, y: row.getBoundingClientRect().top } : null;
   };
   useLayoutEffect(() => {
-    room();
     if (atStart.current) {
       held.current = null;
       box.current!.scrollTop = 0;
@@ -195,7 +173,7 @@ export function Log({
         >
           {children}
         </div>
-        <div ref={below} aria-hidden style={{ height: LASTING }} />
+        <div aria-hidden style={{ height: LASTING }} />
       </div>
       <UnreadJumpPill
         scrollerRef={box}
