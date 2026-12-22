@@ -6,6 +6,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions stay
 
 ## [Unreleased]
 
+### Added
+
+- **MIT licence:** the source can now be used, changed and shared under the
+  [MIT licence](LICENSE). The site and docs link to its author and his other
+  projects.
+- **Credits:** the README, site and docs name the two projects that inspired
+  Agent Kit, [T3 Code](https://github.com/pingdotgg/t3code) and
+  [DAM](https://github.com/dam-agents/dam) from IBM Research.
+
 ## [0.11.2] - 2026-12-21
 
 ### Fixed

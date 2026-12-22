@@ -117,4 +117,19 @@ bun run build:site
 
 ## Status
 
-A personal project for one owner (currently at `0.11.2`). The desktop app targets macOS. The service runs on macOS and Linux, including WSL. The source is public, with no public installer, support commitment or compatibility guarantee.
+A personal project for one owner (currently at `0.11.2`). The desktop app targets macOS. The service runs on macOS and Linux, including WSL. The source is public under the MIT licence, with no public installer, support commitment or compatibility guarantee.
+
+## Inspiration
+
+Agent Kit is inspired by two open-source projects:
+
+- [T3 Code](https://github.com/pingdotgg/t3code): a service on each machine that owns the agents, thin clients on top, and tools that let one agent start and message another on any provider.
+- [DAM](https://github.com/dam-agents/dam) from IBM Research: agents in isolated environments that never hold your credentials, because a proxy adds them on the way out.
+
+Agent Kit is its own codebase and is not affiliated with either. [What it took from each](https://agent-kit.flooper.me/docs/inspiration/).
+
+## Licence
+
+[MIT](LICENSE). The bundled Geist fonts keep their own licence, the [SIL Open Font License 1.1](https://github.com/vercel/geist-font/blob/main/LICENSE.txt).
+
+Built by [Přemysl Ciompa](https://flooper.me/). [More projects](https://flooper.me/projects/).
