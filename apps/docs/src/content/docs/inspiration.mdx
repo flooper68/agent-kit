@@ -1,0 +1,27 @@
+---
+title: 'Inspiration and credits'
+description: 'The two open-source projects that shaped Agent Kit, and what it took from each.'
+group: Help
+order: 4
+---
+
+Agent Kit is its own codebase. It is not a fork of these projects and is not affiliated with them. The ideas below started there.
+
+## T3 Code
+
+[T3 Code](https://github.com/pingdotgg/t3code) is an open-source app for controlling Claude Code, Codex and other coding agents from a computer or phone. Agent Kit follows it in these ways:
+
+- A service on each machine owns the agents. The window is a thin client, so work continues when you close it.
+- Agents have tools to start, message, read and stop other threads, on any provider.
+- The service talks to each program through its programmatic interface instead of its terminal.
+- A new device pairs with a one-time code.
+
+Agent Kit goes its own way with [projects](/docs/projects/): named agents with roles, channels and queues, for work that does not have to be code.
+
+## DAM
+
+[DAM](https://github.com/dam-agents/dam) is an open platform from IBM Research for running agents on Kubernetes, each in its own isolated environment. Agent Kit borrows its approach to credentials for [scalable machines](/docs/machines/elastic/): with proxy credentials, the agent’s environment only sees a placeholder. A proxy outside it swaps in the real key on requests your rules allow.
+
+## Agents and tools it runs
+
+Agent Kit starts the agent programs you already have, such as Claude Code, Codex and Antigravity. They belong to their makers and keep their own terms and sign-ins. See [Providers](/docs/providers/).
