@@ -9,6 +9,10 @@ Antigravity threads.
   `agent-kit`. Before you change anything, read `index.md`,
   `plans/start-here.md` and `knowledge/current-state.md` there. If you cannot
   reach Brain, stop and say so.
+- Publish changes to Brain pages directly, and leave a draft only when the owner
+  asks for one. Read the current revision first and save with its revision ID.
+  Publishing there makes nothing public; a public link still needs the owner's
+  yes.
 - This repository is public. No private names, machine names, addresses, tokens
   or real data in code, commits, pull requests or pictures.
 - Agents sign their work: every commit ends with the agent's `Co-Authored-By`
