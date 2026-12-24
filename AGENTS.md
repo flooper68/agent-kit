@@ -18,10 +18,10 @@ Antigravity threads.
 - Never credit an AI agent: no `Co-Authored-By` line, no "Generated with" line
   and no agent as author, in commits, pull requests, release notes or code. The
   person who asked for the work is the author:
-  [git](docs/processes/git.md#attribution).
+  [git](docs/processes/git.md#authorship).
 - Commit, push, open or merge only when your task includes it.
 - Work in your own worktree outside the repository folder, and leave the
-  machine clean: [develop](docs/processes/develop.md#your-own-worktree).
+  machine clean: [git](docs/processes/git.md#branches-and-worktrees).
 
 ## Docs
 
@@ -37,13 +37,18 @@ Read the file in full before you do the task it names.
 - [public docs](apps/docs/README.md): write a guide or change the docs layout
 - [site](apps/site/README.md): build or preview the static site and docs
 - [walkthroughs](apps/site/media.md): prepare public screenshots or films
-- [develop](docs/processes/develop.md): you change code; the loop, the checks,
-  code conventions
+- [development](docs/processes/development.md): you change anything; the loop
+  and what done means
+- [this repository](docs/processes/project.md): you change anything; the checks,
+  risky areas, code conventions, real agent turns
 - [git](docs/processes/git.md): any commit, branch, pull request or merge
 - [pictures](docs/processes/pictures.md): a change someone can see; pictures for
   the pull request
-- [review](docs/processes/review.md): before a merge; the independent review
-  pass
+- [review](docs/processes/code-review.md): before a merge; which changes need an
+  independent review and which findings count; the questions are in the
+  [checklists](docs/processes/review-checklists.md)
+- [documentation](docs/processes/documentation.md): you write, move or delete a
+  doc
 - [release](docs/processes/release.md): closing a version; changelog, tag,
   GitHub release
 - [upgrades](docs/processes/upgrades.md): the monthly agent upgrade

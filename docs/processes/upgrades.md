@@ -11,7 +11,7 @@ agents change under us more than anything else in this code.
 3. Re-record the fixtures whose messages changed, and fix the mapping until the
    fixture tests pass.
 4. One short live turn per agent on a development service, as
-   [develop.md](develop.md#real-agent-turns) says.
+   [project.md](project.md#real-agent-turns) says.
 5. `bun audit`. Fix what is high or critical, or write why not.
 6. One pull request, `chore(deps): agent upgrade <month>`, listing the versions
    before and after and what the live turns showed.

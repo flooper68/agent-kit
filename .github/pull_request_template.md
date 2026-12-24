@@ -1,13 +1,10 @@
 ## What and why
 
-<!-- What changes for the owner, an agent or a developer, and why. Two to five sentences. -->
+<!-- What changes for users, agents or developers, and why. Two to five sentences. Link the plan or issue, and name a change to AGENTS.md or the process pages. -->
 
-Step: <!-- 0.x/feature-slug, qa/QA-n or ticket/T-n; delete this line for work outside any plan -->
+## Evidence
 
-## Pictures
-
-<!-- For a change you can see: each changed state, before and after, light and dark.
-     Invented data only. "none: nothing visible changes" otherwise. -->
+<!-- A visible change: each changed screen and state, before and after, light and dark, invented data only. An API or agent flow: the captured output. Say how it was made. Otherwise "none: nothing visible changes". Upload with .claude/skills/pr-pictures/push.sh or drag the files here. -->
 
 | State | Before | After |
 | ----- | ------ | ----- |
@@ -15,26 +12,34 @@ Step: <!-- 0.x/feature-slug, qa/QA-n or ticket/T-n; delete this line for work ou
 
 ## How to test
 
-<!-- Steps from a clean checkout or an installed app. -->
+<!-- Steps a reviewer can follow from a clean checkout. -->
 
-## Checks run
+## Verification
 
-| Command         | Result |
-| --------------- | ------ |
-| `bun run check` |        |
+<!-- Each command you ran and its result. Failures stay in the list. Say what you did not check. -->
 
-<!-- What you looked at and how. Say what was not seen, e.g. "title bar: only a Mac shows it". -->
+| Command | Result |
+| ------- | ------ |
+|         |        |
+
+## Docs and configuration
+
+<!-- Docs and changelog line updated, or "searched: <terms>; nothing to update". New or changed settings, secrets, resources, migrations and dependencies. Decision record, or why none is needed. -->
 
 ## Review
 
-<!-- The independent review's findings and what happened to each: fixed, or not fixed and why. -->
+<!-- Risk tier, and each finding with its severity, file:line and how it was settled, or "none". -->
 
-## Changelog
+## Checklist
 
-<!-- "Added under Unreleased", or "none: <why>". -->
+- [ ] The title is `type(scope): outcome`, at most 72 characters
+- [ ] No AI agent is credited in a commit or in this description
+- [ ] Every line of "done" in the process page holds
+
+<!-- Sections of this repository -->
 
 ## Protocol, data and Brain
 
-<!-- A protocol field or database change, a new setting, "none". The Brain pages updated. -->
+<!-- A protocol field or database change, a new setting, or "none". The Brain pages updated. -->
 
-<!-- Before the merge: the definition of done in docs/processes/develop.md#done. -->
+<!-- Work that belongs to a plan names it on the last line of "What and why": Step: 0.x/feature-slug, qa/QA-n or ticket/T-n. No link to Brain: this repository is public. -->

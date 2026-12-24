@@ -1,0 +1,33 @@
+# The title and the authorship of a pull request (scripts/check-pr.sh). Its own workflow, so
+# that editing the title or description runs only this and never cancels the other checks.
+# The same file in every repository that uses the process: change it in the Cloudflare Starter
+# first. A repository names its runner in the variable CI_RUNS_ON or RUNS_ON; pull requests
+# from forks always run on GitHub's own runners.
+name: Pull request
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title-and-authorship:
+    runs-on: ${{ (github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest') || fromJSON(vars.CI_RUNS_ON || vars.RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Title and authorship
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.base_ref }}
+        run: bash scripts/check-pr.sh "origin/$BASE_REF"

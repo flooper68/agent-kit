@@ -1,53 +1,29 @@
 # Pictures in pull requests
 
-Read this when a change is something a person can see in the app, the site or
-the storybook.
+How a visible change is shown. Use when a change can be seen in an app, a site, the docs or a component library. Shared page: change it in the [Cloudflare Starter](https://github.com/flooper68/cloudflare-starter/blob/main/docs/processes/pictures.md) first.
 
-## What
+## What to capture
 
-- Each changed state, before and after, in light and dark. A new screen has
-  only "after". Two to eight pictures are usual.
-- A short video only when a flow cannot be shown in pictures. It is optional.
+- Each changed screen and state (empty, loading, error, filled), in light and dark when the app has both, and at desktop and phone width where the layout differs.
+- Before and after for a change to something that exists; only after for something new.
+- For a flow of several steps, pictures of each step. A short recording when still pictures cannot show it.
+- Again after a merge of `main` that changed the same screens.
 
-## How
-
-- Take them from the window tests or the storybook, at the same window size
-  before and after. The "before" pictures come from `main`, with the same test.
-  The window tests write pictures when `SHOTS` names a folder:
-
-  ```
-  SHOTS=<folder> bun run --cwd apps/desktop test:e2e e2e/<file>.spec.ts
-  ```
-
-- Keep them outside the repository, for example in
-  `~/agent-kit-shots/pr-<number>/`. They are not committed to code branches.
+Take them from the running app, not only from a component story.
 
 ## Invented data only
 
-The repository is public. Pictures show machine names like `studio-mac`,
-folders like `~/projects/garden`, and threads and agents made up for the test.
+Pictures show seed data, fixtures or invented examples. Never real people, customers, organizations, addresses, machine names, tokens or production content, also in a private repository. **Look at every picture before you upload it**, for real data and for layout mistakes.
 
-Never in a picture: the owner's real threads, machines, folders or user name;
-tokens, pairing codes or e-mail addresses. Visually inspect every picture
-yourself before uploading it: check for layout overlap, clipping, alignment and
-theme contrast in both light and dark modes, and confirm nothing real appears.
-A picture that shows something real is not uploaded.
+## Uploading
 
-## Into the pull request
+Pictures never go into a code branch.
 
-1. **A person** drags them into the pull request on GitHub.
-2. **An agent with a signed-in browser** puts them into a comment box to get
-   GitHub's attachment addresses, reads the addresses, and never sends the
-   comment.
-3. **An agent with only `git` and `gh`** runs
-   `.claude/skills/pr-pictures/push.sh <number> <files>`, which pushes them to the branch `pr-media`
-   under `pr-<number>/` and links them as
-   `https://github.com/flooper68/agent-kit/raw/pr-media/pr-<number>/<file>.png`.
-   - `pr-media` is an orphan branch with no code.
-   - Pictures stay under about 300 KB each. Videos do not go there.
-   - Every clone downloads this branch, so keep it small.
-   - The same `pr-media` URLs can be reused in the Brain release note for the
-     version.
+- **In a browser:** drag the files into the description on GitHub.
+- **From a terminal or an agent:** the `pr-pictures` skill puts them on the separate branch `pr-evidence` under `pr-<number>/` and prints their addresses:
 
-The "Pictures" table of the template has one row per state and theme, with one
-line saying what changed.
+  ```bash
+  .claude/skills/pr-pictures/push.sh <pull request number> <picture or recording>...
+  ```
+
+A picture may be at most 300 KB, a recording at most 10 MB. Files of one pull request need different names, such as `home-before.png` and `home-after.png`. The branch shares no history with the code; when it grows too large, delete the folders of old pull requests from it. In a private repository the pictures show only to people who can open it.

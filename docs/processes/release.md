@@ -21,7 +21,7 @@ site updates are verified, and the release is tagged and published.
      `## [Unreleased]` empty above it, and update the comparison links at the
      bottom;
    - run `bun run check` and `bun run build:site`, plus an independent
-     pre-merge review pass ([review.md](review.md)).
+     review ([code-review.md](code-review.md)).
 3. **Merge** it as [git.md](git.md#merging) says, and remove the worktree and
    branch.
 4. **Tag the squash commit and create the GitHub release** from its changelog
@@ -36,7 +36,7 @@ site updates are verified, and the release is tagged and published.
 
 5. **Clean up and record.** Delete the temporary notes file. Publish a dated
    release note in Brain (`notes/YYYY-MM-DD-release-0-x-y.md`) with the pull
-   request table, summary, and dark/light `pr-media` screenshots, and update
+   request table, summary, and dark/light `pr-evidence` screenshots, and update
    Brain's current state, feature scope, plan, and journal.
 6. **Stop and report.** Updating installed apps and services across machines
    and deploying the static site are separate steps, run only on the owner's
