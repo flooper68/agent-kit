@@ -1,20 +1,19 @@
 ---
+
 name: pr-pictures
-description: Put before and after pictures of an Agent Kit pull request on the pr-media branch and get their addresses for the template's Pictures table. Use when a pull request changes something a person can see and no browser is at hand.
+description: Uploads before and after pictures for a pull request to the separate branch pr-evidence and prints their addresses for the description. Use when a pull request changes something visible and you attach pictures from a terminal.
 ---
 
-Read `docs/processes/pictures.md` first: invented data only, and look at every
-picture before it goes up.
+Use invented or seed data only, and look at every picture before you upload it: no real people, customers, addresses, machine names or tokens. What to capture is in the process page of the repository, `docs/processes/pictures.md` or `docs/process.md`.
 
-```
-.claude/skills/pr-pictures/push.sh <pull request number> <picture>...
+```bash
+.claude/skills/pr-pictures/push.sh <pull request number> <picture or recording>...
 ```
 
-It adds the pictures under `pr-<number>/` on the orphan branch `pr-media`
-without touching your working tree or branch, refuses a file of 300 KB or more,
-and prints one address per picture. Put them into the Pictures table, one row
-per state and theme:
+The pictures go to the branch `pr-evidence` under `pr-<number>/`, through a temporary index, so your files and your branch stay as they are. Give every file its own name, such as `home-before.png` and `home-after.png`. A picture may be at most 300 KB, a recording (`mp4`, `webm`, `mov`, `gif`) at most 10 MB. The script prints one address per file for the description; link a recording, and show pictures in the table:
 
-```
-| Folded | ![before, light](<address>) | ![after, light](<address>) |
+```markdown
+| State | Before         | After         |
+| ----- | -------------- | ------------- |
+| Light | ![before](url) | ![after](url) |
 ```

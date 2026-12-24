@@ -11,3 +11,7 @@ out
 apps/service/src/adapters/codex/protocol
 
 .astro
+
+# Copied word for word from the Cloudflare Starter (docs/processes/development.md)
+.claude/agents/reviewer.md
+.claude/skills/pr-pictures/SKILL.md
