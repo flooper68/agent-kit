@@ -90,11 +90,11 @@ may stay small and plain; only the pull request title reaches `main`.
 - **Squash only**, pinned to the head commit that was checked:
 
   ```
-  gh pr merge <n> --squash --match-head-commit <sha> --body "<the What and why paragraph, the Step: line, a blank line, then the Co-Authored-By line>"
+  gh pr merge <n> --squash --match-head-commit <sha> --body "<the What and why paragraph, then the Step: line>"
   ```
 
-  The commit becomes `type(scope): outcome (#n)` with a short body, the
-  `Step:` line and the agent's `Co-Authored-By` line.
+  The commit becomes `type(scope): outcome (#n)` with a short body and the
+  `Step:` line.
 
 - Merge when the CI checks are green, no Must fix finding is open, and the
   template is filled.
@@ -110,25 +110,19 @@ machine ([develop.md](develop.md)).
 
 1. **`title`:** the title has the form above and at most 72 characters. It runs
    again when the title is edited.
-2. **`authorship`:** warns when a commit of the pull request has no
-   `Co-Authored-By` trailer, or its description no "Generated with" line. It
-   only warns, so a commit the owner makes by hand still passes the check. On an
-   agent's pull request the warning matters: the ruleset still asks for the
-   owner's approval.
+2. **`authorship`:** fails when a commit of the pull request, or its
+   description, credits an AI agent.
 
 ## Attribution
 
-The work of an agent says so. GitHub asks for an extra approval of changes
-that are not attributed, so an unsigned commit blocks the merge.
+The person who asked for the work is the author. No AI agent (Claude, Codex,
+Antigravity or any other) is credited anywhere:
 
-- Every commit an agent makes ends with its `Co-Authored-By` trailer. Claude
-  uses the line its harness gives it, such as
-  `Co-Authored-By: Claude <noreply@anthropic.com>` with its model's name;
-  Codex and other agents use their own.
-- Every pull request description ends with the agent's "Generated with" line,
-  such as `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
-- The squash commit of a merge carries the trailer too: put it at the end of
-  `--body`, after a blank line, or git does not read it as a trailer.
+- no `Co-Authored-By` line and no "Generated with" line in a commit, a squash
+  body, a pull request description or release notes;
+- no agent as author or committer.
+
+If your harness adds such a line by default, remove it before you commit.
 
 ## Rules for agents
 
@@ -143,6 +137,6 @@ that are not attributed, so an unsigned commit blocks the merge.
 - Before the merge, one independent review by a fresh agent. Settle every
   finding.
 - Merge with squash and `--match-head-commit`, after the checks pass.
-- Sign your work: see [Attribution](#attribution).
+- Never credit an agent: see [Attribution](#attribution).
 - No private names, addresses or company details anywhere in the repository:
   it is public.
