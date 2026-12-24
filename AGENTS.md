@@ -15,8 +15,9 @@ Antigravity threads.
   yes.
 - This repository is public. No private names, machine names, addresses, tokens
   or real data in code, commits, pull requests or pictures.
-- Agents sign their work: every commit ends with the agent's `Co-Authored-By`
-  line, and every pull request description ends with its "Generated with" line:
+- Never credit an AI agent: no `Co-Authored-By` line, no "Generated with" line
+  and no agent as author, in commits, pull requests, release notes or code. The
+  person who asked for the work is the author:
   [git](docs/processes/git.md#attribution).
 - Commit, push, open or merge only when your task includes it.
 - Work in your own worktree outside the repository folder, and leave the

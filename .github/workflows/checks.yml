@@ -34,18 +34,24 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
-      - name: The work of an agent is signed
+      - name: No AI agent is credited
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           BODY: ${{ github.event.pull_request.body }}
-        # It only warns: a commit the owner makes by hand has no trailer.
         run: |
-          for sha in $(git rev-list --no-merges "$BASE..$HEAD"); do
-            if ! git log -1 --format=%B "$sha" | grep -Eiq '^co-authored-by:'; then
-              echo "::warning::Commit ${sha:0:7} has no Co-Authored-By trailer. See docs/processes/git.md#attribution."
+          agents='claude|anthropic|codex|openai|chatgpt|copilot|gemini|antigravity|cursor|devin'
+          credit="^co-authored-by:.*($agents)|^[^a-z0-9]*generated (with|by) .*($agents)"
+          failed=0
+          for sha in $(git rev-list "$BASE..$HEAD"); do
+            if git log -1 --format='%an <%ae>%n%cn <%ce>' "$sha" | grep -Eiq "($agents)" ||
+              git log -1 --format=%B "$sha" | grep -Eiq "$credit"; then
+              echo "::error::Commit ${sha:0:7} credits an AI agent. See docs/processes/git.md#attribution."
+              failed=1
             fi
           done
-          if ! printf '%s' "$BODY" | grep -Eiq '^[^a-z0-9]*generated with'; then
-            echo "::warning::The description has no 'Generated with' line. See docs/processes/git.md#attribution."
+          if printf '%s' "$BODY" | grep -Eiq "$credit"; then
+            echo "::error::The description credits an AI agent. See docs/processes/git.md#attribution."
+            failed=1
           fi
+          exit "$failed"
